@@ -54,6 +54,7 @@ const PINNED_SUI_REVISION: &str = "51d177ad7d65";
 pub const TEST_GENESIS_RECIPIENT: &str = "0xa";
 /// The upgrade delay each package's `package_admin::wrap` applies at publication.
 pub const PUBLICATION_UPGRADE_DELAY_MS: u64 = 172_800_000;
+pub const MIGRATORS_VERSION_UNDER_TEST: u64 = 2;
 
 /// Keep fixture output with its checkout even when Cargo's compiler cache is shared.
 pub fn test_work_dir() -> PathBuf {
@@ -1250,7 +1251,8 @@ impl Harness {
 
     /// Wraps the migrators' publication with its never-upgraded cap through `blast_admin`'s generic
     /// custody. The package defines no pause bits, so its version is shared unpaused at version
-    /// one with nothing to release.
+    /// one with nothing to release. The fork uses the current source, so seed the version
+    /// the migrators upgrade would activate before driving the venue callers.
     pub fn wrap_migrators(&mut self, admin: ObjectID, package: ObjectID, publication: &Outcome) -> Result<ObjectID> {
         ensure!(publication.created(self, "package_version", "PackageVersion").is_empty(), "no version before custody");
         let bootstrap = publication.created(self, "package_version", "Publication");
@@ -1270,11 +1272,15 @@ impl Harness {
         let package_admin = outcome.created(self, "package_admin", "PackageAdmin");
         ensure!(version.len() == 1 && package_admin.len() == 1);
         ensure!(self.object(version[0]).is_shared() && self.object(package_admin[0]).is_shared());
-        let (_, valid, paused, package_witness, stored_version): GenericPackageVersionContents =
+        let (id, valid, paused, package_witness, stored_version): GenericPackageVersionContents =
             bcs::from_bytes(&self.contents(version[0])).context("decode the migrators PackageVersion")?;
         ensure!((valid, paused, stored_version) == (0, 0, 1), "the migrators version defines no pause bits at version 1");
         ensure!(package_witness.ends_with("::blast_migrators::PackageWitness"), "{package_witness}");
         self.assert_publication_upgrade_delay(package_admin[0])?;
+        let mut current = self.object(version[0]);
+        current.data.try_as_move_mut().context("migrators PackageVersion")?
+            .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, package_witness, MIGRATORS_VERSION_UNDER_TEST))?);
+        self.insert(current);
         Ok(version[0])
     }
 

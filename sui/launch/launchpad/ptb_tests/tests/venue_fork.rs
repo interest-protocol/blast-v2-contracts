@@ -1836,7 +1836,7 @@ impl World {
                 bcs::from_bytes(&self.h.contents(self.migrators_version))?;
             let mut stale = original.clone();
             stale.data.try_as_move_mut().expect("PackageVersion")
-                .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, 2u64))?);
+                .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, 1u64))?);
             self.h.insert(stale);
             let stale_apply = self.collect_pt(launch, m, m.pool, update)?;
             self.h.assert_rolled_back(stale_apply, Expected::Abort {package: self.admin, module: "package_version", code: 9},
