@@ -24,8 +24,8 @@ fun wrapping_the_publication_shares_an_unpaused_version_without_pause_bits() {
     let version = scenario.take_shared<PackageVersion<BLAST_MIGRATORS>>();
     assert_eq!(version.valid_pause_bits_for_testing(), 0);
     assert_eq!(version.paused_for_testing(), 0);
-    assert_eq!(version.version_for_testing(), constants::version!());
-    version.assert_current(constants::version!());
+    assert_eq!(version.version_for_testing(), 1);
+    version.assert_current(1);
     test_scenario::return_shared(version);
     scenario.end();
 }
@@ -56,7 +56,7 @@ const PUBLISHER: address = @0xB1A57;
 
 use blast_admin::{package_admin, package_version::{PackageVersion, Publication}};
 
-use blast_migrators::{blast_migrators::{Self as migrators_package, BLAST_MIGRATORS}, constants};
+use blast_migrators::blast_migrators::{Self as migrators_package, BLAST_MIGRATORS};
 
 use std::unit_test::assert_eq;
 

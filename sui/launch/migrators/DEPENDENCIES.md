@@ -239,14 +239,14 @@ here instead.
 
 ## Published venue packages
 
-Re-verified on mainnet on 2026-09-02; Cetus CLMM re-pinned to revision 15 and
-re-verified on 2026-09-22. All rows, Cetus LP Burn included, passed
-`scripts/check_mainnet_abi.mjs` on 2026-11-04.
+Cetus CLMM was re-pinned to mainnet revision 16 on 2026-12-07. Cetus LP Burn
+revision 8 retains its published CLMM v15 linkage when called directly. The
+migrators upgrade resolves CLMM v16 and MoveSTL v6 through its own linkage.
 
 | Venue | Named address | Original package id | Current package id | Version | Package digest | Previous transaction |
 | --- | --- | --- | --- | --- | --- | --- |
 | Bluefin Spot | `bluefin_spot` | `0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267` | `0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c` | 17 | `4tyboYqrPbZzN6V5Lh2TccW8j9nbH65mJeQFynoQGxut` | `CShZDVqJQrXm4SYiCgDe49kKnFzadwhFV5viqHLgRfaX` |
-| Cetus CLMM | `cetus_clmm` | `0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb` | `0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084` | 15 | `9rZP5D79m4Yfq9fvtPujtpvU5rhfiYm1JS6LaxcMZVSu` | `5sSoTfTiti8kXjJhZeYuFWFcxxvjbZpFQ96rZ3dzeQbC` |
+| Cetus CLMM | `cetus_clmm` | `0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb` | `0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd` | 16 | `BqngzuHDMp5kQH6pSFKZkCB2tHuUzmGy8fvygpNaY3Zq` | `rcb6qN9evdcWiJ1KjfTLbeYkmDLfPwewS13zJ462E3K` |
 | Cetus LP Burn | `lp_burn` | `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27` | `0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9` | 8 | `77pAM8TdzRbHqA4b5ccyLQHZzNNhj3k15cZMtD37qLHH` | `6m7WqScGvn4M6n5k9HE5241wGNW8izpdSCs69Smy3EKy` |
 
 ## Committed module fingerprints
@@ -261,9 +261,9 @@ Only modules that declare a venue-consumed type or function are fingerprinted.
 | `bluefin_spot` | `position` | `ea83d3b9a65c7f62579dd0a902ddad8ade46cec277e5781ab9e52783c48caaec` |
 | `bluefin_spot` | `tick` | `2ac4cbe4fa1270ac16e3ffa4716fd745fef0a480dd9685947e17539b269a10f8` |
 | `cetus_clmm` | `clmm_math` | `851de164740b305acc2422452e30b34fff80f366113a286719c4ee8f25d41e6f` |
-| `cetus_clmm` | `config` | `d0575fcd8fa5e6d63a779a19fbc1ee276459d151d8045bc7e7a9f5f380adfad5` |
-| `cetus_clmm` | `factory` | `4cd33aca821e17cccb0004e3c78ec6033b7fec0360fdf17c03393e976efa5e9b` |
-| `cetus_clmm` | `pool` | `059cbeeb4502c7e54b1a9ada73709505f9572f4c80c441c1c31fbee64c32c7a1` |
+| `cetus_clmm` | `config` | `95f5ccd3590fcb9ea77aa507db3c25d68864e9f82e507d4a7e77628bf7ac7f97` |
+| `cetus_clmm` | `factory` | `14c4745651c7da016ccb8e0eb7df04911bdb4c24c28825be15228f1a8ca95a55` |
+| `cetus_clmm` | `pool` | `6f68b1ed7a8e8a5a820021000b0cdf51d6c22c3b6d9752607a464e435a5ab1f1` |
 | `cetus_clmm` | `pool_creator` | `23c78096ed45feda5349e098d9827f37cee0fce662544e98ea28de5f6e8c57b6` |
 | `cetus_clmm` | `position` | `78f71fd13a5ab6528509d1a2ceb279e4d6616cd8e6877baf4a5ee25627789cc3` |
 | `lp_burn` | `lp_burn` | `653b9673273bd5f5e237b3105959410e757abc11b08535481a40c6ae0d88930b` |
@@ -289,10 +289,11 @@ own packages are local path dependencies, listed in `Move.toml`.
 | Manifest dependency | Kind | Pin |
 | --- | --- | --- |
 | `BluefinSpot` | git `fireflyprotocol/bluefin-spot-contract-interface` | `91ce930575b2aa3decab9b7e129b8002deba80c1` |
-| `CetusClmm` | local `interfaces/cetus` | normalized from mainnet revision 15 |
+| `CetusClmm` | local `interfaces/cetus` | normalized from mainnet revision 16 |
 | `Sui` (override) | git `MystenLabs/sui`, subdir `crates/sui-framework/packages/sui-framework` | `06734f6ff0af45d8632a14a4dc4b100197f6b1a2` |
 | `IntegerMate` (override) | git `CetusProtocol/integer-mate` | `09a12d9b171122883d9350039d4ed6e8400033b9` |
 | `IntegerLibrary` (override) | git `fireflyprotocol/integer-library` | `8a534bd1c0b334cd3937c27987f3147a06ba6a18` |
+| `MoveSTL` (override) | git `CetusProtocol/cetus-contracts`, subdir `packages/cetus_clmm/vendor/move-stl` | `14d0ab67a978d8213e6d5e93163f3dabd047b87c` |
 
 Cetus's reviewed source manifest carries no `published-at`, so Cetus ships as a
 minimal local normalized interface. It preserves the venue's original type
