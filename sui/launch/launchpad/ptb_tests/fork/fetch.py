@@ -48,7 +48,7 @@ ENDPOINT = "https://graphql.mainnet.sui.io/graphql"
 CHAIN_IDENTIFIER = "4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S"
 
 # The pinned checkpoint every committed fixture was read at.
-CHECKPOINT = 339033808
+CHECKPOINT = 349696267
 
 OUT = Path(__file__).resolve().parent / "snapshot"
 
@@ -58,7 +58,7 @@ REQUEST_ATTEMPTS = 3
 # Venue packages the migrators link, as (name, original ID, pinned current ID, version).
 VENUES = [
     ("cetus_clmm", "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb",
-     "0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084", 15),
+     "0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd", 16),
     ("cetus_lp_burn", "0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27",
      "0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9", 8),
     ("bluefin_spot", "0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267",

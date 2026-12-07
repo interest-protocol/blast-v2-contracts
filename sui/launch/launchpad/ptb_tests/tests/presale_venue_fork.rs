@@ -42,8 +42,8 @@ use std::{collections::{BTreeMap, BTreeSet}, sync::OnceLock, time::Duration};
 use anyhow::{Context, Result, bail, ensure};
 use blast_launchpad_ptb_tests::{
     CompiledPackage, Delayed, DelayedAction, DelayedApplied, Destination, Expected, FeeSplit,
-    GenericPackageVersionContents, Harness, Outcome, PUBLICATION_UPGRADE_DELAY_MS, RoundTerms, UnlinkedPackage, VaultStack, append_presale_unpause, build,
-    build_unlinked, call,
+    GenericPackageVersionContents, Harness, MIGRATORS_VERSION_UNDER_TEST, Outcome, PUBLICATION_UPGRADE_DELAY_MS,
+    RoundTerms, UnlinkedPackage, VaultStack, append_presale_unpause, build, build_unlinked, call,
     fork::{
         BLUEFIN, BLUEFIN_MAX_SQRT_PRICE, BLUEFIN_MIN_SQRT_PRICE, BluefinPoolCreated, BurnPosition, BurnProof,
         BurnRecord, CETUS, CETUS_MAX_SQRT_PRICE, CETUS_MIN_SQRT_PRICE, CetusCollectFee, CetusOpenPosition,
@@ -1953,10 +1953,10 @@ impl World {
         ensure!(pending.pending.as_ref().is_some_and(|p| p.value == next_split() && p.delay_ms == VAULT_FEE_DELAY_MS));
         let owners = [self.h.sender, CREATOR.into(), FEE_B.into()];
         let watched = [m.vault, m.pool, sale.currency];
-        self.set_venue_version_for_fixture(2)?;
+        self.set_venue_version_for_fixture(1)?;
         let stale = self.collect_route_pt(sale, m, m.pool, true)?;
         self.h.assert_rolled_back(stale, Expected::Abort {package: self.admin, module: "package_version", code: 9}, &watched, &owners)?;
-        self.set_venue_version_for_fixture(1)?;
+        self.set_venue_version_for_fixture(MIGRATORS_VERSION_UNDER_TEST)?;
         let early = self.collect_route_pt(sale, m, m.pool, true)?;
         self.h.assert_rolled_back(early, Expected::Abort {package: self.admin, module: "delayed", code: 13}, &watched, &owners)?;
         self.h.sim.advance_clock(std::time::Duration::from_millis(old.delay_ms));
