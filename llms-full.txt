@@ -22,7 +22,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 | --- | --- | --- | --- | --- |
 | `blast_presale` | Presale | live | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` |
 | `blast_fun` | Launchpad | live | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` |
-| `blast_migrators` | Cetus and Bluefin venues | live | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` |
+| `blast_migrators` | Cetus and Bluefin venues | live; source has changed since | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` |
 | `blast_partners` | Partner codes | live | `0x2998c10c91e46082548b2f3205f84f09377bbbedf2b0f617f70575a09ec69a54` | `0x2998c10c91e46082548b2f3205f84f09377bbbedf2b0f617f70575a09ec69a54` |
 | `blast_boosts_core` | Boosts core | live; source has changed since | `0xac10e88ff25bd98a841f60cfcdc4006b4ad3d3afb577b5024043798ff7f4cafe` | `0xac10e88ff25bd98a841f60cfcdc4006b4ad3d3afb577b5024043798ff7f4cafe` |
 | `blast_boosts_products` | Boost product tags | live; source has changed since | `0xe9b3d42d4e4f6a97aaa43884b155c42abd8c2c62bba9a51e8847d7b05f3717ba` | `0xe9b3d42d4e4f6a97aaa43884b155c42abd8c2c62bba9a51e8847d7b05f3717ba` |
@@ -2308,7 +2308,7 @@ never reaches its target stays `Live`, and holders exit by selling to the curve.
 
 ## Cetus and Bluefin venues
 
-> **Deployment status:** `blast_migrators` is live on mainnet.
+> **Deployment status:** `blast_migrators` is live on mainnet, published from an earlier revision; the source described here has changed since, so confirm signatures against the live package.
 
 ### What it is
 
@@ -8066,7 +8066,7 @@ public fun revoke_creator_claim_signer(
 
 ## API reference: `blast_migrators` (Cetus and Bluefin venues)
 
-Live on mainnet. This reference matches the published source.
+Live on mainnet, published from an earlier revision. The source documented here has changed since; until it is republished, confirm signatures against the live package.
 
 Events: payload structs are emitted directly, each under its own type.
 
@@ -8388,7 +8388,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 
 #### Constants
 
-- `version: u64 = 1`: The package version this bytecode serves.
+- `version: u64 = 2`: The package version this bytecode serves.
 - `bluefin_max_tick_spacing: u32 = 400`: Bluefin pool creation's own tick-spacing bound (`pool` aborts 1026 above it).
 - `bluefin_max_fee_rate: u64 = 20_000`: Bluefin pool creation's own fee-rate bound (`pool` aborts 1027 above it).
 - `max_meme_symbol_length: u64 = 32`: Longest Meme symbol, in bytes, a Bluefin pool accepts: the pool and its position store the symbol, and the pool name repeats it, so a longer one would make the position too large.
