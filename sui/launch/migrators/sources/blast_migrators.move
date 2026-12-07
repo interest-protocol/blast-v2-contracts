@@ -43,7 +43,9 @@ public fun init_for_testing(ctx: &mut TxContext) {
 #[test_only]
 /// An unshared current version with no pause bits, for focused tests.
 public fun version_for_testing(ctx: &mut TxContext): PackageVersion<BLAST_MIGRATORS> {
-    package_version::new_for_testing<_, PackageWitness>(0, ctx)
+    let mut version = package_version::new_for_testing<_, PackageWitness>(0, ctx);
+    version.set_version_for_testing(blast_migrators::constants::version!());
+    version
 }
 
 // === Imports ===

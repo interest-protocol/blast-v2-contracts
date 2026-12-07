@@ -164,7 +164,7 @@ fun prepare_checks_the_tier_before_the_symbol() {
 )]
 fun prepare_checks_the_migrators_version_before_the_tier() {
     let mut f = start(symbol_of_length(33));
-    f.migrators_version.set_version_for_testing(2);
+    f.migrators_version.set_version_for_testing(1);
 
     f.prepare(0, 0).redeem_ticket();
 

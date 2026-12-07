@@ -43,7 +43,9 @@ const BLUEFIN_GIT =
 const INTEGER_MATE_GIT = 'https://github.com/CetusProtocol/integer-mate.git';
 const INTEGER_LIBRARY_GIT =
     'https://github.com/fireflyprotocol/integer-library.git';
-const MOVE_STL_GIT = 'https://github.com/CetusProtocol/move-stl.git';
+const MOVE_STL_GIT = 'https://github.com/CetusProtocol/cetus-contracts.git';
+
+const MOVE_STL_SUBDIR = 'packages/cetus_clmm/vendor/move-stl';
 
 /// Every Git revision the built graph is allowed to resolve to.
 const REV = {
@@ -54,17 +56,17 @@ const REV = {
     integerMate: '09a12d9b171122883d9350039d4ed6e8400033b9',
     integerMateBluefin: '06660f704c4ac1d443ab62346a46b5b60d49df33',
     integerLibrary: '8a534bd1c0b334cd3937c27987f3147a06ba6a18',
-    moveStl: '0681fec63a310ae753d03a06f7c05d3e2925bb09',
+    moveStl: '14d0ab67a978d8213e6d5e93163f3dabd047b87c',
 };
 
-/// The mainnet packages the pinned Git revisions of Cetus's libraries declare as `published-at`:
-/// integer-mate 09a12d9b is version 7 and move-stl 0681fec6 is version 5.
+/// The mainnet revisions of Cetus's libraries used by the local interface.
 const INTEGER_MATE_ORIGINAL =
     '0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57';
 const INTEGER_MATE_PUBLISHED =
     '0xdfaadf86be9af246900d1e3f3b996cf549e7948e662a9977bdd7646d8fa3a778';
 const MOVE_STL_ORIGINAL = '0xbe21a06129308e0495431d12286127897aff07a8ade3970495a4404d97f9eaaa';
-const MOVE_STL_PUBLISHED = '0x8569b7efebec65c73b9dc15c5ac2a9542870d286fa79a3feedffbaa94ed53002';
+const MOVE_STL_V5 = '0x8569b7efebec65c73b9dc15c5ac2a9542870d286fa79a3feedffbaa94ed53002';
+const MOVE_STL_V6 = '0xab8e703f093e1d3efa04cca4494bd07ab926b2a189879fc9fe62f34532657464';
 
 /// The one Sui framework revision every local normalized interface must bind.
 const SUI_FRAMEWORK_REV = REV.sui;
@@ -171,17 +173,17 @@ const PACKAGES = [
         originalId:
             '0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb',
         currentId:
-            '0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084',
-        version: 15,
-        digest: '9rZP5D79m4Yfq9fvtPujtpvU5rhfiYm1JS6LaxcMZVSu',
-        previousTransaction: '5sSoTfTiti8kXjJhZeYuFWFcxxvjbZpFQ96rZ3dzeQbC',
+            '0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd',
+        version: 16,
+        digest: 'BqngzuHDMp5kQH6pSFKZkCB2tHuUzmGy8fvygpNaY3Zq',
+        previousTransaction: 'rcb6qN9evdcWiJ1KjfTLbeYkmDLfPwewS13zJ462E3K',
         manifest: 'interfaces/cetus/Move.toml',
         // Cetus links the library versions the local interface's pinned Git revisions declare.
         linkage: [
-            [STD_ADDRESS, STD_ADDRESS, 25],
-            [SUI_ADDRESS, SUI_ADDRESS, 59],
+            [STD_ADDRESS, STD_ADDRESS, 26],
+            [SUI_ADDRESS, SUI_ADDRESS, 62],
             [INTEGER_MATE_ORIGINAL, INTEGER_MATE_PUBLISHED, 7],
-            [MOVE_STL_ORIGINAL, MOVE_STL_PUBLISHED, 5],
+            [MOVE_STL_ORIGINAL, MOVE_STL_V6, 6],
         ],
         modules: [
             {
@@ -192,13 +194,13 @@ const PACKAGES = [
             },
             {
                 name: 'config',
-                sha256: 'd0575fcd8fa5e6d63a779a19fbc1ee276459d151d8045bc7e7a9f5f380adfad5',
+                sha256: '95f5ccd3590fcb9ea77aa507db3c25d68864e9f82e507d4a7e77628bf7ac7f97',
                 structs: ['GlobalConfig'],
                 functions: ['get_fee_rate'],
             },
             {
                 name: 'factory',
-                sha256: '4cd33aca821e17cccb0004e3c78ec6033b7fec0360fdf17c03393e976efa5e9b',
+                sha256: '14c4745651c7da016ccb8e0eb7df04911bdb4c24c28825be15228f1a8ca95a55',
                 structs: ['PoolCreationCap', 'Pools'],
                 // Revision 8 introduced the pool-creation capability.
                 structOrigins: {
@@ -213,7 +215,7 @@ const PACKAGES = [
             },
             {
                 name: 'pool',
-                sha256: '059cbeeb4502c7e54b1a9ada73709505f9572f4c80c441c1c31fbee64c32c7a1',
+                sha256: '6f68b1ed7a8e8a5a820021000b0cdf51d6c22c3b6d9752607a464e435a5ab1f1',
                 structs: ['AddLiquidityReceipt', 'FlashSwapReceipt', 'Pool'],
                 functions: [
                     'add_liquidity_fix_coin',
@@ -255,7 +257,7 @@ const PACKAGES = [
         digest: '77pAM8TdzRbHqA4b5ccyLQHZzNNhj3k15cZMtD37qLHH',
         previousTransaction: '6m7WqScGvn4M6n5k9HE5241wGNW8izpdSCs69Smy3EKy',
         manifest: 'interfaces/cetus_lp_burn/Move.toml',
-        // LP Burn must call exactly the Cetus, vester, and token revisions this lock resolves.
+        // Verify LP Burn’s own published linkage. Migrators pins CLMM v16 in its root linkage.
         linkage: [
             [STD_ADDRESS, STD_ADDRESS, 25],
             [SUI_ADDRESS, SUI_ADDRESS, 59],
@@ -275,7 +277,7 @@ const PACKAGES = [
                 '0x48dcc51091e692a0c8a64930fc839fb5a8e58de3590c084a8322b9cd34754c36',
                 2,
             ],
-            [MOVE_STL_ORIGINAL, MOVE_STL_PUBLISHED, 5],
+            [MOVE_STL_ORIGINAL, MOVE_STL_V5, 5],
         ],
         modules: [
             {
@@ -378,7 +380,12 @@ const MANIFESTS = [
                 rev: REV.integerMate,
                 override: true,
             },
-            MoveSTL: { git: MOVE_STL_GIT, rev: REV.moveStl, override: true },
+            MoveSTL: {
+                git: MOVE_STL_GIT,
+                subdir: MOVE_STL_SUBDIR,
+                rev: REV.moveStl,
+                override: true,
+            },
         },
     },
     {
@@ -488,7 +495,7 @@ const LOCK_NODES = {
         deps: { std: 'MoveStdlib_2', sui: 'Sui_2' },
     },
     MoveSTL: {
-        source: { git: MOVE_STL_GIT, subdir: '.', rev: REV.moveStl },
+        source: { git: MOVE_STL_GIT, subdir: MOVE_STL_SUBDIR, rev: REV.moveStl },
         deps: { std: 'MoveStdlib_2', sui: 'Sui_2' },
     },
     MoveStdlib: {

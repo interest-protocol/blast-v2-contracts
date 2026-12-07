@@ -13,7 +13,7 @@ deps = { IntegerLibrary = "IntegerLibrary", IntegerMate = "IntegerMate", Sui = "
 [pinned.mainnet.CetusClmm]
 source = { local = "interfaces/cetus" }
 use_environment = "mainnet"
-manifest_digest = "54B7F4BFC60DEA96EA008E3E030DB14787B8F2B4736B40B0550A228917B2039C"
+manifest_digest = "A0611639058071AE703288C6E60F94CE3ED2C0E960D2C62FA85C23D06EB7C485"
 deps = { IntegerMate = "IntegerMate_1", MoveSTL = "MoveSTL", Sui = "Sui_2" }
 
 [pinned.mainnet.CetusClmmVester]
@@ -53,7 +53,7 @@ manifest_digest = "E41BBD67BE8940D26C79D78B028477EF5B33BA217A1282C78ACB344CF8A5E
 deps = { std = "MoveStdlib_2", sui = "Sui_2" }
 
 [pinned.mainnet.MoveSTL]
-source = { git = "https://github.com/CetusProtocol/move-stl.git", subdir = ".", rev = "0681fec63a310ae753d03a06f7c05d3e2925bb09" }
+source = { git = "https://github.com/CetusProtocol/cetus-contracts.git", subdir = "packages/cetus_clmm/vendor/move-stl", rev = "14d0ab67a978d8213e6d5e93163f3dabd047b87c" }
 use_environment = "mainnet"
 manifest_digest = "E41BBD67BE8940D26C79D78B028477EF5B33BA217A1282C78ACB344CF8A5ECF6"
 deps = { std = "MoveStdlib_2", sui = "Sui_2" }
@@ -103,7 +103,7 @@ deps = { Sui = "Sui_2" }
 [pinned.mainnet.blast_core]
 source = { local = "../core" }
 use_environment = "mainnet"
-manifest_digest = "9CE506844EBD14541322B1AA0DDCB6E887F311260F08F7DB7BD871A37987F635"
+manifest_digest = "54CB30832867631BB9143E071CF7A1D6D18017C70ECDCF43D1B9D37B9E945053"
 deps = { blast_admin = "blast_admin", blast_fun_vesting = "blast_fun_vesting", blast_partners = "blast_partners", std = "MoveStdlib_2", sui = "Sui_2" }
 
 [pinned.mainnet.blast_fun_vesting]
@@ -115,17 +115,17 @@ deps = { std = "MoveStdlib_2", sui = "Sui_2" }
 [pinned.mainnet.blast_migrators]
 source = { root = true }
 use_environment = "mainnet"
-manifest_digest = "6719EF1E06CE1708756436CB6A2B95FE0FB9D8E7AAE199CBA14D7D6570190C3F"
+manifest_digest = "E545EE89A76C9A5A05A603F86E2BA7873B2447CC5FE4D32BEAD0222C7F529F13"
 deps = { BluefinSpot = "BluefinSpot", CetusClmm = "CetusClmm", CetusLpBurn = "CetusLpBurn", IntegerLibrary = "IntegerLibrary", IntegerMate = "IntegerMate_1", Sui = "Sui_2", blast_admin = "blast_admin", blast_core = "blast_core", blast_vault = "blast_vault" }
 
 [pinned.mainnet.blast_partners]
 source = { local = "../partners" }
 use_environment = "mainnet"
-manifest_digest = "2EE0BE6CC23D1718E36913BC8AFF07AB623F8E972B9E6253C5BE9AFEE9962448"
+manifest_digest = "6314E4C05FDEA489F3DBA810029C66D1C6561E5DE4962FE77001F481127140E7"
 deps = { blast_admin = "blast_admin", std = "MoveStdlib_2", sui = "Sui_2" }
 
 [pinned.mainnet.blast_vault]
 source = { local = "../vault" }
 use_environment = "mainnet"
-manifest_digest = "E12781373163C6F0BF389DA440468BA512094AE57D59065A7DFCEC565A42919D"
+manifest_digest = "6223027AE5CBD74806107F901615DD7B2EBFDE4110B7E46B819712FC54B7F80B"
 deps = { blast_admin = "blast_admin", blast_core = "blast_core", blast_partners = "blast_partners", std = "MoveStdlib_2", sui = "Sui_2" }
