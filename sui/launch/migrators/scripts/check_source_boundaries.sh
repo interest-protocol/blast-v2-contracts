@@ -857,7 +857,7 @@ if rg -q 'PackageWitness\(\)' "$SOURCE_DIR" --glob '!blast_migrators.move' \
     || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 1 ]]; then
     fail "nothing may construct the package witness; the package defines no pause bits"
 fi
-[[ "$(constant_body version)" == '1' ]] || fail "Migrators must compile version one"
+[[ "$(constant_body version)" == '2' ]] || fail "Migrators must compile version two"
 
 # The roles are the core domain's ability-free role types, which its gate pins.
 CORE_ROLES="$(move_facts "$PACKAGE_DIR/../core/sources/blast_domain.move" \
