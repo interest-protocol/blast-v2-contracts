@@ -1,6 +1,6 @@
 # 0095: Partner codes in one immutable package
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack)
 - Date: 2026-09-26
 - Amended by: [0097](0097-one-singleton-acl-with-typed-roles.md): the partner
   administrator is the `blast_partners::PartnerAdmin` role in the singleton Blast

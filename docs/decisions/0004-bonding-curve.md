@@ -1,6 +1,6 @@
 # 0004: Constant-product bonding curve
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack)
 - Date: 2026-08-22
 - Amended by: [0041](0041-launch-config-owned-trade-fees.md)
 

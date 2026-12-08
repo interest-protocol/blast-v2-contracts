@@ -2,7 +2,7 @@
 
 Implementation update (2026-09-05): the user superseded this proposal's immutable
 custody posture with an owner-held UpgradeCap and launchpad-admin version/pause
-controls. See ADR 0075
+controls. See ADR 0075 (retired 2026-11-05; read it in Git history, see `docs/decisions/README.md`)
 for the accepted implementation, including pause of existing payouts.
 
 Research and proposed architecture, 2026-09-05. This is a recommendation for
@@ -92,7 +92,7 @@ inventory:
   remainder. Holder rewards would receive that remainder, not the protocol cut.
 - [`vault.move`](https://github.com/interest-protocol/blast-v2-contracts/blob/97d6cdfd2855bcf900139ed15c4533f94c92c5ad/sui/migrators/sources/vault.move) accepts the same
   capability to claim creator LP fees without extracting LP principal.
-- [`indexer/src/handler.rs`](../../../indexer/src/handler.rs) currently processes
+- The indexer handler (`indexer/src/handler.rs` in the indexer repository at the time) currently processes
   Blast's wrapped events. It is not a complete holder balance index.
 
 The current protocol share is live configuration, so committing 100% of the

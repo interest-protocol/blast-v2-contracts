@@ -1,6 +1,6 @@
 # 0102: Presale creation allowlists
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack)
 - Date: 2026-10-02
 - Amends: [0099](0099-standalone-overflow-presale.md), which let a creator raise any Quote type
   through either venue
