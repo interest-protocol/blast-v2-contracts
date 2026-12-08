@@ -101,10 +101,10 @@ records below it decide what 0137 does not restate.
 | [0098](0098-launch-creation-fee-and-partners.md) | One partner per launch shares the launch's creation, curve, and one-time Meme/Quote migration fees | **accepted; amended by 0105 and 0137** |
 | [0099](0099-standalone-overflow-presale.md) | Standalone overflow presales with per-sale caps, proportional fills, LP-gated claims, and refund liveness | **accepted; amended by 0102, 0104, 0110, and 0137** |
 | [0100](0100-single-cetus-route-with-checked-retype.md) | One Cetus route per operation, generic over the pool's coin order, with a checked dynamic-field retype | **accepted** |
-| [0102](0102-presale-creation-allowlists.md) | Admin-set allowlists of the Quote types and migration witnesses new presales may use | **accepted; amended by 0104 and 0106** |
+| [0102](0102-presale-creation-allowlists.md) | Admin-set allowlists of the Quote types and migration witnesses new presales may use | **accepted; amended by 0104 and 0106; witness allowlist amended by 0137 and 0138 (delayed venue admissions)** |
 | [0103](0103-mainnet-only.md) | Mainnet only: no testnet builds, pins, scripts, harness environment, or rehearsals | **accepted** |
 | [0104](0104-external-presale-migrators-and-vendor-packages.md) | Public presale creation and migration for external migrators; partner one-off packages under `sui/launch/vendors` | **accepted; amended by 0110; amended by 0137** |
-| [0105](0105-permissionless-launch-fee-claims.md) | Permissionless launch fee claims paying the partner and a `RuntimeConfig` treasury the `TreasuryAdmin` rotates | **accepted** |
+| [0105](0105-permissionless-launch-fee-claims.md) | Permissionless launch fee claims paying the partner and a `RuntimeConfig` treasury the `TreasuryAdmin` rotates | **accepted; treasury amended by 0137 (core `Treasury`, delayed)** |
 | [0106](0106-presale-partners.md) | One partner per presale, named at creation, earns a share of Blast's raise share, paid permissionlessly after migration | **accepted; amended by 0110 and 0137** |
 | [0108](0108-standalone-coin-template.md) | A standalone coin template with creator-chosen supply, supply mode, and capability recipients; `meme_template` becomes `launch_ticket_template` | **proposed** |
 | [0110](0110-presale-initializer-and-early-close.md) | Presales are created through a `PresaleInitializer` hot potato; the hard cap is a sale setting independent of the uncapped phase, and a sale whose hard cap closes it when filled settles as soon as its raise is full | **accepted; amended by 0137** |
