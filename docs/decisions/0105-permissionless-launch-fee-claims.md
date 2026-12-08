@@ -1,6 +1,10 @@
 # 0105: Permissionless launch fee claims, paid to a rotatable treasury
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack); treasury amended by
+  [0137](0137-shared-launch-stack-core-vault-and-venues.md): Blast's part pays the core
+  `blast_treasury::Treasury`, whose destination the `TreasuryAdmin` changes through a delayed
+  `schedule_destination` / `apply_destination`; `RuntimeConfig` holds no treasury and nothing
+  rotates it instantly. The permissionless claims shipped as written.
 - Date: 2026-10-05
 - Amends: [0098](0098-launch-creation-fee-and-partners.md), whose "Paying the
   partner" claims returned Blast's part to the treasury administrator, and

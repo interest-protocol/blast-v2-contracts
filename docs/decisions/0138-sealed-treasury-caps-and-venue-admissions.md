@@ -1,6 +1,6 @@
 # 0138: Sealed treasury caps and venue admissions
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack)
 - Date: 2026-11-05
 - Owner decision: 2026-11-05, Jose asked for the `TreasuryCap` wrapped so that only venues reach it,
   for the launchpad and the presale alike

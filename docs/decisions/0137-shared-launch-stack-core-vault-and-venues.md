@@ -1,6 +1,6 @@
 # 0137: Shared launch stack: core, vault, and venues
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack)
 - Date: 2026-11-04
 - Owner decision: 2026-11-04, Jose accepted the design below with one exception (D7: each
   product keeps its own Quote allowlist and partner list)

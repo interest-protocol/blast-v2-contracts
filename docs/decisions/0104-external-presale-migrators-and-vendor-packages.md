@@ -1,6 +1,8 @@
 # 0104: External presale migrators and vendor packages
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack; the Aftermath vendor
+  `blast_aftermath_dao_presale` was published on 2026-11-07 with a compatible UpgradeCap enrolled in
+  the UpgradeCap manager, not immutable; see `deployments/sui/mainnet/2026-11-07-aftermath-dao-presale.json`)
 - Amended by: [0137](0137-shared-launch-stack-core-vault-and-venues.md) (shared launch stack, 2026-11-04)
 - Date: 2026-10-05
 - Amends: [0099](0099-standalone-overflow-presale.md), which kept every presale

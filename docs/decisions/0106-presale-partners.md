@@ -1,6 +1,6 @@
 # 0106: Presale partners
 
-- Status: proposed; amended by
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack); amended by
   [0110](0110-presale-initializer-and-early-close.md): `set_partner` acts on the
   `PresaleInitializer`, so `finalize` fixes the partner before the sale exists
 - Amended by: [0137](0137-shared-launch-stack-core-vault-and-venues.md) (shared launch stack, 2026-11-04)

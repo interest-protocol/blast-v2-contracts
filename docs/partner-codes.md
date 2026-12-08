@@ -186,10 +186,11 @@ Blast at migration and at each collection.
   `launch_config::remove_partner`, which applies seven days later. Removing a
   deal only stops new launches from naming it. Launches that already name it
   keep paying it, unless its share is scheduled to zero. The treasury
-  administrator (`TreasuryAdmin`) schedules where Blast's launch fees are paid
-  with `runtime_config::schedule_treasury`; once applied, every later claim pays
-  that address the creation fee with each launch's trade fees. Blast's LP fees
-  and migration residuals go to the core `Treasury` instead.
+  administrator (`TreasuryAdmin`) schedules where Blast's fees are paid with
+  `blast_treasury::schedule_destination` on the core `Treasury`, which anyone
+  applies with `apply_destination` after its notice. Every later claim pays that
+  address the creation fee, the migration fee and each launch's trade fees;
+  Blast's LP fees and migration residuals go to the same `Treasury`.
 
 ## On presales
 

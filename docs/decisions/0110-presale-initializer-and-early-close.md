@@ -1,6 +1,6 @@
 # 0110: Presale initializer, sale-level hard cap, and early close
 
-- Status: proposed; amended by [0137](0137-shared-launch-stack-core-vault-and-venues.md): `new` takes no pool tier; the
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack); amended by [0137](0137-shared-launch-stack-core-vault-and-venues.md): `new` takes no pool tier; the
   venue ticket carries it
 - Date: 2026-10-08
 - Amends: [0099](0099-standalone-overflow-presale.md), whose sales were created by one

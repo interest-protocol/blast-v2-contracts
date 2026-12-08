@@ -57,7 +57,7 @@ records below it decide what 0137 does not restate.
 
 | ADR | Title | Status |
 | --- | --- | --- |
-| [0004](0004-bonding-curve.md) | Constant-product bonding curve | proposed |
+| [0004](0004-bonding-curve.md) | Constant-product bonding curve | accepted |
 | [0021](0021-pure-constant-product-curve-quotes.md) | Pure constant-product curve quotes | **accepted** |
 | [0022](0022-dual-asset-fee-ledger-and-claims.md) | Dual-asset fee ledger and capability claims | **accepted; amended by 0088, 0098, and 0105** |
 | [0023](0023-generated-coin-supply-and-metadata-custody.md) | Generated coin supply and metadata custody | **accepted** |
@@ -96,18 +96,18 @@ records below it decide what 0137 does not restate.
 | [0091](0091-fee-split-buyback-and-burn.md) | A burn part in the LP-fee split, bought back by a buyback administrator | **accepted; amended by 0100; amended in place 2026-10-27: buybacks spend an administrator-chosen amount** |
 | [0092](0092-creator-picks-the-virtual-quote.md) | The creator picks the virtual Quote reserve; launch config only admits Quotes | **accepted** |
 | [0093](0093-optional-opening-round.md) | An optional opening round replaces purchase protection | **accepted** |
-| [0095](0095-partner-codes.md) | Partner codes in one immutable package: a share of Blast's fee paid to the named partner on every trade, with a forced seven-day delay on Blast's powers | proposed; amended by 0098, 0106, 0134, and 0137 |
-| [0097](0097-one-singleton-acl-with-typed-roles.md) | One singleton ACL with typed roles | **proposed; amended in place 2026-10-02: Publisher read, witness-seeded versions, publication-record gate; amended by 0137** |
+| [0095](0095-partner-codes.md) | Partner codes in one immutable package: a share of Blast's fee paid to the named partner on every trade, with a forced seven-day delay on Blast's powers | accepted; amended by 0098, 0106, 0134, and 0137 |
+| [0097](0097-one-singleton-acl-with-typed-roles.md) | One singleton ACL with typed roles | **accepted; amended in place 2026-10-02: Publisher read, witness-seeded versions, publication-record gate; amended by 0137** |
 | [0098](0098-launch-creation-fee-and-partners.md) | One partner per launch shares the launch's creation, curve, and one-time Meme/Quote migration fees | **accepted; amended by 0105 and 0137** |
 | [0099](0099-standalone-overflow-presale.md) | Standalone overflow presales with per-sale caps, proportional fills, LP-gated claims, and refund liveness | **accepted; amended by 0102, 0104, 0110, and 0137** |
 | [0100](0100-single-cetus-route-with-checked-retype.md) | One Cetus route per operation, generic over the pool's coin order, with a checked dynamic-field retype | **accepted** |
-| [0102](0102-presale-creation-allowlists.md) | Admin-set allowlists of the Quote types and migration witnesses new presales may use | **proposed; amended by 0104 and 0106** |
+| [0102](0102-presale-creation-allowlists.md) | Admin-set allowlists of the Quote types and migration witnesses new presales may use | **accepted; amended by 0104 and 0106; witness allowlist amended by 0137 and 0138 (delayed venue admissions)** |
 | [0103](0103-mainnet-only.md) | Mainnet only: no testnet builds, pins, scripts, harness environment, or rehearsals | **accepted** |
-| [0104](0104-external-presale-migrators-and-vendor-packages.md) | Public presale creation and migration for external migrators; partner one-off packages under `sui/launch/vendors` | **proposed; amended by 0110; amended by 0137** |
-| [0105](0105-permissionless-launch-fee-claims.md) | Permissionless launch fee claims paying the partner and a `RuntimeConfig` treasury the `TreasuryAdmin` rotates | **proposed** |
-| [0106](0106-presale-partners.md) | One partner per presale, named at creation, earns a share of Blast's raise share, paid permissionlessly after migration | **proposed; amended by 0110 and 0137** |
+| [0104](0104-external-presale-migrators-and-vendor-packages.md) | Public presale creation and migration for external migrators; partner one-off packages under `sui/launch/vendors` | **accepted; amended by 0110; amended by 0137** |
+| [0105](0105-permissionless-launch-fee-claims.md) | Permissionless launch fee claims paying the partner and a `RuntimeConfig` treasury the `TreasuryAdmin` rotates | **accepted; treasury amended by 0137 (core `Treasury`, delayed)** |
+| [0106](0106-presale-partners.md) | One partner per presale, named at creation, earns a share of Blast's raise share, paid permissionlessly after migration | **accepted; amended by 0110 and 0137** |
 | [0108](0108-standalone-coin-template.md) | A standalone coin template with creator-chosen supply, supply mode, and capability recipients; `meme_template` becomes `launch_ticket_template` | **proposed** |
-| [0110](0110-presale-initializer-and-early-close.md) | Presales are created through a `PresaleInitializer` hot potato; the hard cap is a sale setting independent of the uncapped phase, and a sale whose hard cap closes it when filled settles as soon as its raise is full | **proposed; amended by 0137** |
+| [0110](0110-presale-initializer-and-early-close.md) | Presales are created through a `PresaleInitializer` hot potato; the hard cap is a sale setting independent of the uncapped phase, and a sale whose hard cap closes it when filled settles as soon as its raise is full | **accepted; amended by 0137** |
 | [0112](0112-daily-holder-reward-intervals.md) | Daily holder-reward intervals | **accepted** |
 | [0115](0115-venue-policy-from-the-bound-clearing-house.md) | Venue policy read live from the bound clearing house: margin ratios, pause, freeze and oracle routing are venue facts; account checkpoints and lot size stay exact | **accepted** |
 | [0118](0118-limit-priced-vault-orders-and-a-widening-unwind-bound.md) | Limit-priced vault orders and a widening unwind bound | **proposed** |
@@ -126,10 +126,10 @@ records below it decide what 0137 does not restate.
 | [0131](0131-funding-consistent-rebalance-preview.md) | Funding-consistent rebalance preview | **accepted** |
 | [0132](0132-closed-market-funding-accounting.md) | Book funding settled inside a closed-market unwind | **accepted** |
 | [0133](0133-required-order-fill-proof.md) | Require consumption of every order fill receipt | **accepted** |
-| [0134](0134-delayed-administration-pause-and-table-acl.md) | Delayed administration, pause, and a Table-backed ACL | proposed; amended by 0137 |
+| [0134](0134-delayed-administration-pause-and-table-acl.md) | Delayed administration, pause, and a Table-backed ACL | accepted; amended by 0137 |
 | [0136](0136-blast-sui-custody-before-activation-and-delayed-administration.md) | Blast SUI custody before activation, generic administration, delayed fee, deposit-only pause | proposed |
-| [0137](0137-shared-launch-stack-core-vault-and-venues.md) | Shared launch stack: core, vault, and venues | proposed; amended 2026-11-05: seven packages, one `blast_migrators` venue package (Cetus and Bluefin) in place of `blast_venues`, the Aftermath DAO vendor as a plain venue, two-call migration, standalone vaults cut, one package witness and one package administration, no repair or policy narrowing, vault immutable after audit; amended by 0138 (sealed treasury caps) |
-| [0138](0138-sealed-treasury-caps-and-venue-admissions.md) | Sealed treasury caps and venue admissions | proposed |
+| [0137](0137-shared-launch-stack-core-vault-and-venues.md) | Shared launch stack: core, vault, and venues | accepted; amended 2026-11-05: seven packages, one `blast_migrators` venue package (Cetus and Bluefin) in place of `blast_venues`, the Aftermath DAO vendor as a plain venue, two-call migration, standalone vaults cut, one package witness and one package administration, no repair or policy narrowing, vault immutable after audit; amended by 0138 (sealed treasury caps) |
+| [0138](0138-sealed-treasury-caps-and-venue-admissions.md) | Sealed treasury caps and venue admissions | accepted |
 | [0139](0139-admin-bounded-auto-lp-compounding.md) | Admin-bounded auto-LP compounding | accepted |
 | [0140](0140-upgrade-cap-manager.md) | Digest-bound upgrades and immutability with a fixed 48-hour notice | accepted |
 | [0141](0141-blast-sui-validator-list.md) | Blast SUI stakes across a short delayed validator list | proposed |

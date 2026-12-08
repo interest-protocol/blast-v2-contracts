@@ -1,6 +1,11 @@
 # 0102: Presale creation allowlists
 
-- Status: proposed
+- Status: accepted (shipped with the 2026-11-06 mainnet launch stack); witness allowlist amended by
+  [0137](0137-shared-launch-stack-core-vault-and-venues.md) and
+  [0138](0138-sealed-treasury-caps-and-venue-admissions.md): venues are admitted through
+  `creation_policy`'s delayed `schedule_venue` / `apply_venue` / `cancel_venue` / `remove_venue`
+  under `VenueAdmin`; `set_migration_witness_allowed` and `AdapterAdmin` do not exist. The Quote
+  allowlist (`set_quote_allowed`) shipped as written.
 - Date: 2026-10-02
 - Amends: [0099](0099-standalone-overflow-presale.md), which let a creator raise any Quote type
   through either venue
