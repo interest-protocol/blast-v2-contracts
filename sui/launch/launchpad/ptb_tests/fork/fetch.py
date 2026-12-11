@@ -48,7 +48,7 @@ ENDPOINT = "https://graphql.mainnet.sui.io/graphql"
 CHAIN_IDENTIFIER = "4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S"
 
 # The pinned checkpoint every committed fixture was read at.
-CHECKPOINT = 349696267
+CHECKPOINT = 354955631
 
 OUT = Path(__file__).resolve().parent / "snapshot"
 
@@ -60,7 +60,7 @@ VENUES = [
     ("cetus_clmm", "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb",
      "0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd", 16),
     ("cetus_lp_burn", "0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27",
-     "0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9", 8),
+     "0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142", 9),
     ("bluefin_spot", "0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267",
      "0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c", 17),
     ("usdc", "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7",

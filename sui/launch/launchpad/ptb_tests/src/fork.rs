@@ -24,7 +24,7 @@ use crate::{Harness, Outcome};
 // === Pinned venue packages (see `fork/fetch.py`) ===
 
 pub const CETUS: &str = "0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd";
-pub const LP_BURN: &str = "0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9";
+pub const LP_BURN: &str = "0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142";
 pub const BLUEFIN: &str = "0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c";
 pub const USDC: &str = "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC";
 

@@ -75,10 +75,10 @@ venue package over `blast_core` that creates no vault.
   keys only their venue module constructs.
 - **Cetus LP Burn.** Cetus migration burns the full-range position with
   `lp_burn::burn_lp_v2` (original package
-  `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27`, version 8
-  at `0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9`, shared
+  `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27`, version 9
+  at `0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142`, shared
   `BurnManager` `0x1d94aa32518d0cb00f9de6ed60d450c9a2090761f326752ffad06b2e9404f845`).
-  Version 8 links Cetus CLMM version 15, integer_mate 7, move_stl 5, the CLMM
+  Version 9 links Cetus CLMM version 16, integer_mate 7, move_stl 6, the CLMM
   vester (`0x9d2f067d…`, version 2 at `0x48dcc510…`), and the CETUS token
   (`0x06864a6f…`); `interfaces/cetus_lp_burn` declares `burn_lp_v2` and
   `collect_fee` as read from the live bytecode (no type parameters on
@@ -239,15 +239,14 @@ here instead.
 
 ## Published venue packages
 
-Cetus CLMM was re-pinned to mainnet revision 16 on 2026-12-07. Cetus LP Burn
-revision 8 retains its published CLMM v15 linkage when called directly. The
-migrators upgrade resolves CLMM v16 and MoveSTL v6 through its own linkage.
+Cetus CLMM and LP Burn are pinned to mainnet revisions 16 and 9 respectively.
+Both LP Burn and the migrators resolve CLMM v16 and MoveSTL v6.
 
 | Venue | Named address | Original package id | Current package id | Version | Package digest | Previous transaction |
 | --- | --- | --- | --- | --- | --- | --- |
 | Bluefin Spot | `bluefin_spot` | `0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267` | `0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c` | 17 | `4tyboYqrPbZzN6V5Lh2TccW8j9nbH65mJeQFynoQGxut` | `CShZDVqJQrXm4SYiCgDe49kKnFzadwhFV5viqHLgRfaX` |
 | Cetus CLMM | `cetus_clmm` | `0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb` | `0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd` | 16 | `BqngzuHDMp5kQH6pSFKZkCB2tHuUzmGy8fvygpNaY3Zq` | `rcb6qN9evdcWiJ1KjfTLbeYkmDLfPwewS13zJ462E3K` |
-| Cetus LP Burn | `lp_burn` | `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27` | `0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9` | 8 | `77pAM8TdzRbHqA4b5ccyLQHZzNNhj3k15cZMtD37qLHH` | `6m7WqScGvn4M6n5k9HE5241wGNW8izpdSCs69Smy3EKy` |
+| Cetus LP Burn | `lp_burn` | `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27` | `0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142` | 9 | `6YUU8F926b25tobBbC4KojQ2tE11zJ1QpkQV3ZZmWCqv` | `3LnHzp8gTR8ogY2YR9hvWGcADDW5iQYQSbpc6yn2ecie` |
 
 ## Committed module fingerprints
 
@@ -266,7 +265,7 @@ Only modules that declare a venue-consumed type or function are fingerprinted.
 | `cetus_clmm` | `pool` | `6f68b1ed7a8e8a5a820021000b0cdf51d6c22c3b6d9752607a464e435a5ab1f1` |
 | `cetus_clmm` | `pool_creator` | `23c78096ed45feda5349e098d9827f37cee0fce662544e98ea28de5f6e8c57b6` |
 | `cetus_clmm` | `position` | `78f71fd13a5ab6528509d1a2ceb279e4d6616cd8e6877baf4a5ee25627789cc3` |
-| `lp_burn` | `lp_burn` | `653b9673273bd5f5e237b3105959410e757abc11b08535481a40c6ae0d88930b` |
+| `lp_burn` | `lp_burn` | `cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457` |
 
 ## Normalized ABI coverage
 
