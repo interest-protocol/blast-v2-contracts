@@ -65,7 +65,6 @@ const INTEGER_MATE_ORIGINAL =
 const INTEGER_MATE_PUBLISHED =
     '0xdfaadf86be9af246900d1e3f3b996cf549e7948e662a9977bdd7646d8fa3a778';
 const MOVE_STL_ORIGINAL = '0xbe21a06129308e0495431d12286127897aff07a8ade3970495a4404d97f9eaaa';
-const MOVE_STL_V5 = '0x8569b7efebec65c73b9dc15c5ac2a9542870d286fa79a3feedffbaa94ed53002';
 const MOVE_STL_V6 = '0xab8e703f093e1d3efa04cca4494bd07ab926b2a189879fc9fe62f34532657464';
 
 /// The one Sui framework revision every local normalized interface must bind.
@@ -252,15 +251,14 @@ const PACKAGES = [
         originalId:
             '0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27',
         currentId:
-            '0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9',
-        version: 8,
-        digest: '77pAM8TdzRbHqA4b5ccyLQHZzNNhj3k15cZMtD37qLHH',
-        previousTransaction: '6m7WqScGvn4M6n5k9HE5241wGNW8izpdSCs69Smy3EKy',
+            '0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142',
+        version: 9,
+        digest: '6YUU8F926b25tobBbC4KojQ2tE11zJ1QpkQV3ZZmWCqv',
+        previousTransaction: '3LnHzp8gTR8ogY2YR9hvWGcADDW5iQYQSbpc6yn2ecie',
         manifest: 'interfaces/cetus_lp_burn/Move.toml',
-        // Verify LP Burn’s own published linkage. Migrators pins CLMM v16 in its root linkage.
         linkage: [
-            [STD_ADDRESS, STD_ADDRESS, 25],
-            [SUI_ADDRESS, SUI_ADDRESS, 59],
+            [STD_ADDRESS, STD_ADDRESS, 26],
+            [SUI_ADDRESS, SUI_ADDRESS, 62],
             [
                 '0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b',
                 '0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b',
@@ -268,8 +266,8 @@ const PACKAGES = [
             ],
             [
                 '0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb',
-                '0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084',
-                15,
+                '0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd',
+                16,
             ],
             [INTEGER_MATE_ORIGINAL, INTEGER_MATE_PUBLISHED, 7],
             [
@@ -277,12 +275,12 @@ const PACKAGES = [
                 '0x48dcc51091e692a0c8a64930fc839fb5a8e58de3590c084a8322b9cd34754c36',
                 2,
             ],
-            [MOVE_STL_ORIGINAL, MOVE_STL_V5, 5],
+            [MOVE_STL_ORIGINAL, MOVE_STL_V6, 6],
         ],
         modules: [
             {
                 name: 'lp_burn',
-                sha256: '653b9673273bd5f5e237b3105959410e757abc11b08535481a40c6ae0d88930b',
+                sha256: 'cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457',
                 structs: ['BurnManager', 'CetusLPBurnProof'],
                 functions: ['burn_lp_v2', 'collect_fee'],
             },
