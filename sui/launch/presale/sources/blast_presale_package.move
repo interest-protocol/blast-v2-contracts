@@ -56,6 +56,7 @@ public fun version_for_testing(ctx: &mut TxContext): PackageVersion<BLAST_PRESAL
     let mut version =
         package_version::new_for_testing<_, PackageWitness>(constants::valid_pause_bits!(), ctx);
     version.set_version_for_testing(constants::version!());
+
     version
 }
 

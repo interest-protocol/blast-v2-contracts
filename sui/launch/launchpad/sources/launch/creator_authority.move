@@ -115,6 +115,7 @@ public(package) fun authenticate_creator<Meme>(
                 blast_fun::errors::invalid_creator_claim_attestation!(),
             );
             assert!(clock.timestamp_ms() <= expires_at_ms, blast_fun::errors::creator_claim_expired!());
+
             let message = creator_claim_message_bytes<Meme>(account_commitment, claimant, expires_at_ms);
             assert!(
                 signer_public_keys.any!(|key| ed25519::ed25519_verify(&signature, key, &message)),

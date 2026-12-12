@@ -294,6 +294,7 @@ public fun split_fees<Meme, Quote, Venue>(
     package_version.assert_current(constants::version!());
     package_version.assert_not_paused(constants::admin_pause_bit!());
     self.assert_position<_, _, Venue>();
+
     let (gross_meme, gross_quote) = (meme.value(), quote.value());
     if (gross_meme == 0 && gross_quote == 0) {
         meme.destroy_zero();
@@ -305,16 +306,19 @@ public fun split_fees<Meme, Quote, Venue>(
     let (protocol_meme, protocol_quote) = self
         .protocol
         .take_cut(&mut meme, &mut quote, meme_bps, quote_bps);
+
     if (self.terms.partner_id().is_none()) self.protocol.pay(treasury, ctx);
 
     let fee_split = self.fee_split.value();
     let route_meme = fee_split.apportion(meme.value());
     let route_quote = fee_split.apportion(quote.value());
+
     fee_split.routes().length().do!(|i| {
         let destination = fee_split.routes()[i].destination();
         let (meme_part, quote_part) = (meme.split(route_meme[i]), quote.split(route_quote[i]));
         self.route_fees(destination, currency, meme_part, quote_part, ctx);
     });
+
     meme.destroy_zero();
     quote.destroy_zero();
 
@@ -445,9 +449,11 @@ public fun burn_buyback<Meme, Quote, Venue>(
 ) {
     package_version.assert_current(constants::version!());
     self.assert_position<_, _, Venue>();
+
     let BuybackReceipt { vault_id, taken_quote } = receipt;
     assert!(vault_id == self.id.to_inner(), blast_vault::errors::wrong_vault!());
     assert!(unspent_quote.value() <= taken_quote, blast_vault::errors::returned_exceeds_taken!());
+
     let meme_burned = meme.value();
     assert!(meme_burned >= min_meme_out, blast_vault::errors::buyback_below_minimum!());
 
@@ -607,17 +613,20 @@ public(package) fun new_round_terms(
         leaf_count > 0 && leaf_count <= constants::max_reward_leaves!(),
         blast_vault::errors::invalid_leaf_count!(),
     );
+
     assert!(meme_amount > 0 || quote_amount > 0, blast_vault::errors::empty_budget!());
     assert!(start_checkpoint < end_checkpoint, blast_vault::errors::empty_interval!());
     assert!(
         quote_amount.checked_add(gas_reserve_amount).is_some(),
         blast_vault::errors::budget_overflow!(),
     );
+
     assert!(
         (gas_reserve_amount as u128) * (blast_core::constants::basis_points_denominator!() as u128)
             <= (quote_amount as u128) * (constants::max_gas_reserve_bps!() as u128),
         blast_vault::errors::gas_reserve_too_large!(),
     );
+
     assert!(expected_treasury != @0x0, blast_vault::errors::zero_treasury!());
     assert!(claim_window_duration_ms > 0, blast_vault::errors::zero_claim_window!());
 
@@ -788,8 +797,10 @@ fun route_fees<Meme, Quote>(
     ctx: &mut TxContext,
 ) {
     let route_address = destination.address_of();
+
     if (route_address.is_some()) {
         let recipient = route_address.destroy_some();
+
         payout::pay_all(meme, recipient, ctx);
         blast_partners::blast_partners::credit(quote, recipient, ctx);
     } else if (destination.is_owner()) {

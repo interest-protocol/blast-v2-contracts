@@ -74,13 +74,16 @@ public fun prepare<Meme, Quote>(
     ctx: &mut TxContext,
 ): VenueTicket<Meme, Quote> {
     migrators_version.assert_current(constants::version!());
+
     // Aborts unless Cetus registers the spacing.
     let _ = config::get_fee_rate(tick_spacing, cetus_config);
 
     let treasury_cap = sealed_treasury_cap.treasury_cap_mut(admission, Venue());
     let pair = PreparedPairKey<Meme, Quote>();
+
     if (venue_config.has_value(PoolTierKey<Meme>())) {
         assert!(venue_config.has_value(pair), blast_migrators::errors::wrong_coin_pair!());
+
         let spacing: u32 = *venue_config.value(PoolTierKey<Meme>());
         assert!(spacing == tick_spacing, blast_migrators::errors::invalid_tier!());
     } else {
@@ -90,6 +93,7 @@ public fun prepare<Meme, Quote>(
             treasury_cap,
             ctx,
         );
+
         factory::register_permission_pair<Meme, Quote>(
             cetus_config,
             pools,
@@ -97,10 +101,12 @@ public fun prepare<Meme, Quote>(
             &pool_creation_cap,
             ctx,
         );
+
         let pool_creation_cap_id = object::id(&pool_creation_cap);
         venue_config.add_object(CreationCapKey<Meme>(), pool_creation_cap);
         venue_config.add_value(PoolTierKey<Meme>(), tick_spacing);
         venue_config.add_value(pair, true);
+
         events::cetus_pool_reserved<Meme, Quote>(pool_creation_cap_id, tick_spacing);
     };
 
@@ -133,10 +139,12 @@ public fun migrate<Meme, Quote, CoinA, CoinB>(
     ctx: &mut TxContext,
 ) {
     migrators_version.assert_current(constants::version!());
+
     assert!(
         factory::is_right_order<CoinA, CoinB>(),
         blast_migrators::errors::invalid_coin_order!(),
     );
+
     let meme_is_a = is_meme_coin_a<Meme, Quote, CoinA, CoinB>();
     let (meme, quote, terms) = migration.redeem(Venue());
 
@@ -182,6 +190,7 @@ public fun migrate<Meme, Quote, CoinA, CoinB>(
     let pool_id = position.pool_id();
     let liquidity = position.liquidity();
     let burn_proof = lp_burn::burn_lp_v2(burn_manager, position, ctx);
+
     vault::new<Meme, Quote, _>(registry, &Venue(), vault_version, terms, pool_id, ctx)
         .share_with_position(
             &Venue(),

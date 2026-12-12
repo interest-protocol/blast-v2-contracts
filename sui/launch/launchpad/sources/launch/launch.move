@@ -128,6 +128,7 @@ public fun new<Meme, Quote>(
         type_name::with_original_ids<Meme>() != type_name::with_original_ids<Quote>(),
         blast_fun::errors::invalid_meme_quote_pair!(),
     );
+
     let venue = venue_ticket.redeem_ticket();
     let (quote_fee_bps, meme_fee_bps) = config.snapshot_for_launch<Quote>(venue, ticket.decimals());
 
@@ -235,6 +236,7 @@ public fun finalize<Meme, Quote>(
     package_version.assert_current(constants::version!());
 
     package_version.assert_not_paused(constants::create_pause_bit!());
+
     let LaunchInitializer {
         ticket,
         treasury_cap,
@@ -258,6 +260,7 @@ public fun finalize<Meme, Quote>(
     let virtual_quote = virtual_quote.destroy_some();
     let graduation_target = graduation_target.destroy_some();
     let allocation_plan = allocation_plan.destroy_some().add_protocol(config.protocol_allocation());
+
     assert!(virtual_quote > 0, blast_fun::errors::invalid_virtual_quote!());
     assert!(
         opening_round_duration_ms == 0 || (
@@ -278,11 +281,14 @@ public fun finalize<Meme, Quote>(
         migration::is_seedable_price(migration::sqrt_price_x64(lp_meme, lp_quote, true)),
         blast_fun::errors::invalid_graduation_target!(),
     );
+
     let creation_fee_amount = creation_fee.value();
     let (mut meme, metadata_cap, creator, sell_burn_bps) = ticket.destroy(treasury_cap, currency, atomic_supply);
     let id = derived_object::claim(&mut registry.id, LaunchKey<Meme>());
+
     let mut protocol_fees = protocol_fees::new(package_witness(), &id, partner_id);
     protocol_fees.accrue_sui(creation_fee);
+
     let curve_fee_cap_reassignment = delayed_action::new(
         CurveFeeCapReassignment(),
         &id,
@@ -392,6 +398,7 @@ public fun claim_creator_caps<Meme, Quote>(
         self.curve_fee_cap_id.is_none() && self.creator_metadata_cap_id.is_none(),
         blast_fun::errors::creator_cap_not_live!(),
     );
+
     self.curve_fee_cap_id = option::some(object::id(&curve_fee_cap));
     self.creator_metadata_cap_id = option::some(object::id(&creator_metadata_cap));
 
@@ -413,6 +420,7 @@ public fun claim_remaining_curve_fee_cap<Meme, Quote>(
     ctx: &mut TxContext,
 ): CurveFeeCap<Meme> {
     package_version.assert_current(constants::version!());
+
     assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
     assert!(
         self.curve_fee_cap_id.is_none() && self.creator_metadata_cap_id.is_some(),
@@ -429,7 +437,9 @@ public fun claim_remaining_curve_fee_cap<Meme, Quote>(
 
     let cap = creator_authority::new_curve_fee_cap<Meme>(ctx);
     let cap_id = object::id(&cap);
+
     self.curve_fee_cap_id = option::some(cap_id);
+
     events::creator_caps_claimed<Meme, Quote>(cap_id, *self.creator_metadata_cap_id.borrow());
 
     cap
@@ -445,6 +455,7 @@ public fun claim_remaining_creator_metadata_cap<Meme, Quote>(
     ctx: &mut TxContext,
 ): CreatorMetadataCap<Meme> {
     package_version.assert_current(constants::version!());
+
     assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
     assert!(
         self.creator_metadata_cap_id.is_none() && self.curve_fee_cap_id.is_some(),
@@ -461,7 +472,9 @@ public fun claim_remaining_creator_metadata_cap<Meme, Quote>(
 
     let cap = creator_authority::new_creator_metadata_cap<Meme>(ctx);
     let cap_id = object::id(&cap);
+
     self.creator_metadata_cap_id = option::some(cap_id);
+
     events::creator_caps_claimed<Meme, Quote>(*self.curve_fee_cap_id.borrow(), cap_id);
 
     cap
@@ -532,7 +545,9 @@ public fun apply_curve_fee_cap_reassignment<Meme, Quote>(
     let recipient = self.curve_fee_cap_reassignment.take_action(clock);
 
     assert!(ctx.sender() == recipient, blast_fun::errors::creator_not_sender!());
+
     if (self.creator_metadata_cap_id.is_some()) self.creator = option::none();
+
     let curve_fee_cap = creator_authority::new_curve_fee_cap<Meme>(ctx);
     let curve_fee_cap_id = object::id(&curve_fee_cap);
 
@@ -607,7 +622,9 @@ public fun apply_creator_metadata_cap_reassignment<Meme, Quote>(
     let recipient = self.creator_metadata_cap_reassignment.take_action(clock);
 
     assert!(ctx.sender() == recipient, blast_fun::errors::creator_not_sender!());
+
     if (self.curve_fee_cap_id.is_some()) self.creator = option::none();
+
     let creator_metadata_cap = creator_authority::new_creator_metadata_cap<Meme>(ctx);
     let creator_metadata_cap_id = object::id(&creator_metadata_cap);
 
@@ -689,6 +706,7 @@ public fun join_opening_round<Meme, Quote>(
 
     let key = OpeningRoundBidKey(ctx.sender());
     if (!self.id.has_dynamic_field(key)) self.id.add_dynamic_field(key, 0u64);
+
     let bid = self.id.dynamic_field_mut<_, u64>(key);
 
     *bid = *bid + quote;
@@ -719,8 +737,10 @@ public fun settle_opening_round<Meme, Quote>(
     assert!(self.has_opening_round_ended(clock), blast_fun::errors::opening_round_not_ended!());
 
     self.lifecycle = Lifecycle::Live;
+
     let pot = self.opening_round_quote.withdraw_all();
     let (meme, quote_refund) = self.buy_from_curve(runtime_config, pot, 0);
+
     self.opening_round_meme.join(meme);
     self.opening_round_quote.join(quote_refund);
 
@@ -753,6 +773,7 @@ public fun deliver_opening_round<Meme, Quote>(
     let quote = self.opening_round_quote.value().mul_div(bid, self.opening_round_bids);
 
     self.opening_round_bids = self.opening_round_bids - bid;
+
     self.opening_round_meme.pay(meme, bidder, ctx);
     blast_partners::blast_partners::credit(self.opening_round_quote.split(quote), bidder, ctx);
 
@@ -780,6 +801,7 @@ public fun buy<Meme, Quote>(
         quote_in.into_balance(),
         min_meme_out,
     );
+
     assert!(
         meme_out.value() > 0 || self.lifecycle == Lifecycle::MigrationReady,
         blast_fun::errors::zero_trade_output!(),
@@ -821,6 +843,7 @@ public fun sell<Meme, Quote>(
         self.meme_fee_bps,
         self.sell_burn_bps,
     );
+
     assert!(quote_out_net >= min_quote_out, blast_fun::errors::slippage_exceeded!());
 
     let mut meme_in = meme_in.into_balance();
@@ -830,6 +853,7 @@ public fun sell<Meme, Quote>(
 
     let mut quote_out = self.real_quote_reserve.split(quote_out_gross);
     let quote_fee = quote_out.split(quote_fee);
+
     let (protocol_meme, creator_meme, protocol_quote, creator_quote) = self.accrue_trade_fees(
         meme_fee,
         quote_fee,
@@ -911,17 +935,26 @@ public fun schedule_venue_recovery<Meme, Quote, Venue: drop>(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
+
     assert!(self.lifecycle == Lifecycle::MigrationReady, blast_fun::errors::invalid_launch_lifecycle!());
+
     let venue = type_name::with_original_ids<Venue>();
+
     config.assert_recovery_venue(venue);
     assert!(venue != self.venue, blast_fun::errors::invalid_venue!());
+
     if (!self.id.has_dynamic_field(VenueRecovery())) {
         let delay = delayed_action::new<VenueRecovery, TypeName>(
-            VenueRecovery(), &self.id, VENUE_RECOVERY_DELAY_MS,
+            VenueRecovery(),
+            &self.id,
+            VENUE_RECOVERY_DELAY_MS,
         );
+
         self.id.add_dynamic_field(VenueRecovery(), delay);
     };
+
     let slot = self.id.dynamic_field_mut<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
+
     slot.schedule(venue, clock);
 }
 
@@ -932,7 +965,9 @@ public fun cancel_venue_recovery<Meme, Quote>(
     _: &AdminWitness<CancelAdmin>,
 ) {
     package_version.assert_current(constants::version!());
+
     let mut slot = self.id.remove_dynamic_field<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
+
     slot.cancel();
     slot.destroy();
 }
@@ -948,11 +983,15 @@ public fun migrate_to_replacement<Meme, Quote>(
     ctx: &mut TxContext,
 ): Migration<Meme, Quote> {
     package_version.assert_current(constants::version!());
+
     let mut slot = self.id.remove_dynamic_field<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
     let venue = slot.take_action(clock);
     slot.destroy();
+
     config.assert_recovery_venue(venue);
+
     self.venue = venue;
+
     self.migrate(package_version, config, currency, clock, ctx)
 }
 
@@ -980,24 +1019,21 @@ public fun migrate<Meme, Quote>(
 
     let (protocol_meme_bps, protocol_quote_bps) = config.protocol_lp_fees();
     let plan = self.allocation_plan;
-    let (
-        _,
-        lp_meme,
-        protocol_meme_amount,
-        recipient_meme
-    ) = plan
-        .apportion_meme(self.atomic_supply);
-    let (lp_quote, protocol_quote_amount, recipient_quote) = plan
-        .apportion_quote(self
-        .real_quote_reserve
-        .value());
+
+    let (_, lp_meme, protocol_meme_amount, recipient_meme) =
+        plan.apportion_meme(self.atomic_supply);
+    let (lp_quote, protocol_quote_amount, recipient_quote) =
+        plan.apportion_quote(self.real_quote_reserve.value());
+
     let payees = plan.payees();
 
     payees.length().do!(|i| {
         let (payee, meme, quote) = (&payees[i], recipient_meme[i], recipient_quote[i]);
+
         let meme_vesting_id = payout::pay_or_vest(&mut self.allocated_meme, meme, payee, clock, ctx);
         let quote_vesting_id =
             payout::credit_or_vest(&mut self.real_quote_reserve, quote, payee, clock, ctx);
+
         events::migration_allocation_paid<Meme, Quote>(
             self.id.to_inner(),
             payee.destination(),
@@ -1008,12 +1044,11 @@ public fun migrate<Meme, Quote>(
         );
     });
 
-    self
-        .protocol_fees
-        .accrue(
-            self.allocated_meme.split(protocol_meme_amount),
-            self.real_quote_reserve.split(protocol_quote_amount),
-        );
+    self.protocol_fees.accrue(
+        self.allocated_meme.split(protocol_meme_amount),
+        self.real_quote_reserve.split(protocol_quote_amount),
+    );
+
     if (protocol_meme_amount > 0 || protocol_quote_amount > 0) {
         events::protocol_fees_accrued<Meme, Quote>(
             self.id.to_inner(),
@@ -1029,9 +1064,11 @@ public fun migrate<Meme, Quote>(
     let burnable = currency.is_supply_burn_only();
     let disposal = self.pending_burn.withdraw_all();
     let disposed_meme = disposal.value();
+
     if (disposed_meme == 0) disposal.destroy_zero()
     else if (burnable) currency.burn_balance(disposal)
     else transfer::public_transfer(disposal.into_coin(ctx), @0x0);
+
     self.lifecycle = Lifecycle::Migrated;
 
     events::migrated<Meme, Quote>(
@@ -1115,6 +1152,7 @@ fun buy_from_curve<Meme, Quote>(
         quote_in.value(),
         self.quote_fee_bps,
     );
+
     let (quote_fee, meme_out_gross, meme_fee, meme_out_net) = curve::quote_buy(
         self.meme_reserve.value(),
         self.real_quote_reserve.value(),
@@ -1125,20 +1163,22 @@ fun buy_from_curve<Meme, Quote>(
     );
 
     let reaches_target =
-        quote_in_gross - quote_fee
-        == self.graduation_target - self.real_quote_reserve.value();
+        quote_in_gross - quote_fee == self.graduation_target - self.real_quote_reserve.value();
+
     if (meme_out_net == 0 && !reaches_target) return (balance::zero(), quote_in);
     assert!(meme_out_net >= min_meme_out, blast_fun::errors::slippage_exceeded!());
 
     let quote_refund = quote_in.split(quote_refund);
     let quote_fee = quote_in.split(quote_fee);
     self.real_quote_reserve.join(quote_in);
+
     let mut meme_out = self.meme_reserve.split(meme_out_gross);
     let meme_fee = meme_out.split(meme_fee);
 
     if (self.real_quote_reserve.value() >= self.graduation_target) {
         self.lifecycle = Lifecycle::MigrationReady;
     };
+
     let (protocol_meme, creator_meme, protocol_quote, creator_quote) = self.accrue_trade_fees(
         meme_fee,
         quote_fee,
@@ -1185,13 +1225,10 @@ fun accrue_trade_fees<Meme, Quote>(
 fun has_opening_round_ended<Meme, Quote>(self: &Launch<Meme, Quote>, clock: &Clock): bool {
     let opening_round_duration_ms = self.opening_round_ms;
 
-    self
-        .public_start_ms
-        .is_some_and!(
-            |
-                opening_round_starts_at_ms
-            | clock.timestamp_ms() >= *opening_round_starts_at_ms + opening_round_duration_ms
-        )
+    self.public_start_ms.is_some_and!(
+        |opening_round_starts_at_ms|
+            clock.timestamp_ms() >= *opening_round_starts_at_ms + opening_round_duration_ms
+    )
 }
 
 // === Test-Only Functions ===
@@ -1217,9 +1254,11 @@ public fun reassign_creator_metadata_cap_for_testing<Meme, Quote>(
     ctx: &mut TxContext,
 ) {
     let mut clock = sui::clock::create_for_testing(ctx);
+
     self.schedule_creator_metadata_cap_reassignment(package_version, admin, recipient, &clock);
     clock.set_for_testing(DEFAULT_CAP_REASSIGNMENT_DELAY_MS);
     self.apply_creator_metadata_cap_reassignment(package_version, &clock, ctx);
+
     clock.destroy_for_testing();
 }
 
@@ -1232,9 +1271,11 @@ public fun reassign_curve_fee_cap_for_testing<Meme, Quote>(
     ctx: &mut TxContext,
 ) {
     let mut clock = sui::clock::create_for_testing(ctx);
+
     self.schedule_curve_fee_cap_reassignment(package_version, admin, recipient, &clock);
     clock.set_for_testing(DEFAULT_CAP_REASSIGNMENT_DELAY_MS);
     self.apply_curve_fee_cap_reassignment(package_version, &clock, ctx);
+
     clock.destroy_for_testing();
 }
 

@@ -41,7 +41,6 @@ const VIRTUAL_QUOTE: u64 = 5_000_000;
 
 const MIGRATION_QUOTE_TARGET: u64 = 25_000_000;
 
-
 const QUOTE_FEE_BPS: u64 = 100;
 
 const MEME_FEE_BPS: u64 = 250;
@@ -114,123 +113,152 @@ public struct LaunchFixture {
 #[test, expected_failure(abort_code = blast_core::errors::EWrongVenue, location = blast_core::migration)]
 fun replacement_rejects_the_original_venue() {
     let mut fixture = start();
+
     fixture.next_tx!(CREATOR, |f| {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
+
         let admin = blast_acl::witness_for_testing<VenueAdmin>();
         f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
+
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
         launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
+
         f.clock.set_for_testing(172_800_000);
         let mut currency = f.take_currency();
         let (meme, quote, _) = launch
             .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(TestVenue());
+
         destroy(meme);
         destroy(quote);
         f.return_currency(currency);
         launch.put_back();
     });
+
     fixture.end();
 }
 
 #[test, expected_failure(abort_code = blast_fun::errors::EVenueNotAllowed, location = blast_fun::launch_config)]
 fun venue_recovery_rechecks_admission() {
     let mut fixture = start();
+
     fixture.next_tx!(CREATOR, |f| {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
+
         let admin = blast_acl::witness_for_testing<VenueAdmin>();
         f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
+
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
         launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
+
         f.config.remove_venue<OtherVenue>(&f.package_version, &admin);
         f.clock.set_for_testing(172_800_000);
         let mut currency = f.take_currency();
         let (meme, quote, _) = launch
             .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(OtherVenue());
+
         destroy(meme);
         destroy(quote);
         f.return_currency(currency);
         launch.put_back();
     });
+
     fixture.end();
 }
 
 #[test, expected_failure(abort_code = blast_admin::errors::ENotReady, location = blast_admin::delayed)]
 fun venue_recovery_cannot_execute_early() {
     let mut fixture = start();
+
     fixture.next_tx!(CREATOR, |f| {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
+
         let admin = blast_acl::witness_for_testing<VenueAdmin>();
         f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
+
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
         launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
+
         f.clock.set_for_testing(172_799_999);
         let mut currency = f.take_currency();
         let (meme, quote, _) = launch
             .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(OtherVenue());
+
         destroy(meme);
         destroy(quote);
         f.return_currency(currency);
         launch.put_back();
     });
+
     fixture.end();
 }
 
 #[test]
 fun a_ready_replacement_redeems_only_through_the_new_venue() {
     let mut fixture = start();
+
     fixture.next_tx!(CREATOR, |f| {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
+
         let admin = blast_acl::witness_for_testing<VenueAdmin>();
         f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
+
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
         launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
         launch.schedule_venue_recovery<_, _, OtherVenue>(&f.package_version, &admin, &f.config, &f.clock);
+
         f.clock.set_for_testing(172_800_000);
         let mut currency = f.take_currency();
         let (meme, quote, _) = launch
             .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(OtherVenue());
+
         destroy(meme);
         destroy(quote);
         f.return_currency(currency);
         launch.put_back();
     });
+
     fixture.end();
 }
 
 #[test, expected_failure(abort_code = blast_fun::errors::ECreatorNotSender, location = blast_fun::launch)]
 fun keeper_cannot_accept_a_ready_reassignment() {
     let mut fixture = start();
+
     fixture.next_tx!(CREATOR, |f| {
         let mut launch = f.new_default_launch(CREATOR);
+
         launch.reassign_curve_fee_cap_for_testing(&f.package_version, &creator_admin(), NEW_CREATOR, f.ctx!());
+
         destroy(launch);
     });
+
     fixture.end();
 }
-
 
 #[test]
 #[expected_failure(abort_code = blast_fun::errors::EDecimalsNotAllowed, location = blast_fun::launch_config)]
 fun admission_rejects_an_unmintable_supply() {
     let mut fixture = start();
+
     fixture.next_tx!(CREATOR, |f| {
         f.config.set_meme_decimals_allowed(&f.package_version, &listing_admin(), 11, true);
     });
+
     fixture.end();
 }
 
@@ -987,7 +1015,6 @@ fun security_metadata_authority_stays_live_until_reassignment() {
     fixture.end();
 }
 
-
 #[test]
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
 fun trading_pause_blocks_buy_before_coin_validation() {
@@ -1002,7 +1029,6 @@ fun trading_pause_blocks_buy_before_coin_validation() {
     });
     fixture.end();
 }
-
 
 #[test]
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
@@ -2691,15 +2717,23 @@ fun fee_reassignment_preserves_the_original_metadata_claim() {
     });
 
     fixture.next_tx!(NEW_CREATOR, |f| assert!(f.has_curve_fee_cap()));
+
     fixture.next_tx!(CREATOR, |f| {
         let mut launch = f.take_launch();
         let live = launch.curve_fee_cap_id_for_testing();
+
         let metadata = launch.claim_remaining_creator_metadata_cap(
-            &f.package_version, &f.runtime_config, option::none(), &f.clock, f.ctx!(),
+            &f.package_version,
+            &f.runtime_config,
+            option::none(),
+            &f.clock,
+            f.ctx!(),
         );
+
         assert_eq!(launch.creator_metadata_cap_id_for_testing(), option::some(object::id(&metadata)));
         assert_eq!(launch.curve_fee_cap_id_for_testing(), live);
         assert!(!launch.has_creator_authority_for_testing());
+
         destroy(metadata);
         launch.put_back();
     });
@@ -2718,18 +2752,26 @@ fun metadata_reassignment_preserves_the_original_fee_claim() {
 
         f.as_sender(NEW_CREATOR);
         launch.reassign_creator_metadata_cap_for_testing(&f.package_version, &admin_witness, NEW_CREATOR, f.ctx!());
+
         launch.put_back();
     });
 
     fixture.next_tx!(CREATOR, |f| {
         let mut launch = f.take_launch();
         let live = launch.creator_metadata_cap_id_for_testing();
+
         let fee = launch.claim_remaining_curve_fee_cap(
-            &f.package_version, &f.runtime_config, option::none(), &f.clock, f.ctx!(),
+            &f.package_version,
+            &f.runtime_config,
+            option::none(),
+            &f.clock,
+            f.ctx!(),
         );
+
         assert_eq!(launch.curve_fee_cap_id_for_testing(), option::some(object::id(&fee)));
         assert_eq!(launch.creator_metadata_cap_id_for_testing(), live);
         assert!(!launch.has_creator_authority_for_testing());
+
         destroy(fee);
         launch.put_back();
     });
@@ -2748,8 +2790,13 @@ fun reassigned_fee_recipient_cannot_claim_the_remaining_metadata_cap() {
 
         f.as_sender(NEW_CREATOR);
         launch.reassign_curve_fee_cap_for_testing(&f.package_version, &admin_witness, NEW_CREATOR, f.ctx!());
+
         let metadata = launch.claim_remaining_creator_metadata_cap(
-            &f.package_version, &f.runtime_config, option::none(), &f.clock, f.ctx!(),
+            &f.package_version,
+            &f.runtime_config,
+            option::none(),
+            &f.clock,
+            f.ctx!(),
         );
 
         destroy(metadata);

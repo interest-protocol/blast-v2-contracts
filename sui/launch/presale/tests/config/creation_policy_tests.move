@@ -582,6 +582,7 @@ public fun allow_test_quote(
 ) {
     let mut ctx = tx_context::dummy();
     let mut registry = coin_registry::create_coin_data_registry_for_testing(&mut ctx);
+
     let (initializer, treasury) = coin_registry::new_currency<QUOTE>(
         &mut registry,
         9,
@@ -592,7 +593,9 @@ public fun allow_test_quote(
         &mut ctx,
     );
     let currency = coin_registry::unwrap_for_testing(initializer);
+
     policy.allow_quote(version, &listing_admin(), &currency);
+
     destroy(currency);
     destroy(treasury);
     destroy(registry);

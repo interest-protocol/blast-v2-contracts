@@ -51,24 +51,29 @@ public fun prepare<Meme, Quote>(
     _: &mut TxContext,
 ): VenueTicket<Meme, Quote> {
     migrators_version.assert_current(constants::version!());
+
     assert!(
         tick_spacing > 0 && tick_spacing <= constants::bluefin_max_tick_spacing!() && fee_rate > 0
             && fee_rate <= constants::bluefin_max_fee_rate!(),
         blast_migrators::errors::invalid_tier!(),
     );
+
     assert!(
         currency.symbol().length() <= constants::max_meme_symbol_length!(),
         blast_migrators::errors::symbol_too_long!(),
     );
 
     let pair = PreparedPairKey<Meme, Quote>();
+
     if (venue_config.has_value(PoolTierKey<Meme>())) {
         assert!(venue_config.has_value(pair), blast_migrators::errors::wrong_coin_pair!());
+
         let tier: PoolTier = *venue_config.value(PoolTierKey<Meme>());
         assert!(tier == PoolTier { tick_spacing, fee_rate }, blast_migrators::errors::invalid_tier!());
     } else {
         venue_config.add_value(PoolTierKey<Meme>(), PoolTier { tick_spacing, fee_rate });
         venue_config.add_value(pair, true);
+
         events::bluefin_pool_tier_recorded<Meme, Quote>(tick_spacing, fee_rate);
     };
 
@@ -99,11 +104,13 @@ public fun migrate<Meme, Quote>(
     ctx: &mut TxContext,
 ) {
     migrators_version.assert_current(constants::version!());
+
     assert!(
         currency.symbol().length() <= constants::max_meme_symbol_length!()
             && quote_currency.symbol().length() <= constants::max_meme_symbol_length!(),
         blast_migrators::errors::symbol_too_long!(),
     );
+
     let (meme, quote, terms) = migration.redeem(Venue());
 
     // Recovery from another venue has no Bluefin preparation. Use the fixed 0.30% tier
@@ -134,8 +141,10 @@ public fun migrate<Meme, Quote>(
         creation_fee.into_balance(),
         ctx,
     );
+
     // Revoke the transaction sender before any pool object can escape.
     pool::set_manager(bluefin_config, &mut pool, @0x0, ctx);
+
     let mut position = pool::open_position(bluefin_config, &mut pool, lower_tick, upper_tick, ctx);
     let (residual_meme, residual_quote) = pool.seed(
         bluefin_config,
@@ -147,6 +156,7 @@ public fun migrate<Meme, Quote>(
 
     let pool_id = position.pool_id();
     let liquidity = position.liquidity();
+
     vault::new<Meme, Quote, _>(registry, &Venue(), vault_version, terms, pool_id, ctx)
         .share_with_position(
             &Venue(),
@@ -157,6 +167,7 @@ public fun migrate<Meme, Quote>(
             residual_quote,
             ctx,
         );
+
     pool.share_pool_object();
 }
 

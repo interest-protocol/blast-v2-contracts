@@ -47,6 +47,7 @@ public fun allow_quote<Quote>(
     assert!(!self.allowed_quotes.contains(&quote), blast_presale::errors::allowance_unchanged!());
 
     self.allowed_quotes.insert(quote);
+
     events::quote_allowed<Quote>(true);
 }
 
@@ -61,10 +62,12 @@ public fun set_quote_allowed<Quote>(
     package_version.assert_current(constants::version!());
 
     assert!(!allowed, blast_presale::errors::quote_currency_required!());
+
     let quote = type_name::with_original_ids<Quote>();
     assert!(self.allowed_quotes.contains(&quote), blast_presale::errors::allowance_unchanged!());
 
     self.allowed_quotes.remove(&quote);
+
     events::quote_allowed<Quote>(false);
 }
 

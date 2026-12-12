@@ -156,6 +156,7 @@ public fun set_meme_decimals_allowed(
 
     // One billion whole tokens scaled by 10^11 exceeds u64. Always permit removal.
     assert!(!allowed || decimals <= 10, blast_fun::errors::decimals_not_allowed!());
+
     if (allowed) self.meme_decimals.insert(decimals) else self.meme_decimals.remove(&decimals);
 
     events::meme_decimals_allowed(decimals, allowed);

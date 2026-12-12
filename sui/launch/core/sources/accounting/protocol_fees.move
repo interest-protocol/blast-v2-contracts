@@ -162,6 +162,7 @@ fun pay_treasury<Meme, Quote>(
 ) {
     let destination = treasury.destination();
     let (meme_amount, quote_amount, sui_amount) = self.balances();
+
     if (
         meme_amount + partner_meme_amount == 0
             && quote_amount + partner_quote_amount == 0

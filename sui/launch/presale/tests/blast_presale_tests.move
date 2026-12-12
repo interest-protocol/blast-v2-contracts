@@ -414,8 +414,10 @@ fun notice_cannot_be_shortened() {
     let mut fixture = start_funded_sale();
     fixture.set_time(LIQUIDITY_DEADLINE_AT_MS);
     fixture.request_cancellation();
+
     fixture.set_time(LIQUIDITY_DEADLINE_AT_MS + 3_599_999);
     fixture.cancel_unlaunched(KEEPER);
+
     fixture.end();
 }
 
@@ -424,13 +426,16 @@ fun notice_cannot_be_shortened() {
 fun migration_pause_blocks_the_initial_notice() {
     let mut fixture = start_funded_sale();
     fixture.set_time(LIQUIDITY_DEADLINE_AT_MS);
+
     let mut version = blast_presale::blast_presale_package::version_for_testing(fixture.ctx!());
     pause(&mut version, constants::migration_pause_bit!());
+
     fixture.next_tx!(KEEPER, |f| {
         let mut sale = f.take_presale();
         sale.request_cancellation(&version, &f.clock);
         f.return_presale(sale);
     });
+
     destroy(version);
     fixture.end();
 }
@@ -439,21 +444,24 @@ fun migration_pause_blocks_the_initial_notice() {
 fun security_fully_paused_unlaunched_cancellation_preserves_refund() {
     let mut fixture = start_funded_sale();
     fixture.set_time(LIQUIDITY_DEADLINE_AT_MS + 86_400_000);
+
     let mut version = blast_presale::blast_presale_package::version_for_testing(fixture.ctx!());
     pause(&mut version, constants::valid_pause_bits!());
+
     fixture.next_tx!(KEEPER, |f| {
         let mut sale = f.take_presale();
         sale.cancel_unlaunched(&version, &f.clock, f.scenario.ctx());
         sale.claim(&version, ALICE, &f.clock, f.ctx!());
         f.return_presale(sale);
     });
+
     assert!(fixture.is_cancelled());
     fixture.take_quote(ALICE, RAISE_TARGET);
+
     fixture.destroy_cancelled_cap();
     destroy(version);
     fixture.end();
 }
-
 
 #[test]
 fun pause_keeps_settlement_and_refunds_open() {
@@ -473,7 +481,6 @@ fun pause_keeps_settlement_and_refunds_open() {
     fixture.end();
     destroy(version);
 }
-
 
 #[test]
 #[expected_failure(
@@ -520,7 +527,6 @@ fun a_pending_policy_increase_does_not_raise_the_sales_immediate_fee_ceiling() {
     );
     abort
 }
-
 
 #[test]
 /// Every wallet gets the same fill rate regardless of commitment size or claim order.
@@ -1417,8 +1423,10 @@ fun commit_open_honors_the_anyone_floor_at_phase_start() {
         presale::open_eligibility(500, 4, RAISE_TARGET / 4),
         presale::uncapped_for_anyone(UNCAPPED_DELAY_MS, 4, 500),
     );
+
     fixture.set_time(UNCAPPED_STARTS_AT_MS);
     fixture.commit_open(ALICE, 499);
+
     fixture.end();
 }
 
@@ -5133,11 +5141,13 @@ fun destroy_migrated_cap(self: &mut Fixture) {
 
 fun request_cancellation(self: &mut Fixture) {
     let version = blast_presale::blast_presale_package::version_for_testing(self.ctx!());
+
     self.next_tx!(KEEPER, |f| {
         let mut sale = f.take_presale();
         sale.request_cancellation(&version, &f.clock);
         f.return_presale(sale);
     });
+
     destroy(version);
 }
 
@@ -5206,6 +5216,7 @@ fun claim_with_vesting(
 fun take_credit(self: &mut Fixture, recipient: address, quote: u64) {
     self.next_tx!(recipient, |fixture| {
         let credit = fixture.scenario.take_from_sender<PayoutCredit<QUOTE>>();
+
         assert_eq!(credit.credit_value(), quote);
         destroy(credit);
     });

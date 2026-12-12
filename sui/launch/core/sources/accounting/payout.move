@@ -110,6 +110,7 @@ public fun credit_or_vest<Quote>(
     if (recipient.vesting_terms.is_some()) return pay_or_vest(balance, amount, recipient, clock, ctx);
 
     blast_partners::blast_partners::credit(balance.split(amount), recipient.destination, ctx);
+
     option::none()
 }
 

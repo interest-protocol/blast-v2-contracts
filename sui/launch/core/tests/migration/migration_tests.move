@@ -381,6 +381,7 @@ fun the_halved_minimum_price_is_unseedable_in_both_coin_orders() {
     assert_eq!(migration::sqrt_price_x64(meme, quote, true), minimum);
     assert!(!migration::is_seedable_price(migration::sqrt_price_x64(meme, quote, true)));
     assert!(!migration::is_seedable_price(migration::sqrt_price_x64(meme, quote, false)));
+
     assert!(migration::is_seedable_price(migration::sqrt_price_x64(above, quote, true)));
     assert!(migration::is_seedable_price(migration::sqrt_price_x64(above, quote, false)));
 
@@ -388,6 +389,7 @@ fun the_halved_minimum_price_is_unseedable_in_both_coin_orders() {
     assert_eq!(migration::sqrt_price_x64(quote, meme, false), minimum);
     assert!(!migration::is_seedable_price(migration::sqrt_price_x64(quote, meme, true)));
     assert!(!migration::is_seedable_price(migration::sqrt_price_x64(quote, meme, false)));
+
     assert!(migration::is_seedable_price(migration::sqrt_price_x64(quote, above, true)));
     assert!(migration::is_seedable_price(migration::sqrt_price_x64(quote, above, false)));
 }
@@ -407,6 +409,7 @@ fun the_reciprocal_upper_bound_refuses_both_orders() {
     assert_eq!(migration::sqrt_price_x64(1, quote, true), high);
     assert_eq!(migration::sqrt_price_x64(1, quote, false), min);
     assert!(high <= half);
+
     assert!(!migration::is_seedable_price(migration::sqrt_price_x64(1, quote, true)));
     assert!(!migration::is_seedable_price(migration::sqrt_price_x64(1, quote, false)));
 

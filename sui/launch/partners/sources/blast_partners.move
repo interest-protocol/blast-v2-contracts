@@ -64,6 +64,7 @@ public struct PayoutCredit<phantom Asset> has key {
 /// Delivers a positive balance without creating a Coin in a multi-payee transaction.
 public fun credit<Asset>(balance: Balance<Asset>, recipient: address, ctx: &mut TxContext) {
     if (balance.value() == 0) return balance.destroy_zero();
+
     assert!(recipient != @0x0, blast_partners::errors::invalid_recipient!());
 
     transfer::transfer(PayoutCredit { id: object::new(ctx), balance }, recipient);
@@ -79,6 +80,7 @@ public fun withdraw_credit<Asset>(
     ctx: &mut TxContext,
 ): Coin<Asset> {
     let owner = ctx.sender();
+
     assert!(
         !coin::deny_list_contains<Asset>(deny_list, owner)
             && !coin::deny_list_v2_contains_next_epoch<Asset>(deny_list, owner)
@@ -90,6 +92,7 @@ public fun withdraw_credit<Asset>(
 
     let PayoutCredit { id, balance } = self;
     id.delete();
+
     balance.into_coin(ctx)
 }
 
@@ -97,8 +100,10 @@ public fun withdraw_credit<Asset>(
 /// Floor each payout separately, leaving fractional dust with Blast.
 public fun credit_partner<Asset>(self: &Partner, fee: &mut Balance<Asset>, ctx: &mut TxContext): u64 {
     let amount = fee.value().mul_div(self.share_bps.value(), BASIS_POINTS);
+
     if (amount > 0) {
         credit(fee.split(amount), self.recipient, ctx);
+
         event::emit(PartnerPaid<Asset> { partner_id: self.id.to_inner(), amount });
     };
 
