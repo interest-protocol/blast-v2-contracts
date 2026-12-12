@@ -296,11 +296,13 @@ The historical contracts correctly treated migration as a typed, one-time
 handoff. V2 retains that property but narrows it:
 
 1. An exact-target buy returns excess Quote and closes trading.
-2. Anyone calls `launch::migrate`. The launch pays every recipient, burns the
-   curve's unsold Meme and the pending sell-burn (or sends them to `@0x0` under
-   a fixed supply), marks the launch `Migrated`, and returns a sealed
-   `Migration` holding only the pool's Meme and Quote and the vault's terms.
-   Only the stored venue's witness can redeem it.
+2. Anyone calls `launch::migrate` once the launch is ready. In Launch package
+   version 2, the unsold Meme stays in the graduated launch's `meme_reserve`.
+   The launch pays its recipients and settles the pending sell-burn. A positive
+   pending balance is burned for a burn-only currency or sent to `@0x0` for a
+   fixed currency. The launch marks itself `Migrated` and returns a sealed
+   `Migration` holding the pool's allocated Meme and Quote and the vault's terms.
+   Only the stored venue's witness can redeem it. [Launch v2 AI audit](../audits/blast-launch-v2-astra-dec-2026.pdf)
 3. The next PTB command passes the `Migration` to the stored venue's `migrate`,
    which seeds the pool and installs the position, which must hold
    liquidity, in a new `blast_vault` vault with the launch's sealed terms; the
