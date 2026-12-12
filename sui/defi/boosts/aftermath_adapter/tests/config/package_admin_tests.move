@@ -53,14 +53,54 @@ fun a_pending_zero_treasury_delay_prevents_releasing_deposits() {
     scenario.end();
 }
 
+#[test]
+#[expected_failure(abort_code = package_admin::EIncompatibleUpgradePolicy, location = blast_boosts_aftermath::package_admin)]
+fun narrowed_policy_prevents_deposit_release() {
+    let mut scenario = wrap_with_policy(true);
+    let admin = scenario.take_shared<PackageAdmin<BLAST_BOOSTS_AFTERMATH>>();
+    let protocol = scenario.take_shared<Protocol>();
+    let mut version = scenario.take_shared<PackageVersion<BLAST_BOOSTS_AFTERMATH>>();
+    let treasury = blast_core::blast_treasury::new_for_testing(@0xB, scenario.ctx());
+    package_admin::unpause(&protocol, &admin, &mut version, &treasury, &blast_acl::witness_for_testing());
+    std::unit_test::destroy(treasury);
+    test_scenario::return_shared(version);
+    test_scenario::return_shared(protocol);
+    test_scenario::return_shared(admin);
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(abort_code = package_admin::EUnguardedUpgradeDelay, location = blast_boosts_aftermath::package_admin)]
+fun zero_upgrade_delay_prevents_irreversible_cap_destruction() {
+    let mut scenario = wrapped();
+    let mut admin = scenario.take_shared<PackageAdmin<BLAST_BOOSTS_AFTERMATH>>();
+    let protocol = scenario.take_shared<Protocol>();
+    let version = scenario.take_shared<PackageVersion<BLAST_BOOSTS_AFTERMATH>>();
+    let mut clock = clock::create_for_testing(scenario.ctx());
+    let witness = blast_acl::witness_for_testing();
+    admin.schedule_upgrade_delay(&witness, 0, &clock);
+    clock.set_for_testing(172_800_000);
+    admin.apply_upgrade_delay(&clock);
+    admin.schedule_make_immutable(&witness, &clock);
+    package_admin::make_immutable(&mut admin, &protocol, &version, &witness, &clock);
+    clock.destroy_for_testing();
+    test_scenario::return_shared(version);
+    test_scenario::return_shared(protocol);
+    test_scenario::return_shared(admin);
+    scenario.end();
+}
+
 // === Test Helpers ===
 
-fun wrapped(): test_scenario::Scenario {
+fun wrapped(): test_scenario::Scenario { wrap_with_policy(false) }
+
+fun wrap_with_policy(narrow: bool): test_scenario::Scenario {
     let mut scenario = test_scenario::begin(@0xA);
     marker::init_for_testing(scenario.ctx());
     scenario.next_tx(@0xA);
     let proof = scenario.take_from_sender<Publication<BLAST_BOOSTS_AFTERMATH>>();
-    let cap = package::test_publish(@blast_boosts_aftermath.to_id(), scenario.ctx());
+    let mut cap = package::test_publish(@blast_boosts_aftermath.to_id(), scenario.ctx());
+    if (narrow) cap.only_additive_upgrades();
     shared_admin::wrap(proof, cap, scenario.ctx());
     scenario.next_tx(@0xA);
     scenario
