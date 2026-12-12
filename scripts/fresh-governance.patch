@@ -1,0 +1,270 @@
+--- a/admin/sources/blast_acl.move
++++ b/admin/sources/blast_acl.move
+@@ -36,7 +36,8 @@
+ }
+
+-/// Transferable, live-registry-checked administrator capability holding any granted roles.
+-public struct AdminCap has key, store {
++/// Only the nominated owner can accept or use a grant. No public transfer, freeze or share.
++public struct AdminCap has key {
+     id: UID,
++    accepted: bool,
+ }
+
+@@ -72,9 +73,9 @@
+     assert!(recipient != @0x0, blast_admin::errors::invalid_admin_recipient!());
+
+-    let admin_cap = AdminCap { id: object::new(ctx) };
++    let admin_cap = AdminCap { id: object::new(ctx), accepted: false };
+     let admin_cap_id = admin_cap.id.to_inner();
+
+     self.admins.add(admin_cap_id, vec_set::empty());
+-    transfer::public_transfer(admin_cap, recipient);
++    transfer::transfer(admin_cap, recipient);
+
+     blast_admin_events::admin_granted(admin_cap_id, recipient);
+@@ -125,5 +126,5 @@
+ /// Deletes an active or already-revoked administrator cap and reports what it still held.
+ public fun destroy_admin_cap(self: &mut ACL, admin_cap: AdminCap) {
+-    let AdminCap { id } = admin_cap;
++    let AdminCap { id, accepted: _ } = admin_cap;
+     let admin_cap_id = id.to_inner();
+     let was_active = self.admins.contains(admin_cap_id);
+@@ -205,8 +206,15 @@
+ }
+
++/// An owned key-only cap must opt in before any role can be exercised.
++/// Revocation also invalidates a pending invitation.
++public fun accept_admin(self: &ACL, cap: &mut AdminCap) {
++    assert!(self.admins.contains(cap.id.to_inner()) && !cap.accepted, blast_admin::errors::invalid_admin_cap!());
++    cap.accepted = true;
++}
++
+ /// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
+ public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role> {
+     let admin_cap_id = admin_cap.id.to_inner();
+-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
++    assert!(admin_cap.accepted && self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+     assert!(
+         self.admins[admin_cap_id].contains(&type_name::with_defining_ids<Role>()),
+--- a/admin/tests/acl_tests.move
++++ b/admin/tests/acl_tests.move
+@@ -35,4 +35,19 @@
+
+ // === Tests ===
++
++#[test, expected_failure(abort_code = errors::EInvalidAdminCap, location = blast_admin::blast_acl)]
++fun grant_requires_acceptance_before_sign_in() {
++    let mut scenario = test_scenario::begin(PUBLISHER);
++    let (root, mut acl) = blast_acl::new_for_testing(scenario.ctx());
++    acl.grant_admin(&root, ADMIN, scenario.ctx());
++    scenario.next_tx(ADMIN);
++    let cap = scenario.take_from_sender<AdminCap>();
++    acl.grant_role<FeeAdmin>(&root, cap.admin_cap_id_for_testing());
++    let _: AdminWitness<FeeAdmin> = acl.sign_in(&cap);
++    std::unit_test::destroy(cap);
++    std::unit_test::destroy(root);
++    std::unit_test::destroy(acl);
++    scenario.end();
++}
+
+ #[test]
+@@ -446,5 +461,7 @@
+ fun take_admin_cap(self: &mut Fixture, owner: address): AdminCap {
+     self.scenario.next_tx(owner);
+-    self.scenario.take_from_sender<AdminCap>()
++    let mut cap = self.scenario.take_from_sender<AdminCap>();
++    self.acl.accept_admin(&mut cap);
++    cap
+ }
+
+--- a/admin/tests/package/package_admin_tests.move
++++ b/admin/tests/package/package_admin_tests.move
+@@ -1124,5 +1124,6 @@
+     acl.grant_admin(&root, OTHER_SENDER, scenario.ctx());
+     scenario.next_tx(OTHER_SENDER);
+-    let admin_cap = scenario.take_from_sender<AdminCap>();
++    let mut admin_cap = scenario.take_from_sender<AdminCap>();
++    acl.accept_admin(&mut admin_cap);
+     let admin_cap_id = admin_cap.admin_cap_id_for_testing();
+
+@@ -1149,5 +1150,6 @@
+     acl.grant_admin(&root, OTHER_SENDER, scenario.ctx());
+     scenario.next_tx(OTHER_SENDER);
+-    let admin_cap = scenario.take_from_sender<AdminCap>();
++    let mut admin_cap = scenario.take_from_sender<AdminCap>();
++    acl.accept_admin(&mut admin_cap);
+     acl.grant_role<UpgradeAdmin<PACKAGE_MARKER>>(&root, admin_cap.admin_cap_id_for_testing());
+
+--- a/upgrade_cap_manager/sources/blast_upgrade_cap_manager.move
++++ b/upgrade_cap_manager/sources/blast_upgrade_cap_manager.move
+@@ -14,8 +14,15 @@
+     id: UID,
+     caps: ObjectTable<ID, UpgradeCap>,
++    controller: ID,
++    pending: Option<Nomination>,
++}
++
++public struct Nomination has copy, drop, store {
++    recipient: address,
++    ready_at_ms: u64,
+ }
+
+ /// Request, cancellation and enrollment authority for exactly one manager.
+-/// Key-only: it moves only through transfer_cap, so it cannot be shared, frozen or wrapped.
++/// Key-only: only its holder can use it. A successor receives a fresh ID.
+ public struct ManagerCap has key {
+     id: UID,
+@@ -38,11 +45,17 @@
+
+ /// Creates a manager with its first native cap and an instance-bound controller.
+-/// Transfer the controller with transfer_cap in the same transaction.
++/// Keep the controller with keep_cap in the same transaction.
+ /// Before valuable enrollment, independently verify destruction of this package's own cap.
+ public fun new(upgrade_cap: UpgradeCap, ctx: &mut TxContext): (UpgradeCapManager, ManagerCap) {
+     assert_enrollable(&upgrade_cap);
+
+-    let mut manager = UpgradeCapManager { id: object::new(ctx), caps: object_table::new(ctx) };
+-    let cap = ManagerCap { id: object::new(ctx), manager_id: manager.id.to_inner() };
++    let id = object::new(ctx);
++    let cap = ManagerCap { id: object::new(ctx), manager_id: id.to_inner() };
++    let mut manager = UpgradeCapManager {
++        id,
++        caps: object_table::new(ctx),
++        controller: object::id(&cap),
++        pending: option::none(),
++    };
+
+     event::emit(ManagerCreated { manager_id: manager.id.to_inner(), controller_id: cap.id.to_inner() });
+@@ -164,10 +177,40 @@
+ }
+
+-/// Holder only: delivers the controller to recipient. This is its only transfer path.
+-public fun transfer_cap(cap: ManagerCap, recipient: address) {
+-    transfer::transfer(cap, recipient);
+-}
+-
+-/// Holder only: permanently renounces enrollment, request and cancellation authority.
++/// Keep the initial controller with the transaction signer.
++public fun keep_cap(cap: ManagerCap, ctx: &TxContext) {
++    transfer::transfer(cap, ctx.sender());
++}
++
++/// The current controller remains live until the nominee accepts.
++public fun nominate(self: &mut UpgradeCapManager, cap: &ManagerCap, recipient: address, clock: &Clock) {
++    self.assert_controller(cap);
++    assert!(recipient != @0x0, EWrongController);
++    assert!(self.pending.is_none(), ERequestPending);
++    assert!(clock.timestamp_ms() <= MAX_TIMESTAMP_MS, ETimestampOverflow);
++    let ready_at_ms = clock.timestamp_ms() + DELAY_MS;
++    self.pending = option::some(Nomination { recipient, ready_at_ms });
++    event::emit(ControllerNominated { manager_id: object::id(self), recipient, ready_at_ms });
++}
++
++public fun cancel_nomination(self: &mut UpgradeCapManager, cap: &ManagerCap) {
++    self.assert_controller(cap);
++    assert!(self.pending.is_some(), ENoRequest);
++    self.pending = option::none();
++    event::emit(NominationCancelled { manager_id: object::id(self) });
++}
++
++public fun accept_controller(self: &mut UpgradeCapManager, clock: &Clock, ctx: &mut TxContext): ManagerCap {
++    assert!(self.pending.is_some(), ENoRequest);
++    let Nomination { recipient, ready_at_ms } = self.pending.extract();
++    assert!(recipient == ctx.sender(), EWrongController);
++    assert!(clock.timestamp_ms() >= ready_at_ms, ETooEarly);
++    let manager_id = object::id(self);
++    let cap = ManagerCap { id: object::new(ctx), manager_id };
++    self.controller = object::id(&cap);
++    event::emit(ControllerAccepted { manager_id, controller_id: self.controller, recipient });
++    cap
++}
++
++/// Destroys this cap. A pending nomination survives destruction, so cancel first to renounce.
+ /// All pending actions remain executable; this does not cancel them or destroy native caps.
+ public fun destroy_cap(cap: ManagerCap) {
+@@ -227,5 +270,5 @@
+
+ fun assert_controller(self: &UpgradeCapManager, cap: &ManagerCap) {
+-    assert!(cap.manager_id == self.id.to_inner(), EWrongController);
++    assert!(cap.manager_id == self.id.to_inner() && object::id(cap) == self.controller, EWrongController);
+ }
+
+@@ -381,4 +424,20 @@
+     package_id: ID,
+     ready_at_ms: u64,
++}
++
++public struct ControllerNominated has copy, drop {
++    manager_id: ID,
++    recipient: address,
++    ready_at_ms: u64,
++}
++
++public struct NominationCancelled has copy, drop {
++    manager_id: ID,
++}
++
++public struct ControllerAccepted has copy, drop {
++    manager_id: ID,
++    controller_id: ID,
++    recipient: address,
+ }
+
+--- a/upgrade_cap_manager/tests/blast_upgrade_cap_manager_tests.move
++++ b/upgrade_cap_manager/tests/blast_upgrade_cap_manager_tests.move
+@@ -875,4 +875,41 @@
+ }
+
++#[test, expected_failure(abort_code = cap_manager::ETooEarly, location = cap_manager)]
++fun handoff_rejects_early() {
++    let UpgradeFixture { ctx, mut clock, mut manager, controller, upgrade_cap_id } = start_upgrade_fixture(0);
++    let mut scenario = test_scenario::begin(@0xbeef);
++    manager.nominate(&controller, @0xbeef, &clock);
++    clock.increment_for_testing(DELAY_MS - 1);
++    let fresh = manager.accept_controller(&clock, scenario.ctx());
++    destroy(fresh);
++    scenario.end();
++    end_upgrade_fixture(UpgradeFixture { ctx, clock, manager, controller, upgrade_cap_id });
++}
++
++#[test, expected_failure(abort_code = cap_manager::EWrongController, location = cap_manager)]
++fun handoff_rejects_other_sender() {
++    let UpgradeFixture { ctx, mut clock, mut manager, controller, upgrade_cap_id } = start_upgrade_fixture(0);
++    let mut scenario = test_scenario::begin(@0xbad);
++    manager.nominate(&controller, @0xbeef, &clock);
++    clock.increment_for_testing(DELAY_MS);
++    let fresh = manager.accept_controller(&clock, scenario.ctx());
++    destroy(fresh);
++    scenario.end();
++    end_upgrade_fixture(UpgradeFixture { ctx, clock, manager, controller, upgrade_cap_id });
++}
++
++#[test, expected_failure(abort_code = cap_manager::EWrongController, location = cap_manager)]
++fun handoff_rejects_retired_authority() {
++    let UpgradeFixture { ctx, mut clock, mut manager, controller, upgrade_cap_id } = start_upgrade_fixture(0);
++    let mut scenario = test_scenario::begin(@0xbeef);
++    manager.nominate(&controller, @0xbeef, &clock);
++    clock.increment_for_testing(DELAY_MS);
++    let fresh = manager.accept_controller(&clock, scenario.ctx());
++    manager.request_make_immutable(&controller, upgrade_cap_id, &clock);
++    destroy(fresh);
++    scenario.end();
++    end_upgrade_fixture(UpgradeFixture { ctx, clock, manager, controller, upgrade_cap_id });
++}
++
+ #[test]
+ fun transferred_controller_keeps_its_binding_for_the_recipient() {
+@@ -882,5 +919,11 @@
+
+     manager.request_upgrade(&controller, upgrade_cap_id, digest_a(), &clock);
+-    cap_manager::transfer_cap(controller, recipient);
++    manager.nominate(&controller, recipient, &clock);
++    manager.cancel_nomination(&controller);
++    manager.nominate(&controller, recipient, &clock);
++    clock.increment_for_testing(DELAY_MS);
++    let cap = manager.accept_controller(&clock, scenario.ctx());
++    cap_manager::keep_cap(cap, scenario.ctx());
++    cap_manager::destroy_cap(controller);
+
+     scenario.next_tx(recipient);
