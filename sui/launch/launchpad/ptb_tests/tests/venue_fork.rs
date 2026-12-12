@@ -45,8 +45,8 @@ use blast_launchpad_ptb_tests::{
         BLUEFIN, BLUEFIN_MAX_SQRT_PRICE, BLUEFIN_MIN_SQRT_PRICE, BluefinPoolCreated, BurnPosition, BurnProof,
         BurnRecord, CETUS, CETUS_MAX_SQRT_PRICE, CETUS_MIN_SQRT_PRICE, CetusAddLiquidity, CetusCollectFee,
         CetusOpenPosition, CetusPoolState, CetusPosition, CreatePool, LiquidityProvided, MintPoolCreationCap,
-        RegisterPermissionPair, USDC, UserFeeCollected, apportion, cetus_name, expected_sqrt_price, id,
-        insert_snapshot, meme_is_cetus_a, sui, tag, venue_dependencies, venue_events,
+        RegisterPermissionPair, USDC, UserFeeCollected, apportion, assert_bluefin_manager_surrendered, cetus_name,
+        expected_sqrt_price, id, insert_snapshot, meme_is_cetus_a, sui, tag, venue_dependencies, venue_events,
     },
     publish_stack, sui_dir, unique_bps,
 };
@@ -1589,6 +1589,7 @@ impl World {
         } else {
             let pools: Vec<BluefinPoolCreated> = venue_events(&outcome, "events", "PoolCreated");
             ensure!(pools.len() == 1 && pools[0].id == m.pool);
+            assert_bluefin_manager_surrendered(&self.h, m.pool)?;
             ensure!(
                 (pools[0].tick_spacing, pools[0].fee_rate) == (BLUEFIN_TICK_SPACING, BLUEFIN_FEE_RATE),
                 "pool at the launch's tier"

@@ -13,9 +13,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, de::DeserializeOwned};
 use sui_types::{
     TypeTag,
-    base_types::{ObjectID, SequenceNumber},
+    base_types::{ObjectID, SequenceNumber, SuiAddress},
+    dynamic_field::derive_dynamic_field_id,
     move_package::MovePackage,
-    object::Object,
+    object::{Object, Owner},
     parse_sui_type_tag,
 };
 
@@ -325,6 +326,20 @@ pub struct BurnRecord {
     pub burned_position_id: ObjectID,
     pub position_id: ObjectID,
     pub pool_id: ObjectID,
+}
+
+/// Read Bluefin's persisted Field<String, address> after the migration transaction commits.
+/// A successful pool creation alone does not establish who controls its rewards.
+pub fn assert_bluefin_manager_surrendered(h: &Harness, pool: ObjectID) -> Result<()> {
+    let name = "manager";
+    let key = tag("0x1::string::String");
+    let field = derive_dynamic_field_id(pool, &key, &bcs::to_bytes(name)?)?;
+    ensure!(h.object(pool).is_shared(), "the migrated Bluefin pool must be shared");
+    ensure!(h.object(field).owner() == &Owner::ObjectOwner(pool.into()), "wrong manager field owner");
+    let (id, stored_name, manager): (ObjectID, String, SuiAddress) = bcs::from_bytes(&h.contents(field))?;
+    ensure!(id == field && stored_name == name, "wrong Bluefin manager field");
+    ensure!(manager == SuiAddress::ZERO, "Bluefin pool {pool} retained manager {manager}");
+    Ok(())
 }
 
 #[derive(Deserialize)]

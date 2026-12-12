@@ -448,6 +448,52 @@ fun a_collection_pays_blast_rounded_up_then_every_route_exactly() {
 }
 
 #[test]
+fun a_restricted_quote_route_does_not_block_collection_or_another_routes_withdrawal() {
+    let other = @0xBEEF;
+    let (mut scenario, mut cap) = vault_fixture::begin_with_restricted_quote(ROUTE_RECIPIENT);
+    let mut f = vault_fixture::start(&mut scenario);
+    let split = fee_split::new(vector[
+        fee_split::route(fee_split::address_destination(ROUTE_RECIPIENT), bps::new(3_000)),
+        fee_split::route(fee_split::address_destination(other), bps::new(7_000)),
+    ]);
+    let terms = f.terms_for(split, 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+
+    let list = scenario.take_shared<DenyList>();
+    assert!(coin::deny_list_v2_contains_current_epoch<QUOTE>(&list, ROUTE_RECIPIENT, scenario.ctx()));
+    test_scenario::return_shared(list);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    f.collect(&mut vault, 0, 100, scenario.ctx());
+    test_scenario::return_shared(vault);
+
+    scenario.next_tx(other);
+    assert!(!vault_fixture::has_coin<QUOTE>(ROUTE_RECIPIENT));
+    assert!(!vault_fixture::has_coin<QUOTE>(other));
+    let list = scenario.take_shared<DenyList>();
+    let credit = scenario.take_from_sender<PayoutCredit<QUOTE>>();
+    let paid = credit.withdraw_credit(&list, scenario.ctx()).burn_for_testing();
+    assert_eq!(paid, 70);
+    test_scenario::return_shared(list);
+
+    scenario.next_tx(vault_fixture::sender());
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(other));
+    assert!(test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ROUTE_RECIPIENT));
+    let mut list = scenario.take_shared<DenyList>();
+    coin::deny_list_v2_remove(&mut list, &mut cap, ROUTE_RECIPIENT, scenario.ctx());
+    test_scenario::return_shared(list);
+
+    scenario.next_epoch(ROUTE_RECIPIENT);
+    let list = scenario.take_shared<DenyList>();
+    let credit = scenario.take_from_sender<PayoutCredit<QUOTE>>();
+    let delayed = credit.withdraw_credit(&list, scenario.ctx()).burn_for_testing();
+    assert_eq!(paid + delayed, 100);
+    test_scenario::return_shared(list);
+    destroy(cap);
+    f.end();
+    scenario.end();
+}
+
+#[test]
 fun a_burn_only_supply_burns_the_burn_routes_meme() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
@@ -1307,6 +1353,8 @@ use blast_core::{
     owner_proof
 };
 
+use blast_partners::blast_partners::PayoutCredit;
+
 use blast_vault::{
     blast_vault_events::{
         Self,
@@ -1334,4 +1382,4 @@ use blast_vault::{
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{balance, event, test_scenario::{Self, Scenario}};
+use sui::{balance, coin, deny_list::DenyList, event, test_scenario::{Self, Scenario}};

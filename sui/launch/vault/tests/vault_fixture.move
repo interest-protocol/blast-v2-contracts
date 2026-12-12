@@ -19,7 +19,10 @@ const MEME_SUPPLY: u64 = 1_000_000_000_000;
 
 public struct VAULT_FIXTURE() has drop;
 
-public struct QUOTE() has drop;
+/// Registry-created so the fixture can enable issuer restrictions before settlement.
+public struct QUOTE has key {
+    id: UID,
+}
 
 /// The admitted test venue's witness.
 public struct TestVenue() has drop;
@@ -54,6 +57,32 @@ public struct VaultFixture {
 /// Begins a scenario as the fixture's sender.
 public fun begin(): Scenario {
     test_scenario::begin(SENDER)
+}
+
+/// Start with an active issuer restriction before the vault distributes any fees.
+public fun begin_with_restricted_quote(recipient: address): (Scenario, DenyCapV2<QUOTE>) {
+    let mut scenario = test_scenario::begin(@0x0);
+    deny_list::create_for_testing(scenario.ctx());
+    let mut registry = coin_registry::create_coin_data_registry_for_testing(scenario.ctx());
+    scenario.next_tx(SENDER);
+    let (mut initializer, treasury) = coin_registry::new_currency<QUOTE>(
+        &mut registry,
+        6,
+        b"USD".to_string(),
+        b"Test Quote".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+        scenario.ctx(),
+    );
+    let mut cap = initializer.make_regulated(false, scenario.ctx());
+    destroy(coin_registry::unwrap_for_testing(initializer));
+    destroy(treasury);
+    destroy(registry);
+    let mut list = scenario.take_shared<DenyList>();
+    coin::deny_list_v2_add(&mut list, &mut cap, recipient, scenario.ctx());
+    test_scenario::return_shared(list);
+    scenario.next_epoch(SENDER);
+    (scenario, cap)
 }
 
 /// A fixture whose Meme supply is burn-only.
@@ -379,8 +408,9 @@ use std::{type_name, unit_test::destroy};
 use sui::{
     balance::{Self, Balance},
     clock::{Self, Clock},
-    coin::Coin,
+    coin::{Self, Coin, DenyCapV2},
     coin_registry::{Self, Currency},
+    deny_list::{Self, DenyList},
     derived_object,
     test_scenario::{Self, Scenario},
     test_utils
