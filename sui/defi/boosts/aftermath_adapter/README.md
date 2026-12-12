@@ -121,7 +121,7 @@ segregated in the vault with no holder or admin withdrawal path, including
 after the last holder exits. The adapter remains upgradeable; upgrade
 governance is a trust assumption.
 See [ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md)
-and [proposed ADR 0143](../../../../docs/decisions/0143-boosts-closure-and-venue-recovery.md).
+and [proposed ADR 0144](../../../../docs/decisions/0144-boosts-closure-and-venue-recovery.md).
 
 `vault::redeem_shutdown` burns native eligible shares and returns local
 `Coin<Collateral>` without venue access or fees. Locked seed is excluded from
@@ -143,6 +143,18 @@ Local official venue ports contain aborting implementations: compilation and
 pure/native-custody tests do not prove venue execution or submitted rollback.
 See the [active release-candidate record](../../../../docs/leverage-active-release-candidate.md)
 for parameters, keeper behavior, T-002 handoff facts and outstanding release evidence.
+
+### Upgrade release checks
+
+Verify the published adapter lineage and cap custody before relying on
+[ADR 0142](../../../../docs/decisions/0142-boosts-shared-governance.md).
+Disclose the controlling multisigs and upgrade notice before issuance.
+
+Before scheduling, run an automated upgrade rehearsal on a disposable network.
+Check that the candidate uses the active Protocol generation plus one and a
+fresh build marker. Rehearse activation in a separate transaction. Verify that
+failed activation leaves the previous build usable and that successful activation
+rejects old and superseded builds. Block scheduling if any check fails or is missing.
 
 ### Local upgrade regression
 

@@ -1,4 +1,4 @@
-# 0144. Isolated retirement of departed staking pools
+# 0145. Isolated retirement of departed staking pools
 
 - Status: proposed
 - Date: 2026-12-12

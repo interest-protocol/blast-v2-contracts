@@ -218,26 +218,3 @@ The September 2026 OTC and vesting record retains its original repository URL
 and commit IDs as provenance. Their full Git history is imported here; see
 [utility verification](../docs/utilities.md). Consolidation does not publish,
 upgrade, or replace an on-chain package.
-
-## Release checks for shared administration consumers
-
-- Before a fresh publication, verify the root recipient can sign a challenge
-  with the intended multisig. Loss of the live root has no independent
-  replacement path. Record separately controlled upgrade and veto grants.
-- Verify that the package witness can be constructed by the consumer after
-  initialization. Check the native cap's package, initial version and compatible
-  policy before wrapping. Keep a nonzero upgrade notice and confirm no pending
-  reduction before releasing deposits or retiring authority.
-- Rehearse the exact next compiled version against the version advanced by
-  commit. For Boosts, also check the candidate's new marker and its separate
-  activation transaction per ADR 0143. Disclose the controlling multisigs and
-  upgrade notice before issuance.
-- When destroying a managed cap, revoke the corresponding upgrade grant and
-  test pause release. Keep the delay guarded even after destruction. The shared
-  scheduler can still accept delay changes for a capless slot.
-- Confirm the partner company's control of the typed PartnerCap and receive
-  signed approval of its payout destination before registration or a change.
-  Recheck the applied values before product admission.
-- Before scheduling or applying a treasury destination, obtain proof of signing
-  control over the exact address and network. Check it again before withdrawal.
-  The treasury accepts a nonzero address without a recipient handshake.

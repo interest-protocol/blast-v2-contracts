@@ -2164,10 +2164,6 @@ change it.
    `PartnerCap`; send it with a TransferObjects command to the address that will
    manage your deals (for example your multisig).
 2. Give Blast the cap's object ID, the recipient address, and the agreed share.
-   Before registration verify the exact on-chain PartnerCap type and owner.
-   Obtain the company's signed confirmation of the cap and proof of control of
-   the recipient. Repeat these checks on changes. The contract accepts an ID
-   at registration and has no recipient acceptance step.
 3. Blast's partner admin, in one PTB: `blast_acl::sign_in` with type argument
    `blast_partners::blast_partners::PartnerAdmin`, passing the shared `ACL` and
    its owned `AdminCap`; then `blast_partners::blast_partners::register` with a
