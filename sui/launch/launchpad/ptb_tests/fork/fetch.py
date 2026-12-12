@@ -7,7 +7,7 @@ Reads, never writes, the official Sui mainnet GraphQL endpoint and records at ON
   Circle USDC (the second Quote Cetus admits), closed over linkage tables and type origins (the
   VM resolves a type through the package that defined it, whose own linkage must resolve too);
 - the shared objects the venue code reads (Cetus `GlobalConfig` and `Pools`, LP Burn's
-  `BurnManager`, Bluefin's `GlobalConfig`, and mainnet's shared `Currency<SUI>`); and
+  `BurnManager`, Bluefin's `GlobalConfig`, and mainnet's shared SUI and USDC currencies); and
 - the dynamic fields that code reads under them, each located by its derived field ID: the Cetus
   pool list's tail node, the permission-pair manager and deny list with the SUI and USDC entries,
   Bluefin's pool-creation fee table and SUI fee balance. A field that does not exist at the
@@ -71,6 +71,7 @@ CETUS_GLOBAL_CONFIG = "0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e443840
 CETUS_POOLS = "0xf699e7f2276f5c9a75944b37a0c5b5d9ddfd2471bf6242483b03ab2887d198d0"
 CETUS_BURN_MANAGER = "0x1d94aa32518d0cb00f9de6ed60d450c9a2090761f326752ffad06b2e9404f845"
 BLUEFIN_GLOBAL_CONFIG = "0x03db251ba509a8d5d8777b6338836082335d93eecbdd09a11e190a1cff51c352"
+USDC_CURRENCY = "0x75cfbbf8c962d542e99a1d15731e6069f60a00db895407785b15d14f606f2b4a"
 SUI_CURRENCY = "0xf256d3fb6a50eaa748d94335b34f2982fbc3b63ceec78cafaa29ebc9ebaf2bbc"
 
 # Type names as `type_name::with_defining_ids` renders them: no `0x`, 64 hex digits.
@@ -276,7 +277,8 @@ def fetch(checkpoint):
     snapshot.field("bluefin_pool_creation_fee_balance_sui", BLUEFIN_GLOBAL_CONFIG, STRING,
                    bcs_string(SUI_TYPE), "::balance::Balance<", required=False)
 
-    snapshot.object("sui_currency", SUI_CURRENCY, "::coin_registry::Currency<")
+    snapshot.object("sui_currency", SUI_CURRENCY, f"::coin_registry::Currency<0x{SUI_TYPE}>")
+    snapshot.object("usdc_currency", USDC_CURRENCY, f"::coin_registry::Currency<0x{USDC_TYPE}>")
 
     return snapshot
 

@@ -789,7 +789,11 @@ impl World {
             let currency = finalize_currency(&mut h, pending[0], &quote)?;
             (quote, currency)
         } else {
-            (route.quote(), *venue.get("sui_currency").context("SUI currency")?)
+            let currency = match route {
+                Route::CetusMemeB => "usdc_currency",
+                Route::CetusMemeA | Route::Bluefin => "sui_currency",
+            };
+            (route.quote(), *venue.get(currency).context("missing Quote currency")?)
         };
         // Both admissions name the route's one venue witness: the vault registry lists it, beside
         // the presale's package witness as the issuer of the sale's vault terms, while the vault
