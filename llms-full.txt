@@ -307,7 +307,7 @@ signature:
 | `blast_admin::package_admin::CancelAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
-| `blast_core::blast_domain::ListingAdmin` | `creation_policy::set_quote_allowed` |
+| `blast_core::blast_domain::ListingAdmin` | `creation_policy::allow_quote`, `creation_policy::set_quote_allowed` |
 | `blast_core::blast_domain::VenueAdmin` | `creation_policy::schedule_venue`, `creation_policy::remove_venue`, `creation_policy::schedule_venue_delay` |
 | `blast_core::blast_domain::TreasuryAdmin` | The treasury's destination (core guide); the presale has no payee of its own. |
 
@@ -759,7 +759,8 @@ Integrators cannot call these; they explain state changes. Each takes the
 | --- | --- |
 | `fee_policy::schedule_fees` | Rates new sales snapshot. Raise and token rates at most 1,000 BPS each; each LP-fee rate at most `blast_core::constants::max_lp_fee_bps` (3,000) (`blast_presale::errors::EInvalidFees`). Compiled maximums: raising one needs a package upgrade. Anyone applies it once ready with `fee_policy::apply_fees`, which emits `delayed::DelayedApplied<fee_policy::FeesKey, fee_policy::ProtocolFees>`. |
 | `blast_presale::blast_presale::set_protocol_fees` | Takes the live `FeePolicy`; each proposed rate must be at or below its applied rate (`blast_presale::errors::EAboveFeePolicy`). Replaces one sale's four rates in its creation PTB before `share` (`Pending`), where a rate may rise, or while `Open` and before `start_ms`, where each rate may only stay or fall (`blast_presale::errors::EProtocolFeesIncreased` otherwise). Emits `blast_presale::events::ProtocolFeesChanged`. |
-| `creation_policy::set_quote_allowed` | Allows or disallows a Quote type for later sales. Emits `blast_presale::events::QuoteAllowed`, typed by the Quote. |
+| `creation_policy::allow_quote` | ListingAdmin supplies the matching shared `Currency<Quote>` to admit a currency for later sales. Emits `blast_presale::events::QuoteAllowed` with true. |
+| `creation_policy::set_quote_allowed` | ListingAdmin passes false to remove a Quote for later sales. Emits `blast_presale::events::QuoteAllowed` with false. Passing true aborts with `EQuoteCurrencyRequired`. |
 | `creation_policy::schedule_venue` | Schedules admission of a venue witness; rejects primitives, vectors, and `0x1`/`0x2` types (`blast_presale::errors::EInvalidVenue`). Anyone applies it once ready with `creation_policy::apply_venue`, which emits `delayed_set::SetApplied<creation_policy::VenueKey, TypeName>`. `creation_policy::remove_venue` removes immediately (emitting `delayed_set::MemberRemoved` for an admitted venue) and cancels a pending admission. |
 | `creation_policy::add_partner` | Lets new sales name a partner at once (also cancels a pending removal). Emits `blast_partners::partner_list::PartnerAdded` with the policy's ID as `parent`. |
 | `creation_policy::remove_partner` | New sales may still name the partner for `blast_partners::blast_partners::delay_ms` (7 days). Sales that already name it keep paying it. Emits `blast_partners::partner_list::PartnerRemoved`. |
@@ -2423,7 +2424,8 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
 
 1. **Prepare** (creation PTB): the venue records the coin's tier in `VenueConfig` and returns a
    `VenueTicket<Meme, Quote>`; the product's `new` redeems it and stores the venue. A coin is
-   prepared once: its records are write-once.
+   prepared once. The records are write-once. A later call can reissue a lost ticket
+   while the creator still holds the seal.
 2. **Sale**: the launch trades until `MigrationReady`, or the presale fills (product guides).
 3. **Migrate**: in one PTB the product's `migrate` returns the sale's `Migration`, and the venue's
    `migrate` redeems it, creates the pool, and creates and shares the vault. A `Migration` cannot be
@@ -2690,7 +2692,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 
 ### Time rules
 
-- Preparation happens only in the sale's creation PTB; the tier never changes afterwards.
+- Prepare in the sale's creation PTB. The pair and tier stay fixed on retry.
 - The venue adds no migration deadline: the product decides when its `migrate` may return a
   `Migration`, and its migration pause bit stops it.
 - A proposed fee split waits a fixed 48 hours; once ready it stays ready until someone settles and
@@ -2751,9 +2753,10 @@ the same transactions.
 
 ### Pitfalls
 
-- Calling `prepare` outside the creation PTB. The `VenueTicket` cannot be stored, so prepare and the
-  product's creation calls (for a launch, `launch::new`, `launch::finalize`, and `launch::share`)
-  share one PTB.
+- Consuming a ticket without starting a sale. The holder of the still-sealed cap can
+  call `prepare` again with the same pair and tier. Cetus requires a fresh venue admission.
+  Neither venue emits a second tier or reservation event. A missing pair marker or a different
+  Quote aborts with `EWrongCoinPair`. A changed tier aborts with `EInvalidTier`.
 - Passing the sealed `TreasuryCap` by value to `prepare`. Cetus takes it by mutable reference and
   Bluefin by immutable reference; the product's `new` takes it by value afterwards.
 - Preparing on Cetus without the product's admission of the venue, or with another product's
@@ -2966,6 +2969,9 @@ change it.
    Registration also emits `delayed::DelayedCreated` for the share and for the cap.
 4. Blast's admin for each product adds the partner to that product's list.
 
+Before registration, scheduling and application, verify the proposed ID resolves to
+a live `PartnerCap` from the original partners package held by the agreed managing
+address. Ownership can change after the check.
 `blast_partners::blast_partners::register` accepts any ID as the cap. Confirm on
 chain that the `Partner`'s applied `cap_id.value` equals your cap's ID; a wrong
 ID can only be fixed by proposing a new cap and applying it seven days later.
@@ -6010,6 +6016,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 36 | `ESaleTokenNotUnregulated` | The sale currency must be confirmed unregulated; regulated and unknown legacy currencies are not allowed. |
 | 37 | `EAboveFeePolicy` | A sale fee override cannot exceed the currently applied fee policy. |
 | 38 | `EProtocolFeesIncreased` | A shared sale's fee override may only keep or lower each of its rates. |
+| 39 | `EQuoteCurrencyRequired` | Adding a Quote requires the corresponding currency object. |
 
 ### `blast_presale::blast_presale`
 
@@ -6608,7 +6615,17 @@ public struct VenueKey() has copy, drop, store;
 #### Functions
 
 ```move
-/// Allows or disallows `Quote` for presales created afterward; existing ones keep it.
+/// Admits a Quote currency for future presales. The typed registry object proves
+/// that the type names a currency. ListingAdmin still vets its economic properties.
+public fun allow_quote<Quote>(
+    self: &mut CreationPolicy,
+    package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::ListingAdmin>,
+    _: &Currency<Quote>,
+)
+
+/// Delists a Quote for future presales. The original signature remains available for
+/// removal even when a currency object is unavailable. Use `allow_quote` for additions.
 public fun set_quote_allowed<Quote>(
     self: &mut CreationPolicy,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
@@ -8177,9 +8194,9 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | --- | --- | --- |
 | 0 | `EInvalidCoinOrder` | `CoinA` and `CoinB` must follow the Cetus coin order. |
 | 1 | `EPositionPoolMismatch` | The pool must be the vault's own pool. |
-| 2 | `EWrongCoinPair` | `CoinA` and `CoinB` must be exactly the sale's Meme and Quote. |
-| 3 | `EInvalidTier` | A Bluefin tier needs a tick spacing in 1..=400 and a fee rate in 1..=20,000. |
-| 4 | `ESymbolTooLong` | A Bluefin Meme symbol must be at most 32 bytes. |
+| 2 | `EWrongCoinPair` | The coin pair must match the prepared pair on retry and the sale pair on migration. |
+| 3 | `EInvalidTier` | A Bluefin tier needs a tick spacing in 1..=400 and a fee rate in 1..=20,000. A retry on either venue must match the original tier. |
+| 4 | `ESymbolTooLong` | Each Bluefin coin symbol must be at most 32 bytes. |
 | 5 | `EInvalidAutoLpPrice` | Auto-LP needs positive ordered bounds containing the current pool sqrt price. |
 
 ### `blast_migrators::blast_migrators`
@@ -8221,6 +8238,9 @@ public struct PoolTier has copy, drop, store {
 
 /// Sealed `VenueConfig` field name for the Meme type's Bluefin pool tier.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
+
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
 ```
 
 #### Functions
@@ -8234,6 +8254,8 @@ public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 /// Bluefin checks the tier only when migration creates the pool, and a sale cannot change its
 /// tier, so the same bounds apply here first. The pool and its position store the Meme symbol, so
 /// it is bounded here too.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
     venue_config: &mut venue_config::VenueConfig,
@@ -8358,6 +8380,9 @@ public struct CreationCapKey<phantom Meme>() has copy, drop, store;
 /// Sealed `VenueConfig` field name for the Meme type's Cetus tick spacing.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
+
 /// Transient dynamic-field name `cast` uses to retype a coin or balance.
 public struct CastKey() has copy, drop, store;
 ```
@@ -8373,6 +8398,8 @@ public struct CastKey() has copy, drop, store;
 /// can leave the sale's custody; the pair is registered at `tick_spacing`, and the spacing is
 /// recorded. Aborts, leaving Cetus unchanged, when Cetus does not register the spacing or refuses
 /// the pair at it, so the creator can choose another tier or venue instead.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
     venue_config: &mut venue_config::VenueConfig,

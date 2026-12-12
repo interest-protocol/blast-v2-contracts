@@ -45,6 +45,9 @@ public struct CreationCapKey<phantom Meme>() has copy, drop, store;
 /// Sealed `VenueConfig` field name for the Meme type's Cetus tick spacing.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
+
 /// Transient dynamic-field name `cast` uses to retype a coin or balance.
 public struct CastKey() has copy, drop, store;
 
@@ -58,6 +61,8 @@ public struct CastKey() has copy, drop, store;
 /// can leave the sale's custody; the pair is registered at `tick_spacing`, and the spacing is
 /// recorded. Aborts, leaving Cetus unchanged, when Cetus does not register the spacing or refuses
 /// the pair at it, so the creator can choose another tier or venue instead.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
     venue_config: &mut VenueConfig,
@@ -72,24 +77,32 @@ public fun prepare<Meme, Quote>(
     // Aborts unless Cetus registers the spacing.
     let _ = config::get_fee_rate(tick_spacing, cetus_config);
 
-    let pool_creation_cap = factory::mint_pool_creation_cap(
-        cetus_config,
-        pools,
-        sealed_treasury_cap.treasury_cap_mut(admission, Venue()),
-        ctx,
-    );
-    factory::register_permission_pair<Meme, Quote>(
-        cetus_config,
-        pools,
-        tick_spacing,
-        &pool_creation_cap,
-        ctx,
-    );
-    let pool_creation_cap_id = object::id(&pool_creation_cap);
-    venue_config.add_object(CreationCapKey<Meme>(), pool_creation_cap);
-    venue_config.add_value(PoolTierKey<Meme>(), tick_spacing);
-
-    events::cetus_pool_reserved<Meme, Quote>(pool_creation_cap_id, tick_spacing);
+    let treasury_cap = sealed_treasury_cap.treasury_cap_mut(admission, Venue());
+    let pair = PreparedPairKey<Meme, Quote>();
+    if (venue_config.has_value(PoolTierKey<Meme>())) {
+        assert!(venue_config.has_value(pair), blast_migrators::errors::wrong_coin_pair!());
+        let spacing: u32 = *venue_config.value(PoolTierKey<Meme>());
+        assert!(spacing == tick_spacing, blast_migrators::errors::invalid_tier!());
+    } else {
+        let pool_creation_cap = factory::mint_pool_creation_cap(
+            cetus_config,
+            pools,
+            treasury_cap,
+            ctx,
+        );
+        factory::register_permission_pair<Meme, Quote>(
+            cetus_config,
+            pools,
+            tick_spacing,
+            &pool_creation_cap,
+            ctx,
+        );
+        let pool_creation_cap_id = object::id(&pool_creation_cap);
+        venue_config.add_object(CreationCapKey<Meme>(), pool_creation_cap);
+        venue_config.add_value(PoolTierKey<Meme>(), tick_spacing);
+        venue_config.add_value(pair, true);
+        events::cetus_pool_reserved<Meme, Quote>(pool_creation_cap_id, tick_spacing);
+    };
 
     migration::issue_ticket(Venue())
 }

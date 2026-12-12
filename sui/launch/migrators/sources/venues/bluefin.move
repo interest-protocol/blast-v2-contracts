@@ -26,6 +26,9 @@ public struct PoolTier has copy, drop, store {
 /// Sealed `VenueConfig` field name for the Meme type's Bluefin pool tier.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
+
 // === Public Functions ===
 
 /// Prepares `Meme` for a Bluefin sale in `Quote` at the creator's tier, recording the tier, and
@@ -36,6 +39,8 @@ public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 /// Bluefin checks the tier only when migration creates the pool, and a sale cannot change its
 /// tier, so the same bounds apply here first. The pool and its position store the Meme symbol, so
 /// it is bounded here too.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
     venue_config: &mut VenueConfig,
@@ -56,9 +61,16 @@ public fun prepare<Meme, Quote>(
         blast_migrators::errors::symbol_too_long!(),
     );
 
-    venue_config.add_value(PoolTierKey<Meme>(), PoolTier { tick_spacing, fee_rate });
-
-    events::bluefin_pool_tier_recorded<Meme, Quote>(tick_spacing, fee_rate);
+    let pair = PreparedPairKey<Meme, Quote>();
+    if (venue_config.has_value(PoolTierKey<Meme>())) {
+        assert!(venue_config.has_value(pair), blast_migrators::errors::wrong_coin_pair!());
+        let tier: PoolTier = *venue_config.value(PoolTierKey<Meme>());
+        assert!(tier == PoolTier { tick_spacing, fee_rate }, blast_migrators::errors::invalid_tier!());
+    } else {
+        venue_config.add_value(PoolTierKey<Meme>(), PoolTier { tick_spacing, fee_rate });
+        venue_config.add_value(pair, true);
+        events::bluefin_pool_tier_recorded<Meme, Quote>(tick_spacing, fee_rate);
+    };
 
     migration::issue_ticket(Venue())
 }

@@ -255,6 +255,45 @@ fn cetus_pool_cannot_be_pre_created_before_prepare() -> Result<()> {
     Ok(())
 }
 
+/// A discarded ticket must not strand the unique Cetus reservation.
+#[test]
+fn cetus_recovers_a_discarded_ticket_only_at_the_reserved_tier() -> Result<()> {
+    let mut w = World::new(Case::CetusMemeA)?;
+    let ticket = w.publish_ticket()?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let version = w.shared(&mut b, w.migrators_version, false)?;
+    let venue_config = w.shared(&mut b, w.venue_config, true)?;
+    let config = w.shared(&mut b, w.config, false)?;
+    let cetus_config = w.shared(&mut b, w.venue("cetus_global_config"), false)?;
+    let pools = w.shared(&mut b, w.venue("cetus_pools"), true)?;
+    let sealed = b.obj(w.h.owned(ticket.sealed_treasury_cap))?;
+    let witness = tag(&format!("{}::cetus::Venue", w.migrators));
+    let admission = call(&mut b, w.blast, "launch_config", "venue_admission", vec![witness], vec![config]);
+    let spacing = b.pure(w.cetus_tier.0)?;
+    let pair = vec![ticket.meme.clone(), w.quote()];
+    let prepared = call(&mut b, w.migrators, "cetus", "prepare", pair.clone(),
+        vec![version, venue_config, cetus_config, pools, sealed, admission, spacing]);
+    call(&mut b, w.core, "migration", "redeem_ticket", pair, vec![prepared]);
+    let first = w.h.execute(b.finish())?;
+    first.assert_success();
+    ensure!(w.events::<CetusPoolReserved>(&first, "CetusPoolReserved").len() == 1);
+
+    let split = initial_split();
+    let changed = w.create_launch_pt(&ticket, &split, (CETUS_UNADMITTED_SPACING, 0))?;
+    let watched = [ticket.sealed_treasury_cap, w.venue_config, w.venue("cetus_pools")];
+    let expected = Expected::Abort { package: w.migrators, module: "cetus", code: INVALID_TIER };
+    w.h.assert_rolled_back(changed, expected, &watched, &[w.h.sender])?;
+
+    let retry = w.create_launch_pt(&ticket, &split, w.cetus_tier)?;
+    let created = w.h.execute(retry)?;
+    created.assert_success();
+    ensure!(created.created(&w.h, "launch", "Launch").len() == 1);
+    ensure!(created.consumed(ticket.sealed_treasury_cap));
+    ensure!(w.events::<CetusPoolReserved>(&created, "CetusPoolReserved").is_empty());
+    ensure!(venue_events::<MintPoolCreationCap>(&created, "factory", "MintPoolCreationCap").is_empty());
+    Ok(())
+}
+
 fn buybacks_burn_native_supply(case: Case, exhaust_liquidity: bool) -> Result<()> {
     let mut world = World::new_with_supply(case, true)?;
     if exhaust_liquidity {

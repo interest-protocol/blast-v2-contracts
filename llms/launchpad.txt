@@ -1246,7 +1246,8 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
 
 1. **Prepare** (creation PTB): the venue records the coin's tier in `VenueConfig` and returns a
    `VenueTicket<Meme, Quote>`; the product's `new` redeems it and stores the venue. A coin is
-   prepared once: its records are write-once.
+   prepared once. The records are write-once. A later call can reissue a lost ticket
+   while the creator still holds the seal.
 2. **Sale**: the launch trades until `MigrationReady`, or the presale fills (product guides).
 3. **Migrate**: in one PTB the product's `migrate` returns the sale's `Migration`, and the venue's
    `migrate` redeems it, creates the pool, and creates and shares the vault. A `Migration` cannot be
@@ -1513,7 +1514,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 
 ### Time rules
 
-- Preparation happens only in the sale's creation PTB; the tier never changes afterwards.
+- Prepare in the sale's creation PTB. The pair and tier stay fixed on retry.
 - The venue adds no migration deadline: the product decides when its `migrate` may return a
   `Migration`, and its migration pause bit stops it.
 - A proposed fee split waits a fixed 48 hours; once ready it stays ready until someone settles and
@@ -1574,9 +1575,10 @@ the same transactions.
 
 ### Pitfalls
 
-- Calling `prepare` outside the creation PTB. The `VenueTicket` cannot be stored, so prepare and the
-  product's creation calls (for a launch, `launch::new`, `launch::finalize`, and `launch::share`)
-  share one PTB.
+- Consuming a ticket without starting a sale. The holder of the still-sealed cap can
+  call `prepare` again with the same pair and tier. Cetus requires a fresh venue admission.
+  Neither venue emits a second tier or reservation event. A missing pair marker or a different
+  Quote aborts with `EWrongCoinPair`. A changed tier aborts with `EInvalidTier`.
 - Passing the sealed `TreasuryCap` by value to `prepare`. Cetus takes it by mutable reference and
   Bluefin by immutable reference; the product's `new` takes it by value afterwards.
 - Preparing on Cetus without the product's admission of the venue, or with another product's
@@ -2203,6 +2205,9 @@ change it.
    Registration also emits `delayed::DelayedCreated` for the share and for the cap.
 4. Blast's admin for each product adds the partner to that product's list.
 
+Before registration, scheduling and application, verify the proposed ID resolves to
+a live `PartnerCap` from the original partners package held by the agreed managing
+address. Ownership can change after the check.
 `blast_partners::blast_partners::register` accepts any ID as the cap. Confirm on
 chain that the `Partner`'s applied `cap_id.value` equals your cap's ID; a wrong
 ID can only be fixed by proposing a new cap and applying it seven days later.
@@ -3711,9 +3716,9 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | --- | --- | --- |
 | 0 | `EInvalidCoinOrder` | `CoinA` and `CoinB` must follow the Cetus coin order. |
 | 1 | `EPositionPoolMismatch` | The pool must be the vault's own pool. |
-| 2 | `EWrongCoinPair` | `CoinA` and `CoinB` must be exactly the sale's Meme and Quote. |
-| 3 | `EInvalidTier` | A Bluefin tier needs a tick spacing in 1..=400 and a fee rate in 1..=20,000. |
-| 4 | `ESymbolTooLong` | A Bluefin Meme symbol must be at most 32 bytes. |
+| 2 | `EWrongCoinPair` | The coin pair must match the prepared pair on retry and the sale pair on migration. |
+| 3 | `EInvalidTier` | A Bluefin tier needs a tick spacing in 1..=400 and a fee rate in 1..=20,000. A retry on either venue must match the original tier. |
+| 4 | `ESymbolTooLong` | Each Bluefin coin symbol must be at most 32 bytes. |
 | 5 | `EInvalidAutoLpPrice` | Auto-LP needs positive ordered bounds containing the current pool sqrt price. |
 
 ### `blast_migrators::blast_migrators`
@@ -3755,6 +3760,9 @@ public struct PoolTier has copy, drop, store {
 
 /// Sealed `VenueConfig` field name for the Meme type's Bluefin pool tier.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
+
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
 ```
 
 #### Functions
@@ -3768,6 +3776,8 @@ public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 /// Bluefin checks the tier only when migration creates the pool, and a sale cannot change its
 /// tier, so the same bounds apply here first. The pool and its position store the Meme symbol, so
 /// it is bounded here too.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
     venue_config: &mut venue_config::VenueConfig,
@@ -3892,6 +3902,9 @@ public struct CreationCapKey<phantom Meme>() has copy, drop, store;
 /// Sealed `VenueConfig` field name for the Meme type's Cetus tick spacing.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
+
 /// Transient dynamic-field name `cast` uses to retype a coin or balance.
 public struct CastKey() has copy, drop, store;
 ```
@@ -3907,6 +3920,8 @@ public struct CastKey() has copy, drop, store;
 /// can leave the sale's custody; the pair is registered at `tick_spacing`, and the spacing is
 /// recorded. Aborts, leaving Cetus unchanged, when Cetus does not register the spacing or refuses
 /// the pair at it, so the creator can choose another tier or venue instead.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
     venue_config: &mut venue_config::VenueConfig,

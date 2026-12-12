@@ -163,6 +163,10 @@ const EAboveFeePolicy: u64 = 37;
 /// A shared sale's fee override may only keep or lower each of its rates.
 const EProtocolFeesIncreased: u64 = 38;
 
+#[test_only]
+/// Adding a Quote requires the corresponding currency object.
+const EQuoteCurrencyRequired: u64 = 39;
+
 macro public(package) fun unguarded_delay(): u64 { 0 }
 
 macro public(package) fun allowance_unchanged(): u64 { 1 }
@@ -240,3 +244,5 @@ macro public(package) fun sale_token_not_unregulated(): u64 { 36 }
 macro public(package) fun above_fee_policy(): u64 { 37 }
 
 macro public(package) fun protocol_fees_increased(): u64 { 38 }
+
+macro public(package) fun quote_currency_required(): u64 { 39 }

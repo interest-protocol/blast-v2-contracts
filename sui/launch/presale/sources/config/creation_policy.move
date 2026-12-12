@@ -33,7 +33,25 @@ fun init(ctx: &mut TxContext) {
 
 // === Public Functions ===
 
-/// Allows or disallows `Quote` for presales created afterward; existing ones keep it.
+/// Admits a Quote currency for future presales. The typed registry object proves
+/// that the type names a currency. ListingAdmin still vets its economic properties.
+public fun allow_quote<Quote>(
+    self: &mut CreationPolicy,
+    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+    _: &AdminWitness<ListingAdmin>,
+    _: &Currency<Quote>,
+) {
+    package_version.assert_current(constants::version!());
+
+    let quote = type_name::with_original_ids<Quote>();
+    assert!(!self.allowed_quotes.contains(&quote), blast_presale::errors::allowance_unchanged!());
+
+    self.allowed_quotes.insert(quote);
+    events::quote_allowed<Quote>(true);
+}
+
+/// Delists a Quote for future presales. The original signature remains available for
+/// removal even when a currency object is unavailable. Use `allow_quote` for additions.
 public fun set_quote_allowed<Quote>(
     self: &mut CreationPolicy,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -42,15 +60,12 @@ public fun set_quote_allowed<Quote>(
 ) {
     package_version.assert_current(constants::version!());
 
+    assert!(!allowed, blast_presale::errors::quote_currency_required!());
     let quote = type_name::with_original_ids<Quote>();
-    assert!(
-        self.allowed_quotes.contains(&quote) != allowed,
-        blast_presale::errors::allowance_unchanged!(),
-    );
+    assert!(self.allowed_quotes.contains(&quote), blast_presale::errors::allowance_unchanged!());
 
-    if (allowed) self.allowed_quotes.insert(quote) else self.allowed_quotes.remove(&quote);
-
-    events::quote_allowed<Quote>(allowed);
+    self.allowed_quotes.remove(&quote);
+    events::quote_allowed<Quote>(false);
 }
 
 /// Admits a venue's witness type after the applied admission delay. An admitted venue's tickets
@@ -340,4 +355,4 @@ use blast_presale::{
 
 use std::type_name::{Self, TypeName};
 
-use sui::{clock::Clock, vec_set::{Self, VecSet}};
+use sui::{clock::Clock, coin_registry::Currency, vec_set::{Self, VecSet}};

@@ -239,7 +239,16 @@ upgrade, or replace an on-chain package.
    partner cap IDs, controlled recipient addresses and witness roles. Prepare and
    consume a venue ticket atomically. For Boosts, verify the specific published
    lineage and cap custody before relying on ADR 0142.
-5. The separate `scripts/fresh-governance.patch` targets new publications only.
+5. Revalidate any previously listed presale Quote before activation. Delist invalid
+   entries and update admin clients to pass the matching Currency to `allow_quote`.
+   Confirm there are no abandoned legacy reservations. A missing pair marker
+   blocks ticket reissue and leaves normal migration unchanged.
+6. Before partner registration, cap scheduling and application run
+   `python3 scripts/check_partner_cap.py <cap_id> <expected_owner>` with Python 3.11+
+   using the managing address agreed independently with the partner. Check the ID
+   against the actual transaction or pending proposal. This reads mainnet and
+   rejects wrapped caps. Recheck after settlement because ownership can change.
+7. The separate `scripts/fresh-governance.patch` targets new publications only.
    Run `bash scripts/test_fresh_governance.sh` to apply and test it in a temporary
    tree. Production sources and deployment identities remain pinned. Fresh clients
    must call `accept_admin` before sign-in and use `keep_cap` on new controllers.

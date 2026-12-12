@@ -67,8 +67,11 @@ venue package over `blast_core` that creates no vault.
 - **Creator-chosen venue tiers.** The creator passes the pool tier to the
   venue's `prepare`, which validates it against the venue and records it in
   `venue_config::VenueConfig` before the product's `new` redeems the ticket; migration
-  reads it from there and never trusts a migration caller. There are no
-  administrator tier pins or compiled defaults. Cetus fixes the fee rate of each
+  reads it from there and never trusts a migration caller. The sealed-cap holder
+  can retry a discarded ticket only with the recorded pair and tier. The typed
+  pair marker is written with the original tier. Older reservations without that
+  marker cannot be retried. Ordinary migrations still read the original tier.
+  A Bluefin recovery without a prior tier uses spacing 60 and fee rate 3,000. Cetus fixes the fee rate of each
   registered tick spacing, so `cetus::prepare` takes only the tick spacing;
   Bluefin checks its bounds only when a pool is created, so `bluefin::prepare`
   applies them first. `VenueConfig` keeps only write-once venue records, under

@@ -23,6 +23,12 @@ mask without a history of pauses.
   route remains available. The notice and its application use the existing generic
   delayed action events. An unprepared Bluefin recovery uses spacing 60 and rate
   3,000. Cetus still needs a reservation. Neither route guarantees venue acceptance.
+- Require ListingAdmin to present the matching currency object to add a presale
+  Quote. Keep the existing setter for delisting. Existing entries require review.
+- Record a typed pair marker alongside each new venue tier. Until the product
+  consumes the seal, its holder can request the same ticket again. Repeat the
+  venue checks and reuse the original reservation. Never infer a pair from
+  legacy tier data alone.
 - Bound both Bluefin symbols at 32 bytes, omit both icons and surrender management
   to the zero address before opening a position. Forfeit external emissions on
   locked and auto-LP positions on both venues.

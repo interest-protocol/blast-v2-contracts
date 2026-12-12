@@ -833,8 +833,8 @@ impl World {
         let policy = b.obj(h.shared(creation_policy[0], true))?;
         let version_arg = b.obj(h.shared(version, false))?;
         let clock = b.obj(h.shared(SUI_CLOCK_OBJECT_ID, false))?;
-        let allowed = b.pure(true)?;
-        call(&mut b, presale, "creation_policy", "set_quote_allowed", vec![quote_type.clone()], vec![policy, version_arg, listing, allowed]);
+        let currency_arg = b.obj(h.shared(quote_currency, false))?;
+        call(&mut b, presale, "creation_policy", "allow_quote", vec![quote_type.clone()], vec![policy, version_arg, listing, currency_arg]);
         call(&mut b, presale, "creation_policy", "schedule_venue", vec![venue_type.clone()], vec![policy, version_arg, adapter, clock]);
         call(&mut b, presale, "creation_policy", "apply_venue", vec![venue_type], vec![policy, version_arg, clock]);
         let delay = b.pure(PUBLICATION_UPGRADE_DELAY_MS)?;
