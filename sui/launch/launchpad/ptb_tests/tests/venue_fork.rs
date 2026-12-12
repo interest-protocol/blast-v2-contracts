@@ -280,7 +280,9 @@ fn cetus_recovers_a_discarded_ticket_only_at_the_reserved_tier() -> Result<()> {
 
     let split = initial_split();
     let changed = w.create_launch_pt(&ticket, &split, (CETUS_UNADMITTED_SPACING, 0))?;
-    let watched = [ticket.sealed_treasury_cap, w.venue_config, w.venue("cetus_pools")];
+    let watched = [
+        ticket.ticket, ticket.sealed_treasury_cap, ticket.currency, w.venue_config, w.venue("cetus_pools"),
+    ];
     let expected = Expected::Abort { package: w.migrators, module: "cetus", code: INVALID_TIER };
     w.h.assert_rolled_back(changed, expected, &watched, &[w.h.sender])?;
 
