@@ -147,12 +147,15 @@ change it.
    Registration also emits `delayed::DelayedCreated` for the share and for the cap.
 4. Blast's admin for each product adds the partner to that product's list.
 
-Before registration, scheduling and application, verify the proposed ID resolves to
-a live `PartnerCap` from the original partners package held by the agreed managing
-address. Ownership can change after the check.
-`blast_partners::blast_partners::register` accepts any ID as the cap. Confirm on
-chain that the `Partner`'s applied `cap_id.value` equals your cap's ID; a wrong
-ID can only be fixed by proposing a new cap and applying it seven days later.
+Before registration, verify that the proposed ID resolves to a live `PartnerCap`
+from the original partners package held by the agreed managing address. Obtain
+the company's signed confirmation of the cap and proof of control of the payout
+address. Repeat these checks when scheduling and applying a cap change and
+before changing the recipient. Ownership can change after a check.
+
+Registration accepts any ID without recipient acceptance. Before product
+admission, confirm on chain that the applied `cap_id.value` and recipient match
+the agreement. Replacing a wrong cap ID takes a new proposal and a seven-day wait.
 
 #### Change where a partner pays you (cap holder)
 

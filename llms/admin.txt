@@ -229,8 +229,8 @@ or with different type arguments, are different roles.
 | --- | --- | --- |
 | `blast_admin::package_admin` | `blast_admin::package_admin::UpgradeAdmin<OTW>` (schedule, authorize and commit upgrades, schedule and execute immutability, change the upgrade notice), `blast_admin::package_admin::PauseAdmin<OTW>` (set pause bits), `blast_admin::package_admin::UnpauseAdmin<OTW>` (clear pause bits through the package's own unpause), `blast_admin::package_admin::CancelAdmin<OTW>` (cancel the pending upgrade action or notice change) | every upgradeable package, typed by its one-time witness `OTW` |
 | `blast_core::blast_domain` | `blast_domain::TreasuryAdmin`, `blast_domain::FeeAdmin`, `blast_domain::ListingAdmin`, `blast_domain::VenueAdmin`, `blast_domain::RewardsAdmin`, `blast_domain::BuybackAdmin`, `blast_domain::AutoLpAdmin`, `blast_domain::CreatorAdmin`, `blast_domain::ClaimSignerAdmin`, `blast_domain::CancelAdmin` | the launch products, the vault and the migrators |
-| `blast_sui::blast_sui_domain` | `blast_sui_domain::FeeAdmin` (schedule the redemption fee and its delay), `blast_sui_domain::CancelAdmin` (cancel a scheduled change to the vault's delayed values), `blast_sui_domain::ValidatorAdmin` (no function takes it yet) | Blast SUI |
-| `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule shares and caps) | partners |
+| `blast_sui::blast_sui_domain` | `blast_sui_domain::FeeAdmin` (schedule the redemption fee and its delay), `blast_sui_domain::CancelAdmin` (cancel a scheduled change to the vault's delayed values), `blast_sui_domain::ValidatorAdmin` (schedule validator admissions and delay changes, remove validators) | Blast SUI |
+| `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule and cancel share and cap changes) | partners |
 | `blast_boosts_core` | `blast_boosts_core::blast_boosts_core::VaultIssuer`, `blast_boosts_core::blast_boosts_core::RiskAdmin`, `blast_boosts_core::blast_boosts_core::ShutdownAdmin` | Boosts |
 
 Three `CancelAdmin` roles exist by design: `blast_admin::package_admin::CancelAdmin<OTW>`
@@ -260,13 +260,29 @@ holder may then delete it with `blast_acl::destroy_retired_super_admin_cap`.
 `PackageAdmin<OTW>` and `PackageVersion<OTW>`, version 1, every defined bit
 paused) → unpaused by the package's own `unpause` → upgraded any number of
 times (each commit advances the version by exactly one) → optionally
-immutable. The cap's upgrade policy is never narrowed: it stays compatible (0,
-the policy after a plain publish) until `blast_admin::package_admin::make_immutable`
+immutable. At wrap, operators must verify compatible policy (0).
+The deployed wrapper checks package and version but accepts a cap narrowed
+before custody. A correctly enrolled cap stays compatible until `blast_admin::package_admin::make_immutable`
 destroys it, the one terminal upgrade action. Narrowing is deliberately absent:
 under an additive or dependency-only policy a release cannot change existing
 modules, so it could not compile the next version, and after
 `blast_admin::package_admin::commit_upgrade_and_advance` every version-gated call
 would abort forever.
+
+### Operational constraints
+
+The root recipient must prove control before publication. Loss of the live
+root has no independent recovery path. Use separately controlled multisigs
+for administration and veto. An embedder of `delayed_map` must bound distinct
+pending keys. Index events by the trusted parent object ID and package as
+well as key type. A generic key type alone cannot authenticate its emitter.
+
+Use a constructible private package witness distinct from every one-time
+witness in the package. Verify each successor's compiled version before
+commit. The shared version advances on commit even if the build is wrong.
+Keep the upgrade delay guarded before destroying authority and revoke the
+upgrade role at destruction. The generic scheduler can still change a
+capless delay and an unguarded delay can prevent unpause.
 
 ### Flows
 

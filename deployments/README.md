@@ -219,9 +219,32 @@ and commit IDs as provenance. Their full Git history is imported here; see
 [utility verification](../docs/utilities.md). Consolidation does not publish,
 upgrade, or replace an on-chain package.
 
+## Release checks for shared administration consumers
+
+- Before granting roles, verify control of the live ACL root with a signed
+  challenge from the intended multisig. Verify the recipient before transfer.
+  Loss of the live root has no independent replacement path. Record separately
+  controlled upgrade and veto grants.
+- Verify that the package witness can be constructed by the consumer after
+  initialization. Check the native cap's package, initial version and compatible
+  policy before wrapping. Keep a nonzero upgrade notice and confirm no pending
+  reduction before releasing deposits or retiring authority.
+- Rehearse the exact next compiled version against the version advanced by
+  commit. Disclose the controlling multisigs and upgrade notice before issuance.
+- When destroying a managed cap, revoke the corresponding upgrade grant and
+  test pause release. Keep the delay guarded even after destruction. The shared
+  scheduler can still accept delay changes for a capless slot.
+- Confirm the partner company's control of the typed `PartnerCap` and receive
+  signed approval of its payout destination before registration or a change.
+  Recheck the applied values before product admission.
+- Before scheduling or applying a treasury destination, obtain proof of signing
+  control over the exact address and network. Check it again before withdrawal.
+  The treasury accepts a nonzero address without a recipient handshake.
+
 ## Release checks for the proposed launch recovery changes
 
-1. Reconcile the live native UpgradeCaps, pending digests, operational versions,
+1. Keep the published ACL and upgrade manager. Verify the existing role grants.
+   Reconcile the live native UpgradeCaps, pending digests, operational versions,
    pause masks and dependency IDs against the records before scheduling anything.
    Reject any artifact whose guarded version will differ from the committed version
    after the upgrade. Rebuild and re-review if another upgrade lands first.
@@ -237,8 +260,7 @@ upgrade, or replace an on-chain package.
 4. Require the fork checks in [ADR 0143](../docs/decisions/0143-launch-recovery-and-payouts.md).
    Confirm client discovery and redemption of credits. Verify live Quote assets,
    partner cap IDs, controlled recipient addresses and witness roles. Prepare and
-   consume a venue ticket atomically. For Boosts, verify the specific published
-   lineage and cap custody before relying on ADR 0142.
+   consume a venue ticket atomically.
 5. Revalidate any previously listed presale Quote before activation. Delist invalid
    entries and update admin clients to pass the matching Currency to `allow_quote`.
    Confirm there are no abandoned legacy reservations. A missing pair marker
@@ -248,9 +270,3 @@ upgrade, or replace an on-chain package.
    using the managing address agreed independently with the partner. Check the ID
    against the actual transaction or pending proposal. This reads mainnet and
    rejects wrapped caps. Recheck after settlement because ownership can change.
-7. The separate `scripts/fresh-governance.patch` targets new publications only.
-   Run `bash scripts/test_fresh_governance.sh` to apply and test it in a temporary
-   tree. Production sources and deployment identities remain pinned. Fresh clients
-   must call `accept_admin` before sign-in and use `keep_cap` on new controllers.
-   Plan new custody, ACL grants and downstream client integration independently.
-   No existing manager enrollment or admin grant migrates through this patch.

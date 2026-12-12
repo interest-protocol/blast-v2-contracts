@@ -46,10 +46,10 @@ mask without a history of pauses.
   notice survives another pause. Time during a later pause counts toward the hour.
 - Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
   for already funded rounds.
-- Review governance changes for fresh publications separately within this diff.
-  The candidate patch requires an owned, key-only admin grant to be accepted before
-  sign-in. A controller nomination has a 48-hour delay and a veto. Acceptance
-  invalidates the old controller ID. The old manager cannot release its native caps.
+- Keep the existing ACL and upgrade manager. Verify recipients before sending
+  either cap. The root can revoke a misplaced `AdminCap` by ID and grant a new
+  one. The immutable manager has no replacement path for a lost `ManagerCap`.
+  Keep it in multisig custody.
 
 ## Alternatives considered
 
@@ -70,7 +70,7 @@ need to submit a withdrawal transaction. Review object count and gas at maximum 
 
 ## Verification
 
-Run the Move suites and source boundaries, the fresh-governance script, the normalized
+Run the Move suites and source boundaries, the normalized
 ABI verifier and the PTB suites. Before release, test the following premises on a fork.
 
 - **Regulated withdrawal.** Allocate a regulated Quote to two addresses, restrict one
