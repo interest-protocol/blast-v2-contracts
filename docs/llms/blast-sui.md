@@ -26,7 +26,7 @@ Registry.
 | Object | Kind | Notes |
 | --- | --- | --- |
 | `blast_sui::vault::Vault` | shared singleton | holds both treasury caps (as dynamic object fields keyed `blast_sui::vault::TreasuryKey<CoinType>`), both coins' metadata caps and the receipt's display cap (keyed `blast_sui::vault::CapabilityKey<Capability>`), the delayed `validators` list, each listed pool's cached exchange rate (`pool_rates`), the fun and blast custody ledgers, and the delayed `redeem_fee`. Only one can exist: `blast_sui::vault::create` consumes both treasury caps. No call releases any capability. Every vault call takes it mutably, except `blast_sui::vault::unpause`. |
-| `package_version::PackageVersion<BLAST_SUI_PACKAGE>` | shared singleton | native commit version and three deposit pause bits. The vault pins this object and stores its serving generation and build |
+| `package_version::PackageVersion<BLAST_SUI_PACKAGE>` | shared singleton | holds the active package version and three deposit pause bits. Every vault call checks the compiled version first. |
 | `deposit_receipt::BlastSuiDepositReceipt` | owned, `key` only | a pending blastSUI deposit: `vault_id` and the native `StakedSui`. It cannot be transferred, wrapped, or deleted except by this package's calls. |
 | `blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>` | shared | seals the package `Publisher` and `UpgradeCap`, and holds the delayed upgrade slot |
 | `Coin<FUN_SUI>`, `Coin<BLAST_SUI>` | owned coins | unrestricted |
@@ -306,10 +306,9 @@ Admission lifecycle events come from `blast_admin::delayed_set`, typed by
 Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
-in one PTB. Commit advances the native version. The old build serves until
-the same role calls the candidate's `blast_sui::vault::activate_upgrade` with the vault,
-package admin and witness. Use a fresh marker for each candidate and increment
-the active generation by one. Only the latest committed package can activate.
+in one PTB. `blast_admin::package_admin::commit_upgrade_and_advance` increments
+the shared version in that transaction. Vault calls require the compiled version
+to match the shared version, including calls to redeem either coin.
 
 ### Economics
 
@@ -364,7 +363,7 @@ blastSUI). BPS are out of 10,000.
 
 The vault has no public getters; read object content over RPC, or use events.
 
-- Vault fields: `version_id`, `generation`, `active_build`, `validators` (the listed pools, any pending admissions, and the
+- Vault fields: `validators` (the listed pools, any pending admissions, and the
   delay), `pool_rates` (per pool: `epoch`, `verified_through`, `departed`, `sui`, `pool_tokens`), `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
   `active_stake`, `active_sui`), `redeem_fee` (its `value`, `delay_ms`, and any
@@ -415,7 +414,6 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiDonated` | `donate_sui` | `sui_in`, `custody` |
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
-| `blast_sui::events::BuildActivated` | `activate_upgrade` | `vault_id`, `previous`, `generation`, `build` |
 | `blast_sui::events::PoolUnwound` | refresh, `retire_departed_validator`, or `remove_validator` | `pool_id`, `custody` after it left |
 | `blast_sui::events::VaultSynced` | `sync`, `remove_validator` (after a refresh), `apply_validator` (no refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
@@ -456,10 +454,11 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 20 | `EMaxValidatorsReached` | schedule validator | remove or cancel one first |
 | 21 | `EValidatorStillActive` | retire departed validator | check membership and current pool entries |
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
-| 23 | `EInactiveBuild` | vault calls and activation | check the pinned version object, generation and marker ID |
 
-Build PTBs against the active package ID. A paused deposit aborts with code 21 from `blast_admin::package_version`. A
-role failure in `blast_acl::sign_in` aborts with `blast_admin` code 1 or 5.
+A version mismatch aborts with code 9 from `blast_admin::package_version`.
+Rebuild the PTB against the package whose compiled version matches the shared
+version. A paused deposit aborts with code 21 from the same module. A role
+failure in `blast_acl::sign_in` aborts with `blast_admin` code 1 or 5.
 
 ### Pitfalls
 
@@ -478,7 +477,8 @@ role failure in `blast_acl::sign_in` aborts with `blast_admin` code 1 or 5.
 - The fee applies to every blastSUI redemption, however small or large.
 - Vault calls take the shared `Vault` mutably, so vault transactions are
   sequenced through consensus.
-- After activation, older vault calls abort with code 23. Receipt cancellation remains independent.
+- After an upgrade, use the new package ID for vault calls. Receipt cancellation
+  remains independent of the shared version.
 
 ### Q&A
 

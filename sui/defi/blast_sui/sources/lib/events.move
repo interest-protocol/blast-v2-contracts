@@ -5,13 +5,6 @@ module blast_sui::events;
 
 // === Public Types ===
 
-public struct BuildActivated has copy, drop {
-    vault_id: ID,
-    previous: u64,
-    generation: u64,
-    build: address,
-}
-
 /// One ledger's native stake in one pool after a completed transition.
 ///
 /// `active_sui` is the floor valuation of `active_pool_tokens` at the pool's last applied
@@ -169,10 +162,6 @@ public struct PoolUnwound has copy, drop {
 }
 
 // === Package Functions ===
-
-public(package) fun build_activated(vault_id: ID, previous: u64, generation: u64, build: address) {
-    blast_sui::blast_events::emit_event(BuildActivated { vault_id, previous, generation, build });
-}
 
 /// Constructs one ledger's position snapshot without emitting it.
 public(package) fun position_custody(
@@ -367,11 +356,6 @@ public struct LedgerTotals has copy, drop {
 }
 
 // === Test-Only Functions ===
-
-#[test_only]
-public fun activation_fields(self: &BuildActivated): (ID, u64, u64, address) {
-    (self.vault_id, self.previous, self.generation, self.build)
-}
 
 #[test_only]
 public fun collect<T: copy + drop>(): vector<T> {

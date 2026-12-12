@@ -22,11 +22,6 @@ verified epoch. Preserve the rate epoch separately from search progress.
 Require current rates for claims and delegation. Round the retained pool
 tokens up to cover fun backing and measure yield by the actual fun debit.
 
-Pin the version object for pauses. Keep the serving generation and marker
-ID on the vault. Native upgrade commit leaves exits on the active build.
-UpgradeAdmin separately activates the latest build for the next generation.
-Rehearse both steps and give every candidate a fresh marker.
-
 ## Consequences
 
 A stale pool can still delay claims until retirement. A redemption needing
