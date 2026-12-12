@@ -8,6 +8,13 @@ module blast_boosts_aftermath::snapshot_tests;
 // === Tests ===
 
 #[test]
+fun collateral_debt_is_repaid_at_face_value_before_the_haircut() {
+    assert_eq!(snapshot::deficit_with_debt_for_testing(0), 40);
+    assert_eq!(snapshot::deficit_with_debt_for_testing(neg(5_000_000_000_000)), 35);
+    assert_eq!(snapshot::deficit_with_debt_for_testing(neg(20_000_000_000_000)), 20);
+}
+
+#[test]
 fun cash_liquidity_rounds_budget_down_and_shortfall_up() {
     let cash = snapshot::cash_liquidity_for_testing(
         2,

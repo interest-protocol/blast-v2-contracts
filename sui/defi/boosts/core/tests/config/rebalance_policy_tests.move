@@ -266,12 +266,12 @@ fun every_limit_price_matches_the_rounding_reference_and_stays_inside_its_bound(
                     } else {
                         reference * (10_000 + slippage_bps) / 10_000 / tick * tick
                     };
-                    // A tick wider than the bound leaves no admissible price; production aborts there.
-                    if (expected.diff(reference) * 10_000 <= slippage_bps * reference) {
+                    // Only a bid below the first tick lacks a positive limit.
+                    if (expected > 0) {
                         let limit = bound.limit_price(reference, is_ask, tick);
                         assert_eq!(limit, expected);
                         assert!(limit % tick == 0 && limit > 0);
-                        bound.assert_execution(reference, limit);
+                        bound.assert_order_execution(reference, limit, is_ask);
                     };
                 });
                 tick = tick + 1;
@@ -300,15 +300,26 @@ fun a_bid_limit_rejects_a_tick_wider_than_its_bound() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EExecutionOutsideMaxSlippage, location = blast_boosts_core::policy)]
-fun an_ask_limit_rejects_a_tick_wider_than_its_bound() {
-    standard_policy().execution_bound(false).limit_price(1_000_000, true, 3_000_000);
+fun directional_limits_accept_improvement_and_cap_bids_at_the_last_tick() {
+    let bound = standard_policy().execution_bound(false);
+    assert_eq!(bound.limit_price(1_000_000, true, 3_000_000), 3_000_000);
+    assert_eq!(bound.limit_price(1_000_000, false, 600_000), 600_000);
+    bound.assert_order_execution(1_000_000, 3_000_000, true);
+    bound.assert_order_execution(1_000_000, 600_000, false);
+    let max = std::u64::max_value!();
+    assert_eq!(bound.limit_price(max, false, 10), max - max % 10);
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EArithmeticOverflow, location = blast_boosts_core::policy)]
-fun a_bid_limit_rejects_a_reference_it_cannot_widen_within_u64() {
-    standard_policy().execution_bound(false).limit_price(std::u64::max_value!(), false, 1);
+#[expected_failure(abort_code = errors::EExecutionOutsideMaxSlippage, location = blast_boosts_core::policy)]
+fun a_sell_cannot_cross_the_lower_edge() {
+    standard_policy().execution_bound(false).assert_order_execution(1_000_000, 989_999, true);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EExecutionOutsideMaxSlippage, location = blast_boosts_core::policy)]
+fun a_buy_cannot_cross_the_upper_edge() {
+    standard_policy().execution_bound(false).assert_order_execution(1_000_000, 1_010_001, false);
 }
 
 // --- Unwind Bound ---

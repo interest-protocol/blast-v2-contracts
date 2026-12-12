@@ -31,6 +31,16 @@ public struct Fixture {
 
 // === Tests ===
 
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun permissionless_retirement_cannot_remove_a_current_validator() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+
 // List
 
 #[test]
@@ -687,6 +697,52 @@ fun smallest_first_breaks_ties_by_list_order() {
 // Refresh
 
 #[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun mint_rejects_a_departed_pool_still_holding_active_tokens() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.mint(pool, 2 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun request_rejects_a_departed_pool_still_holding_active_tokens() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.request(pool, 2 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun safe_mode_gap_alone_cannot_authorize_retirement() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch_safe_mode();
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+#[test]
+fun safe_mode_finds_the_latest_rate_across_skipped_syncs() {
+    let mut fixture = start(1, 1);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch_with_rewards(1_000);
+    let last_normal;
+    fixture.next_tx!(USER, |f| last_normal = f.ctx!().epoch());
+    fixture.advance_epoch_safe_mode();
+    fixture.advance_epoch_safe_mode();
+    let (observed, _, _) = fixture.sync().rate_of(pool).exchange_rate_fields();
+    assert_eq!(observed, last_normal);
+    fixture.end();
+}
+
+#[test]
 fun safe_mode_keeps_every_pool_at_its_cached_rate() {
     let mut fixture = start(3, 3);
     let pools = fixture.pools();
@@ -730,10 +786,11 @@ fun every_listed_pool_departing_at_once_leaves_an_empty_solvent_vault() {
     fixture.depart(1);
     fixture.depart(2);
     fixture.advance_epoch();
+    pools.do_ref!(|id| fixture.retire_departed(*id));
     let custody = fixture.sync();
 
     assert!(custody.vault_custody_pools().is_empty());
-    assert_eq!(events::collect<events::PoolUnwound>().length(), 3);
+    assert_eq!(events::collect<events::PoolUnwound>().length(), 0);
     fixture.redeem_fun(2 * MIST_PER_SUI);
 
     fixture.end();
@@ -765,6 +822,7 @@ fun address_reuse_retires_the_old_pool_when_the_new_pool_is_itself_listed() {
     assert!(new_pool != pools[0]);
 
     fixture.admit(new_pool);
+    fixture.retire_departed(pools[0]);
     fixture.sync();
     assert_eq!(fixture.pools(), vector[new_pool]);
 
@@ -1037,7 +1095,7 @@ fun a_redemption_across_every_position_at_the_cap_keeps_backing() {
 }
 
 #[test]
-fun every_position_at_the_cap_departing_in_one_refresh_keeps_exits_whole() {
+fun isolated_retirement_at_the_validator_cap_keeps_exits_whole() {
     let max = constants::max_validators!();
     let mut fixture = start(max + 1, max);
     let pools = fixture.pools();
@@ -1054,10 +1112,11 @@ fun every_position_at_the_cap_departing_in_one_refresh_keeps_exits_whole() {
 
     max.do!(|index| fixture.depart(index));
     fixture.advance_epoch();
+    pools.do_ref!(|id| fixture.retire_departed(*id));
     let custody = fixture.sync();
 
     assert!(custody.vault_custody_pools().is_empty());
-    assert_eq!(events::collect<events::PoolUnwound>().length(), max);
+    assert_eq!(events::collect<events::PoolUnwound>().length(), 0);
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     assert!(fun_custody.pool_assets() >= fun_supply);
     fixture.redeem_fun(max * 5 * MIST_PER_SUI);
@@ -1090,7 +1149,7 @@ fun a_redemption_at_the_low_water_mark_never_breaks_backing_across_positions() {
 }
 
 #[test]
-fun a_departure_a_multi_position_redemption_and_an_unwind_fit_one_transaction() {
+fun healthy_positions_fund_a_redemption_before_isolated_retirement() {
     let mut fixture = start_with_active_fun(3);
     let pools = fixture.pools();
     let reserve = constants::fun_rounding_reserve_mist!();
@@ -1103,6 +1162,8 @@ fun a_departure_a_multi_position_redemption_and_an_unwind_fit_one_transaction() 
     fixture.advance_epoch();
 
     let custody = fixture.redeem_fun(10 * MIST_PER_SUI);
+    assert_eq!(fixture.pools(), pools);
+    fixture.retire_departed(pools[1]);
     assert_eq!(fixture.pools(), vector[pools[0], pools[2]]);
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     assert!(fun_custody.pool_assets() >= fun_supply);
@@ -1196,9 +1257,11 @@ fun random_sequences_across_pools_reconcile_every_ledger_and_supply() {
             },
             6 => {
                 if (next_departure < 5) {
+                    let departed = fixture.pool_of(next_departure);
                     fixture.depart(next_departure);
                     next_departure = next_departure + 1;
                     fixture.advance_epoch();
+                    fixture.retire_departed(departed);
                     fixture.sync();
                 };
             },
@@ -1209,7 +1272,9 @@ fun random_sequences_across_pools_reconcile_every_ledger_and_supply() {
             },
             8 => {
                 if (!reused && next_departure < 5) {
+                    let old = fixture.pool_of(next_departure);
                     fixture.rejoin_at_same_address(next_departure);
+                    fixture.retire_departed(old);
                     next_departure = next_departure + 1;
                     reused = true;
                     fixture.sync();
@@ -1693,6 +1758,12 @@ fun remove(self: &mut Fixture, pool_id: ID): events::VaultCustody {
     });
 
     events::collect_one<events::VaultSynced>(0).vault_synced_custody()
+}
+
+fun retire_departed(self: &mut Fixture, id: ID) {
+    self.next_tx!(USER, |f| {
+        f.vault!().retire_departed_validator(&f.version, f.system!(), id, f.ctx!());
+    });
 }
 
 /// The genesis validator at `index` requests removal, effective at the next epoch change.

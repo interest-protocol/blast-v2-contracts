@@ -2943,6 +2943,10 @@ change it.
    `PartnerCap`; send it with a TransferObjects command to the address that will
    manage your deals (for example your multisig).
 2. Give Blast the cap's object ID, the recipient address, and the agreed share.
+   Before registration verify the exact on-chain PartnerCap type and owner.
+   Obtain the company's signed confirmation of the cap and proof of control of
+   the recipient. Repeat these checks on changes. The contract accepts an ID
+   at registration and has no recipient acceptance step.
 3. Blast's partner admin, in one PTB: `blast_acl::sign_in` with type argument
    `blast_partners::blast_partners::PartnerAdmin`, passing the shared `ACL` and
    its owned `AdminCap`; then `blast_partners::blast_partners::register` with a
@@ -3251,7 +3255,7 @@ Three packages implement it:
 
 | Object | Type | Created by | Role |
 | --- | --- | --- | --- |
-| Vault | `blast_boosts_aftermath::vault::Vault<Product, Collateral>` | Blast issuer, once per product | Custody of the core `State`, the bound venue account, the share `TreasuryCap` and `MetadataCap` (dynamic object fields under `TreasuryKey<Product>` and `MetadataKey<Product>`), the locked seed count, earned admin cash, post-shutdown holder cash, and protected cash with no exposed withdrawal path from a size-locked exit. |
+| Vault | `blast_boosts_aftermath::vault::Vault<Product, Collateral>` | Blast issuer, once per product | Custody of the core `State`, the bound venue account, the share `TreasuryCap` and `MetadataCap` (dynamic object fields under `TreasuryKey<Product>` and `MetadataKey<Product>`), the locked seed count, earned admin cash, post-shutdown holder cash, and protected cash with no exposed withdrawal path from shutdown. |
 | Protocol | `blast_boosts_aftermath::blast_boosts_aftermath::Protocol` | package publish | The adapter's operational generation (ordinary calls require the current generation; upgrade activation requires exactly the next one) and the Boosts acceptance list of canonical Blast partner objects. |
 | PackageAdmin | `blast_admin::package_admin::PackageAdmin` | deployment | Sealed Publisher and UpgradeCap of the adapter. |
 | Package version | `blast_admin::package_version::PackageVersion` for the adapter | custody wrap | Gates issuance and minting with the deposit pause bit. |
@@ -3330,14 +3334,18 @@ trade size exists anywhere.
   limit order whose price is the oracle price moved by the applicable bound
   against the order and rounded to the market tick back toward the oracle, so
   no fill can cross the bound; the fill's average price is then checked against
-  the same bound.
+  the same adverse bound. Better prices may cross the opposite edge.
+  Bid limits saturate at the largest representable tick. A zero bid or
+  unrepresentable ask still aborts. Check both directions at issuance.
   Each active or unwind market-order fill also creates an internal receipt
   with no abilities. Its checkpoint proof consumes the receipt before the
   operation can finish and returns the checked amounts used for progress.
   This adds no transaction argument or result.
 - `price_policy` (`policy::PricePolicy`): `max_price_age_ms > 0`,
   `max_price_ahead_ms <= max_price_age_ms`, `max_confidence_bps < 10,000`,
-  `max_mark_divergence_bps < 10,000`.
+  `0 < max_mark_divergence_bps < 10,000`. Confidence bounds constrain only
+  reported intervals. Aftermath reports none, so the zero confidence input
+  cannot enforce a feed confidence threshold. Check source quality at admission.
 - Fees: `initial_mint_fee_bps <= mint_fee_cap_bps < 10,000`,
   `initial_redeem_fee_bps <= redeem_fee_cap_bps < 10,000`,
   `admin_share_cap_bps <= 10,000`.
@@ -3477,7 +3485,7 @@ What happens, in order, all atomic:
    `max_order_notional` at the highest admitted execution price (with one
    extra normalized price atom for sell rounding), at most 16 orders, each fill
    checked for no resting order, no liquidation, whole lots, actual collateral
-   notional at or under `max_order_notional`, and execution price within
+   notional at or under `max_order_notional`, and adverse execution within
    `max_slippage_bps` of the oracle price. A thin book fills part of an order
    and the next order carries the rest; an order that fills nothing aborts
    inside Aftermath.
@@ -3729,7 +3737,7 @@ every drifted sync emits it again. Blast's separate trade-price and opening-marg
 checks do not apply here; binding mismatches and venue funding/price failures
 still abort. A failed transaction does not emit `CheckpointDrifted`.
 
-#### Recover a reviewed forced reduction (Blast admin: RiskAdmin)
+#### Recover a reviewed forced reduction or aligned lot change (Blast admin: RiskAdmin)
 
 `operations::rebaseline` takes the Vault, Protocol, a live
 `AdminWitness<RiskAdmin>`, bound account, registry, clearing house, both current
@@ -3738,7 +3746,7 @@ coin is returned. An administrator obtains the witness through the shared ACL
 earlier in the same PTB, then calls this function. Recovery is Active-only.
 
 The call refreshes funding and captures immediately before and after settlement.
-The final position must be strictly smaller on the same side or exactly flat
+For a reduction the final position must be strictly smaller on the same side or exactly flat
 with zero entry quote. Allocated collateral may reflect realized profit or loss;
 free cash, lot size and position IMR cannot change; stored and final checkpoints
 must have no orders. Final funding snapshots must be current. Fresh-price,
@@ -3757,7 +3765,12 @@ fees and funding remain in holder NAV without inventing a reserve entitlement.
 Supply, admin cash, fee settings and lifecycle stay unchanged. Subsequent
 operations price the actual remaining position. An identical retry aborts.
 
-A free-cash change, changed lot or position IMR, unexplained orders or a loss
+For a lot-only change, RiskAdmin can adopt the new grid if the entire base
+fits and no orders rest. Before local funding, every other field except market
+funding rates must match. Review is a trust assumption. The transaction has
+no signed checkpoint digest and uses live state at execution.
+
+A free-cash change, simultaneous lot and base change, changed position IMR, unexplained orders or a loss
 without a position reduction is outside this recovery path. Insolvency, stale
 prices and paused/frozen markets still block recovery. The independently
 authorized shutdown path remains available. See ADR 0121 for the auditor
@@ -3789,7 +3802,13 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    protocol, account, registry, clearing_house, base_oracle, collateral_oracle,
    clock)`. It authenticates a raw, accepted, order-free checkpoint and native
    supply. If even burning all circulating shares fails the ordinary minimum
-   order, it starts protected closure and emits `ProtectedShutdownBegun`. Flat,
+   order, the first call writes a `blast_boosts_aftermath::vault::ClosureNotice` under the Vault's
+   `blast_boosts_aftermath::vault::NoticeKey` dynamic field. Read `ready_at_ms` and call again after
+   48 hours. Early retries leave the timer intact. The second observation
+   must match base and lot size and still prove the lock. Only then does
+   `ProtectedShutdownBegun` mark closure. Supply changes, rebalance fills
+   changing base, and rebaseline clear the notice. Ordinary mint and redeem
+   reject results that lock every circulating share. Flat,
    seed-only and ordinary-exitable positions are rejected. It reads no live
    prices and requires neither positive NAV nor opening margin; unexplained
    account drift must first be reconciled. Market pause/freeze, margin policy
@@ -3809,14 +3828,15 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    and finalize in separate transactions because the market cannot be reused
    after this call.
    - Live market: synchronize (drift is reported with `CheckpointDrifted` and
-     the live venue state is adopted anyway), price at fresh oracles, then up
-     to 16 reduce-only limit orders under the order cap (with the one-lot
+     the live venue state is adopted anyway), price at fresh oracles, then one
+     reduce-only limit order under the order cap (with the one-lot
      closing exception described in Caps) and a bound that
      starts at `max_slippage_bps` when shutdown begins and widens linearly to
      `emergency_max_slippage_bps` over the following 24 hours, where it stays.
      Emits `OrderFilled` per order and `UnwindProgress`. Positive NAV and the
      reserve do not gate it. A flat position aborts (adapter code 31): go to
-     finalize.
+     finalize. If the lot changes, only whole lots close. A sub-lot
+     remainder still requires a compatible grid or direct venue settlement.
    - Market paused by Aftermath: once Aftermath has enabled positive
      settlement prices, the step closes the position at those prices without a
      venue order (`UnwindProgress` with `market_orders = 0`,
@@ -3824,15 +3844,15 @@ active checks still apply. No shares, no fees. Emits `Donated`.
 3. **Finalize** (anyone). `operations::finalize_shutdown<Product,
    Collateral>(vault, protocol, account, registry, clearing_house, base_oracle,
    collateral_oracle, clock)`. Requires exactly zero base and quote, no orders,
-   position funding snapshots equal to the market's (funding fully settled),
+   position funding snapshots current unless flat and unallocated,
    and nonnegative allocated collateral. It withdraws all free collateral plus
    the whole-atom floor of allocated collateral, leaving only a raw remainder
    below one atom at the venue. It sets `Settled`, zeroes the reserve book
    entry, and seals the holder allocation as `terminal_cash`. Protected closure
-   first segregates reserve and seed cash with no exposed withdrawal path; administrator-approved
-   closure retains its existing allocation, including admin cash when no
-   eligible shares exist. Emits `ShutdownFinalized`, including both protected
-   amounts (explicitly zero for admin shutdown). If position funding is
+   segregates reserve and seed cash with no exposed withdrawal path.
+   Admin closure segregates the reserve alone when eligible shares exist.
+   Otherwise all recovery becomes admin cash. Read both allocations in
+   `ShutdownFinalized`. If required position funding is
    not fully settled it aborts with adapter code 30; on a live market, settle
    it first, for example with `operations::sync_health` earlier in the same
    PTB.
@@ -3869,7 +3889,10 @@ The adapter-scoped upgrade administrator schedules the exact digest, waits the a
 notice (initially 48 hours), then calls `blast_admin::package_admin::authorize_upgrade`.
 Commit the native receipt with `blast_admin::package_admin::commit_upgrade_and_advance`.
 Call `blast_boosts_aftermath::package_admin::activate_upgrade` on the installed successor
-in a second transaction. The serving generation advances only by one and emits
+in a second transaction. Each candidate must define a new marker type, including every repair of an
+unactivated candidate. The Protocol's `ActiveBuildKey` stores its defining
+package ID. Calls require this ID and the compiled generation. A fresh
+Protocol starts with its compiled generation and marker. The serving generation advances only by one and emits
 `blast_boosts_aftermath::blast_boosts_aftermath::GenerationActivated`. A failed activation
 leaves the previous generation available. Immutability also requires notice and a call
 from the serving generation. The core remains immutable.
@@ -4049,9 +4072,10 @@ remaining **holder-pool** cash, dust included. A partial claim that rounds to ze
 remains aborts; combine shares. If `terminal_cash` is zero, a burn with
 `minimum_collateral = 0` succeeds and returns a zero coin. If no eligible
 shares remain at administrator-approved finalization, recovered cash becomes
-admin cash. Administrator-approved closure distributes recovered reserve and
-seed-backed cash to circulating holders when any exist; protected closure
-does not. Admin cash never enters the holder pool.
+admin cash. With circulating shares, administrator-approved closure distributes
+`actual_recovered_cash - protected_reserve`, including seed-backed cash.
+Both routes permanently forfeit the protected amounts under this code.
+A recovery at or below the recorded reserve can leave holders with zero. Admin cash never enters the holder pool.
 
 ### Time rules
 
@@ -4137,7 +4161,7 @@ types below from the adapter's `events` module (for example
 | `ShutdownBegun` | `begin_shutdown` | declared reason. |
 | `ProtectedShutdownBegun` | `begin_protected_shutdown` | accepted raw checkpoint, total supply and locked shares. |
 | `UnwindProgress` | `unwind` | live pre-close capture, after checkpoint, orders placed (`market_orders`), filled quote (`none` for settlement-price closes). For a direct settlement, the preceding `FundingSettled` already advances the reducer to the after checkpoint; the pre-close capture may differ from the previously stored checkpoint. |
-| `ShutdownFinalized` | `finalize_shutdown` | total recovered cash, eligible supply, final checkpoint, raw unrecoverable remainder (below one atom), protected reserve and seed cash (both zero for admin shutdown). Subtract protected cash to replay the holder pool. |
+| `ShutdownFinalized` | `finalize_shutdown` | total recovered cash, eligible supply, final checkpoint, raw unrecoverable remainder (below one atom), protected reserve and seed cash (only seed protection is always zero for admin shutdown). Subtract protected cash to replay the holder pool. |
 | `ShutdownRedeemed` | `redeem_shutdown` | shares, cash paid, cash and eligible supply remaining. |
 | `FeesUpdated`, `NavCapUpdated`, `MaxOrderNotionalUpdated` | admin calls | previous and new values. |
 | `MetadataUpdated` | `update_metadata` | the new name, description and icon URL. |
@@ -4186,6 +4210,8 @@ stale serving generation aborts in the adapter marker module with code 0.
 | 35 | Recovery does not match the admitted forced-reduction shape | RiskAdmin must review the venue event; recovery cannot accept arbitrary drift. |
 | 36 | Redemption payout exceeds cash the venue can release | Realize profit first when eligible, then obtain a fresh quote; never discount the agreed payout. |
 | 37 | Profit realization did not sufficiently improve cash | Wait for better execution or cash conditions. |
+| 38 | The other capacity setting has a pending change | Apply or cancel it first. |
+| 39 | Completing this trade would lock all circulating shares | Re-quote with a different size or combine shares. |
 
 #### Core (`blast_boosts_core`)
 
@@ -4216,7 +4242,7 @@ stale serving generation aborts in the adapter marker module with code 0.
 | 64 | No positive cash shortfall or profit to realize | No recovery trade is needed or possible. |
 | 65 | Profit realization is uneconomic or exceeds its cost allowance | Wait for better prices or sufficient profit. |
 | 66 | Initial margin leaves no cushion under the issuance policy and live venue rates | Choose compatible issuance settings before activation; the venue minimum still applies. |
-| 71 | Permissionless shutdown found no exact redemption size lock | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. Flat or malformed base aborts earlier with adapter code 31. |
+| 71 | Permissionless shutdown found no exact redemption size lock | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. The adapter checks the lock first and rejects an invalid observation with code 31. |
 | 17, 23, 39, 40, 47, 48, 58 | Admin transition or setting rejected (wrong state, invalid, above cap, unchanged) | Admin only. |
 
 ### Pitfalls
@@ -4406,12 +4432,15 @@ schedule, apply, and cancel calls for delayed settings first **refreshes** the v
 
 1. Each listed pool whose validator address left the active set, or that has no
    exchange-rate entry this epoch while another listed pool has one, has departed:
-   both ledgers unwind its positions into liquid SUI and it leaves the list (emits
-   `PoolUnwound`). The vault keeps running on the others.
+   refresh retires it immediately only if neither ledger holds active tokens.
+   Otherwise it stays tracked. Anyone can call `blast_sui::vault::retire_departed_validator`
+   with the vault, package version, system state and pool ID in a separate
+   transaction. A failed native withdrawal leaves the position available for retry.
 2. For each remaining pool with a usable entry for the current epoch (both
    components positive), the vault caches it and converts every arrived blast
    pending receipt into the active position. Without an entry (a safe-mode epoch),
-   it keeps the cached rate, which never exceeds the live one.
+   it searches the previous 31 epochs for a newer usable observation, then
+   falls back to the cache. Activation and delegation still require a current rate.
 3. Both ledgers are revalued at each pool's cached rate. With a current entry,
    arrived fun receipts convert oldest-first while fun custody's buffer `A_f - F`,
    minus the conversion's worst-case rounding loss
@@ -4421,11 +4450,12 @@ schedule, apply, and cancel calls for delayed settings first **refreshes** the v
    that has a current rate.
 4. **Fun yield sweep**: fun assets above `F + R` move to blast custody, liquid
    SUI first (keeping `R` liquid), then active pool tokens, pool by pool in list
-   order, each worth at most the remaining surplus at that pool's cached rate
+   order. Round retained tokens up to cover backing. The swept active amount
+   measures the increase in blast custody after conversion
    (emits `FunYieldSwept`). Fun principal never moves, and nothing ever moves from
    blast to fun.
 5. If funSUI exists, fun custody holds active pool tokens, and the fun buffer
-   `A_f - F` is at most 900 MIST, every fun native position (pending receipts
+   `A_f - F` is at most 900 MIST, every current-rate fun position (pending receipts
    and active pool tokens) unwinds to liquid SUI to protect exact redemptions.
 6. The vault asserts `A_f >= F`.
 
@@ -4440,9 +4470,16 @@ instead of aborting.
 Withdrawals follow the vault's order, never the caller's. Liquid SUI first. Then
 pending receipts, visiting positions by pending principal, largest first (within a
 position newest first, splitting a receipt when both halves stay at least 1 SUI).
-Then active pool tokens, visiting positions by `active_sui`, largest first
+Then active pool tokens, current pools before stale ones, largest `active_sui` first in each group
 (requesting enough for the amount plus a 30-MIST rounding margin, rounded up). Ties
 go by list order. Any excess withdrawn stays liquid in the same ledger.
+
+Native rewards are capped by the framework rewards pool. Cancellation has no
+minimum output. Conversion floors active tokens and requires revaluation at
+the pool rate before using backing. Native redemption can trail booked value
+by a few MIST. The affected ledger bears that difference. Fun custody uses its
+rounding buffer and rechecks backing. The sealed metadata and Display caps
+have no update entry point. Correction requires a package upgrade.
 
 ### Lifecycle
 
@@ -4719,14 +4756,15 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiDonated` | `donate_sui` | `sui_in`, `custody` |
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
-| `blast_sui::events::PoolUnwound` | a refresh that observes a departed pool, or `remove_validator` | `pool_id`, `custody` after it left |
+| `blast_sui::events::PoolUnwound` | refresh, `retire_departed_validator`, or `remove_validator` | `pool_id`, `custody` after it left |
 | `blast_sui::events::VaultSynced` | `sync`, `remove_validator` (after a refresh), `apply_validator` (no refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 
 Redemption-fee, validator-list, pause, and upgrade events come from `blast_admin`
-without an envelope. An indexer gets the vault's full state after each transition from the
-last snapshot in the transaction, and links a deposit's request, claim, or
-cancellation by `receipt_id`.
+without an envelope. Snapshots show custody at emission. Pool unwind and
+sweep events can precede later revaluation and delegation. Admission and
+reserve top-up can include cached rates. Read the resulting vault for final
+balances and use `sync` for a refreshed snapshot. Link receipts by `receipt_id`.
 
 ### Aborts
 
@@ -4756,6 +4794,8 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 18 | `EWrongDelegationPool` | request, or any call that stakes | the validator address now runs a different pool than the listed one; pick another pool, redeem, or cancel |
 | 19 | `EUnguardedDelay` | `blast_sui::vault::unpause` | raise both delays above zero and clear pending admissions first |
 | 20 | `EMaxValidatorsReached` | schedule validator | remove or cancel one first |
+| 21 | `EValidatorStillActive` | retire departed validator | check membership and current pool entries |
+| 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
 
 Calls into outdated bytecode after an upgrade abort with code 9 from
 `blast_admin`'s `package_version` module: rebuild the PTB against the latest
@@ -4811,10 +4851,10 @@ would abort rather than underpay.
 `validators`, up to 15. Blast admits a pool after a delay and can remove one at once.
 Each deposit picks one of them, and all holders share the yield.
 
-**What happens if a validator leaves the active set?** The next refresh unwinds
-that pool to liquid SUI, drops it from the list, and re-delegates across the rest.
-If the last one leaves, redemptions, donations, and cancellations work; mints,
-deposits, and claims abort until another is listed.
+**What happens if a validator leaves the active set?** Refresh skips departed active
+stake until a separate retirement succeeds. Redemptions that need those
+tokens can still fail, and a stale listed pool blocks claims. Receipt owners
+retain the cancellation path. Deposits need an eligible pool.
 
 **Can Blast pause the vault or take user funds?** Blast can pause deposits only:
 funSUI mints, deposit requests, and claims. Redemptions, donations, and receipt
@@ -5284,8 +5324,8 @@ or with different type arguments, are different roles.
 | --- | --- | --- |
 | `blast_admin::package_admin` | `blast_admin::package_admin::UpgradeAdmin<OTW>` (schedule, authorize and commit upgrades, schedule and execute immutability, change the upgrade notice), `blast_admin::package_admin::PauseAdmin<OTW>` (set pause bits), `blast_admin::package_admin::UnpauseAdmin<OTW>` (clear pause bits through the package's own unpause), `blast_admin::package_admin::CancelAdmin<OTW>` (cancel the pending upgrade action or notice change) | every upgradeable package, typed by its one-time witness `OTW` |
 | `blast_core::blast_domain` | `blast_domain::TreasuryAdmin`, `blast_domain::FeeAdmin`, `blast_domain::ListingAdmin`, `blast_domain::VenueAdmin`, `blast_domain::RewardsAdmin`, `blast_domain::BuybackAdmin`, `blast_domain::AutoLpAdmin`, `blast_domain::CreatorAdmin`, `blast_domain::ClaimSignerAdmin`, `blast_domain::CancelAdmin` | the launch products, the vault and the migrators |
-| `blast_sui::blast_sui_domain` | `blast_sui_domain::FeeAdmin` (schedule the redemption fee and its delay), `blast_sui_domain::CancelAdmin` (cancel a scheduled change to the vault's delayed values), `blast_sui_domain::ValidatorAdmin` (no function takes it yet) | Blast SUI |
-| `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule shares and caps) | partners |
+| `blast_sui::blast_sui_domain` | `blast_sui_domain::FeeAdmin` (schedule the redemption fee and its delay), `blast_sui_domain::CancelAdmin` (cancel a scheduled change to the vault's delayed values), `blast_sui_domain::ValidatorAdmin` (schedule validator admissions and delay changes, remove validators) | Blast SUI |
+| `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule and cancel share and cap changes) | partners |
 | `blast_boosts_core` | `blast_boosts_core::blast_boosts_core::VaultIssuer`, `blast_boosts_core::blast_boosts_core::RiskAdmin`, `blast_boosts_core::blast_boosts_core::ShutdownAdmin` | Boosts |
 
 Three `CancelAdmin` roles exist by design: `blast_admin::package_admin::CancelAdmin<OTW>`
@@ -5315,13 +5355,29 @@ holder may then delete it with `blast_acl::destroy_retired_super_admin_cap`.
 `PackageAdmin<OTW>` and `PackageVersion<OTW>`, version 1, every defined bit
 paused) → unpaused by the package's own `unpause` → upgraded any number of
 times (each commit advances the version by exactly one) → optionally
-immutable. The cap's upgrade policy is never narrowed: it stays compatible (0,
-the policy after a plain publish) until `blast_admin::package_admin::make_immutable`
+immutable. At wrap, operators must verify compatible policy (0).
+The deployed wrapper checks package and version but accepts a cap narrowed
+before custody. A correctly enrolled cap stays compatible until `blast_admin::package_admin::make_immutable`
 destroys it, the one terminal upgrade action. Narrowing is deliberately absent:
 under an additive or dependency-only policy a release cannot change existing
 modules, so it could not compile the next version, and after
 `blast_admin::package_admin::commit_upgrade_and_advance` every version-gated call
 would abort forever.
+
+### Operational constraints
+
+The root recipient must prove control before publication. Loss of the live
+root has no independent recovery path. Use separately controlled multisigs
+for administration and veto. An embedder of `delayed_map` must bound distinct
+pending keys. Index events by the trusted parent object ID and package as
+well as key type. A generic key type alone cannot authenticate its emitter.
+
+Use a constructible private package witness distinct from every one-time
+witness in the package. Verify each successor's compiled version before
+commit. The shared version advances on commit even if the build is wrong.
+Keep the upgrade delay guarded before destroying authority and revoke the
+upgrade role at destruction. The generic scheduler can still change a
+capless delay and an unguarded delay can prevent unpause.
 
 ### Flows
 
@@ -8727,7 +8783,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 23 | `EInvalidNavCap` | A NAV cap must be positive and admit a target notional at max leverage. |
 | 24 | `EInvalidMaxPriceAge` | A price maximum age must be positive. |
 | 25 | `EInvalidMaxConfidenceBps` | A confidence bound must be below the basis-point denominator. |
-| 26 | `EInvalidMaxMarkDivergenceBps` | A mark-divergence bound must be below the basis-point denominator. |
+| 26 | `EInvalidMaxMarkDivergenceBps` | A mark-divergence bound must be positive and below the basis-point denominator. |
 | 27 | `EStalePrice` | A price is older than its freshness budget. |
 | 28 | `EFuturePrice` | A price is too far ahead of the reference time. |
 | 29 | `EInvalidPrice` | A price used for pricing or gating is zero. |
@@ -9036,8 +9092,8 @@ public fun new_rebalance_policy(
 /// larger than a staleness budget, and the rule catches a transposed pair
 /// that would otherwise reject every aged update and admit future-dated ones.
 ///
-/// Both relative bounds may be zero, which demands an exact price and an exact
-/// mark, and both must stay below the 10,000 basis-point denominator. At or
+/// Confidence may be zero. Mark divergence must allow at least one basis
+/// point of movement. Both bounds must stay below the 10,000 basis-point denominator. At or
 /// above the denominator a confidence interval may span the complete price and
 /// a divergence bound admits a zero mark, so the gate would stop constraining
 /// the observation at all.
@@ -9087,16 +9143,23 @@ public fun slippage_bps(self: &ExecutionBound): u64
 /// moved by the bound against the order, up for a bid and down for an ask,
 /// then rounded to a multiple of `tick_size` back toward the reference.
 ///
-/// The limit always stays inside the bound, so a venue that honors it cannot
-/// fill outside the bound, and the fill proof against the same reference
-/// cannot then fail on price. A tick wider than the bound leaves no such
-/// price and aborts; a zero reference or tick aborts first.
+/// A coarse tick may improve the price beyond the opposite edge. Never
+/// cross the adverse edge or send a zero bid. A bid above the integer range
+/// uses the largest representable multiple of the tick.
 public fun limit_price(
     self: &ExecutionBound,
     reference_price: u64,
     is_ask: bool,
     tick_size: u64,
 ): u64
+
+/// Proves the adverse edge for a directed fill. Price improvement is unlimited.
+public fun assert_order_execution(
+    self: &ExecutionBound,
+    reference_price: u64,
+    executed_price: u64,
+    is_ask: bool,
+)
 
 /// Rejects a price outside this bound of the reference; a zero reference
 /// price aborts first. Inclusive:
@@ -9546,6 +9609,15 @@ public fun assert_can_sync<Product>(self: &State<Product>)
 /// from which the close-only execution bound widens.
 public fun begin_shutdown<Product>(self: &mut State<Product>, now_at_ms: u64)
 
+/// Uses the same size test for post-trade admission and both closure observations.
+public fun is_redemption_size_locked<Product>(
+    self: &State<Product>,
+    base: u64,
+    lot_size: u64,
+    total_share_supply: u64,
+    locked_shares: u64,
+): bool
+
 /// Starts protected closure only when even all circulating shares cannot
 /// meet the ordinary redemption minimum. The adapter authenticates raw base,
 /// lot size and native supply; no price, equity or caller-sized burn is needed.
@@ -9579,8 +9651,9 @@ public fun unwind_constraints<Product>(
 /// Protected closure first retains the full recorded reserve up to recovered
 /// cash, then floors the circulating holders' fraction of the remainder using
 /// total supply including the locked seed. The adapter must segregate both
-/// protected amounts with no holder/admin withdrawal path. Admin shutdown retains its
-/// original distribution. Venue losses can reduce every allocation.
+/// protected amounts with no holder/admin withdrawal path. Admin shutdown
+/// also excludes unpriced reserve cash whenever circulating shares exist.
+/// Venue losses can reduce every allocation.
 public fun finalize_shutdown<Product>(
     self: &mut State<Product>,
     total_share_supply: u64,
@@ -9886,6 +9959,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 35 | `EInvalidRebaseline` | Recovery requires a settled same-side reduction with no unexplained cash or order changes. |
 | 36 | `ERedemptionExceedsReleasable` | The exact redemption payout exceeds cash the venue can release. |
 | 37 | `EProfitRealizationNoProgress` | Profit realization did not improve cash availability enough to cover its cost. |
+| 38 | `ECapacityChangePending` | Apply or cancel the other capacity change first. |
+| 39 | `EWouldLockRedemptions` | The trade would leave all circulating shares below the redemption minimum. |
 
 ### `blast_boosts_aftermath::blast_boost`
 
@@ -9917,6 +9992,12 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 public struct BLAST_BOOSTS_AFTERMATH() has drop;
 
 public struct PackageWitness() has drop;
+
+/// Each upgrade adds a new marker type. Its defining ID identifies the
+/// installed package even when two candidates target the same generation.
+public struct Build1() has drop;
+
+public struct ActiveBuildKey() has copy, drop, store;
 
 /// The serving generation advances only when the successor activates (ADR 0123).
 public struct Protocol has key {
@@ -10457,7 +10538,7 @@ public fun donate<Product, Collateral>(
     clock: &Clock,
 )
 
-/// Accepts a reviewed forced venue reduction without shutting down the vault.
+/// Accepts a reviewed forced reduction or aligned lot change without shutting down the vault.
 /// Only RiskAdmin may acknowledge the change. Every number comes from the bound
 /// venue; the caller supplies no replacement accounting. Funding settled here
 /// is isolated from the historical change and booked normally. Recovery checks
@@ -10493,7 +10574,8 @@ public fun sync_health<Product, Collateral>(
     clock: &Clock,
 )
 
-/// Starts irreversible protected closure when the minimum order blocks every
+/// First call records a 48-hour notice. A second observation after the delay
+/// starts irreversible protected closure if the minimum order still blocks every
 /// ordinary redemption. Anyone may call with the bound account and market.
 /// Reads account facts without prices; market policy and cumulative funding may
 /// move. Stale feeds, low margin and nonpositive equity do not block entry.
@@ -10745,6 +10827,15 @@ public struct Vault<phantom Product, phantom Collateral> has key {
     protected_cash: Balance<Collateral>,
 }
 
+/// A lock observation attached to the vault without changing its layout.
+public struct NoticeKey() has copy, drop, store;
+
+public struct ClosureNotice has copy, drop, store {
+    base: u64,
+    lot: u64,
+    ready_at_ms: u64,
+}
+
 /// Dynamic-object-field key for one Vault's share mint authority.
 public struct TreasuryKey<phantom Product>() has copy, drop, store;
 
@@ -10957,6 +11048,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 18 | `EWrongDelegationPool` | Native delegation returned stake from a pool other than the one picked. |
 | 19 | `EUnguardedDelay` | A change still to come could wait a zero delay, so deposits cannot be released. |
 | 20 | `EMaxValidatorsReached` | Admitted and pending validators already fill the hard cap. |
+| 21 | `EValidatorStillActive` | Permissionless retirement requires a departed validator. |
+| 22 | `EIncompatibleUpgradePolicy` |  |
 
 ### `blast_sui::blast_events`
 
@@ -11040,6 +11133,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `native_redemption_rounding_margin: u64 = 30`: Extra MIST requested from one native FungibleStakedSui redemption.  Native redemption floors the pool's total SUI value, then floors the principal and reward portions separately, so redeeming `v` pool tokens returns at least `floor(v * sui / tokens) - 3` MIST at the current rate. Requesting ceil pool tokens for `amount + 3` therefore funds `amount`. The constant carries ten times that proven bound: the vault calls the live system package, and headroom keeps exact redemption alive if a system upgrade drifts native rounding by a few MIST. Over-requested residue stays liquid in custody. An unbounded rate decrease is not a rounding drift and still fails closed.
 - `fun_rounding_reserve_mist: u64 = 100_000_000`: Protocol-funded fun exit and rounding reserve, in MIST.  Native conversion floors pool tokens and a full active-position redemption loses up to the redemption margin, so fun custody can fall a few MIST below the funSUI supply between rewarded epochs. The reserve absorbs those losses so exact 1:1 redemption never needs blast custody. One tenth of a SUI also makes adversarial depletion through repeated native rounding impractical.
 - `fun_exit_low_water_mist: u64 = 2 * max_validators!() * native_redemption_rounding_margin!()`: Buffer at which active fun stake is unwound before another redemption can exhaust backing.  One redemption touches at most `max_validators` positions and loses at most the native margin on each. Keeping twice that total lets a redemption across every position and the protective unwind of every position each absorb it.
+- `rate_lookback_epochs: u64 = 32`: Maximum exchange-rate window including the current epoch.
 
 ### `blast_sui::custody`
 
@@ -11567,7 +11661,17 @@ public fun unpause(
     bits: u8,
 )
 
-/// Permissionless refresh: retires departed pools, converts activated stake,
+/// Anyone may retry one departed pool in isolation. Keep its membership
+/// and both ledgers intact if the framework cannot pay its rewards.
+public fun retire_departed_validator(
+    self: &mut Vault,
+    package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
+    system_state: &mut sui_system::SuiSystemState,
+    pool_id: ID,
+    ctx: &mut TxContext,
+)
+
+/// Permissionless refresh: retires departed pools without active tokens, converts activated stake,
 /// revalues both ledgers, sweeps fun yield, and delegates idle SUI.
 public fun sync(
     self: &mut Vault,

@@ -9,7 +9,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 
 # The body of top-level function $2 in file $1, signature included.
 function_text() {
-  sed -n "/^\(public \|public(package) \)\?fun $2[<(]/,/^}/p" "$1"
+  sed -En "/^(public |public\\(package\\) )?fun $2[<(]/,/^}/p" "$1"
 }
 
 # 1. The manifest declares exactly two dependencies: the workspace administration package

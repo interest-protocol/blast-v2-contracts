@@ -69,6 +69,15 @@ public struct Vault<phantom Product, phantom Collateral> has key {
     protected_cash: Balance<Collateral>,
 }
 
+/// A lock observation attached to the vault without changing its layout.
+public struct NoticeKey() has copy, drop, store;
+
+public struct ClosureNotice has copy, drop, store {
+    base: u64,
+    lot: u64,
+    ready_at_ms: u64,
+}
+
 /// Dynamic-object-field key for one Vault's share mint authority.
 public struct TreasuryKey<phantom Product>() has copy, drop, store;
 
@@ -262,6 +271,7 @@ public fun schedule_nav_cap<Product, Collateral>(
     clock: &Clock,
 ) {
     protocol.assert_current();
+    assert!(self.order_cap.pending().is_none(), blast_boosts_aftermath::errors::capacity_change_pending!());
     self.state.assert_nav_cap_update(nav_cap);
     self.nav_cap.schedule(nav_cap, clock);
 }
@@ -337,6 +347,7 @@ public fun schedule_max_order_notional<Product, Collateral>(
     clock: &Clock,
 ) {
     protocol.assert_current();
+    assert!(self.nav_cap.pending().is_none(), blast_boosts_aftermath::errors::capacity_change_pending!());
     self.state.assert_max_order_notional_update(value);
     self.order_cap.schedule(value, clock);
 }
@@ -460,6 +471,7 @@ public(package) fun mint_shares<Product, Collateral>(
     amount: u64,
     ctx: &mut TxContext,
 ): Coin<BlastBoost<Product>> {
+    self.clear_notice();
     self.treasury_cap_mut().mint(amount, ctx)
 }
 
@@ -470,10 +482,38 @@ public(package) fun burn_redeemed_shares<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
     shares: Coin<BlastBoost<Product>>
 ): u64 {
+    self.clear_notice();
     self.treasury_cap_mut().burn(shares)
 }
 
 // --- Shutdown ---
+
+/// The first observation starts a notice. Repeated calls cannot extend it.
+public(package) fun notice_elapsed<Product, Collateral>(
+    self: &mut Vault<Product, Collateral>,
+    base: u64,
+    lot: u64,
+    now_at_ms: u64,
+): bool {
+    if (sui::dynamic_field::exists(&self.id, NoticeKey())) {
+        let notice: ClosureNotice = *sui::dynamic_field::borrow(&self.id, NoticeKey());
+        if (notice.base == base && notice.lot == lot) {
+            if (now_at_ms < notice.ready_at_ms) return false;
+            self.clear_notice();
+            return true
+        };
+        self.clear_notice();
+    };
+    let ready_at_ms = now_at_ms + POLICY_NOTICE_MS;
+    sui::dynamic_field::add(&mut self.id, NoticeKey(), ClosureNotice { base, lot, ready_at_ms });
+    false
+}
+
+public(package) fun clear_notice<Product, Collateral>(self: &mut Vault<Product, Collateral>) {
+    if (sui::dynamic_field::exists(&self.id, NoticeKey())) {
+        let _: ClosureNotice = sui::dynamic_field::remove(&mut self.id, NoticeKey());
+    };
+}
 
 /// Segregates protected cash before sealing the holder claim pool.
 /// Only an administrator-approved, seed-only shutdown sends recovery to admin cash.

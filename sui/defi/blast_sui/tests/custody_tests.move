@@ -228,7 +228,8 @@ fun unwind_realizes_every_pending_receipt() {
         let ledger = ledger.borrow_mut();
         f.stake_more(ledger, 3 * MIST_PER_SUI);
 
-        ledger.unwind(f.system!(), f.ctx!());
+        let rates = f.current_rates();
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
 
         assert_eq!(f.pending(ledger), 0);
         assert_eq!(ledger.active_pool_tokens(&f.pool()), 0);

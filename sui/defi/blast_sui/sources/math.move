@@ -98,13 +98,14 @@ public(package) fun sui_at_rate_down(pool_tokens: u64, rate_sui: u64, rate_pool_
     pool_tokens.mul_div(rate_sui, rate_pool_tokens)
 }
 
-/// Mirrors native `get_token_amount` at a usable rate: pool tokens worth at most `sui_amount`.
-public(package) fun pool_tokens_at_rate_down(
-    sui_amount: u64,
-    rate_sui: u64,
-    rate_pool_tokens: u64,
-): u64 {
-    sui_amount.mul_div(rate_pool_tokens, rate_sui)
+/// Keep exactly enough tokens to back the retained value. Using the
+/// ceiling on the retained side makes this sweep idempotent and ensures
+/// the conversion always fits within the held tokens.
+public(package) fun sweepable_tokens(held: u64, surplus: u64, sui: u64, tokens: u64): u64 {
+    let value = sui_at_rate_down(held, sui, tokens);
+    let keep = value.saturating_sub(surplus).mul_div_ceil(tokens, sui);
+
+    held - keep
 }
 
 /// Maximum MIST that one StakedSui-to-pool-token conversion can lose at a usable rate.

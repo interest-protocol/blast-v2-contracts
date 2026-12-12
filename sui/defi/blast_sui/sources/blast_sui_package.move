@@ -66,6 +66,13 @@ public fun package_admin_for_testing(
     )
 }
 
+#[test_only]
+public fun narrowed_admin_for_testing(ctx: &mut TxContext): PackageAdmin<BLAST_SUI_PACKAGE> {
+    let mut cap = sui::package::test_publish(@blast_sui.to_id(), ctx);
+    cap.only_additive_upgrades();
+    package_admin::new_for_testing(sui::package::test_claim(BLAST_SUI_PACKAGE(), ctx), cap, ctx)
+}
+
 // === Imports ===
 
 #[test_only]

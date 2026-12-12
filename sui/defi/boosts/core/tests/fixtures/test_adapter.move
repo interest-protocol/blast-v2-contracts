@@ -570,10 +570,10 @@ public fun finalize(self: &mut Vault): u64 {
     self.state.assert_unwinding();
     let cash = self.venue.equity;
     self.venue.withdraw(cash);
-    self.state.finalize_shutdown(self.supply, self.locked, cash);
-    self.terminal_cash = cash;
+    let (_, reserve, seed) = self.state.finalize_shutdown(self.supply, self.locked, cash);
+    self.terminal_cash = cash - reserve - seed;
 
-    cash
+    self.terminal_cash
 }
 
 /// Claims `shares` against the terminal cash and burns them.

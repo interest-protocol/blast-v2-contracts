@@ -154,6 +154,12 @@ public fun mint_fun_sui(
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
     self.assert_accepted(&pool_id);
+    assert!(
+        system_state.active_validator_addresses_ref().contains(
+            &system_state.validator_address_by_pool_id(&pool_id)
+        ),
+        blast_sui::errors::validator_not_accepted!(),
+    );
 
     self.fun_custody.deposit(sui_in.into_balance());
     let fun_coin = self.treasury_cap_mut<FUN_SUI>().mint(amount, ctx);
@@ -225,6 +231,12 @@ public fun request_blast_sui(
     );
     self.refresh(system_state, ctx);
     self.assert_accepted(&pool_id);
+    assert!(
+        system_state.active_validator_addresses_ref().contains(
+            &system_state.validator_address_by_pool_id(&pool_id)
+        ),
+        blast_sui::errors::validator_not_accepted!(),
+    );
 
     let validator = system_state.validator_address_by_pool_id(&pool_id);
     let staked_sui = system_state.request_add_stake_non_entry(sui_in, validator, ctx);
@@ -576,10 +588,41 @@ public fun unpause(
         blast_sui::errors::unguarded_delay!(),
     );
 
+    let policy = package_admin.upgrade_policy();
+    assert!(
+        policy.is_none() || *policy.borrow() == sui::package::compatible_policy(),
+        blast_sui::errors::incompatible_upgrade_policy!(),
+    );
+
     package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits);
 }
 
-/// Permissionless refresh: retires departed pools, converts activated stake,
+/// Anyone may retry one departed pool in isolation. Keep its membership
+/// and both ledgers intact if the framework cannot pay its rewards.
+public fun retire_departed_validator(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    system_state: &mut SuiSystemState,
+    pool_id: ID,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+
+    self.assert_accepted(&pool_id);
+    let validator = system_state.validator_address_by_pool_id(&pool_id);
+    let epoch = ctx.epoch();
+    assert!(
+        !system_state.active_validator_addresses_ref().contains(&validator)
+            || (system_state.exchange_rate_at(&pool_id, epoch).is_none()
+                && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some())),
+        blast_sui::errors::validator_still_active!(),
+    );
+
+    self.retire_pool(system_state, pool_id, ctx);
+    self.assert_fun_backed();
+}
+
+/// Permissionless refresh: retires departed pools without active tokens, converts activated stake,
 /// revalues both ledgers, sweeps fun yield, and delegates idle SUI.
 public fun sync(
     self: &mut Vault,
@@ -668,7 +711,8 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
     self.assert_fun_backed();
 }
 
-/// Retires every departed pool and applies each remaining pool's current rate.
+/// A departed pool holding fungible stake needs an isolated withdrawal.
+/// Its stale rate excludes it from delegation until retirement.
 ///
 /// A pool has departed when its validator address left the active set, or when it has no raw
 /// entry this epoch while some tracked pool has one: only safe mode leaves every pool without
@@ -685,7 +729,10 @@ fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut
         let entry = entries.remove(0);
         let validator = system_state.validator_address_by_pool_id(&pool_id);
         if (!active.contains(&validator) || (entry.is_none() && has_some_entry)) {
-            self.retire_pool(system_state, pool_id, ctx);
+            if (self.fun_custody.active_pool_tokens(&pool_id) == 0
+                && self.blast_custody.active_pool_tokens(&pool_id) == 0) {
+                self.retire_pool(system_state, pool_id, ctx);
+            };
         } else {
             self.refresh_pool(system_state, pool_id, entry, ctx);
         };
@@ -706,6 +753,20 @@ fun refresh_pool(
     if (is_usable_entry(&entry)) {
         *&mut self.pool_rates[&pool_id] = entry.destroy_some();
         self.blast_custody.activate_pending(system_state, &pool_id, ctx);
+    } else {
+        // Safe mode can follow several rewarded epochs without a sync.
+        // Look back only over the bounded gap beyond the cached observation.
+        let cached_epoch = self.pool_rates[&pool_id].epoch();
+        let mut epoch = ctx.epoch();
+        let floor = cached_epoch.max(epoch.saturating_sub(constants::rate_lookback_epochs!()));
+        while (epoch.saturating_sub(floor) > 1) {
+            epoch = epoch - 1;
+            let previous = system_state.exchange_rate_at(&pool_id, epoch);
+            if (is_usable_entry(&previous)) {
+                *&mut self.pool_rates[&pool_id] = previous.destroy_some();
+                break
+            };
+        };
     };
 
     let rate = self.pool_rates[&pool_id];
@@ -817,18 +878,18 @@ fun sweep_fun_yield(self: &mut Vault, ctx: &mut TxContext) {
 /// Moves one pool's active tokens worth at most the live surplus; returns their value.
 fun sweep_pool_yield(self: &mut Vault, pool_id: ID, retained: u64, ctx: &mut TxContext): u64 {
     let rate = self.pool_rates[&pool_id];
-    let pool_tokens = math::pool_tokens_at_rate_down(
-        self.fun_custody.assets().saturating_sub(retained),
-        rate.sui(),
-        rate.pool_tokens(),
-    ).min(self.fun_custody.active_pool_tokens(&pool_id));
+    let held = self.fun_custody.active_pool_tokens(&pool_id);
+    let pool_tokens = math::sweepable_tokens(
+        held, self.fun_custody.assets().saturating_sub(retained), rate.sui(), rate.pool_tokens(),
+    );
     if (pool_tokens == 0) return 0;
 
+    let before = self.blast_custody.assets();
     self
         .fun_custody
         .transfer_active_tokens(&mut self.blast_custody, &pool_id, pool_tokens, rate, ctx);
 
-    math::sui_at_rate_down(pool_tokens, rate.sui(), rate.pool_tokens())
+    self.blast_custody.assets() - before
 }
 
 /// Delegates both ledgers' idle SUI across the pools with a current rate.
@@ -858,7 +919,9 @@ fun protect_fun_exit_liquidity(
     if (fun_supply == 0 || !self.fun_custody.has_active_stake()) return;
     if (self.fun_backing_buffer() > constants::fun_exit_low_water_mist!()) return;
 
-    self.fun_custody.unwind(system_state, ctx);
+    // A departed pool can require an isolated native redemption. Never
+    // invoke that redemption from a global low-water refresh.
+    self.fun_custody.unwind_current(system_state, &self.pool_rates, ctx);
 }
 
 fun assert_accepted(self: &Vault, pool_id: &ID) {

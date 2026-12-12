@@ -1169,6 +1169,23 @@ public fun begin_shutdown<Product>(self: &mut State<Product>, now_at_ms: u64) {
     self.lifecycle.begin_shutdown(now_at_ms);
 }
 
+/// Uses the same size test for post-trade admission and both closure observations.
+public fun is_redemption_size_locked<Product>(
+    self: &State<Product>,
+    base: u64,
+    lot_size: u64,
+    total_share_supply: u64,
+    locked_shares: u64,
+): bool {
+    accounting_math::is_redemption_size_locked(
+        base,
+        total_share_supply,
+        locked_shares,
+        lot_size,
+        self.vault_policy.min_order_lots(),
+    )
+}
+
 /// Starts protected closure only when even all circulating shares cannot
 /// meet the ordinary redemption minimum. The adapter authenticates raw base,
 /// lot size and native supply; no price, equity or caller-sized burn is needed.
@@ -1182,13 +1199,7 @@ public fun begin_protected_shutdown<Product>(
 ) {
     self.lifecycle.assert_active();
     assert!(
-        accounting_math::is_redemption_size_locked(
-            base,
-            total_share_supply,
-            locked_shares,
-            lot_size,
-            self.vault_policy.min_order_lots(),
-        ),
+        self.is_redemption_size_locked(base, lot_size, total_share_supply, locked_shares),
         blast_boosts_core::errors::protected_shutdown_not_allowed!(),
     );
 
@@ -1241,8 +1252,9 @@ public fun unwind_constraints<Product>(
 /// Protected closure first retains the full recorded reserve up to recovered
 /// cash, then floors the circulating holders' fraction of the remainder using
 /// total supply including the locked seed. The adapter must segregate both
-/// protected amounts with no holder/admin withdrawal path. Admin shutdown retains its
-/// original distribution. Venue losses can reduce every allocation.
+/// protected amounts with no holder/admin withdrawal path. Admin shutdown
+/// also excludes unpriced reserve cash whenever circulating shares exist.
+/// Venue losses can reduce every allocation.
 public fun finalize_shutdown<Product>(
     self: &mut State<Product>,
     total_share_supply: u64,
@@ -1267,6 +1279,8 @@ public fun finalize_shutdown<Product>(
         let holder_cash = share_cash.mul_div(eligible, total_share_supply);
 
         (reserve_cash, share_cash - holder_cash)
+    } else if (eligible > 0) {
+        (self.maintenance_reserve.min(recovered_cash), 0)
     } else {
         (0, 0)
     };

@@ -115,3 +115,6 @@ macro public(package) fun fun_rounding_reserve_mist(): u64 {
 macro public(package) fun fun_exit_low_water_mist(): u64 {
     2 * max_validators!() * native_redemption_rounding_margin!()
 }
+
+/// Maximum exchange-rate window including the current epoch.
+macro public(package) fun rate_lookback_epochs(): u64 { 32 }

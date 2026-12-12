@@ -159,6 +159,14 @@ const ERedemptionExceedsReleasable: u64 = 36;
 /// Profit realization did not improve cash availability enough to cover its cost.
 const EProfitRealizationNoProgress: u64 = 37;
 
+#[test_only]
+/// Apply or cancel the other capacity change first.
+const ECapacityChangePending: u64 = 38;
+
+#[test_only]
+/// The trade would leave all circulating shares below the redemption minimum.
+const EWouldLockRedemptions: u64 = 39;
+
 macro public(package) fun invalid_product_witness_type(): u64 { 0 }
 
 macro public(package) fun admin_cap_account_mismatch(): u64 { 1 }
@@ -234,3 +242,7 @@ macro public(package) fun invalid_rebaseline(): u64 { 35 }
 macro public(package) fun redemption_exceeds_releasable(): u64 { 36 }
 
 macro public(package) fun profit_realization_no_progress(): u64 { 37 }
+
+macro public(package) fun capacity_change_pending(): u64 { 38 }
+
+macro public(package) fun would_lock_redemptions(): u64 { 39 }

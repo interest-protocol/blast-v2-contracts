@@ -215,6 +215,7 @@ actual_policy_public="$(
     | sort
 )"
 expected_policy_public="$(printf '%s\n' \
+  assert_order_execution \
   assert_execution \
   limit_price \
   long \
@@ -250,6 +251,7 @@ expected_state_public="$(printf '%s\n' \
   base_to_realize \
   base_to_sell \
   begin_shutdown \
+  is_redemption_size_locked \
   begin_protected_shutdown \
   bound \
   collateral_price \

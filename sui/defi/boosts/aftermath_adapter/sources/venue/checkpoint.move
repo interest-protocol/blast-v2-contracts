@@ -100,12 +100,28 @@ public(package) fun allocated_collateral(self: &Checkpoint): u256 { self.allocat
 
 // --- Recovery ---
 
-/// Admits only a same-side forced reduction with settled funding. This proves
+/// Admits an aligned lot change or a same-side reduction with settled funding. This proves
 /// the shape of the change, not its cause; RiskAdmin must review the venue event.
 /// Free cash, lot size, position IMR and all order fields stay exact. Market
 /// policy remains live under ADR 0115. Realized PnL may debit or credit allocated
 /// collateral; neither is mistaken for an attributable funding settlement.
 public(package) fun assert_forced_reduction(self: &Checkpoint, after: &Checkpoint) {
+    if (self.lot_size != after.lot_size && self.signed_base == after.signed_base) {
+        let mut expected = *self;
+        expected.lot_size = after.lot_size;
+        expected.market_funding_long = after.market_funding_long;
+        expected.market_funding_short = after.market_funding_short;
+        assert!(
+            &expected == after && after.lot_size > 0
+                && after.pending_ask_base == 0 && after.pending_bid_base == 0
+                && after.pending_order_count == 0
+                && after.signed_base.abs() % ((after.lot_size as u256)
+                    * blast_boosts_aftermath::constants::base_atom_to_ifixed_scale!()) == 0,
+            blast_boosts_aftermath::errors::invalid_rebaseline!(),
+        );
+        return
+    };
+
     assert!(
         self.pending_ask_base == 0 && self.pending_bid_base == 0 && self.pending_order_count == 0
             && after.pending_ask_base == 0 && after.pending_bid_base == 0 && after.pending_order_count == 0
@@ -722,8 +738,12 @@ fun recoverable_cash_decoded(self: &Checkpoint, is_negative: bool, magnitude: u2
         self.signed_base == 0 && self.signed_quote_notional == 0
             && self.pending_ask_base == 0 && self.pending_bid_base == 0
             && self.pending_order_count == 0
-            && self.funding_snapshot_long == self.market_funding_long
-            && self.funding_snapshot_short == self.market_funding_short,
+            // Flat, unallocated accounts owe no funding even when a paused
+            // market cannot advance their snapshots.
+            && (self.allocated_collateral == 0 || (
+                self.funding_snapshot_long == self.market_funding_long
+                    && self.funding_snapshot_short == self.market_funding_short
+            )),
         blast_boosts_aftermath::errors::terminal_venue_unsettled!(),
     );
 

@@ -134,6 +134,8 @@ records below it decide what 0137 does not restate.
 | [0140](0140-upgrade-cap-manager.md) | Digest-bound upgrades and immutability with a fixed 48-hour notice | accepted |
 | [0141](0141-blast-sui-validator-list.md) | Blast SUI stakes across a short delayed validator list | proposed |
 | [0142](0142-boosts-shared-governance.md) | Boosts uses launchpad governance | accepted |
+| [0143](0143-boosts-closure-and-venue-recovery.md) | Boosts closure, recovery and release identity | proposed |
+| [0144](0144-blast-sui-isolated-retirement.md) | Isolated retirement of departed staking pools | proposed |
 
 ## Open premises
 

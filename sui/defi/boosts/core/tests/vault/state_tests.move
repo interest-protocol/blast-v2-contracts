@@ -428,8 +428,8 @@ fun terminal_claim_quote_conserves_zero_dust_and_maximum_cash_for_both_sides() {
     vector[policy::long(), policy::short()].do!(|side| {
         let mut state = initialized_state(side);
         state.begin_shutdown(REFERENCE_AT_MS);
-        let (eligible, reserve_cash, seed_cash) = state.finalize_shutdown(7, 2, 13);
-        assert_eq!(vector[eligible, reserve_cash, seed_cash], vector[5, 0, 0]);
+        let (eligible, reserve_cash, seed_cash) = state.finalize_shutdown(7, 2, SEED_RESERVE + 13);
+        assert_eq!(vector[eligible, reserve_cash, seed_cash], vector[5, SEED_RESERVE, 0]);
         assert_eq!(state.shutdown_claim_quote(13, 7, 2, 2, 5), 5);
         assert_eq!(state.shutdown_claim_quote(8, 5, 2, 3, 8), 8);
         assert_eq!(state.shutdown_claim_quote(0, 7, 2, 5, 0), 0);

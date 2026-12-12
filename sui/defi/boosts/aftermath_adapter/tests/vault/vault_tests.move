@@ -54,6 +54,40 @@ public struct Fixture {
 // === Tests ===
 
 #[test]
+#[expected_failure(abort_code = errors::ECapacityChangePending, location = blast_boosts_aftermath::vault)]
+fun pending_max_order_notional_blocks_a_conflicting_nav_cap() {
+    let mut fixture = start();
+    fixture.issue_and_share<Sui2x>(b"SUI2X".to_string());
+    fixture.next_tx!(ISSUER, |fixture| {
+        let mut vault = fixture.take_vault<Sui2x>();
+        let clock = sui::clock::create_for_testing(fixture.ctx!());
+        vault.schedule_max_order_notional(&fixture.protocol, &risk_admin(), MAX_ORDER_NOTIONAL * 4, &clock);
+        vault.schedule_nav_cap(&fixture.protocol, &risk_admin(), 0, &clock);
+        clock.destroy_for_testing();
+        fixture.return_vault(vault);
+    });
+    fixture.end();
+}
+
+
+#[test]
+#[expected_failure(abort_code = errors::ECapacityChangePending, location = blast_boosts_aftermath::vault)]
+fun pending_nav_cap_blocks_a_conflicting_max_order_notional() {
+    let mut fixture = start();
+    fixture.issue_and_share<Sui2x>(b"SUI2X".to_string());
+    fixture.next_tx!(ISSUER, |fixture| {
+        let mut vault = fixture.take_vault<Sui2x>();
+        let clock = sui::clock::create_for_testing(fixture.ctx!());
+        vault.schedule_nav_cap(&fixture.protocol, &risk_admin(), 2_000_000, &clock);
+        vault.schedule_max_order_notional(&fixture.protocol, &risk_admin(), 0, &clock);
+        clock.destroy_for_testing();
+        fixture.return_vault(vault);
+    });
+    fixture.end();
+}
+
+
+#[test]
 fun distinct_issued_products_freeze_actual_long_short_2x_and_generic_4x_6x_policy() {
     let mut fixture = start();
     let long2 = configured_policy(policy::long(), 20_000);

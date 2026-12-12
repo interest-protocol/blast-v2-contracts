@@ -255,9 +255,9 @@ fun an_ordinary_fill_outside_max_slippage_is_refused() {
 }
 
 /// A crash that consumes the reserve leaves zero shareholder NAV: every priced
-/// operation fails closed, and only shutdown can return what remains, pro rata.
+/// operation fails closed. Shutdown cannot distribute the excluded reserve.
 #[test]
-fun a_crash_through_the_reserve_fails_closed_until_shutdown_pays_pro_rata() {
+fun a_crash_through_the_reserve_leaves_no_shareholder_cash() {
     let mut vault = test_adapter::calm_venue().issue().activate(SEED, SEED_RESERVE);
     let shares = vault.mint(1_000 * USDC, 1);
     let price = vault.venue().base_price();
@@ -267,10 +267,8 @@ fun a_crash_through_the_reserve_fails_closed_until_shutdown_pays_pro_rata() {
     assert!(vault.venue().equity() <= vault.reserve());
 
     let cash = vault.shutdown();
-    assert!(cash > 0 && cash < SEED_RESERVE);
-    let expected = (cash as u128) * (shares as u128) / ((vault.supply() - vault.locked()) as u128);
-    let output = vault.claim(shares, 1);
-    assert_eq!(output as u128, expected);
+    assert_eq!(cash, 0);
+    assert_eq!(vault.claim(shares, 0), 0);
     assert_eq!(vault.supply(), vault.locked());
     vault.destroy();
 }

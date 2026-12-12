@@ -139,6 +139,47 @@ fun fill_receipt_rejects_unrelated_cash_changes_on_reduction() {
 }
 
 #[test]
+#[expected_failure(abort_code = errors::EWouldLockRedemptions, location = blast_boosts_aftermath::operations)]
+fun partial_redemption_cannot_create_a_permissionless_shutdown() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
+    let supply = vault.total_share_supply();
+    let mut shares = vault.mint_shares(supply, fixture.ctx!());
+    let dust = shares.split(1, fixture.ctx!());
+    let plan = vault.state().prepare_redemption(
+        position_observation(SEED_EQUITY), shares.value(), vault.total_share_supply(),
+        1, REFERENCE_AT_MS,
+    );
+    vault.settle_redemption_for_testing(
+        plan, &shares, active_position(SEED_EQUITY, ABSOLUTE_NOTIONAL / 2), REFERENCE_AT_MS,
+    );
+    destroy(dust);
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
+fun protected_notice_cannot_be_accelerated_or_survive_a_supply_change() {
+    let mut fixture = start();
+    let checkpoint = protected_checkpoint(100_000_000_000, 1, 0, 0, 0);
+    let mut vault = issue_and_activate(&mut fixture, checkpoint);
+    let shares = vault.mint_shares(1, fixture.ctx!());
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 0);
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 172_799_999);
+    vault.state().assert_active();
+    let extra = vault.mint_shares(1, fixture.ctx!());
+    vault.burn_redeemed_shares(extra);
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 172_800_000);
+    vault.state().assert_active();
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 345_600_000);
+    vault.state().assert_unwinding();
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
 fun protected_exit_long_replays_and_keeps_cash_locked_after_all_claims() {
     protected_exit(Product(), policy::long(), 1_001);
 }
@@ -161,6 +202,8 @@ fun protected_cash_cannot_be_withdrawn_by_the_admin() {
     let mut vault = issue_and_activate(&mut fixture, checkpoint);
     let shares = vault.mint_shares(1, fixture.ctx!());
     vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS);
+    vault.state().assert_active();
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS + 172_800_000);
     vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(1_000, fixture.ctx!()));
     let clock = fixture.reference_clock();
     let output = vault.redeem_shutdown(
@@ -181,13 +224,13 @@ fun protected_cash_cannot_be_withdrawn_by_the_admin() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_boosts_core::errors::EProtectedShutdownNotAllowed, location = blast_boosts_core::state)]
+#[expected_failure(abort_code = errors::EInvalidUnwindExposure, location = blast_boosts_aftermath::operations)]
 fun protected_exit_rejects_seed_only_supply() {
     protected_trigger_case(100_000_000_000, 1, 0, 0, 0, 0, false);
 }
 
 #[test]
-#[expected_failure(abort_code = blast_boosts_core::errors::EProtectedShutdownNotAllowed, location = blast_boosts_core::state)]
+#[expected_failure(abort_code = errors::EInvalidUnwindExposure, location = blast_boosts_aftermath::operations)]
 fun protected_exit_rejects_an_available_minimum_order() {
     protected_trigger_case(200_000_000_000, 1, 0, 0, 0, 900_000, false);
 }
@@ -923,14 +966,14 @@ fun unwind_partial_budget_then_retry_uses_actual_remaining_exposure_for_both_sid
     // Controlled fill ports exercise the exact production sizing and fill guards.
     // They do not execute the external venue or prove submitted transaction effects.
     vector[false, true].do!(|is_bid| {
-        let mut remaining = 2_500_000;
-        let mut order_count = 0;
+        let mut remaining = 2_500_000u64;
+        let mut order_count = 0u64;
         while (order_count < 16) {
             let requested = orders::active_order_size_for_testing(
-                remaining,
+                remaining.min(250_000),
                 250_000,
                 1,
-                order_count
+                0
             );
             assert_eq!(requested, 250_000);
             let raw = 125_000_000_000_000;
@@ -949,13 +992,13 @@ fun unwind_partial_budget_then_retry_uses_actual_remaining_exposure_for_both_sid
         };
         assert_eq!(remaining, 500_000);
         // A new successful call starts a fresh bounded budget, not a stale original target.
-        let mut retry_orders = 0;
+        let mut retry_orders = 0u64;
         while (remaining > 0) {
             let requested = orders::active_order_size_for_testing(
-                remaining,
+                remaining.min(250_000),
                 250_000,
                 1,
-                retry_orders
+                0
             );
             let raw = (requested as u256) * 1_000_000_000;
             let filled = orders::active_fill_for_testing(
@@ -1002,7 +1045,7 @@ fun short_terminal_claims_allow_changed_order_and_split_merge_without_fees() {
         &mut vault,
         blast_boosts_core::lifecycle::emergency_reason()
     );
-    vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(13, fixture.ctx!()));
+    vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(SEED_RESERVE + 13, fixture.ctx!()));
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     let first_out = vault.redeem_shutdown<OtherProduct, Collateral>(
         &fixture.protocol,
@@ -1320,6 +1363,24 @@ fun a4_unrepresentable_gross_funding_can_cancel_before_conversion() {
 }
 
 #[test]
+fun market_close_after_drift_books_local_funding_once() {
+    let mut fixture = start();
+    let stored = a4_checkpoint(ONE_FIXED, ALLOCATED_FIXED, 0, 0, 0);
+    let market = 40 * ATOM_FIXED;
+    let before = a4_checkpoint(ONE_FIXED / 2, 500 * ATOM_FIXED, 0, market, 0);
+    let after = a4_checkpoint(ONE_FIXED / 2, 490 * ATOM_FIXED, market, market, 0);
+    let mut vault = issue_and_begin_shutdown(&mut fixture, stored);
+    operations::sync_unwind_for_testing(&mut vault, before, after, 2 * ONE_FIXED);
+    operations::sync_unwind_for_testing(&mut vault, after, after, 2 * ONE_FIXED);
+    assert_eq!(vault.state().maintenance_reserve(), SEED_RESERVE - 10);
+    assert_eq!(events::collect<events::FundingSettled<Product>>().length(), 1);
+    assert_eq!(events::collect<events::CheckpointDrifted<Product>>().length(), 1);
+    assert_eq!(*vault.venue().checkpoint(), after);
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
 fun a4_unknown_history_still_exits_and_books_only_proven_closing_funding() {
     let mut fixture = start();
     let stored = a4_checkpoint(ONE_FIXED, ALLOCATED_FIXED, 0, 0, 0);
@@ -1573,7 +1634,7 @@ fun unwind_normalization_rejects_a_forced_opposite_direction() {
 #[test]
 #[expected_failure(abort_code = errors::EInvalidUnwindExposure, location = blast_boosts_aftermath::orders)]
 fun ordinary_unwind_never_rounds_raw_base_dust_to_a_whole_lot() {
-    orders::unwind_base_for_testing(1_800_000_000_001, true, 1, policy::long());
+    orders::unwind_base_for_testing(999_999_999, true, 1, policy::long());
 }
 
 #[test]
@@ -1589,9 +1650,9 @@ fun unwind_normalization_rejects_a_zero_lot() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInvalidUnwindExposure, location = blast_boosts_aftermath::orders)]
-fun unwind_normalization_rejects_a_fractional_lot() {
-    orders::unwind_base_for_testing(1_805_000_000_000, true, 10, policy::long());
+fun unwind_keeps_the_whole_lot_prefix_of_an_off_grid_position() {
+    assert_eq!(orders::unwind_base_for_testing(1_805_000_000_000, true, 10, policy::long()), 1_800);
+    assert_eq!(orders::unwind_base_for_testing(1_800_000_000_001, false, 10, policy::short()), 1_800);
 }
 
 #[test]
@@ -1653,7 +1714,7 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
         &mut vault,
         blast_boosts_core::lifecycle::emergency_reason()
     );
-    let recovered = sui::coin::mint_for_testing<Collateral>(13, fixture.ctx!());
+    let recovered = sui::coin::mint_for_testing<Collateral>(SEED_RESERVE + 13, fixture.ctx!());
     vault.finalize_recovered(recovered);
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     let first_out = vault.redeem_shutdown<Product, Collateral>(
@@ -1687,9 +1748,9 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
         reserve_cash,
         seed_cash
     ) = finalization.shutdown_finalized_fields();
-    assert_eq!(vector[reserve_cash, seed_cash], vector[0, 0]);
+    assert_eq!(vector[reserve_cash, seed_cash], vector[SEED_RESERVE, 0]);
     assert_eq!(remainder, 0);
-    assert_eq!(recovered, 13);
+    assert_eq!(recovered, SEED_RESERVE + 13);
     assert_eq!(eligible, 5);
     assert_eq!(checkpoint, terminal_checkpoint());
     let claims = events::collect<events::ShutdownRedeemed<Product>>();
@@ -2979,6 +3040,12 @@ fun funding_update_guard_matches_the_small_domain_reference() {
             });
         });
     });
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EActiveOrderCountExceeded, location = blast_boosts_aftermath::orders)]
+fun active_order_rejects_an_unfillable_aggregate_before_trading() {
+    orders::active_order_size_for_testing(17, 1, 1, 0);
 }
 
 #[test]
@@ -5053,6 +5120,8 @@ fun a4_protected_close(short: bool, cost: bool) {
     replay.replay_initialized(events::collect_one<events::VaultInitialized<Product>>(0));
     replay.supply = replay.supply + locked;
     vault.begin_protected_shutdown_for_testing(&fixture.protocol, before, REFERENCE_AT_MS);
+    vault.state().assert_active();
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, before, REFERENCE_AT_MS + 172_800_000);
     replay.replay_protected_shutdown(
         events::collect_one<events::ProtectedShutdownBegun<Product>>(0)
     );
@@ -5140,6 +5209,8 @@ fun protected_policy_case(pause: u8, frozen: bool, base: u256, lot: u64) {
     let locked = vault.locked_shares();
     let shares = vault.mint_shares(locked, fixture.ctx!());
     vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS);
+    vault.state().assert_active();
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS + 172_800_000);
     vault.state().assert_unwinding();
     assert_eq!(vault.state().maintenance_reserve(), SEED_RESERVE);
     assert_eq!(*vault.venue().checkpoint(), after);
@@ -5202,6 +5273,8 @@ fun protected_funding_case(account_first: bool) {
         vault.apply_post_capture_for_testing(after, change);
     };
     vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS);
+    vault.state().assert_active();
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS + 172_800_000);
     vault.state().assert_unwinding();
     assert_eq!(vault.state().maintenance_reserve(), SEED_RESERVE - 5);
     assert_eq!(*vault.venue().checkpoint(), after);
@@ -5254,6 +5327,8 @@ fun protected_exit<Tag: drop>(product: Tag, side: PositionSide, recovered: u64) 
     replay.supply = replay.supply + locked;
     replay.admin_cash = 7;
     vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS);
+    vault.state().assert_active();
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS + 172_800_000);
     vault.state().assert_unwinding();
     replay.replay_protected_shutdown(events::collect_one<events::ProtectedShutdownBegun<Tag>>(0));
     assert_eq!(events::collect<events::ShutdownBegun<Tag>>().length(), 0);
@@ -6244,8 +6319,9 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
         fixture.ctx!()
     );
     replay.replay_mint(events::collect_one<events::Minted<Tag>>(0));
+    let protected = vault.state().maintenance_reserve();
     let dirty = checkpoint::checkpoint_for_testing(
-        13,
+        protected + 13,
         0,
         1,
         1,
@@ -6276,7 +6352,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
     );
     replay.replay_shutdown(shutdown);
     let flat = checkpoint::checkpoint_for_testing(
-        12,
+        protected + 12,
         1_000_000_000_001,
         0,
         0,
@@ -6324,7 +6400,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
         1,
         1
     );
-    let recovered = sui::coin::mint_for_testing<Collateral>(13, fixture.ctx!());
+    let recovered = sui::coin::mint_for_testing<Collateral>(protected + 13, fixture.ctx!());
     flat.assert_terminal_withdrawal_checkpoint_decoded_for_testing(
         &final_checkpoint,
         recovered.value(),
@@ -6334,7 +6410,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
     vault.complete_finalization_for_testing(final_checkpoint, recovered);
     assert_eq!(events::collect<events::CheckpointDrifted<Tag>>().length(), 2);
     replay.replay_finalization(events::collect_one<events::ShutdownFinalized<Tag>>(0));
-    assert_eq!(replay.protected_cash, 0);
+    assert_eq!(replay.protected_cash, protected);
     assert_eq!(replay.unrecoverable_collateral_raw, 1);
     assert_eq!(*vault.venue().checkpoint(), final_checkpoint);
     assert_eq!(replay.terminal_cash, vault.terminal_cash_for_testing<Tag, Collateral>());

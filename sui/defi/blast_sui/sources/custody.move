@@ -297,13 +297,18 @@ public(package) fun withdraw_exact(
     self.liquid_sui.split(amount)
 }
 
-/// Withdraws every position's native stake into liquid SUI, keeping the positions.
-public(package) fun unwind(
+/// Redeem only positions with current rates during a global refresh.
+public(package) fun unwind_current(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
+    pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
-    self.positions.keys().do!(|pool_id| self.unwind_position(system_state, &pool_id, ctx));
+    self.positions.keys().do!(|pool_id| {
+        if (pool_rates[&pool_id].epoch == ctx.epoch()) {
+            self.unwind_position(system_state, &pool_id, ctx);
+        };
+    });
 }
 
 /// Moves exact liquid SUI between two internal ledgers.
@@ -406,8 +411,10 @@ fun redeem_active_largest_first(
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
-    let mut pools = self.positions.keys();
-    while (self.liquid_sui.value() < amount && !pools.is_empty()) {
+    let mut pools = self.positions.keys().filter!(|id| pool_rates[id].epoch == ctx.epoch());
+    let mut stale = self.positions.keys().filter!(|id| pool_rates[id].epoch != ctx.epoch());
+    while (self.liquid_sui.value() < amount && (!pools.is_empty() || !stale.is_empty())) {
+        if (pools.is_empty()) { pools = stale; stale = vector[]; };
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].active_sui);
         if (self.positions[&pool_id].active_stake.is_some()) {
             let position = &self.positions[&pool_id];

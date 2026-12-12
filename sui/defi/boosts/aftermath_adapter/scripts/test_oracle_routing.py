@@ -114,7 +114,7 @@ def check_mint_routing(sources):
     ordered(body(sources["operations"], "mint"),
             ".synchronize_or_fail(", ".prepare_mint(", ".fill_orders(", ".capture(", ".complete_mint<")
     contains(body(sources["operations"], "synchronize_or_fail"),
-             "vault.synchronize(account, registry, clearing_house, base_oracle, collateral_oracle, clock)")
+             "vault.synchronize(account, registry, clearing_house, base_oracle, collateral_oracle, clock, false,)")
     synchronization = body(sources["operations"], "synchronize")
     assert synchronization.count("binding.capture(") == 2
     ordered(synchronization, ".update_funding_when_due(", "let pre_capture = binding.capture(",

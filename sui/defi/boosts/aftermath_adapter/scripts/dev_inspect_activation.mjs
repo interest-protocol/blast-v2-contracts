@@ -164,7 +164,7 @@ const PHASE_ORDER = [
             'bound.limit_price(',
             'admin_cap.execute_order_with_cap(',
             'assert_seed_fill(',
-            'bound.assert_execution(',
+            'bound.assert_order_execution(',
             'issuance.assert_seed_order_notional_allowed(',
         ],
     },

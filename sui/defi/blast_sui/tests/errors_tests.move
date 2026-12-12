@@ -29,6 +29,8 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::wrong_delegation_pool!(), 18);
     assert_eq!(errors::unguarded_delay!(), 19);
     assert_eq!(errors::max_validators_reached!(), 20);
+    assert_eq!(errors::validator_still_active!(), 21);
+    assert_eq!(errors::incompatible_upgrade_policy!(), 22);
 }
 
 // === Imports ===

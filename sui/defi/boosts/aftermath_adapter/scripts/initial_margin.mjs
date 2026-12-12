@@ -35,7 +35,7 @@ export function assertInitialMargin(input) {
     const max = BigInt(rebalancePolicy.maxLeverageBps);
     const slip = BigInt(rebalancePolicy.emergencyMaxSlippageBps);
     const divergence = BigInt(pricePolicy.maxMarkDivergenceBps);
-    if (max <= 0n || max > 1_000_000n || slip < 0n || slip >= BPS || divergence < 0n || divergence >= BPS) {
+    if (max <= 0n || max > 1_000_000n || slip < 0n || slip >= BPS || divergence <= 0n || divergence >= BPS) {
         throw new Error('initial margin: invalid policy bounds');
     }
     const cost = slip + ceil((BPS + slip) * feeBps, BPS);

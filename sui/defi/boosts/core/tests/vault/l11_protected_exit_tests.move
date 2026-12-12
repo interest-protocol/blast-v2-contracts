@@ -177,12 +177,12 @@ fun a_rebalance_can_shrink_below_the_accessible_minimum_then_holders_exit() {
 }
 
 #[test]
-fun administrator_approved_shutdown_retains_its_existing_allocation() {
+fun admin_shutdown_excludes_the_unpriced_reserve() {
     let mut state = seeded(policy::long(), 100);
     state.begin_shutdown(NOW);
     let (eligible, reserve, seed) = state.finalize_shutdown(1_000_001, 1_000_000, 1_001);
-    assert_eq!(vector[eligible, reserve, seed], vector[1, 0, 0]);
-    assert_eq!(state.shutdown_claim_quote(1_001, 1_000_001, 1_000_000, 1, 0), 1_001);
+    assert_eq!(vector[eligible, reserve, seed], vector[1, 100, 0]);
+    assert_eq!(state.shutdown_claim_quote(901, 1_000_001, 1_000_000, 1, 0), 901);
     state.destroy_for_testing();
 }
 

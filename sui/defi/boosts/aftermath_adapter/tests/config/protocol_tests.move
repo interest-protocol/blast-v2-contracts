@@ -26,6 +26,15 @@ public struct Fixture {
 // === Tests ===
 
 #[test]
+#[expected_failure(abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch, location = blast_boosts_aftermath::blast_boosts_aftermath)]
+fun a_superseded_build_fails_even_at_the_serving_generation() {
+    let mut fixture = start();
+    fixture.protocol.set_build_for_testing(@0x1234);
+    fixture.protocol.assert_current_for_testing();
+    fixture.end();
+}
+
+#[test]
 /// Production initialization originally shared adapter generation one.
 fun init_shares_the_adapter_generation_at_its_first_generation() {
     let mut fixture = start_init();
