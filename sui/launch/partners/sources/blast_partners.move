@@ -13,8 +13,8 @@
 /// sets where each of its partners is paid. Initial terms apply at registration.
 /// A later share or cap applies only when someone applies it, no sooner than
 /// `PARTNER_CHANGE_DELAY_MS` after it was proposed. That delay is fixed: this
-/// module never changes it, and the package is published immutable. The
-/// recipient the cap holder sets applies at once.
+/// module never changes it. Changes reprice all unsettled fees across products.
+/// The recipient the cap holder sets applies at once to future settlements.
 ///
 /// Products call `pay` with Blast's own fee on a trade. `pay` emits
 /// `PartnerPaid` for what the partner received; the product records the trade
@@ -52,7 +52,42 @@ public struct PartnerCap has key, store {
     id: UID,
 }
 
+/// A non-transferable, single-use balance delivered to the payee. Only its owner
+/// can redeem it. Failure to receive the regulated coin leaves the credit intact.
+public struct PayoutCredit<phantom Asset> has key {
+    id: UID,
+    balance: Balance<Asset>,
+}
+
 // === Public Functions ===
+
+/// Delivers a positive balance without creating a Coin in a multi-payee transaction.
+public fun credit<Asset>(balance: Balance<Asset>, recipient: address, ctx: &mut TxContext) {
+    if (balance.value() == 0) return balance.destroy_zero();
+    assert!(recipient != @0x0, blast_partners::errors::invalid_recipient!());
+
+    transfer::transfer(PayoutCredit { id: object::new(ctx), balance }, recipient);
+}
+
+/// Pay only the owner. Never expose a balance or a caller-selected alternate destination.
+#[allow(lint(self_transfer))]
+public fun withdraw_credit<Asset>(self: PayoutCredit<Asset>, ctx: &mut TxContext) {
+    let PayoutCredit { id, balance } = self;
+    id.delete();
+    transfer::public_transfer(balance.into_coin(ctx), ctx.sender());
+}
+
+/// Credits the partner at settlement. Changes reprice all outstanding balances.
+/// Floor each payout separately, leaving fractional dust with Blast.
+public fun credit_partner<Asset>(self: &Partner, fee: &mut Balance<Asset>, ctx: &mut TxContext): u64 {
+    let amount = fee.value().mul_div(self.share_bps.value(), BASIS_POINTS);
+    if (amount > 0) {
+        credit(fee.split(amount), self.recipient, ctx);
+        event::emit(PartnerPaid<Asset> { partner_id: self.id.to_inner(), amount });
+    };
+
+    amount
+}
 
 /// Mints a cap. It controls nothing until Blast registers a partner under it,
 /// so anyone may mint one, a company included.
@@ -98,6 +133,7 @@ public fun schedule_share(
     self.share_bps.schedule_value(share_bps, clock);
 }
 
+/// Reprices every unclaimed balance, including fees earned before this change.
 /// Applies the proposed share once its delay has elapsed. Anyone may call, the partner included.
 public fun apply_share(self: &mut Partner, clock: &Clock) {
     self.share_bps.apply(clock);
@@ -236,6 +272,11 @@ fun emit_updated(self: &Partner) {
 }
 
 // === Test-Only Functions ===
+
+#[test_only]
+public fun credit_value<Asset>(self: &PayoutCredit<Asset>): u64 {
+    self.balance.value()
+}
 
 #[test_only]
 /// A partner whose share is already in force, for products' own tests.

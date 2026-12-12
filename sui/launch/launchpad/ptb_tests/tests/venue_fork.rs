@@ -1431,7 +1431,7 @@ impl World {
         ensure!(paid.len() == 1 && paid[0].destination == DESTINATION.into());
         ensure!((paid[0].meme, paid[0].quote) == (ATOMIC_SUPPLY / 20, self.target() / 20));
         ensure!(
-            outcome.coins_created_for(&self.h, DESTINATION.into())
+            outcome.payouts_created_for(&self.h, DESTINATION.into(), self.quote())
                 == self.coins(launch, paid[0].meme, paid[0].quote)
         );
         let accrued: Vec<ProtocolFeesAccrued> = self.launchpad_events(&outcome, "ProtocolFeesAccrued");
@@ -1484,7 +1484,7 @@ impl World {
         ensure!(vault.fee_split.delay_ms == VAULT_FEE_DELAY_MS && vault.fee_split.pending.is_none());
         // Residuals go to the treasury at once: the ledger keeps nothing.
         ensure!((vault.protocol.meme, vault.protocol.quote, vault.protocol.sui) == (0, 0, 0));
-        ensure!(outcome.coins_created_for(&self.h, LP_PROTOCOL.into()) == self.coins(launch, residual.0, residual.1));
+        ensure!(outcome.payouts_created_for(&self.h, LP_PROTOCOL.into(), self.quote()) == self.coins(launch, residual.0, residual.1));
         let paid_to_treasury: Vec<ProtocolFeesPaid> =
             self.package_events(&outcome, self.core, "blast_core_events", "ProtocolFeesPaid");
         if residual == (0, 0) {
@@ -1906,7 +1906,7 @@ impl World {
             }
         }
         for (payee, (meme, quote)) in payees {
-            ensure!(outcome.coins_created_for(&self.h, payee) == self.coins(launch, meme, quote), "{payee} paid");
+            ensure!(outcome.payouts_created_for(&self.h, payee, self.quote()) == self.coins(launch, meme, quote), "{payee} paid");
         }
         // Fixture trades stay within these broad bounds around the seed price.
         // Production keepers must use a trusted external quote and their max slippage.
@@ -2142,10 +2142,15 @@ impl World {
             ensure!(proposals[0].delay_ms == 172_800_000, "recipient-only schedules retain the applied delay");
         }
         let pair = self.pair(launch);
-        blast_launchpad_ptb_tests::apply_admin_changes(&mut self.h, vec![
-            (self.blast, "launch", "apply_curve_fee_cap_reassignment", pair.clone(), launch.launch, self.version),
-            (self.blast, "launch", "apply_creator_metadata_cap_reassignment", pair, launch.launch, self.version),
-        ])?;
+        self.h.sim.advance_clock(std::time::Duration::from_millis(172_800_000));
+        let mut b = ProgrammableTransactionBuilder::new();
+        let launch_arg = self.shared(&mut b, launch.launch, true)?;
+        let version = self.shared(&mut b, self.version, false)?;
+        let clock = self.clock(&mut b)?;
+        for name in ["apply_curve_fee_cap_reassignment", "apply_creator_metadata_cap_reassignment"] {
+            call(&mut b, self.blast, "launch", name, pair.clone(), vec![launch_arg, version, clock]);
+        }
+        self.h.impersonate(CAP_HOLDER.into(), b.finish())?.assert_success();
 
         let owners = [self.h.sender, LP_PROTOCOL.into(), RECIPIENT_C.into()];
         let blast = self.blast;

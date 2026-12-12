@@ -187,6 +187,7 @@ events:package:fun bluefin_pool_tier_recorded<Meme, Quote>(tick_spacing: u32, fe
 events:package:fun cetus_pool_reserved<Meme, Quote>(pool_creation_cap_id: ID, tick_spacing: u32)
 venue_config:package:fun add_object<Key: copy + drop + store, Object: key + store>( self: &mut VenueConfig, key: Key, object: Object, )
 venue_config:package:fun add_value<Key: copy + drop + store, Value: store>( self: &mut VenueConfig, key: Key, value: Value, )
+venue_config:package:fun has_value<Key: copy + drop + store>(self: &VenueConfig, key: Key): bool
 venue_config:package:fun object<Key: copy + drop + store, Object: key + store>( self: &VenueConfig, key: Key, ): &Object
 venue_config:package:fun value<Key: copy + drop + store, Value: store>( self: &VenueConfig, key: Key, ): &Value
 EOF
@@ -291,8 +292,8 @@ for module in $matrix_venue_modules; do
 done
 [[ -n "$(find "$PACKAGE_DIR/interfaces" -mindepth 1 -maxdepth 1 -printf '%f\n')" \
     && -z "$(find "$PACKAGE_DIR/interfaces" -mindepth 1 -maxdepth 1 -printf '%f\n' \
-        | rg -v '^cetus(_[a-z_]+)?$')" ]] || \
-    fail "only Cetus packages may have local venue interfaces; an excluded venue keeps no interface"
+        | rg -v '^(bluefin|cetus(_[a-z_]+)?)$')" ]] || \
+    fail "only Bluefin and Cetus packages may have local venue interfaces; an excluded venue keeps no interface"
 # A sealed witness never leaves its venue: no venue function, whatever its visibility, names the
 # witness in its signature, so none returns it or fills a caller's container with it. Only the
 # two `prepare` routes return a ticket, and no route returns the hand-off.
@@ -443,6 +444,7 @@ require_text "$(move_facts "$VENUE_CONFIG_SOURCE" \
     "VenueConfig must expose exactly its package-only object and record functions" <<'EOF'
 package:fun add_object<Key: copy + drop + store, Object: key + store>( self: &mut VenueConfig, key: Key, object: Object, )
 package:fun add_value<Key: copy + drop + store, Value: store>( self: &mut VenueConfig, key: Key, value: Value, )
+package:fun has_value<Key: copy + drop + store>(self: &VenueConfig, key: Key): bool
 package:fun object<Key: copy + drop + store, Object: key + store>( self: &VenueConfig, key: Key, ): &Object
 package:fun value<Key: copy + drop + store, Value: store>( self: &VenueConfig, key: Key, ): &Value
 private:fun init(ctx: &mut TxContext)
@@ -496,7 +498,7 @@ bluefin_migrate_body="$(bluefin_body migrate)"
 # hand-off, creates the named pool priced from the handed-off balances with the caller's whole
 # creation fee, opens and seeds a full-range position, creates and shares the vault holding the
 # position under the redeemed terms, then shares the pool.
-[[ "$bluefin_migrate_body" == 'migrators_version.assert_current(constants::version!());let(meme,quote,terms)=migration.redeem(Venue());letPoolTier{tick_spacing,fee_rate}=*venue_config.value(PoolTierKey<Meme>());let(lower_tick,upper_tick)=bluefin_config.full_range_tick_range(tick_spacing);letmutpool=pool::create_pool_and_get_object<Meme,Quote,SUI>(clock,bluefin_config,currency.pool_name(quote_currency),b"",currency.symbol().into_bytes(),currency.decimals(),b"",quote_currency.symbol().into_bytes(),quote_currency.decimals(),quote_currency.icon_url().into_bytes(),tick_spacing,fee_rate,migration::sqrt_price_x64(meme.value(),quote.value(),true),creation_fee.into_balance(),ctx);letmutposition=pool::open_position(bluefin_config,&mutpool,lower_tick,upper_tick,ctx);let(residual_meme,residual_quote)=pool.seed(bluefin_config,&mutposition,meme,quote,clock);letpool_id=position.pool_id();letliquidity=position.liquidity();vault::new<Meme,Quote,_>(registry,&Venue(),vault_version,terms,pool_id,ctx).share_with_position(&Venue(),treasury,position,liquidity,residual_meme,residual_quote,ctx);pool.share_pool_object();' ]] \
+[[ "$bluefin_migrate_body" == 'migrators_version.assert_current(constants::version!());assert!(currency.symbol().length()<=constants::max_meme_symbol_length!()&&quote_currency.symbol().length()<=constants::max_meme_symbol_length!(),blast_migrators::errors::symbol_too_long!());let(meme,quote,terms)=migration.redeem(Venue());letPoolTier{tick_spacing,fee_rate}=if(venue_config.has_value(PoolTierKey<Meme>())){*venue_config.value(PoolTierKey<Meme>())}else{PoolTier{tick_spacing:60,fee_rate:3_000}};let(lower_tick,upper_tick)=bluefin_config.full_range_tick_range(tick_spacing);letmutpool=pool::create_pool_and_get_object<Meme,Quote,SUI>(clock,bluefin_config,currency.pool_name(quote_currency),b"",currency.symbol().into_bytes(),currency.decimals(),b"",quote_currency.symbol().into_bytes(),quote_currency.decimals(),b"",tick_spacing,fee_rate,migration::sqrt_price_x64(meme.value(),quote.value(),true),creation_fee.into_balance(),ctx);pool::set_manager(bluefin_config,&mutpool,@0x0,ctx);letmutposition=pool::open_position(bluefin_config,&mutpool,lower_tick,upper_tick,ctx);let(residual_meme,residual_quote)=pool.seed(bluefin_config,&mutposition,meme,quote,clock);letpool_id=position.pool_id();letliquidity=position.liquidity();vault::new<Meme,Quote,_>(registry,&Venue(),vault_version,terms,pool_id,ctx).share_with_position(&Venue(),treasury,position,liquidity,residual_meme,residual_quote,ctx);pool.share_pool_object();' ]] \
     && [[ "$(bluefin_body full_range_tick_range)" == 'let(minimum_tick,maximum_tick)=bluefin_config.get_tick_range();letspacing=i32::from(tick_spacing);(minimum_tick.div(spacing).mul(spacing).as_u32(),maximum_tick.div(spacing).mul(spacing).as_u32())' ]] || \
     fail "Bluefin migrate must redeem the hand-off, create and fund the pool, create and share the vault holding the position, then share the pool"
 # The pool and the position record no Meme icon, as Cetus: the position stores the URL it is given,
@@ -507,8 +509,8 @@ bluefin_migrate_body="$(bluefin_body migrate)"
 [[ "$(bluefin_body pool_name)" == 'letmutname=currency.symbol().into_bytes();name.append(b"_");name.append(quote_currency.symbol().into_bytes());name' \
     && "$(grep -o 'pool_name' <<<"$bluefin_migrate_body" | wc -l)" -eq 1 \
     && "$(move_norm "$BLUEFIN_SOURCE" | grep -o 'create_pool_and_get_object' | wc -l)" -eq 1 \
-    && "$(move_norm "$BLUEFIN_SOURCE" | grep -o 'icon_url()' | wc -l)" -eq 1 ]] || \
-    fail "bluefin::migrate must name the pool by the two symbols and pass an empty Meme icon URL"
+    && "$(move_norm "$BLUEFIN_SOURCE")" != *'icon_url()'* ]] || \
+    fail "bluefin::migrate must name the pool by the two symbols and omit both icon URLs"
 # The seed prefers to fix the side with more atoms, Meme on a tie, and fixes the other side when
 # Bluefin's own liquidity math, at the position's bounds and the new pool's price, says the
 # preferred side would overdraw its partner; nearly equal amounts can do that by one atom.

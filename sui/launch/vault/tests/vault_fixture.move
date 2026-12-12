@@ -306,6 +306,15 @@ public fun change_treasury(self: &mut VaultFixture, destination: address) {
     self.treasury.apply_destination(&self.clock);
 }
 
+/// Check both the owner and the full deferred amount.
+public fun take_credit_value<Asset>(scenario: &Scenario, owner: address): u64 {
+    let credit = scenario.take_from_address<PayoutCredit<Asset>>(owner);
+    let value = credit.credit_value();
+    destroy(credit);
+
+    value
+}
+
 /// Takes the most recent coin of `Asset` sent to `owner`, returning its value and destroying it.
 public fun take_coin_value<Asset>(scenario: &Scenario, owner: address): u64 {
     let coin = scenario.take_from_address<Coin<Asset>>(owner);
@@ -358,7 +367,7 @@ use blast_core::{
     owner_proof::{Self, OwnerProof}
 };
 
-use blast_partners::blast_partners::{Self, Partner};
+use blast_partners::blast_partners::{Self, Partner, PayoutCredit};
 
 use blast_vault::{
     blast_vault_package::{Self, BLAST_VAULT_PACKAGE, VaultRegistry},

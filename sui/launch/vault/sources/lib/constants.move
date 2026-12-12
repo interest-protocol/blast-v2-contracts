@@ -8,12 +8,11 @@ module blast_vault::constants;
 
 /// The package version this bytecode serves.
 macro public(package) fun version(): u64 {
-    1
+    2
 }
 
-/// Stops Blast's administrative operations: protocol-share changes, holder-reward rounds, gas
-/// settlement, and buyback. Venue admission, collection, owner actions, claims, closes, and cancels
-/// never pause.
+/// Stops protocol-share changes, new holder rounds, fee collection and buyback.
+/// Existing rounds can still settle gas, close and pay claims.
 macro public(package) fun admin_pause_bit(): u8 {
     1
 }

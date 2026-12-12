@@ -130,8 +130,10 @@ shares the `Round`, and emits `blast_vault_events::RoundPublished`.
 ### Pause
 
 The package is published fully paused. The admin pause bit stops Blast-share changes, buybacks,
-round scheduling and publication, and gas settlement. It never stops venue admissions, fee
-collection, owner claims, partner payouts, holder claims, round closing, or cancellations.
+round scheduling and publication, fee collection and settlement of a new split. Existing
+rounds can settle their gas reserve once. Venue admission, owner claims, partner payouts,
+holder claims, round closing and cancellations remain available. Address routes deliver
+Quote as an owned payout credit. Owner and holder claims retain their individual flow.
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
 nonzero witness admission notice and a nonzero core `blast_core::blast_treasury::Treasury` notice,
 with no pending admission or change to zero; it takes the `Treasury` beside the registry.
@@ -219,8 +221,8 @@ its auto-LP position remains under the vault and venue upgrade authorities.
 **Who receives the burn route's Meme?** Nobody: it is burned when the supply is burn-only, or sent
 to `0x0` when it is fixed.
 
-**Do claims stop when Blast pauses the vault package?** No. Holder claims, owner claims, fee
-collection, and round closing never pause.
+**Do claims stop when Blast pauses the vault package?** No. Holder claims, owner claims, gas settlement
+and round closing stay available. Collection waits for unpause.
 
 **What happens to unclaimed rewards?** At the deadline anyone closes the round and they return to
 the vault's holder rewards for later rounds.

@@ -150,7 +150,7 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
     for version in [1, 2] {
         for flags in states {
             let mask: u8 = flags.iter().sum();
-            w.set_pause_version_for_fixture(1)?;
+            w.set_pause_version_for_fixture(2)?;
             w.replace_pause_mask(mask)?;
             w.set_pause_version_for_fixture(version)?;
             let before: BTreeSet<_> = flags.iter().copied().collect();
@@ -164,7 +164,7 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
                         before.difference(&requested).copied().collect()
                     };
                     let pt = w.pause_command(pausing, bits)?;
-                    let rejected = if version != 1 && !pausing {
+                    let rejected = if version != 2 && !pausing {
                         stale += 1;
                         Some(Expected::Abort { package: w.admin, module: "package_version", code: 9 })
                     } else if !(1..=7).contains(&bits) {
@@ -189,7 +189,7 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
                             [bcs::to_bytes(&(w.version, bits, next))?.as_slice()]);
                         assert_eq!(w.pause_state()?, (w.version, next, version));
                         assert_eq!(w.h.snapshot(&watched[1..], &[w.h.sender]), untouched);
-                        w.set_pause_version_for_fixture(1)?;
+                        w.set_pause_version_for_fixture(2)?;
                         w.replace_pause_mask(mask)?;
                         w.set_pause_version_for_fixture(version)?;
                         successes += 1;
@@ -248,7 +248,7 @@ fn presale_pause_roles_revocation_and_failed_sequences_preserve_state_and_events
         // Earlier successful commands emitted events, but the later failure commits none.
         w.h.assert_rolled_back(b.finish(),
             Expected::Abort { package: w.admin, module: "package_version", code }, &watched, &[w.h.sender])?;
-        assert_eq!(w.pause_state()?, (w.version, 0, 1));
+        assert_eq!(w.pause_state()?, (w.version, 0, 2));
     }
 
     // Interleaved successful commands preserve native event order and replay to the final mask.
@@ -266,7 +266,7 @@ fn presale_pause_roles_revocation_and_failed_sequences_preserve_state_and_events
     for (event, &(_, bits, next)) in outcome.events.iter().zip(&steps) {
         assert_eq!(event.contents, bcs::to_bytes(&(w.version, bits, next))?);
     }
-    assert_eq!(w.pause_state()?, (w.version, 0, 1));
+    assert_eq!(w.pause_state()?, (w.version, 0, 2));
 
     // Revoking the whole administrator defeats both roles even while it still owns its cap.
     let mut b = ProgrammableTransactionBuilder::new();
@@ -396,8 +396,8 @@ fn presale_bluefin_partnered_sale_pays_blast_and_its_partner_from_the_ledger() -
         .map(|event| bcs::from_bytes(&event.contents).expect("PartnerPaid"))
         .collect();
     ensure!(partner_paid == vec![(partner, partner_tokens), (partner, partner_quote)], "{partner_paid:?}");
-    ensure!(outcome.coins_created_for(&w.h, PARTNER.into()) == w.coins(&sale.meme, partner_tokens, partner_quote));
-    ensure!(outcome.coins_created_for(&w.h, treasury) == w.coins(&sale.meme, tokens - partner_tokens, quote - partner_quote));
+    ensure!(outcome.payouts_created_for(&w.h, PARTNER.into(), w.quote()) == w.coins(&sale.meme, partner_tokens, partner_quote));
+    ensure!(outcome.payouts_created_for(&w.h, treasury, w.quote()) == w.coins(&sale.meme, tokens - partner_tokens, quote - partner_quote));
     let after = w.sale_state(&sale)?.fee_ledger;
     ensure!((after.meme, after.quote, after.sui) == (0, 0, 0), "the ledger is drained");
     w.report(format!(
@@ -821,6 +821,7 @@ impl World {
             bcs::from_bytes(&h.contents(version))?;
         ensure!((valid, paused, stored_version) == (7, 7, 1), "the presale starts fully paused at version 1");
         ensure!(package_witness.ends_with("::blast_presale_package::PackageWitness"), "{package_witness}");
+        h.seed_release_version(version, 2)?;
         let package_admin = wrapped.created(&h, "package_admin", "PackageAdmin");
         ensure!(package_admin.len() == 1);
         h.assert_publication_upgrade_delay(package_admin[0])?;
@@ -1904,7 +1905,7 @@ impl World {
         for (i, route) in self.split.routes.iter().enumerate() {
             match route.destination {
                 Destination::Address(recipient) => ensure!(
-                    outcome.coins_created_for(&self.h, recipient) == self.coins(&sale.meme, meme[i], quote[i]),
+                    outcome.payouts_created_for(&self.h, recipient, self.quote()) == self.coins(&sale.meme, meme[i], quote[i]),
                     "{recipient} paid"
                 ),
                 Destination::HolderRewards => rewards = (meme[i], quote[i]),

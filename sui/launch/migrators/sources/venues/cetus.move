@@ -94,6 +94,8 @@ public fun prepare<Meme, Quote>(
     migration::issue_ticket(Venue())
 }
 
+/// External emissions on the locked position and auto-LP are forfeited. Do not fund rewards
+/// for vault positions.
 /// Migrates a sale into a Cetus pool and a `blast_vault` vault: `migration` is the hand-off the
 /// launch's or presale's own `migrate` returned earlier in the transaction. `CoinA` and `CoinB`
 /// name the sale's Meme and Quote in Cetus's canonical coin order.

@@ -218,3 +218,30 @@ The September 2026 OTC and vesting record retains its original repository URL
 and commit IDs as provenance. Their full Git history is imported here; see
 [utility verification](../docs/utilities.md). Consolidation does not publish,
 upgrade, or replace an on-chain package.
+
+## Release checks for the proposed launch recovery changes
+
+1. Reconcile the live native UpgradeCaps, pending digests, operational versions,
+   pause masks and dependency IDs against the records before scheduling anything.
+   Reject any artifact whose guarded version will differ from the committed version
+   after the upgrade. Rebuild and re-review if another upgrade lands first.
+2. For a fresh publication start with version one. Keep the publisher under approved
+   custody. Wrap the pristine cap immediately with its matching Publication.
+   Verify the shared admin, version and native cap ID before admission. Do not upgrade
+   a raw cap between publishing and wrapping. Quarantine a mismatched lineage.
+3. For an existing lineage pause affected paths, upgrade partners before core, then
+   relink the vault and both products against the reviewed dependencies. Relink the
+   migrators to that vault and the verified venue packages. Recheck all package
+   versions and active linkage before unpausing. Keep original type addresses.
+   Never reuse pre-review upgrade bytes or a pending digest built for earlier code.
+4. Require the fork checks in [ADR 0143](../docs/decisions/0143-launch-recovery-and-payouts.md).
+   Confirm client discovery and redemption of credits. Verify live Quote assets,
+   partner cap IDs, controlled recipient addresses and witness roles. Prepare and
+   consume a venue ticket atomically. For Boosts, verify the specific published
+   lineage and cap custody before relying on ADR 0142.
+5. The separate `scripts/fresh-governance.patch` targets new publications only.
+   Run `bash scripts/test_fresh_governance.sh` to apply and test it in a temporary
+   tree. Production sources and deployment identities remain pinned. Fresh clients
+   must call `accept_admin` before sign-in and use `keep_cap` on new controllers.
+   Plan new custody, ACL grants and downstream client integration independently.
+   No existing manager enrollment or admin grant migrates through this patch.

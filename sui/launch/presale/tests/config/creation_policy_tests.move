@@ -524,7 +524,7 @@ fun stale_version_cannot_allow_quotes() {
     );
     let mut policy = allowing_nothing();
 
-    package_version.set_version_for_testing(2);
+    package_version.set_version_for_testing(1);
     policy.set_quote_allowed<QUOTE>(&package_version, &listing_admin(), true);
     policy.set_venue_allowed_for_testing<VENUE>(
         &package_version,
@@ -557,7 +557,7 @@ fun stale_version_cannot_accept_partners() {
     let mut policy = empty_policy(&mut ctx);
     let partner = new_partner(&mut ctx);
 
-    package_version.set_version_for_testing(2);
+    package_version.set_version_for_testing(1);
     policy.add_partner(&package_version, &fee_admin(), &partner);
     abort
 }

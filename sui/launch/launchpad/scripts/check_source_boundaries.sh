@@ -404,7 +404,7 @@ admin_roles="$(for file in "${source_files[@]}"; do
 done | LC_ALL=C sort | tr '\n' ' ')"
 
 if [[ "$admin_roles" != \
-  'launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch_config:add_partner:FeeAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
+  'launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:cancel_venue_recovery:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch:schedule_venue_recovery:VenueAdmin launch_config:add_partner:FeeAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
   printf '  %s\n' $admin_roles
   echo 'Every administrator action must take exactly its pinned role witness.' >&2
   failures=$((failures + 1))
@@ -994,22 +994,22 @@ if [[ ! -f sources/launch/launch.move ]] \
   failures=$((failures + 1))
 fi
 
-# The LP-fee split is the creator's post-migration setting and the venue and partner are fixed at
-# creation: the split is set once on the initializer, and finalize stores all three unchanged. No
-# getter exposes them; only `migrate` reads them, into the vault terms and the hand-off it seals.
+# Finalize stores split, partner and venue. Only delayed atomic recovery may change
+# the venue. No getter exposes these settings.
 if [[ "$(launch_functions_containing 'self.lp_fee_split = ')" != 'set_lp_fee_split ' ]] \
   || [[ "$(move_production_function_contract set_lp_fee_split <<<"$launch_facts")" != 'public:0:0:fun set_lp_fee_split<Meme, Quote>( self: &mut LaunchInitializer<Meme, Quote>, package_version: &PackageVersion<BLAST_FUN>, lp_fee_split: FeeSplit, )' ]] \
   || [[ "$(count_occurrences '\.lp_fee_split = ' <<<"$launch_source")" != 1 ]] \
-  || [[ "$(count_occurrences '\.(venue|partner_id) = ' <<<"$launch_source")" != 1 ]] \
+  || [[ "$(count_occurrences '\.(venue|partner_id) = ' <<<"$launch_source")" != 2 ]] \
+  || [[ "$(launch_functions_containing 'self.venue = ')" != 'migrate_to_replacement ' ]] \
   || [[ "$(launch_functions_containing 'self.lp_fee_split')" != 'migrate set_lp_fee_split ' ]] \
-  || [[ "$(launch_functions_containing 'self.venue')" != 'migrate ' ]] \
+  || [[ "$(launch_functions_containing 'self.venue')" != 'migrate migrate_to_replacement schedule_venue_recovery ' ]] \
   || [[ "$(launch_functions_containing 'self.partner_id')" != 'migrate set_partner ' ]] \
   || ! rg -Fq 'bps::Bps, fee_split::FeeSplit,' <<<"$launch_source" \
   || [[ -n "$(move_facts sources/launch/launch.move | awk -F'\t' '
     $1 == "FN" && $6 == 0 && $3 == "public" && $9 ~ /\): (FeeSplit|TypeName|Option<ID>|\(u32, u64\))$/ { print $2 }
   ')" ]] \
   || [[ -n "$(move_production_function_contract pool_tier <<<"$launch_facts")$(move_production_function_contract lp_fee_split <<<"$launch_facts")$(move_production_function_contract partner_id <<<"$launch_facts")$(move_production_function_contract venue <<<"$launch_facts")" ]]; then
-  echo 'The LP-fee split must be set only on the initializer, and the split, venue, and partner stored unchanged with no getter, read only by migrate into the sealed hand-off.' >&2
+  echo 'The split and partner must stay fixed, with venue replacement limited to atomic recovery.' >&2
   failures=$((failures + 1))
 fi
 
@@ -1019,9 +1019,9 @@ launch_authority_violations=''
 # record authority, claim from either ledger owner, retire the pending claim, reach the native
 # MetadataCap, or transfer value outside the approved paths (ADR 0082).
 for authority_spec in \
-  'self.curve_fee_cap_id = |apply_curve_fee_cap_reassignment claim_creator_caps ' \
-  'self.creator_metadata_cap_id = |apply_creator_metadata_cap_reassignment claim_creator_caps ' \
-  'self.creator.extract()|claim_creator_caps ' \
+  'self.curve_fee_cap_id = |apply_curve_fee_cap_reassignment claim_creator_caps claim_remaining_creator_cap ' \
+  'self.creator_metadata_cap_id = |apply_creator_metadata_cap_reassignment claim_creator_caps claim_remaining_creator_cap ' \
+  'self.creator.extract()|claim_creator_caps claim_remaining_creator_cap ' \
   'self.creator = |apply_creator_metadata_cap_reassignment apply_curve_fee_cap_reassignment ' \
   'self.creator_meme_fees.withdraw_all(|claim_creator_fees ' \
   'self.creator_quote_fees.withdraw_all(|claim_creator_fees ' \
@@ -1035,9 +1035,9 @@ for authority_spec in \
   '&self.metadata_cap|set_description set_icon_url set_name ' \
   'transfer::public_transfer(|apply_creator_metadata_cap_reassignment apply_curve_fee_cap_reassignment migrate ' \
   '.opening_round_meme.pay(|deliver_opening_round ' \
-  '.opening_round_quote.pay(|deliver_opening_round ' \
+  '.opening_round_quote.split(|deliver_opening_round ' \
   'payout::pay_or_vest(&mut self.allocated_meme,|migrate ' \
-  'payout::pay_or_vest(&mut self.real_quote_reserve,|migrate '; do
+  'payout::credit_or_vest(&mut self.real_quote_reserve,|migrate '; do
   authority_needle="${authority_spec%%|*}"
   authority_expected="${authority_spec#*|}"
   authority_actual="$(launch_functions_containing "$authority_needle")"
@@ -1125,7 +1125,7 @@ check_launch_needles() {
 # post-share: only a shared launch releases the creator claim, and the claim itself issues both
 # creator capabilities to the caller.
 check_launch_needles T-004 \
-  'creator_authority::claim_creator_caps<|claim_creator_caps ' \
+  'creator_authority::claim_creator_caps<|claim_creator_caps claim_remaining_creator_cap ' \
   'clock.timestamp_ms()|has_opening_round_ended share ' \
   'curve::cap_buy_quote_input(|buy_from_curve ' \
   'curve::quote_buy(|buy_from_curve ' \
@@ -1144,9 +1144,9 @@ fi
 # only by joining and removed only by delivery; the whole pot buys through the one curve path.
 check_launch_needles 'ADR 0093' \
   'self.public_start_ms = |share ' \
-  '.add_dynamic_field(|join_opening_round ' \
-  '.dynamic_field_mut|join_opening_round ' \
-  '.remove_dynamic_field|deliver_opening_round ' \
+  '.add_dynamic_field(|join_opening_round schedule_venue_recovery ' \
+  '.dynamic_field_mut|join_opening_round schedule_venue_recovery ' \
+  '.remove_dynamic_field|cancel_venue_recovery deliver_opening_round migrate_to_replacement ' \
   'self.buy_from_curve(|buy settle_opening_round ' \
   'dynamic_field::|'
 
@@ -1468,11 +1468,11 @@ if ! events_follow_mutations sources/launch/launch_ticket.move new 'LaunchTicket
   || ! events_follow_mutations sources/launch/launch.move settle_opening_round \
     'self.lifecycle = Lifecycle::Live;' 'self.opening_round_quote.join(' 'events::opening_round_settled<Meme,Quote>(' \
   || ! events_follow_mutations sources/launch/launch.move deliver_opening_round \
-    '.remove_dynamic_field' 'self.opening_round_bids = ' 'self.opening_round_quote.pay(' \
+    '.remove_dynamic_field' 'self.opening_round_bids = ' 'self.opening_round_quote.split(' \
     'events::opening_round_delivered<Meme,Quote>(' \
   || ! events_follow_mutations sources/launch/launch.move migrate \
     'payout::pay_or_vest(&mut self.allocated_meme,meme,payee,clock,ctx);' \
-    'payout::pay_or_vest(&mut self.real_quote_reserve,quote,payee,clock,ctx);' \
+    'payout::credit_or_vest(&mut self.real_quote_reserve,quote,payee,clock,ctx);' \
     'events::migration_allocation_paid<Meme,Quote>(' \
     'self.protocol_fees.accrue(' \
     'events::protocol_fees_accrued<Meme,Quote>(' \

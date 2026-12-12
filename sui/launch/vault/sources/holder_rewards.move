@@ -258,7 +258,7 @@ public fun settle_gas_reserve<Meme, Quote>(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    package_version.assert_not_paused(constants::admin_pause_bit!());
+    // A one-shot, budgeted reimbursement remains available during an admin pause.
     assert!(self.vault_id == object::id(vault), blast_vault::errors::wrong_vault!());
     assert!(self.gas_reserve.is_some(), blast_vault::errors::reserve_settled!());
     assert!(

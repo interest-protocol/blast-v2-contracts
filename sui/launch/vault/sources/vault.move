@@ -292,6 +292,7 @@ public fun split_fees<Meme, Quote, Venue>(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::admin_pause_bit!());
     self.assert_position<_, _, Venue>();
     let (gross_meme, gross_quote) = (meme.value(), quote.value());
     if (gross_meme == 0 && gross_quote == 0) {
@@ -790,7 +791,7 @@ fun route_fees<Meme, Quote>(
     if (route_address.is_some()) {
         let recipient = route_address.destroy_some();
         payout::pay_all(meme, recipient, ctx);
-        payout::pay_all(quote, recipient, ctx);
+        blast_partners::blast_partners::credit(quote, recipient, ctx);
     } else if (destination.is_owner()) {
         self.owner_meme.join(meme);
         self.owner_quote.join(quote);

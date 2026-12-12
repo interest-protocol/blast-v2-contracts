@@ -11,7 +11,12 @@ module blast_fun::launch;
 /// Initial delay for each creator-cap reassignment: 48 hours in milliseconds.
 const DEFAULT_CAP_REASSIGNMENT_DELAY_MS: u64 = 48 * 60 * 60 * 1_000;
 
+const VENUE_RECOVERY_DELAY_MS: u64 = 48 * 60 * 60 * 1_000;
+
 // === Public Types ===
+
+/// One replaceable notice for a graduated launch. Stored separately to preserve Launch layout.
+public struct VenueRecovery() has copy, drop, store;
 
 /// Shared singleton every launch's object ID derives from, so a client finds a coin's one launch
 /// from the coin type alone.
@@ -383,6 +388,10 @@ public fun claim_creator_caps<Meme, Quote>(
         ctx,
     );
 
+    assert!(
+        self.curve_fee_cap_id.is_none() && self.creator_metadata_cap_id.is_none(),
+        blast_fun::errors::creator_cap_not_live!(),
+    );
     self.curve_fee_cap_id = option::some(object::id(&curve_fee_cap));
     self.creator_metadata_cap_id = option::some(object::id(&creator_metadata_cap));
 
@@ -392,6 +401,45 @@ public fun claim_creator_caps<Meme, Quote>(
     );
 
     (curve_fee_cap, creator_metadata_cap)
+}
+
+/// Completes the authenticated creator claim after one reassignment. The already assigned
+/// authority stays live. Only the missing sibling leaves this function.
+public fun claim_remaining_creator_cap<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    config: &RuntimeConfig,
+    account_attestation: Option<vector<u8>>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): (Option<CurveFeeCap<Meme>>, Option<CreatorMetadataCap<Meme>>) {
+    package_version.assert_current(constants::version!());
+    assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
+    assert!(
+        self.curve_fee_cap_id.is_some() != self.creator_metadata_cap_id.is_some(),
+        blast_fun::errors::creator_cap_not_live!(),
+    );
+    let (fee, metadata) = creator_authority::claim_creator_caps<Meme>(
+        self.creator.extract(),
+        &config.creator_claim_signers(),
+        account_attestation,
+        clock,
+        ctx,
+    );
+    let (claimed_fee, claimed_metadata) = if (self.curve_fee_cap_id.is_none()) {
+        self.curve_fee_cap_id = option::some(object::id(&fee));
+        creator_authority::destroy_creator_metadata_cap(metadata);
+        (option::some(fee), option::none())
+    } else {
+        self.creator_metadata_cap_id = option::some(object::id(&metadata));
+        creator_authority::destroy_curve_fee_cap(fee);
+        (option::none(), option::some(metadata))
+    };
+    events::creator_caps_claimed<Meme, Quote>(
+        *self.curve_fee_cap_id.borrow(),
+        *self.creator_metadata_cap_id.borrow(),
+    );
+    (claimed_fee, claimed_metadata)
 }
 
 /// Changes only this launch's curve-fee cap delay, after its applied delay.
@@ -446,7 +494,7 @@ public fun apply_curve_fee_cap_delay<Meme, Quote>(
     self.curve_fee_cap_reassignment.apply_delay(clock);
 }
 
-/// Permissionlessly applies a ready reassignment: issues a fresh curve-fee cap to the
+/// Only the proposed recipient can accept a ready reassignment. Issues a fresh curve-fee cap to the
 /// recipient and retires the old authority.
 public fun apply_curve_fee_cap_reassignment<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
@@ -458,7 +506,8 @@ public fun apply_curve_fee_cap_reassignment<Meme, Quote>(
 
     let recipient = self.curve_fee_cap_reassignment.take_action(clock);
 
-    self.creator = option::none();
+    assert!(ctx.sender() == recipient, blast_fun::errors::creator_not_sender!());
+    if (self.creator_metadata_cap_id.is_some()) self.creator = option::none();
     let curve_fee_cap = creator_authority::new_curve_fee_cap<Meme>(ctx);
     let curve_fee_cap_id = object::id(&curve_fee_cap);
 
@@ -520,7 +569,7 @@ public fun apply_creator_metadata_cap_delay<Meme, Quote>(
     self.creator_metadata_cap_reassignment.apply_delay(clock);
 }
 
-/// Permissionlessly applies a ready reassignment: issues a fresh metadata cap to the
+/// Only the proposed recipient can accept a ready reassignment. Issues a fresh metadata cap to the
 /// recipient and retires the old authority.
 public fun apply_creator_metadata_cap_reassignment<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
@@ -532,7 +581,8 @@ public fun apply_creator_metadata_cap_reassignment<Meme, Quote>(
 
     let recipient = self.creator_metadata_cap_reassignment.take_action(clock);
 
-    self.creator = option::none();
+    assert!(ctx.sender() == recipient, blast_fun::errors::creator_not_sender!());
+    if (self.curve_fee_cap_id.is_some()) self.creator = option::none();
     let creator_metadata_cap = creator_authority::new_creator_metadata_cap<Meme>(ctx);
     let creator_metadata_cap_id = object::id(&creator_metadata_cap);
 
@@ -679,7 +729,7 @@ public fun deliver_opening_round<Meme, Quote>(
 
     self.opening_round_bids = self.opening_round_bids - bid;
     self.opening_round_meme.pay(meme, bidder, ctx);
-    self.opening_round_quote.pay(quote, bidder, ctx);
+    blast_partners::blast_partners::credit(self.opening_round_quote.split(quote), bidder, ctx);
 
     events::opening_round_delivered<Meme, Quote>(self.id.to_inner(), bidder, bid, meme, quote);
 }
@@ -826,6 +876,61 @@ public fun claim_protocol_fees_with_partner<Meme, Quote>(
     self.protocol_fees.pay_with_partner(treasury, partner, ctx);
 }
 
+/// VenueAdmin may propose an alternate admitted venue only after graduation.
+/// A new proposal restarts the fixed 48-hour notice. The original route stays usable.
+public fun schedule_venue_recovery<Meme, Quote, Venue: drop>(
+    self: &mut Launch<Meme, Quote>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    _: &AdminWitness<VenueAdmin>,
+    config: &LaunchConfig,
+    clock: &Clock,
+) {
+    package_version.assert_current(constants::version!());
+    assert!(self.lifecycle == Lifecycle::MigrationReady, blast_fun::errors::invalid_launch_lifecycle!());
+    let venue = type_name::with_original_ids<Venue>();
+    config.assert_recovery_venue(venue);
+    assert!(venue != self.venue, blast_fun::errors::invalid_venue!());
+    if (!self.id.has_dynamic_field(VenueRecovery())) {
+        let delay = delayed_action::new<VenueRecovery, TypeName>(
+            VenueRecovery(), &self.id, VENUE_RECOVERY_DELAY_MS,
+        );
+        self.id.add_dynamic_field(VenueRecovery(), delay);
+    };
+    let slot = self.id.dynamic_field_mut<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
+    slot.schedule(venue, clock);
+}
+
+/// Veto an outstanding proposal even after maturity.
+public fun cancel_venue_recovery<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    _: &AdminWitness<CancelAdmin>,
+) {
+    package_version.assert_current(constants::version!());
+    let mut slot = self.id.remove_dynamic_field<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
+    slot.cancel();
+    slot.destroy();
+}
+
+/// Recheck admission and migrate atomically. The alternate must redeem the sealed hand-off
+/// in this transaction or the original route and pending notice remain intact.
+public fun migrate_to_replacement<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    config: &LaunchConfig,
+    currency: &mut Currency<Meme>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Migration<Meme, Quote> {
+    package_version.assert_current(constants::version!());
+    let mut slot = self.id.remove_dynamic_field<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
+    let venue = slot.take_action(clock);
+    slot.destroy();
+    config.assert_recovery_venue(venue);
+    self.venue = venue;
+    self.migrate(package_version, config, currency, clock, ctx)
+}
+
 /// Pays every project recipient, outright or into its vesting schedule starting now, accrues
 /// Blast's one-time Meme and Quote fee in the launch ledger, retains unsold Meme in the graduated
 /// launch, disposes of pending sell-burn, and returns the hand-off
@@ -867,7 +972,7 @@ public fun migrate<Meme, Quote>(
         let (payee, meme, quote) = (&payees[i], recipient_meme[i], recipient_quote[i]);
         let meme_vesting_id = payout::pay_or_vest(&mut self.allocated_meme, meme, payee, clock, ctx);
         let quote_vesting_id =
-            payout::pay_or_vest(&mut self.real_quote_reserve, quote, payee, clock, ctx);
+            payout::credit_or_vest(&mut self.real_quote_reserve, quote, payee, clock, ctx);
         events::migration_allocation_paid<Meme, Quote>(
             self.id.to_inner(),
             payee.destination(),
@@ -1271,7 +1376,7 @@ use blast_admin::{
 };
 
 use blast_core::{
-    blast_domain::{CancelAdmin, CreatorAdmin},
+    blast_domain::{CancelAdmin, CreatorAdmin, VenueAdmin},
     blast_treasury::Treasury,
     bps::Bps,
     fee_split::FeeSplit,

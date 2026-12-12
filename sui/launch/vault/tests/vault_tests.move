@@ -190,7 +190,7 @@ fun protocol_residuals_without_a_partner_are_paid_to_the_treasury_at_creation() 
     f.share_vault(&mut scenario, terms, 10, 20);
 
     assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, vault_fixture::treasury_address()), 10);
-    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::treasury_address()), 20);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, vault_fixture::treasury_address()), 20);
     let vault = vault_fixture::take_vault(&scenario);
     let (protocol_meme, protocol_quote, _) = vault.protocol_balances_for_testing();
     assert!(protocol_meme == 0 && protocol_quote == 0);
@@ -215,9 +215,9 @@ fun protocol_residuals_with_a_partner_are_held_then_paid_with_its_cut() {
     scenario.next_tx(vault_fixture::sender());
 
     assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, vault_fixture::partner_recipient()), 300);
-    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::partner_recipient()), 30);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, vault_fixture::partner_recipient()), 30);
     assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, vault_fixture::treasury_address()), 700);
-    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::treasury_address()), 70);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, vault_fixture::treasury_address()), 70);
 
     f.end();
     scenario.end();
@@ -439,9 +439,9 @@ fun a_collection_pays_blast_rounded_up_then_every_route_exactly() {
     scenario.next_tx(vault_fixture::sender());
 
     assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, ROUTE_RECIPIENT), 85);
-    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, ROUTE_RECIPIENT), 170);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ROUTE_RECIPIENT), 170);
     assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, vault_fixture::treasury_address()), 151);
-    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::treasury_address()), 301);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, vault_fixture::treasury_address()), 301);
 
     f.end();
     scenario.end();
@@ -819,7 +819,8 @@ fun the_admin_pause_stops_blasts_share_changes() {
 }
 
 #[test]
-fun the_admin_pause_never_stops_collection_or_owner_claims() {
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun the_admin_pause_stops_fee_collection() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
@@ -828,6 +829,21 @@ fun the_admin_pause_never_stops_collection_or_owner_claims() {
     package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
 
     f.collect(&mut vault, 10, 10, scenario.ctx());
+    destroy(vault);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+fun the_admin_pause_preserves_owner_claims() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    f.collect(&mut vault, 10, 10, scenario.ctx());
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
     let (meme, quote) = vault.claim_owner_balances(f.owner_proof(), f.version(), scenario.ctx());
     assert!(meme.value() == 10 && quote.value() == 10);
 

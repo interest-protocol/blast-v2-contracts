@@ -72,7 +72,7 @@ public fun assert_accepted(self: &PartnerList, partner_id: ID, clock: &Clock) {
     self.assert_accepted_at(partner_id, clock.timestamp_ms());
 }
 
-/// Deletes the list and every entry, accepted or removed, and emits `PartnerListDestroyed`. The
+/// Drops the table handle and emits `PartnerListDestroyed`. Entry storage and rebates remain stranded. The
 /// embedding module alone holds the list by value, so it alone decides when its acceptance ends.
 public fun destroy(self: PartnerList) {
     let PartnerList { parent, acceptance_ends_at_ms } = self;

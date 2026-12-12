@@ -608,14 +608,15 @@ fun the_admin_pause_stops_round_delay_changes() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
-fun the_admin_pause_stops_gas_settlement() {
+fun the_admin_pause_preserves_bounded_gas_settlement() {
     let (mut scenario, mut f, mut vault, mut round, _) = two_leaf_round();
     package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
 
     round.settle_gas_reserve(&rewards_admin(), f.version(), &mut vault, 1, scenario.ctx());
 
-    abort_with(scenario, f, vault, round)
+    let (_, _, reserve) = round.round_balances_for_testing();
+    assert!(reserve.is_none());
+    finish(scenario, f, vault, round);
 }
 
 #[test]

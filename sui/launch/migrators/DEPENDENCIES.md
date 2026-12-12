@@ -28,7 +28,7 @@ venue package over `blast_core` that creates no vault.
   declares an `entry` function. Within that set it fails when any module other
   than `cetus` and `bluefin` declares a venue witness or reaches the hand-off
   seams, when a migration does not create and share a vault from the redeemed
-  terms, or when a local venue interface other than Cetus's exists. A future
+  terms, or when a local venue interface outside the pinned Cetus and Bluefin trees exists. A future
   venue is separate work: it first defines and tests its tier validation, its
   preparation, its atomic migration into the vault, collection, settled split
   update, and event conformance, and then extends that gate. There is no
@@ -100,8 +100,8 @@ venue package over `blast_core` that creates no vault.
   creates the pool with that capability at the recorded tick spacing and never
   adopts an existing pool. Cetus's pool-manager role can also create a reserved
   pair's pool without the capability. That is a trust assumption on the venue
-  operator: such a pool makes the pair's migration abort, and recovering the
-  sale would need a migrators upgrade.
+  operator: such a pool makes the pair's migration abort, and a graduated launch
+  can use delayed venue recovery. Presales retain the refund exit.
   The seal closes the window before `prepare` (ADR 0138;
   `venue_fork::cetus_pool_cannot_be_pre_created_before_prepare`, 2026-11-05):
   Cetus `pool_creator::create_pool_v3` refuses a seed range beside the initial
@@ -271,10 +271,10 @@ Only modules that declare a venue-consumed type or function are fingerprinted.
 
 | Venue | Modules | Functions | Structs | Type origins |
 | --- | --- | --- | --- | --- |
-| Bluefin Spot | 4 | 15 | 5 | 5 |
+| Bluefin Spot | 4 | 18 | 5 | 5 |
 | Cetus CLMM | 6 | 21 | 7 | 7 |
 | Cetus LP Burn | 1 | 2 | 2 | 2 |
-| **Total** | **11** | **38** | **14** | **14** |
+| **Total** | **11** | **41** | **14** | **14** |
 
 The list contains only the Bluefin Spot, Cetus CLMM and Cetus LP Burn functions
 and structs the venues actually reference; `node scripts/check_mainnet_abi.mjs`
@@ -287,7 +287,7 @@ own packages are local path dependencies, listed in `Move.toml`.
 
 | Manifest dependency | Kind | Pin |
 | --- | --- | --- |
-| `BluefinSpot` | git `fireflyprotocol/bluefin-spot-contract-interface` | `91ce930575b2aa3decab9b7e129b8002deba80c1` |
+| `BluefinSpot` | local `interfaces/bluefin` | normalized from mainnet revision 17 |
 | `CetusClmm` | local `interfaces/cetus` | normalized from mainnet revision 16 |
 | `Sui` (override) | git `MystenLabs/sui`, subdir `crates/sui-framework/packages/sui-framework` | `06734f6ff0af45d8632a14a4dc4b100197f6b1a2` |
 | `IntegerMate` (override) | git `CetusProtocol/integer-mate` | `09a12d9b171122883d9350039d4ed6e8400033b9` |
@@ -300,22 +300,15 @@ address and sets `published-at` to the current mainnet revision. Its bodies are
 `abort 0` link stubs; they exist only to type-check and to bind the runtime
 package id.
 
-Upstream `BluefinSpot/Move.toml` itself declares mutable revisions
-(`Sui = mainnet-v1.35.2`, `IntegerMate = sui-v1.1.2`, `IntegerLibrary = v1.0.1`).
-The aggregate manifest overrides all three with full commits, and `Move.lock`
-resolves every node — including transitive ones — to a 40-hex commit, so the
-built graph contains no mutable revision.
+The upstream Bluefin interface omits `pool::set_manager`. The local interface binds the
+original address and links revision 17, including that function. The ABI gate checks the
+normalized signatures, package lineage, dependencies and lock graph. Confirm manager
+revocation against actual venue code in the fork before release.
 
 ## Resolved graph
 
-`Move.lock` and `scripts/check_mainnet_abi.mjs` own the exact node set that
-`sui move build` compiles for the `mainnet` environment.
-
-`IntegerMate_1` is the single `09a12d9b…` integer package; Bluefin's older
-`sui-v1.1.2` node is overridden away and never compiled. `MoveStdlib_2` and
-`Sui_2` are the one `06734f6f…` framework pair, which the Cetus local interface
-also binds in both lock environments; the lock's other framework nodes are the
-upstream pins of Bluefin and its integer libraries, likewise overridden away.
+The local interfaces resolve `Sui_1`, `MoveStdlib_1` and `IntegerMate` via pinned commits.
+The verifier owns the exact graph and the transitive MoveSTL edge.
 
 Only the addresses the aggregate package's own bytecode references enter the
 published linkage table:
@@ -497,10 +490,10 @@ Each Bluefin fixture must show:
   balance-derived `sqrt_price_x64`, full-range ticks aligned inward to the
   sale's spacing, and the caller's whole `Coin<SUI>` as the creation fee, which Bluefin
   accepts only at exactly its configured SUI amount (1038 for an unsupported fee
-  coin, 1039 for any other amount); the Quote's shared `Currency` supplies coin
-  B's symbol, decimals, and icon, while the Meme side passes its symbol (at most
-  32 bytes, bounded by `prepare`) and an empty icon URL, so a Meme icon of
-  about 256 KB still migrates;
+  coin, 1039 for any other amount); both symbols fit 32 bytes, both icons are empty,
+  and the sender relinquishes the manager role before opening the position.
+  A launch recovered without a Bluefin record uses spacing 60 and fee rate 3,000.
+  The migration and auto-LP positions forfeit external reward emissions on both venues.
 - liquidity is seeded with the exact handed-off balances, fixing the side with
   more atoms (Meme on a tie) unless Bluefin's `pool::get_liquidity_by_amount`
   says it would overdraw the other balance, which nearly equal amounts can do by

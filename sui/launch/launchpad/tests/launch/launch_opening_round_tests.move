@@ -531,9 +531,9 @@ fun pot_too_small_to_buy_is_refunded_whole() {
 
     fixture.deliver(KEEPER, ALICE);
     fixture.next_tx!(ALICE, |f| {
-        let refund = f.take_coin<TEST_QUOTE>(ALICE);
+        let refund = f.take_quote_credit(ALICE);
 
-        assert_eq!(refund.value(), 1);
+        assert_eq!(refund.credit_value(), 1);
         assert!(!owns_meme(ALICE));
         destroy(refund);
     });
@@ -576,15 +576,15 @@ fun pot_past_the_target_graduates_and_refunds_the_excess_pro_rata() {
     fixture.deliver(KEEPER, BOB);
     fixture.next_tx!(KEEPER, |f| {
         let alice_meme = f.take_coin<LAUNCH_OPENING_ROUND_TESTS>(ALICE);
-        let alice_quote = f.take_coin<TEST_QUOTE>(ALICE);
+        let alice_quote = f.take_quote_credit(ALICE);
         let bob_meme = f.take_coin<LAUNCH_OPENING_ROUND_TESTS>(BOB);
-        let bob_quote = f.take_coin<TEST_QUOTE>(BOB);
+        let bob_quote = f.take_quote_credit(BOB);
         let launch = f.take_launch();
 
         assert_eq!(alice_meme.value(), meme_out_net / 4);
-        assert_eq!(alice_quote.value(), excess / 4);
+        assert_eq!(alice_quote.credit_value(), excess / 4);
         assert_eq!(bob_meme.value(), meme_out_net - meme_out_net / 4);
-        assert_eq!(bob_quote.value(), excess - excess / 4);
+        assert_eq!(bob_quote.credit_value(), excess - excess / 4);
         launch.assert_opening_round(0, 0, 0);
         destroy(alice_meme);
         destroy(alice_quote);
@@ -633,10 +633,10 @@ fun terminal_zero_output_opening_round_graduates_and_delivers_only_excess_quote(
         delivered_bytes(launch_id, BOB, vector[60, 0, 59]),
     );
     fixture.next_tx!(KEEPER, |f| {
-        let alice_quote = f.take_coin<TEST_QUOTE>(ALICE);
-        let bob_quote = f.take_coin<TEST_QUOTE>(BOB);
+        let alice_quote = f.take_quote_credit(ALICE);
+        let bob_quote = f.take_quote_credit(BOB);
         let launch = f.take_launch();
-        assert_eq!(alice_quote.value() + bob_quote.value(), 98);
+        assert_eq!(alice_quote.credit_value() + bob_quote.credit_value(), 98);
         assert!(!owns_meme(ALICE) && !owns_meme(BOB));
         launch.assert_opening_round(0, 0, 0);
         destroy(alice_quote);
@@ -689,7 +689,7 @@ fun deliveries_pay_each_bidder_the_same_price_and_the_last_takes_the_remainder()
         assert_eq!(alice.value(), alice_share);
         assert_eq!(bob.value(), meme - alice_share);
         assert!(bob.value() - 2 * alice.value() <= 2);
-        assert!(!f.has_coin<TEST_QUOTE>(BOB));
+        assert!(!owns_quote_credit(BOB));
         assert!(!owns_meme(KEEPER));
         launch.assert_opening_round(0, 0, 0);
         destroy(alice);
@@ -749,10 +749,10 @@ fun delivery_after_migration_still_pays_the_bidder() {
     fixture.deliver(KEEPER, ALICE);
     fixture.next_tx!(KEEPER, |f| {
         let meme = f.take_coin<LAUNCH_OPENING_ROUND_TESTS>(ALICE);
-        let quote = f.take_coin<TEST_QUOTE>(ALICE);
+        let quote = f.take_quote_credit(ALICE);
         let launch = f.take_launch();
 
-        assert!(meme.value() > 0 && quote.value() > 0);
+        assert!(meme.value() > 0 && quote.credit_value() > 0);
         launch.assert_opening_round(0, 0, 0);
         destroy(meme);
         destroy(quote);
@@ -807,10 +807,6 @@ macro fun ctx($fixture: &mut OpeningRoundFixture): &mut TxContext {
 
 fun take_coin<T>(self: &OpeningRoundFixture, owner: address): Coin<T> {
     self.scenario.take_from_address(owner)
-}
-
-fun has_coin<T>(_: &OpeningRoundFixture, owner: address): bool {
-    test_scenario::has_most_recent_for_address<Coin<T>>(owner)
 }
 
 /// Migrates the launch, redeems the hand-off as its stored venue, and discards the pool's share.
@@ -1059,6 +1055,14 @@ fun only_event<T: copy + drop>(): T {
 }
 
 /// Whether `owner` holds any Meme coin.
+fun take_quote_credit(self: &OpeningRoundFixture, owner: address): PayoutCredit<TEST_QUOTE> {
+    self.scenario.take_from_address<PayoutCredit<TEST_QUOTE>>(owner)
+}
+
+fun owns_quote_credit(owner: address): bool {
+    test_scenario::has_most_recent_for_address<PayoutCredit<TEST_QUOTE>>(owner)
+}
+
 fun owns_meme(owner: address): bool {
     test_scenario::has_most_recent_for_address<Coin<LAUNCH_OPENING_ROUND_TESTS>>(owner)
 }
@@ -1129,6 +1133,8 @@ use blast_fun::{
     blast_fun::{Self as package_version, BLAST_FUN},
     runtime_config::{Self, RuntimeConfig},
 };
+
+use blast_partners::blast_partners::PayoutCredit;
 
 use std::{bcs, unit_test::{assert_eq, destroy}};
 

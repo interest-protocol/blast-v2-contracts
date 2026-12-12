@@ -530,7 +530,7 @@ fn cap_recipient_schedules_enforce_live_roles_and_roll_back_failed_replacements(
         w.h.assert_rolled_back(b.finish(),
             Expected::Abort { package: w.admin, module: "blast_acl", code: 5 }, &watched, &owners)?;
 
-        // Revocation blocks new schedules; accepted proposals remain permissionlessly applicable.
+        // Revocation blocks new schedules; only the nominated recipient can accept the proposal.
         w.h.sim.advance_clock(Duration::from_millis(ADMIN_DELAY_MS));
         let mut b = ProgrammableTransactionBuilder::new();
         let launch_arg = b.obj(w.h.shared(launch.launch, true))?;
@@ -538,7 +538,10 @@ fn cap_recipient_schedules_enforce_live_roles_and_roll_back_failed_replacements(
         let clock = b.obj(w.h.shared(SUI_CLOCK_OBJECT_ID, false))?;
         call(&mut b, w.blast, "launch", &format!("apply_{cap}_reassignment"),
             vec![launch.meme.clone(), sui()], vec![launch_arg, version, clock]);
-        let applied = w.h.execute(b.finish())?;
+        let pt = b.finish();
+        w.h.assert_rolled_back(pt.clone(),
+            Expected::Abort { package: w.blast, module: "launch", code: 25 }, &watched, &owners)?;
+        let applied = w.h.impersonate(recipient, pt)?;
         applied.assert_success();
         assert_eq!(applied.payload_names(w.blast), [reassigned_name]);
         let changes: Vec<ActionApplied<SuiAddress>> = applied.delayed("ActionApplied", "launch", key)?;
@@ -771,7 +774,7 @@ fn failed_migration_ptbs_commit_nothing_and_one_ptb_completes_atomically() -> Re
     let paid: MigrationAllocationPaid = bcs::from_bytes(paid[0])?;
     assert_eq!((paid.launch_id, paid.destination), (a.launch, DESTINATION.into()));
     assert!(paid.meme > 0 && paid.quote > 0);
-    assert_eq!(outcome.coins_created_for(&w.h, DESTINATION.into()), w.coins(&a, paid.meme, paid.quote));
+    assert_eq!(outcome.payouts_created_for(&w.h, DESTINATION.into(), sui()), w.coins(&a, paid.meme, paid.quote));
     let accrued = outcome.events_of("events", "ProtocolFeesAccrued");
     assert_eq!(accrued.len(), 1);
     let accrued: ProtocolFeesAccrued = bcs::from_bytes(accrued[0])?;
