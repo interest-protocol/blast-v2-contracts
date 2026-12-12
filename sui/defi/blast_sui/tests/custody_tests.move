@@ -38,7 +38,7 @@ fun withdraw_exact_fails_closed_when_native_output_lags_the_valuation() {
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
         let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        ledger.activate_pending(f.system!(), &pool_id, custody::new_rate(0, 1, 1), f.ctx!());
         // A fabricated doubled rate simulates a decreased pool exchange rate.
         ledger.revalue(&f.pool(), custody::new_rate(0, 2, 1));
 
@@ -66,7 +66,7 @@ fun withdraw_exact_redeems_the_whole_active_position_when_the_margin_exceeds_it(
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
         let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        ledger.activate_pending(f.system!(), &pool_id, custody::new_rate(0, 1, 1), f.ctx!());
         assert_eq!(ledger.active_pool_tokens(&f.pool()), 2 * MIST_PER_SUI);
 
         let rates = f.rates_at(1, 1);
@@ -94,7 +94,7 @@ fun transferring_every_active_token_moves_the_whole_native_position() {
     fixture.next_tx!(USER, |f| {
         let source = ledger.borrow_mut();
         let pool_id = f.pool();
-        source.activate_pending(f.system!(), &pool_id, f.ctx!());
+        source.activate_pending(f.system!(), &pool_id, custody::new_rate(0, 1, 1), f.ctx!());
         let held = source.active_pool_tokens(&f.pool());
         assert_eq!(held, 2 * MIST_PER_SUI);
         let mut destination = custody::new();
@@ -203,7 +203,7 @@ fun activate_pending_stops_at_the_first_unarrived_receipt() {
         f.stake_more(ledger, 3 * MIST_PER_SUI);
 
         let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        ledger.activate_pending(f.system!(), &pool_id, custody::new_rate(0, 1, 1), f.ctx!());
 
         // Only the arrived first receipt converts; the receipt activating
         // next epoch stays pending.
@@ -287,11 +287,10 @@ fun activate_pending_converts_every_arrived_receipt() {
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
         let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        ledger.activate_pending(f.system!(), &pool_id, custody::new_rate(0, 1, 1), f.ctx!());
 
         assert_eq!(f.pending(ledger), 0);
         assert_eq!(ledger.active_pool_tokens(&f.pool()), 5 * MIST_PER_SUI);
-        ledger.revalue(&f.pool(), custody::new_rate(0, 1, 1));
         assert_eq!(ledger.assets(), 5 * MIST_PER_SUI);
     });
 
@@ -311,8 +310,7 @@ fun withdraw_exact_spans_both_pending_receipts_and_active_stake() {
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
         let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
-        ledger.revalue(&f.pool(), custody::new_rate(0, 1, 1));
+        ledger.activate_pending(f.system!(), &pool_id, custody::new_rate(0, 1, 1), f.ctx!());
         f.stake_more(ledger, 3 * MIST_PER_SUI);
     });
     fixture.advance_epoch();

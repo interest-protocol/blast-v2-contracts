@@ -45,7 +45,7 @@ fi
   'public struct ValidatorAdmin()' | sort)" ] \
   || fail "blast_sui_domain must declare exactly the reviewed ability-free roles."
 if rg -n '^[^/]*AdminWitness<' "$sources" \
-  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
+  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>|UpgradeAdmin<BLAST_SUI_PACKAGE>)>'; then
   fail "Every administrator witness must name one concrete blast_sui role."
 fi
 
@@ -72,7 +72,7 @@ rg -q '^public\(package\) fun create_display\(' "$sources/deposit_receipt.move" 
 [ "$(rg -l 'assert_not_paused\(' "$sources")" == "$vault" ] || fail "Only the vault may check pause."
 for pair in mint_fun_sui:fun_mint_pause_bit request_blast_sui:blast_request_pause_bit \
   claim_blast_sui:blast_claim_pause_bit; do
-  function_text "$vault" "${pair%%:*}" | grep -A1 'package_version.assert_current(constants::version!());' \
+  function_text "$vault" "${pair%%:*}" | grep -A1 'self.assert_active(package_version);' \
     | grep -Fq "package_version.assert_not_paused(constants::${pair##*:}!());" \
     || fail "${pair%%:*} must check ${pair##*:} directly after its version check."
 done
@@ -91,7 +91,8 @@ awk '
   in_signature && /package_version: &/ { takes_version = 1 }
   in_signature && /\{$/ { in_signature = 0; if (takes_version) { pending = name; next } }
   pending != "" {
-    if ($0 !~ /^    package_version\.assert_current\(constants::version!\(\)\);$/) {
+    expected = pending == "create" ? "    package_version.assert_current(constants::version!());" : "    self.assert_active(package_version);"
+    if ($0 != expected) {
       printf "%s must check the package version first.\n", pending > "/dev/stderr"; failed = 1
     }
     pending = ""

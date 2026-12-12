@@ -49,6 +49,45 @@ public enum CheckpointChange has drop {
 
 // === Package Functions ===
 
+/// Bind RiskAdmin approval to this vault and both sides of the reviewed interval.
+public(package) fun review_digest(self: &Checkpoint, vault_id: ID, observed: &Checkpoint): vector<u8> {
+    let mut bytes = std::bcs::to_bytes(&vault_id);
+    bytes.append(std::bcs::to_bytes(self));
+    bytes.append(std::bcs::to_bytes(observed));
+    sui::hash::blake2b256(&bytes)
+}
+
+/// Cap the signed collateral change accepted as mixed historical PnL and funding.
+/// A pure lot change accounts for its proven funding separately.
+public(package) fun reviewed_delta(
+    self: &Checkpoint,
+    vault_id: ID,
+    observed: &Checkpoint,
+    digest: vector<u8>,
+    max_historical_delta: u256,
+): (bool, u256) {
+    assert!(
+        digest == self.review_digest(vault_id, observed),
+        blast_boosts_aftermath::errors::invalid_rebaseline!(),
+    );
+    if (self.signed_base == observed.signed_base) return (false, 0);
+    let change = self.allocated_delta(observed);
+    assert!(
+        change.raw_amount() <= max_historical_delta,
+        blast_boosts_aftermath::errors::invalid_rebaseline!(),
+    );
+
+    (change.is_cost(), change.raw_amount())
+}
+
+/// Ignore only the grid at closure. The caller must prove whole-lot alignment
+/// on the live grid and reject pending orders before starting the notice.
+public(package) fun matches_closure(self: &Checkpoint, observed: &Checkpoint): bool {
+    let mut expected = *self;
+    expected.lot_size = observed.lot_size;
+    expected.classify_preexisting(observed).is_unchanged()
+}
+
 // --- Read ---
 
 /// Reads every raw venue field the checkpoint authenticates, in one pass and without normalization.

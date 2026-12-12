@@ -165,11 +165,12 @@ public(package) fun fee_allocation(
     (fee, admin, fee - admin)
 }
 
-/// Prices shares after the separately allocated fee has left shareholder NAV.
+/// Prices shares on full equity because the maintenance reserve participates in shutdown.
+/// Active trade sizing and the NAV cap still exclude funds held for maintenance.
 ///
 /// Returns `(nav_after, contribution, shares)`. `expected_contribution` is the
 /// deposit net of the whole protocol fee, and the credited contribution is
-/// `min(nav_after - nav_before, expected_contribution)`: a favorable fill
+/// capped by both the NAV increase and full equity increase. A favorable fill
 /// credits at most what the depositor paid and its excess stays with existing
 /// holders, while a costly fill credits the actual rise (ADR 0084 D3). A
 /// mint whose NAV does not rise still aborts as a nonpositive contribution.
@@ -186,8 +187,12 @@ public(package) fun allocated_mint_quote(
     let after = shareholder_nav(equity_after, reserve_after);
     assert!(after > before, blast_boosts_core::errors::nonpositive_contribution!());
 
-    let contribution = (after - before).min(expected_contribution);
-    let shares = mint_quote(contribution, before, shares_before);
+    assert!(
+        equity_after > equity_before,
+        blast_boosts_core::errors::nonpositive_contribution!(),
+    );
+    let contribution = (after - before).min(equity_after - equity_before).min(expected_contribution);
+    let shares = mint_quote(contribution, equity_before, shares_before);
     assert!(shares >= minimum_shares, blast_boosts_core::errors::shares_out_below_minimum!());
 
     (after, contribution, shares)
@@ -544,25 +549,11 @@ fun credit_fee(maintenance_reserve: u64, fee: u64): u64 {
 
 // --- Mint ---
 
-/// Quotes shares from an already-derived positive shareholder NAV contribution.
+/// Quotes shares against full equity before the mint, including the reserve.
+/// The contribution cannot exceed either the NAV gain or the equity gain.
+/// Flooring protects both equity and active NAV per existing share.
 ///
-/// Returns `shares_out` in atomic Share units:
-///
-/// ```text
-/// shares_out = floor(shares_before * contribution / nav_before)
-/// ```
-///
-/// `contribution` is `nav_after - nav_before`, where both values are
-/// shareholder NAV from one canonical price pair and `nav_after` already
-/// excludes the newly credited fee. `accounting_math::allocated_mint_quote`
-/// derives that contribution from the caller's reserve checkpoints and is the
-/// production entry point; this raw formula stays private and has a test-only
-/// seam for direct arithmetic checks. Venue fees and slippage reduce the
-/// actual contribution, so the depositor pays them. Flooring `shares_out` gives
-/// `nav_after / (shares_before + shares_out) >= nav_before / shares_before`
-/// (ADR 0064 I9).
-///
-/// Preconditions: positive `nav_before`, `shares_before`, and `contribution`.
+/// Preconditions include positive equity, supply and contribution.
 /// A contribution too small to buy one atomic share aborts instead of minting
 /// zero.
 ///
@@ -572,10 +563,10 @@ fun credit_fee(maintenance_reserve: u64, fee: u64): u64 {
 /// `assert_mint_base_within_bounds`.
 fun mint_quote(
     contribution: u64,
-    nav_before: u64,
+    equity_before: u64,
     shares_before: u64,
 ): u64 {
-    assert!(nav_before > 0, blast_boosts_core::errors::invalid_nav!());
+    assert!(equity_before > 0, blast_boosts_core::errors::invalid_nav!());
     assert!(
         shares_before > 0,
         blast_boosts_core::errors::invalid_share_supply!(),
@@ -586,7 +577,7 @@ fun mint_quote(
     );
 
     let shares_out = narrow_to_u64(
-        (shares_before as u128) * (contribution as u128) / (nav_before as u128),
+        (shares_before as u128) * (contribution as u128) / (equity_before as u128),
     );
     assert!(
         shares_out > 0,

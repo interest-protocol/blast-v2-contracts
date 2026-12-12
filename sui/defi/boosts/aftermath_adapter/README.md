@@ -115,9 +115,8 @@ margin. Market-wide settings may change; account facts remain exact.
 Already-settled account funding needs `sync_health` first while the venue
 permits it; unexplained account drift needs reconciliation. The planner does
 not force sync, because venue funding calls can abort on paused markets. The same unwind
-and finality protections then apply. At recovery the full recorded reserve
-(up to recovered cash) and the locked shares' portion of remaining cash are
-segregated in the vault with no holder or admin withdrawal path, including
+and finality protections then apply. At recovery the locked shares' portion of full equity
+stays segregated in the vault with no holder or admin withdrawal path, including
 after the last holder exits. The adapter remains upgradeable; upgrade
 governance is a trust assumption.
 See [ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md)
@@ -126,8 +125,8 @@ and [proposed ADR 0144](../../../../docs/decisions/0144-boosts-closure-and-venue
 `vault::redeem_shutdown` burns native eligible shares and returns local
 `Coin<Collateral>` without venue access or fees. Locked seed is excluded from
 the denominator. Claims floor the fraction of remaining cash; the last gets
-all holder-pool dust. With circulating shares, either closure excludes
-the recorded reserve up to recovered cash. Only protected closure also
+all holder-pool dust. New shares pay for the reserve as part of full equity.
+Both closures include it in recovery. Only protected closure
 excludes the locked seed fraction. Segregated cash stays inaccessible,
 and eligible holders can receive zero.
 A wholly zero cash pool permits an explicit zero-minimum burn, but a

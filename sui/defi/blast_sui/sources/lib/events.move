@@ -5,6 +5,13 @@ module blast_sui::events;
 
 // === Public Types ===
 
+public struct BuildActivated has copy, drop {
+    vault_id: ID,
+    previous: u64,
+    generation: u64,
+    build: address,
+}
+
 /// One ledger's native stake in one pool after a completed transition.
 ///
 /// `active_sui` is the floor valuation of `active_pool_tokens` at the pool's last applied
@@ -137,8 +144,8 @@ public struct BlastSuiRedeemed has copy, drop {
 
 /// Emitted after fun yield above the funSUI claim and reserve moved into blast custody.
 ///
-/// `swept_liquid_sui` and `swept_active_sui` are the amounts moved, not balances, the latter
-/// valuing each pool's moved tokens at its applied rate; `swept_sui` is their total.
+/// The active amount measures the fun debit. Independent flooring can make the
+/// blast credit differ by one MIST per pool. Custody precedes later delegation.
 public struct FunYieldSwept has copy, drop {
     swept_liquid_sui: u64,
     swept_active_sui: u64,
@@ -154,13 +161,18 @@ public struct VaultSynced has copy, drop {
 }
 
 /// Emitted after a pool left the vault and both ledgers withdrew its native positions, on
-/// departure from the active set or on removal.
+/// departure from the active set or on removal. Other pools may still await
+/// revaluation and delegation when this intermediate snapshot is emitted.
 public struct PoolUnwound has copy, drop {
     pool_id: ID,
     custody: VaultCustody,
 }
 
 // === Package Functions ===
+
+public(package) fun build_activated(vault_id: ID, previous: u64, generation: u64, build: address) {
+    blast_sui::blast_events::emit_event(BuildActivated { vault_id, previous, generation, build });
+}
 
 /// Constructs one ledger's position snapshot without emitting it.
 public(package) fun position_custody(
@@ -332,7 +344,8 @@ public(package) fun fun_yield_swept(
     });
 }
 
-/// Emits the canonical custody snapshot after a permissionless sync.
+/// Sync and removal refresh first. Validator admission emits without a
+/// refresh and can show older rates for other pools.
 public(package) fun vault_synced(custody: VaultCustody) {
     blast_sui::blast_events::emit_event(VaultSynced { custody });
 }
@@ -354,6 +367,11 @@ public struct LedgerTotals has copy, drop {
 }
 
 // === Test-Only Functions ===
+
+#[test_only]
+public fun activation_fields(self: &BuildActivated): (ID, u64, u64, address) {
+    (self.vault_id, self.previous, self.generation, self.build)
+}
 
 #[test_only]
 public fun collect<T: copy + drop>(): vector<T> {

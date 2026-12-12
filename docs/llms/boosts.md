@@ -537,7 +537,7 @@ still abort. A failed transaction does not emit `CheckpointDrifted`.
 #### Recover a reviewed forced reduction or aligned lot change (Blast admin: RiskAdmin)
 
 `operations::rebaseline` takes the Vault, Protocol, a live
-`AdminWitness<RiskAdmin>`, bound account, registry, clearing house, both current
+`AdminWitness<RiskAdmin>`, reviewed digest, maximum historical delta, bound account, registry, clearing house, both current
 oracle storages and Clock. The clearing house is borrowed mutably; no object or
 coin is returned. An administrator obtains the witness through the shared ACL
 earlier in the same PTB, then calls this function. Recovery is Active-only.
@@ -567,8 +567,11 @@ fits and no orders rest. The usual market policy and funding checks apply
 after substituting the aligned lot. A previously settled funding change
 is netted with the local settlement. Its event may show identical before
 and after checkpoints if the venue had already settled everything.
-Review is a trust assumption. The transaction has
-no signed checkpoint digest and uses live state at execution.
+The signer commits to Blake2b-256 of the concatenated BCS vault ID, stored
+checkpoint and pre-settlement checkpoint. A changed capture requires review
+again. For reductions, cap the absolute change in allocated collateral in raw
+IFixed units. The event reports its direction, magnitude and signed limit.
+This caps net movement. Offsetting historical gains and costs can still cancel.
 
 A free-cash change, simultaneous lot and base change, changed position IMR, unexplained orders or a loss
 without a position reduction is outside this recovery path. Insolvency, stale
@@ -649,8 +652,8 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    the whole-atom floor of allocated collateral, leaving only a raw remainder
    below one atom at the venue. It sets `Settled`, zeroes the reserve book
    entry, and seals the holder allocation as `terminal_cash`. Protected closure
-   segregates reserve and seed cash with no exposed withdrawal path.
-   Admin closure segregates the reserve alone when eligible shares exist.
+   segregates the seed fraction with no exposed withdrawal path.
+   Admin closure distributes all recovery to eligible shares if any exist.
    Otherwise all recovery becomes admin cash. Read both allocations in
    `ShutdownFinalized`. If required position funding is
    not fully settled it aborts with adapter code 30; on a live market, settle
@@ -722,6 +725,9 @@ in basis points out of 10,000; leverage in basis points where 10,000 = 1x.
 - NAV per share `= N / S`, where `S` is total share supply including the
   locked seed. A whole share is worth `N * 10^9 / S` collateral atoms.
 
+At activation, the live tick must admit a positive representable limit in
+both directions. Later tick changes can still require venue settlement.
+
 #### Mint math
 
 ```text
@@ -731,9 +737,14 @@ reserve_fee  = fee - admin_fee
 C_exp        = deposit - fee
 R1           = min(R0* + reserve_fee, reserve ceiling at the new notional)
 N1           = E1 - R1                    (after the fills, same oracle pair)
-contribution = min(N1 - N0, C_exp)        (N1 <= N0 aborts, code 5)
-shares       = floor(S0 * contribution / N0)   (zero aborts, code 6)
+contribution = min(N1 - N0, E1 - E0, C_exp)   (both gains must be positive)
+shares       = floor(S0 * contribution / E0)   (zero aborts, code 6)
 ```
+
+Shares buy a fraction of full equity, including the reserve. An ordinary
+exit pays only the active NAV fraction. The difference can reduce an immediate
+round trip even at unchanged prices. A reserve release cannot inflate a
+depositor's contribution.
 
 The depositor pays the venue's taker fees and slippage through a smaller
 `N1 - N0`. A fill better than the oracle credits at most `C_exp`; the excess
@@ -743,7 +754,7 @@ Example (illustrative rates): deposit 1,000 USDC (1,000,000,000 atoms),
 `mint_fee_bps = 30`, `admin_share_bps = 2,000`. Fee = 3,000,000; admin fee =
 600,000 (kept by the Vault); reserve fee = 2,400,000 (deposited, credited to
 the reserve); `C_exp` = 997,000,000. If execution costs 1,000,000, the
-contribution is 996,000,000 and `shares = floor(S0 * 996,000,000 / N0)`.
+contribution is 996,000,000 and `shares = floor(S0 * 996,000,000 / E0)`.
 
 #### Redemption math
 
@@ -795,7 +806,7 @@ holders does not count against that reserve limit. The old reserve plus the
 full credit may exceed `u64` when the restored amount makes the final reserve fit.
 
 A credit may lift the stored reserve above its ceiling; priced operations
-value shares against the admitted reserve `R*`, so the excess counts as NAV
+compute active NAV against the admitted reserve `R*`, so the excess counts as NAV
 from the next priced operation on. Mint, redeem and donate store the clamped
 value. Trading losses, slippage, liquidation, ADL and socialized loss are never
 treated as funding. The reserve is bookkeeping inside the margin account, not
@@ -849,18 +860,16 @@ payout   = floor(terminal_cash * shares / eligible)
 For permissionless size-locked closure, finalization first allocates:
 
 ```text
-protected_reserve = min(actual_recovered_cash, full_recorded_reserve)
-share_cash = actual_recovered_cash - protected_reserve
-terminal_cash = floor(share_cash * eligible / total_supply)
-protected_seed = share_cash - terminal_cash
+protected_reserve = 0
+terminal_cash = floor(actual_recovered_cash * eligible / total_supply)
+protected_seed = actual_recovered_cash - terminal_cash
 ```
 
-Both protected amounts stay in the upgradeable adapter's `protected_cash`,
-including after all holder claims. No holder or admin withdrawal path exists
-under this code; upgrade governance remains a trust assumption (ADR 0130).
-Closing losses may exhaust holder cash; this does not guarantee seed capital.
-The full recorded reserve is retained under the flat-position policy, rather
-than releasing the last open position's excess reserve to holders (ADR 0130).
+Only the seed fraction stays in the adapter's `protected_cash`, including
+after all holder claims. There is no holder or admin withdrawal path.
+Losses can exhaust the recovery. Upgrade governance remains a trust assumption.
+See proposed ADR 0144.
+
 A closed-market direct close books funding at the enabled settlement
 collateral price before finalization. Attributable earlier funding and the
 close's funding are netted raw and converted to collateral atoms once. Trading
@@ -876,9 +885,7 @@ remains aborts; combine shares. If `terminal_cash` is zero, a burn with
 `minimum_collateral = 0` succeeds and returns a zero coin. If no eligible
 shares remain at administrator-approved finalization, recovered cash becomes
 admin cash. With circulating shares, administrator-approved closure distributes
-`actual_recovered_cash - protected_reserve`, including seed-backed cash.
-Both routes permanently forfeit the protected amounts under this code.
-A recovery at or below the recorded reserve can leave holders with zero. Admin cash never enters the holder pool.
+all recovered cash, including seed-backed cash. Admin cash stays separate.
 
 ### Time rules
 
@@ -958,7 +965,7 @@ types below from the adapter's `events` module (for example
 | `ProfitRealized` | `realize_profit` | vault ID, equity before/after, base closed and reopened, cash shortfall before/after, previous and new raw checkpoint. |
 | `Rebalanced` | `rebalance` | equity and base before and after, direction. Equity change is the execution cost (or gain) at the fixed pair. |
 | `FundingSettled` | synchronization or direct settlement unwind that adopts a changed checkpoint | cost or credit, raw IFixed and atom amounts (both may be 0), absorbed, uncovered, restored, reserve after, previous and new checkpoint. In a direct close the new checkpoint includes the close, but only explicit funding amounts affect reserves. Following terminal `CheckpointDrifted`, the previous checkpoint is that live baseline; unknown history is excluded. |
-| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint and capture before local funding; a following `FundingSettled` carries the attributable net settlement to the final checkpoint and reserve. |
+| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint, capture before local funding, historical loss flag, raw delta and maximum. A following `FundingSettled` carries the attributable net settlement to the final checkpoint and reserve. |
 | `CheckpointDrifted` | `sync_health` or `unwind` that finds unexplained venue state | After `sync_health` the accepted checkpoint stands and priced operations abort until ordinary synchronization or RiskAdmin recovery accepts it; `unwind` adopts the live state and closes it. |
 | `Donated` | `donate` | amount, reserve after. |
 | `ShutdownBegun` | `begin_shutdown` | declared reason. |
@@ -1136,7 +1143,7 @@ or anyone proves a size lock through `begin_protected_shutdown`. Anyone then cal
 `operations::finalize_shutdown`. Holders call
 `blast_boosts_aftermath::vault::redeem_shutdown` for a fee-free pro-rata share
 of the holder cash pool. Permissionless size-locked closure
-retains reserve and seed cash separately with no holder or admin withdrawal
+retains only the locked seed fraction with no holder or admin withdrawal
 path; the adapter remains upgradeable. The last claimant gets only the
 holder pool's dust. Administrator-approved closure retains its original payout.
 

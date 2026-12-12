@@ -21,6 +21,8 @@ module blast_sui::custody;
 /// an epoch without a usable entry keeps the previous one, so `epoch` may trail the transaction.
 public struct PoolRate has copy, drop, store {
     epoch: u64,
+    verified_through: u64,
+    departed: bool,
     sui: u64,
     pool_tokens: u64,
 }
@@ -42,7 +44,23 @@ public struct Position has store {
 
 /// Constructs a pool's applied exchange-rate entry.
 public(package) fun new_rate(epoch: u64, sui: u64, pool_tokens: u64): PoolRate {
-    PoolRate { epoch, sui, pool_tokens }
+    PoolRate { epoch, verified_through: epoch, departed: false, sui, pool_tokens }
+}
+
+/// Last epoch checked for newer rewards, including missing entries.
+public(package) fun verified_through(self: &PoolRate): u64 {
+    self.verified_through
+}
+
+/// Preserve a confirmed departure if the validator reuses its address.
+public(package) fun is_departed(self: &PoolRate): bool {
+    self.departed
+}
+
+/// Recording progress never changes the epoch of the rate itself.
+public(package) fun record_refresh(self: &mut PoolRate, through: u64, departed: bool) {
+    self.verified_through = through;
+    self.departed = departed;
 }
 
 /// Returns the epoch this rate was read at.
@@ -205,28 +223,33 @@ public(package) fun stake_idle(
     });
 }
 
-/// Converts every pending receipt of a pool whose activation epoch has arrived.
+/// Converts every arrived receipt. Each conversion can cost up to the ceiling
+/// of SUI per pool token in MIST. Revalue on each conversion. The blast
+/// ledger absorbs these floors, so assets can fall below share supply.
 public(package) fun activate_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
+    rate: PoolRate,
     ctx: &mut TxContext,
 ) {
     while (
         self.oldest_pending_activation_epoch(pool_id).is_some_and!(|epoch| *epoch <= ctx.epoch())
     ) {
-        self.activate_oldest_pending(system_state, pool_id, ctx);
+        self.activate_oldest_pending(system_state, pool_id, rate, ctx);
     }
 }
 
 /// Converts only a pool's oldest pending receipt into its active position.
 ///
 /// Callers guard on a present receipt whose activation epoch has arrived and budget one
-/// conversion's floor loss per call.
+/// conversion's floor loss per call, at most ceil(rate_sui / rate_pool_tokens)
+/// MIST. Update the active value immediately after joining.
 public(package) fun activate_oldest_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
+    rate: PoolRate,
     ctx: &mut TxContext,
 ) {
     let position = &mut self.positions[pool_id];
@@ -235,6 +258,7 @@ public(package) fun activate_oldest_pending(
         ctx,
     );
     position.join_active(converted);
+    position.revalue_active(rate);
 }
 
 /// Withdraws a pool's oldest pending receipt to liquid SUI, realizing its rewards.
@@ -286,7 +310,7 @@ public(package) fun withdraw_exact(
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ): Balance<SUI> {
-    self.withdraw_pending_largest_first(system_state, amount, ctx);
+    self.withdraw_pending_largest_first(system_state, amount, pool_rates, ctx);
     self.redeem_active_largest_first(system_state, amount, pool_rates, ctx);
 
     assert!(
@@ -393,9 +417,10 @@ fun withdraw_pending_largest_first(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     amount: u64,
+    pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
-    let mut pools = self.positions.keys();
+    let mut pools = self.positions.keys().filter!(|id| !pool_rates[id].departed);
     while (self.liquid_sui.value() < amount && !pools.is_empty()) {
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].pending_sui());
         let needed = amount - self.liquid_sui.value();
@@ -412,7 +437,9 @@ fun redeem_active_largest_first(
     ctx: &mut TxContext,
 ) {
     let mut pools = self.positions.keys().filter!(|id| pool_rates[id].epoch == ctx.epoch());
-    let mut stale = self.positions.keys().filter!(|id| pool_rates[id].epoch != ctx.epoch());
+    let mut stale = self.positions.keys().filter!(|id|
+        pool_rates[id].epoch != ctx.epoch() && !pool_rates[id].departed
+    );
     while (self.liquid_sui.value() < amount && (!pools.is_empty() || !stale.is_empty())) {
         if (pools.is_empty()) { pools = stale; stale = vector[]; };
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].active_sui);

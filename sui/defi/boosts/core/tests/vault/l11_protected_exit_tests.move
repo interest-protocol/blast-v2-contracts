@@ -78,42 +78,42 @@ fun exact_trigger_matches_enumerating_every_accessible_burn() {
 }
 
 #[test]
-fun protected_exit_keeps_seed_reserve_and_rounding_out_of_holder_claims() {
+fun protected_exit_keeps_seed_and_rounding_out_of_holder_claims() {
     vector[policy::long(), policy::short()].do!(|side| {
         let mut state = seeded(side, 100);
         state.begin_protected_shutdown(64, 1, 1_000, 500, NOW);
         state.assert_unwinding();
         let (eligible, reserve, seed) = state.finalize_shutdown(1_000, 500, 1_001);
-        assert_eq!(vector[eligible, reserve, seed], vector[500, 100, 451]);
+        assert_eq!(vector[eligible, reserve, seed], vector[500, 0, 501]);
         let pool = 1_001 - reserve - seed;
         let first = state.shutdown_claim_quote(pool, 1_000, 500, 200, 0);
         let last = state.shutdown_claim_quote(pool - first, 800, 500, 300, 0);
-        assert_eq!(vector[first, last, reserve + seed], vector[180, 270, 551]);
+        assert_eq!(vector[first, last, reserve + seed], vector[200, 300, 501]);
         assert_eq!(state.maintenance_reserve(), 0);
         state.destroy_for_testing();
     });
 }
 
 #[test]
-fun losses_and_recorded_reserve_can_leave_zero_holder_cash() {
+fun recovered_reserve_is_shared_even_after_losses() {
     vector[0, 30, 100].do!(|recovered| {
         let mut state = seeded(policy::long(), 100);
         state.begin_protected_shutdown(64, 1, 1_000, 500, NOW);
         let (eligible, reserve, seed) = state.finalize_shutdown(1_000, 500, recovered);
-        assert_eq!(vector[eligible, reserve, seed], vector[500, recovered, 0]);
-        assert_eq!(state.shutdown_claim_quote(0, 1_000, 500, 500, 0), 0);
+        assert_eq!(vector[eligible, reserve, seed], vector[500, 0, recovered / 2]);
+        assert_eq!(state.shutdown_claim_quote(recovered - seed, 1_000, 500, 500, 0), recovered / 2);
         state.destroy_for_testing();
     });
 }
 
 #[test]
-fun finalization_uses_full_recorded_reserve_and_settled_funding() {
+fun finalization_splits_full_equity_after_settled_funding() {
     let mut state = seeded(policy::long(), 2_000);
     state.begin_protected_shutdown(64, 1, 1_000, 500, NOW);
     state.settle_funding(observation::funding_cost(400));
     state.settle_funding(observation::funding_credit(100));
     let (_, reserve, seed) = state.finalize_shutdown(1_000, 500, 2_000);
-    assert_eq!(vector[reserve, seed], vector[1_700, 150]);
+    assert_eq!(vector[reserve, seed], vector[0, 1_000]);
     state.destroy_for_testing();
 }
 
@@ -191,12 +191,12 @@ fun live_budget_rejects_a_minimum_that_needs_a_seventeenth_order() {
 }
 
 #[test]
-fun admin_shutdown_excludes_the_unpriced_reserve() {
+fun admin_shutdown_includes_the_priced_reserve() {
     let mut state = seeded(policy::long(), 100);
     state.begin_shutdown(NOW);
     let (eligible, reserve, seed) = state.finalize_shutdown(1_000_001, 1_000_000, 1_001);
-    assert_eq!(vector[eligible, reserve, seed], vector[1, 100, 0]);
-    assert_eq!(state.shutdown_claim_quote(901, 1_000_001, 1_000_000, 1, 0), 901);
+    assert_eq!(vector[eligible, reserve, seed], vector[1, 0, 0]);
+    assert_eq!(state.shutdown_claim_quote(1_001, 1_000_001, 1_000_000, 1, 0), 1_001);
     state.destroy_for_testing();
 }
 

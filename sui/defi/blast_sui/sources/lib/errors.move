@@ -97,6 +97,10 @@ const EValidatorStillActive: u64 = 21;
 #[test_only]
 const EIncompatibleUpgradePolicy: u64 = 22;
 
+#[test_only]
+/// Only the active vault build serves calls and only the installed successor may activate.
+const EInactiveBuild: u64 = 23;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -142,3 +146,5 @@ macro public(package) fun max_validators_reached(): u64 { 20 }
 macro public(package) fun validator_still_active(): u64 { 21 }
 
 macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
+
+macro public(package) fun inactive_build(): u64 { 23 }

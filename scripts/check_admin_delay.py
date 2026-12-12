@@ -40,7 +40,7 @@ def require(text, *parts):
         assert part in text, f'missing {part}'
 
 
-def governed(package, module, fields, version='package_version', shared_delay=(), current='();'):
+def governed(package, module, fields, version='package_version', shared_delay=(), current='();', guard=None):
     """Fields in `shared_delay` wait a delay shared with other entries, so their schedules
     take no delay of their own; the shared delay is governed as `<field>_delay`."""
     fs = functions(package, module)
@@ -48,7 +48,7 @@ def governed(package, module, fields, version='package_version', shared_delay=()
         for phase in ('schedule', 'apply', 'cancel'):
             name = f'{phase}_{field}'
             signature, body = fs[name]
-            assert body.startswith(f'{version}.assert_current{current}'), (package, module, name)
+            assert body.startswith(guard or f'{version}.assert_current{current}'), (package, module, name)
             if phase == 'apply':
                 assert 'AdminWitness' not in signature, (module, name)
                 require(signature, 'clock: &Clock')
@@ -285,9 +285,14 @@ assert 'MAX_ADMINS' not in acl and 'Timelocked' not in acl
 
 # Blast SUI uses the same generic administration: a delayed fee, deposit-only pause, and a
 # release that refuses while the fee delay is unguarded.
-governed('blast_sui', 'vault', {'redeem_fee': 'FeeAdmin'}, current='(constants::version!());')
+blast_sui_current = 'self.assert_active(package_version);'
+governed('blast_sui', 'vault', {'redeem_fee': 'FeeAdmin'}, guard=blast_sui_current)
 blast_sui_vault = functions('blast_sui', 'vault')
-blast_sui_current = 'package_version.assert_current(constants::version!());'
+require(blast_sui_vault['assert_active'][1], 'self.version_id == object::id(version)',
+        'self.generation == constants::version!()', 'self.active_build == build_id()')
+require(blast_sui_vault['activate_upgrade'][0], '&AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>')
+require(blast_sui_vault['activate_upgrade'][1], 'previous == constants::version!() - 1',
+        'admin.current_package_id() == option::some(candidate.to_id())', 'candidate != self.active_build')
 for name, bit in [('mint_fun_sui', 'fun_mint'), ('request_blast_sui', 'blast_request'), ('claim_blast_sui', 'blast_claim')]:
     assert blast_sui_vault[name][1].startswith(
         f'{blast_sui_current} package_version.assert_not_paused(constants::{bit}_pause_bit!());'), name

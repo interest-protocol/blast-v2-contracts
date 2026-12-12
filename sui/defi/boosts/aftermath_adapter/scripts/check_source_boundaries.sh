@@ -175,7 +175,7 @@ seam = function(Path(sys.argv[1]).read_text(), 'public fun begin_protected_shutd
 assert seam.index('.assert_can_begin_protected_shutdown(protocol)') < seam.index('.begin_protected_shutdown_from_checkpoint(')
 assert '.capture(' not in dust and '.into_observation(' not in dust and 'AdminWitness' not in dust
 dust_completion = function(source, 'fun begin_protected_shutdown_from_checkpoint<')
-assert dust_completion.index('.classify_preexisting(&checkpoint).is_unchanged()') < dust_completion.index('.base_to_close(') < dust_completion.index('.begin_protected_shutdown(') < dust_completion.index('.replace_checkpoint(') < dust_completion.index('events::protected_shutdown_begun')
+assert dust_completion.index('.matches_closure(&checkpoint)') < dust_completion.index('.base_to_close(') < dust_completion.index('.begin_protected_shutdown(') < dust_completion.index('.replace_checkpoint(') < dust_completion.index('events::protected_shutdown_begun')
 assert '.total_share_supply()' in dust_completion and '.locked_shares()' in dust_completion
 custody = Path(sys.argv[2]).read_text().split('// === Test-Only Functions ===')[0]
 assert custody.count('self.protected_cash.') == 1 and 'self.protected_cash.join(recovered.split(protected_amount))' in custody

@@ -9,9 +9,9 @@
 /// All inputs are atomic MIST, atomic share units, or native pool tokens held
 /// in `u64`. Products use the framework `u128` intermediates of `mul_div` and
 /// `mul_div_ceil`; every result is a real MIST, share, or pool-token amount,
-/// bounded by total network SUI under the vault invariants (blast assets are
-/// always at least the supply, pool rates start one-to-one), so the `u64`
-/// narrowing cannot overflow on any reachable input.
+/// with checked narrowing. Each pending activation can lower blast backing
+/// by one conversion floor loss, up to ceil(rate_sui / rate_pool_tokens)
+/// MIST. Never assume that assets always cover one MIST per atomic share.
 module blast_sui::math;
 
 // === Package Functions ===

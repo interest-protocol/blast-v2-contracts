@@ -305,8 +305,7 @@ fun protected_exit_market_pause_does_not_hide_account_drift() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EUnresolvedCheckpoint, location = blast_boosts_aftermath::operations)]
-fun protected_exit_rejects_changed_lot_even_when_aligned() {
+fun protected_exit_accepts_only_an_aligned_grid_change() {
     protected_policy_case(1, false, 100_000_000_000, 2);
 }
 
@@ -468,8 +467,8 @@ fun rebaseline_reprices_mint_and_redemption_without_changing_existing_claims() {
     assert!(vault.state().is_active_for_testing());
     assert!(events::collect<events::FundingSettled<Product>>().is_empty());
     assert!(events::collect<events::CheckpointRebaselined<OtherProduct>>().is_empty());
-    // Ordinary synchronization now accepts this checkpoint. At half the old
-    // holder NAV, an equal-sized deposit receives twice as many shares.
+    // Ordinary synchronization now accepts this checkpoint. At lower
+    // equity, the same deposit buys more shares.
     vault.venue().checkpoint().assert_unchanged(&after);
     let plan = vault
         .state()
@@ -477,7 +476,7 @@ fun rebaseline_reprices_mint_and_redemption_without_changing_existing_claims() {
             active_position(550, 900),
             450,
             supply_before,
-            supply_before,
+            736_363,
             10,
             REFERENCE_AT_MS
         );
@@ -490,24 +489,24 @@ fun rebaseline_reprices_mint_and_redemption_without_changing_existing_claims() {
         REFERENCE_AT_MS,
         fixture.ctx!()
     );
-    assert_eq!(shares.value(), supply_before);
+    assert_eq!(shares.value(), 736_363);
     let plan = vault
         .state()
         .prepare_redemption(
             active_position(1_000, 1_800),
             shares.value(),
             vault.total_share_supply(),
-            450,
+            404,
             REFERENCE_AT_MS
         );
-    assert_eq!(plan.base_to_sell(), 900 * BASE_PER_NOTIONAL);
+    assert_eq!(plan.base_to_sell(), 810 * BASE_PER_NOTIONAL);
     let (net, admin, fee, reserve_fee) = vault.settle_redemption_for_testing(
         plan,
         &shares,
-        active_position(1_000, 900),
+        active_position(1_000, 990),
         REFERENCE_AT_MS,
     );
-    assert_eq!(net, 450);
+    assert_eq!(net, 404);
     let cash = sui::coin::mint_for_testing<Collateral>(net + admin, fixture.ctx!());
     let cash = vault.complete_redemption_for_testing(
         shares,
@@ -519,7 +518,7 @@ fun rebaseline_reprices_mint_and_redemption_without_changing_existing_claims() {
         after,
         fixture.ctx!()
     );
-    assert_eq!(cash.value(), 450);
+    assert_eq!(cash.value(), 404);
     assert_eq!(vault.total_share_supply(), supply_before);
     assert_eq!(*vault.venue().checkpoint(), recorded_after);
     destroy(cash);
@@ -681,6 +680,36 @@ fun rebaseline_does_not_allow_minting_while_remaining_position_is_overleveraged(
     destroy(plan);
     destroy(vault);
     fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun review_rejects_a_different_live_checkpoint() {
+    let accepted = recovery_checkpoint(1_000, 1_800);
+    let id = sui::object::id_from_address(@0x1);
+    let digest = accepted.review_digest(id, &recovery_checkpoint(549, 900));
+    accepted.reviewed_delta(id, &recovery_checkpoint(550, 900), digest, 451 * ATOM_FIXED);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun review_rejects_a_loss_above_the_signed_limit() {
+    let accepted = recovery_checkpoint(1_000, 1_800);
+    let id = sui::object::id_from_address(@0x1);
+    let observed = recovery_checkpoint(550, 900);
+    let digest = accepted.review_digest(id, &observed);
+    accepted.reviewed_delta(id, &observed, digest, 450 * ATOM_FIXED - 1);
+}
+
+#[test]
+fun review_accepts_exactly_the_signed_limit() {
+    let accepted = recovery_checkpoint(1_000, 1_800);
+    let id = sui::object::id_from_address(@0x1);
+    let observed = recovery_checkpoint(550, 900);
+    let digest = accepted.review_digest(id, &observed);
+    let (loss, delta) = accepted.reviewed_delta(id, &observed, digest, 450 * ATOM_FIXED);
+    assert!(loss);
+    assert_eq!(delta, 450 * ATOM_FIXED);
 }
 
 #[test]
@@ -1090,13 +1119,13 @@ fun short_terminal_claims_allow_changed_order_and_split_merge_without_fees() {
         &clock,
         fixture.ctx!()
     );
-    assert_eq!(vector[first_out.value(), last_out.value()], vector[7, 6]);
+    assert_eq!(vector[first_out.value(), last_out.value()], vector[67, 46]);
     assert_eq!(vault.total_share_supply(), locked);
     assert_eq!(vault.terminal_cash_for_testing<OtherProduct, Collateral>(), 0);
     let claims = events::collect<events::ShutdownRedeemed<OtherProduct>>();
     assert_eq!(claims.length(), 2);
     let (_, burned, paid, cash, eligible) = claims[1].shutdown_redeemed_fields();
-    assert_eq!(vector[burned, paid, cash, eligible], vector[2, 6, 0, 0]);
+    assert_eq!(vector[burned, paid, cash, eligible], vector[2, 46, 0, 0]);
     destroy(first_out);
     destroy(last_out);
     destroy(clock);
@@ -1752,7 +1781,7 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
         &clock,
         fixture.ctx!()
     );
-    assert_eq!(first_out.value(), 5);
+    assert_eq!(first_out.value(), 45);
     let last_out = vault.redeem_shutdown<Product, Collateral>(
         &fixture.protocol,
         shares,
@@ -1761,7 +1790,7 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
         &clock,
         fixture.ctx!()
     );
-    assert_eq!(last_out.value(), 8);
+    assert_eq!(last_out.value(), 68);
     assert_eq!(vault.total_share_supply(), locked);
     assert_eq!(vault.state().maintenance_reserve(), 0);
     assert_eq!(vault.admin_cash_balance<_, Collateral>(), 7);
@@ -1775,7 +1804,7 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
         reserve_cash,
         seed_cash
     ) = finalization.shutdown_finalized_fields();
-    assert_eq!(vector[reserve_cash, seed_cash], vector[SEED_RESERVE, 0]);
+    assert_eq!(vector[reserve_cash, seed_cash], vector[0, 0]);
     assert_eq!(remainder, 0);
     assert_eq!(recovered, SEED_RESERVE + 13);
     assert_eq!(eligible, 5);
@@ -1783,9 +1812,9 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
     let claims = events::collect<events::ShutdownRedeemed<Product>>();
     assert_eq!(claims.length(), 2);
     let (_, burned, paid, remaining_cash, remaining_supply) = claims[0].shutdown_redeemed_fields();
-    assert_eq!(vector[burned, paid, remaining_cash, remaining_supply], vector[2, 5, 8, 3]);
+    assert_eq!(vector[burned, paid, remaining_cash, remaining_supply], vector[2, 45, 68, 3]);
     let (_, burned, paid, remaining_cash, remaining_supply) = claims[1].shutdown_redeemed_fields();
-    assert_eq!(vector[burned, paid, remaining_cash, remaining_supply], vector[3, 8, 0, 0]);
+    assert_eq!(vector[burned, paid, remaining_cash, remaining_supply], vector[3, 68, 0, 0]);
     destroy(first_out);
     destroy(last_out);
     destroy(clock);
@@ -2023,7 +2052,7 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
             position_observation(SEED_EQUITY),
             10_000,
             vault.total_share_supply(),
-            9_989_000,
+            8_990_100,
             10,
             REFERENCE_AT_MS
         );
@@ -2045,7 +2074,7 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
     >(0).minted_amounts();
     assert_eq!(
         vector[minted, contribution, fee, admin, buffer, reserve, cash, supply],
-        vector[9_989_000, 9_989, 10, 2, 8, 108, 2, 10_889_000]
+        vector[8_990_100, 9_989, 10, 2, 8, 108, 2, 9_890_100]
     );
     vault.change_fees(&fixture.protocol, 10, 10, 2_000, fixture.ctx!());
     let plan = vault
@@ -2054,19 +2083,19 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
             active_position(10_997, 21_780),
             shares.value(),
             vault.total_share_supply(),
-            9_978,
+            9_887,
             REFERENCE_AT_MS
         );
-    // 21_780_000 less the floor of its 900_000 / 10_889_000 share, to the atom.
-    assert_eq!(plan.base_to_sell(), 19_979_835);
+    // 21_780_000 less the floor of its 900_000 / 9_890_100 share, to the atom.
+    assert_eq!(plan.base_to_sell(), 19_798_019);
     let (net, admin, fee, reserve_fee) = vault.settle_redemption_for_testing(
         plan,
         &shares,
-        active_position_with_base(10_996, 1_800_165),
+        active_position_with_base(10_996, 1_981_981),
         REFERENCE_AT_MS
     );
-    assert_eq!(net + admin, 9_980);
-    let cash = sui::coin::mint_for_testing<Collateral>(9_980, fixture.ctx!());
+    assert_eq!(net + admin, 9_889);
+    let cash = sui::coin::mint_for_testing<Collateral>(9_889, fixture.ctx!());
     let cash = vault.complete_redemption_for_testing(
         shares,
         cash,
@@ -2077,13 +2106,13 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
         initial_checkpoint(),
         fixture.ctx!()
     );
-    assert_eq!(cash.value(), 9_978);
+    assert_eq!(cash.value(), 9_887);
     assert_eq!(vault.total_share_supply(), 900_000);
     assert_eq!(vault.state().maintenance_reserve(), 116);
     assert_eq!(vault.admin_cash_balance<_, Collateral>(), 4);
     assert_eq!(
         events::collect_one<events::Redeemed<Product>>(0).redeemed_amounts(),
-        vector[9_989_000, 9_978, 10, 2, 8, 116, 4, 900_000]
+        vector[8_990_100, 9_887, 10, 2, 8, 116, 4, 900_000]
     );
     vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
     assert_eq!(vault.admin_cash_balance<_, Collateral>(), 4);
@@ -2530,7 +2559,7 @@ fun completed_redemption_burns_the_native_input_only_after_exact_cash_return() {
             position_observation(SEED_EQUITY),
             1_000,
             vault.total_share_supply(),
-            997_000,
+            897_300,
             10,
             REFERENCE_AT_MS
         );
@@ -2544,22 +2573,22 @@ fun completed_redemption_burns_the_native_input_only_after_exact_cash_return() {
             active_position(1_998, 3_798),
             shares.value(),
             vault.total_share_supply(),
-            994,
+            944,
             REFERENCE_AT_MS
         );
-    // 3_798_000 less the floor of its 900_000 / 1_897_000 share, to the atom.
-    assert_eq!(plan.base_to_sell(), 1_996_103);
+    // 3_798_000 less the floor of its 900_000 / 1_797_300 share, to the atom.
+    assert_eq!(plan.base_to_sell(), 1_896_148);
     let (net, admin, fee, reserve_fee) = vault.settle_redemption_for_testing(
         plan,
         &shares,
-        active_position_with_base(1_996, 1_801_897),
+        active_position_with_base(1_996, 1_901_852),
         REFERENCE_AT_MS,
     );
-    assert_eq!(net + admin, 994);
-    let cash = sui::coin::mint_for_testing<Collateral>(994, fixture.ctx!());
+    assert_eq!(net + admin, 944);
+    let cash = sui::coin::mint_for_testing<Collateral>(944, fixture.ctx!());
     let final_checkpoint = checkpoint_with_market_imr(
         0,
-        ALLOCATED_FIXED - 994 * ATOM_FIXED,
+        ALLOCATED_FIXED - 944 * ATOM_FIXED,
         RATE,
         RATE,
         RATE,
@@ -2576,7 +2605,7 @@ fun completed_redemption_burns_the_native_input_only_after_exact_cash_return() {
         final_checkpoint,
         fixture.ctx!()
     );
-    assert_eq!(cash.value(), 994);
+    assert_eq!(cash.value(), 944);
     assert_eq!(vault.total_share_supply(), 900_000);
     assert_eq!(vault.state().maintenance_reserve(), 102);
     assert_eq!(vault.admin_cash_balance<_, Collateral>(), 0);
@@ -3200,7 +3229,7 @@ fun completed_mint_returns_native_shares_and_updates_the_same_treasury_supply() 
             position_observation(SEED_EQUITY),
             1_000,
             vault.total_share_supply(),
-            997_000,
+            897_300,
             10,
             REFERENCE_AT_MS
         );
@@ -3247,16 +3276,16 @@ fun completed_mint_returns_native_shares_and_updates_the_same_treasury_supply() 
         supply
     ) = event.minted_amounts();
     assert_eq!(deposit, 1_000);
-    assert_eq!(minted, 997_000);
+    assert_eq!(minted, 897_300);
     assert_eq!(contribution, 997);
     assert_eq!(fee, 1);
     assert_eq!(admin, 0);
     assert_eq!(buffer, 1);
     assert_eq!(reserve, 101);
     assert_eq!(admin_cash, 0);
-    assert_eq!(supply, 1_897_000);
-    assert_eq!(shares.value(), 997_000);
-    assert_eq!(vault.total_share_supply(), 1_897_000);
+    assert_eq!(supply, 1_797_300);
+    assert_eq!(shares.value(), 897_300);
+    assert_eq!(vault.total_share_supply(), 1_797_300);
     assert_eq!(vault.state().maintenance_reserve(), 101);
     assert_eq!(vault.admin_cash_balance<_, Collateral>(), 0);
     sui::transfer::public_transfer(shares, ADMIN);
@@ -4560,13 +4589,13 @@ fun vault_initialized_event_reads_activation_facts_from_the_vault() {
 #[test]
 #[expected_failure(abort_code = errors::ECashCheckpointMismatch, location = blast_boosts_aftermath::operations)]
 fun completed_redemption_rejects_a_payout_one_atom_short() {
-    complete_redemption_with_cash(993);
+    complete_redemption_with_cash(943);
 }
 
 #[test]
 #[expected_failure(abort_code = errors::ECashCheckpointMismatch, location = blast_boosts_aftermath::operations)]
 fun completed_redemption_rejects_a_payout_one_atom_over() {
-    complete_redemption_with_cash(995);
+    complete_redemption_with_cash(945);
 }
 
 #[test]
@@ -5177,9 +5206,9 @@ fun a4_protected_close(short: bool, cost: bool) {
     assert_eq!(eligible, locked);
     assert_eq!(checkpoint, withdrawn);
     assert_eq!(remainder, 0);
-    assert_eq!(protected_reserve, reserve);
-    let holder_pool = (1_001 - reserve) / 2;
-    assert_eq!(protected_seed, 1_001 - reserve - holder_pool);
+    assert_eq!(protected_reserve, 0);
+    let holder_pool = 1_001 / 2;
+    assert_eq!(protected_seed, 1_001 - holder_pool);
     replay.replay_finalization(finalized);
     let clock = reference_clock(&mut fixture);
     let cash = vault.redeem_shutdown(
@@ -5194,7 +5223,7 @@ fun a4_protected_close(short: bool, cost: bool) {
     replay.replay_terminal_claim(events::collect_one<events::ShutdownRedeemed<Product>>(0));
     assert_eq!(vault.terminal_cash_for_testing(), 0);
     assert_eq!(vault.total_share_supply(), locked);
-    assert_eq!(vault.protected_cash_for_testing(), reserve + protected_seed);
+    assert_eq!(vault.protected_cash_for_testing(), protected_seed);
     replay.assert_replay(&vault);
     destroy(cash);
     destroy(clock);
@@ -5361,7 +5390,7 @@ fun protected_exit<Tag: drop>(product: Tag, side: PositionSide, recovered: u64) 
     assert_eq!(events::collect<events::ShutdownBegun<Tag>>().length(), 0);
     vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(recovered, fixture.ctx!()));
     replay.replay_finalization(events::collect_one<events::ShutdownFinalized<Tag>>(0));
-    let reserve_cash = recovered.min(SEED_RESERVE);
+    let reserve_cash = 0;
     let holder_pool = (recovered - reserve_cash) / 2;
     let seed_cash = recovered - reserve_cash - holder_pool;
     assert_eq!(replay.lifecycle, 3);
@@ -5451,6 +5480,10 @@ fun recover_with_funding(is_cost: bool, amount: u64, with_deficit: bool, short: 
 
     let baseline = events::collect_one<events::CheckpointRebaselined<Product>>(0);
     let (_, event_previous, event_before) = baseline.checkpoint_rebaselined_fields();
+    let (loss, delta_raw, limit) = baseline.historical_delta_fields();
+    assert!(loss);
+    assert_eq!(delta_raw, 450 * ATOM_FIXED);
+    assert_eq!(limit, std::u256::max_value!());
     assert_eq!(event_previous, previous);
     assert_eq!(event_before, before_checkpoint);
     replay.replay_rebaseline(baseline);
@@ -5736,7 +5769,7 @@ fun begin_shutdown_at_reference<Tag>(
 }
 
 /// Runs `completed_redemption_burns_the_native_input_only_after_exact_cash_return`
-/// with a payout coin of `cash_amount` where the settlement is owed 994.
+/// with a payout coin of `cash_amount` where the settlement is owed 944.
 fun complete_redemption_with_cash(cash_amount: u64) {
     let mut fixture = start();
     let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
@@ -5746,7 +5779,7 @@ fun complete_redemption_with_cash(cash_amount: u64) {
             position_observation(SEED_EQUITY),
             1_000,
             vault.total_share_supply(),
-            997_000,
+            897_300,
             10,
             REFERENCE_AT_MS
         );
@@ -5760,20 +5793,20 @@ fun complete_redemption_with_cash(cash_amount: u64) {
             active_position(1_998, 3_798),
             shares.value(),
             vault.total_share_supply(),
-            994,
+            944,
             REFERENCE_AT_MS
         );
     let (net, admin, fee, reserve_fee) = vault.settle_redemption_for_testing(
         plan,
         &shares,
-        active_position_with_base(1_996, 1_801_897),
+        active_position_with_base(1_996, 1_901_852),
         REFERENCE_AT_MS,
     );
-    assert_eq!(net + admin, 994);
+    assert_eq!(net + admin, 944);
     let cash = sui::coin::mint_for_testing<Collateral>(cash_amount, fixture.ctx!());
     let final_checkpoint = checkpoint_with_market_imr(
         0,
-        ALLOCATED_FIXED - 994 * ATOM_FIXED,
+        ALLOCATED_FIXED - 944 * ATOM_FIXED,
         RATE,
         RATE,
         RATE,
@@ -6332,7 +6365,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
             position_observation_for_side(SEED_EQUITY, side),
             10_000,
             vault.total_share_supply(),
-            9_989_000,
+            8_990_100,
             10,
             REFERENCE_AT_MS
         );
@@ -6437,7 +6470,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
     vault.complete_finalization_for_testing(final_checkpoint, recovered);
     assert_eq!(events::collect<events::CheckpointDrifted<Tag>>().length(), 2);
     replay.replay_finalization(events::collect_one<events::ShutdownFinalized<Tag>>(0));
-    assert_eq!(replay.protected_cash, protected);
+    assert_eq!(replay.protected_cash, 0);
     assert_eq!(replay.unrecoverable_collateral_raw, 1);
     assert_eq!(*vault.venue().checkpoint(), final_checkpoint);
     assert_eq!(replay.terminal_cash, vault.terminal_cash_for_testing<Tag, Collateral>());
@@ -6461,7 +6494,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
         fixture.ctx!()
     );
     replay.replay_terminal_claim(events::collect<events::ShutdownRedeemed<Tag>>()[1]);
-    assert_eq!(first_cash.value() + last_cash.value(), 13);
+    assert_eq!(first_cash.value() + last_cash.value(), protected + 13);
     assert_eq!(replay.terminal_cash, vault.terminal_cash_for_testing<Tag, Collateral>());
     assert_eq!(replay.supply, vault.total_share_supply());
     assert_eq!(*replay.checkpoint.borrow(), *vault.venue().checkpoint());
@@ -6502,7 +6535,7 @@ fun replay_active_economics<Tag>(fixture: &mut Fixture, vault: &mut Vault<Tag, C
             position_observation(SEED_EQUITY),
             10_000,
             vault.total_share_supply(),
-            9_989_000,
+            8_990_100,
             10,
             REFERENCE_AT_MS
         );
@@ -6538,16 +6571,16 @@ fun replay_active_economics<Tag>(fixture: &mut Fixture, vault: &mut Vault<Tag, C
             active_position(10_997, 21_780),
             shares.value(),
             vault.total_share_supply(),
-            9_978,
+            9_887,
             REFERENCE_AT_MS
         );
     let (net, admin, fee, reserve_fee) = vault.settle_redemption_for_testing(
         plan,
         &shares,
-        active_position_with_base(10_996, 1_800_165),
+        active_position_with_base(10_996, 1_981_981),
         REFERENCE_AT_MS
     );
-    let cash = sui::coin::mint_for_testing<Collateral>(9_980, fixture.ctx!());
+    let cash = sui::coin::mint_for_testing<Collateral>(9_889, fixture.ctx!());
     let cash = vault.complete_redemption_for_testing(
         shares,
         cash,
@@ -6733,7 +6766,7 @@ fun replay_mint<Tag>(replay: &mut ReplayState, event: events::Minted<Tag>) {
     assert_eq!(id, replay.vault_id);
     // The fee was sealed at the rates in force when the plan was prepared; only its split is replayed.
     assert_eq!(fee, admin + buffer);
-    assert_eq!(vector[deposit, shares, contribution], vector[10_000, 9_989_000, 9_989]);
+    assert_eq!(vector[deposit, shares, contribution], vector[10_000, 8_990_100, 9_989]);
     assert_eq!(
         vector[reserve, cash, supply],
         vector[
@@ -6758,7 +6791,7 @@ fun replay_redemption<Tag>(replay: &mut ReplayState, event: events::Redeemed<Tag
     let buffer = amounts[4];
     assert_eq!(id, replay.vault_id);
     assert_eq!(fee, admin + buffer);
-    assert_eq!(vector[shares, net], vector[9_989_000, 9_978]);
+    assert_eq!(vector[shares, net], vector[8_990_100, 9_887]);
     assert_eq!(
         vector[amounts[5], amounts[6], amounts[7]],
         vector[

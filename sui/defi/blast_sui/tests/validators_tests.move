@@ -755,6 +755,30 @@ fun redemption_rejects_an_unobserved_reward_beyond_the_rate_window() {
 }
 
 #[test]
+fun sync_closes_a_long_rate_gap_without_activating_a_stale_pool() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.mint_blast(pool, 50 * MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(1_000);
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.sync();
+    let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(net > 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInsufficientNativeRedemption, location = blast_sui::custody)]
+fun ordinary_withdrawal_cannot_redeem_a_departed_position() {
+    let mut fixture = start_with_active_fun(3);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.redeem_fun(14 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
 fun an_idle_pool_beyond_the_rate_window_does_not_block_liquid_redemption() {
     let mut fixture = start(2, 1);
     let pool = fixture.pools()[0];
@@ -1466,17 +1490,17 @@ fun snapshots_replay_admission_departure_and_removal() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_validator_scheduling_before_the_cap_check() {
+fun inactive_build_rejects_validator_scheduling_before_the_cap_check() {
     let max = constants::max_validators!();
     let mut fixture = start(max + 1, max);
     let extra = fixture.pool_of(max);
 
     fixture.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().schedule_validator(&f.version, &validator_admin(), extra, &clock);
         clock.destroy_for_testing();
     });
@@ -1486,16 +1510,16 @@ fun stale_package_version_rejects_validator_scheduling_before_the_cap_check() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_validator_application() {
+fun inactive_build_rejects_validator_application() {
     let mut fixture = start(2, 1);
     let pool = fixture.pool_of(1);
 
     fixture.next_tx!(USER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().apply_validator(&f.version, f.system!(), pool, &clock, f.ctx!());
         clock.destroy_for_testing();
     });
@@ -1505,15 +1529,15 @@ fun stale_package_version_rejects_validator_application() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_validator_cancellation() {
+fun inactive_build_rejects_validator_cancellation() {
     let mut fixture = start(2, 1);
     let pool = fixture.pool_of(1);
 
     fixture.next_tx!(OWNER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().cancel_validator(&f.version, &cancel_admin(), pool);
     });
 
@@ -1522,15 +1546,15 @@ fun stale_package_version_rejects_validator_cancellation() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_validator_removal_before_its_membership_check() {
+fun inactive_build_rejects_validator_removal_before_its_membership_check() {
     let mut fixture = start(2, 1);
     let unlisted = fixture.pool_of(1);
 
     fixture.next_tx!(OWNER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().remove_validator(
             &f.version,
             &validator_admin(),
@@ -1545,15 +1569,15 @@ fun stale_package_version_rejects_validator_removal_before_its_membership_check(
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_validator_delay_scheduling() {
+fun inactive_build_rejects_validator_delay_scheduling() {
     let mut fixture = start(1, 1);
 
     fixture.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().schedule_validator_delay(&f.version, &validator_admin(), DELAY_MS, &clock);
         clock.destroy_for_testing();
     });
@@ -1563,15 +1587,15 @@ fun stale_package_version_rejects_validator_delay_scheduling() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_validator_delay_application() {
+fun inactive_build_rejects_validator_delay_application() {
     let mut fixture = start(1, 1);
 
     fixture.next_tx!(USER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().apply_validator_delay(&f.version, &clock);
         clock.destroy_for_testing();
     });
@@ -1581,14 +1605,14 @@ fun stale_package_version_rejects_validator_delay_application() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_validator_delay_cancellation() {
+fun inactive_build_rejects_validator_delay_cancellation() {
     let mut fixture = start(1, 1);
 
     fixture.next_tx!(OWNER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().cancel_validator_delay(&f.version, &cancel_admin());
     });
 

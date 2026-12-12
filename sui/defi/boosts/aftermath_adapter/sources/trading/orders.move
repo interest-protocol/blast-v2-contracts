@@ -374,6 +374,13 @@ fun open_seed_position<Product, Collateral>(
     let is_long = issuance.seed_side() == policy::long();
     let aftermath_order_side = opens_with_ask(issuance.seed_side());
     let bound = issuance.seed_execution_bound();
+    // A valid opening tick alone does not guarantee a representable exit.
+    // Check the opposite direction against the same live market before trading.
+    let _ = bound.limit_price(
+        reference_base_price,
+        !aftermath_order_side,
+        clearing_house.market_params().tick_size(),
+    );
 
     while (!orders.is_empty()) {
         let order_base = orders.pop_back();

@@ -3736,7 +3736,7 @@ still abort. A failed transaction does not emit `CheckpointDrifted`.
 #### Recover a reviewed forced reduction or aligned lot change (Blast admin: RiskAdmin)
 
 `operations::rebaseline` takes the Vault, Protocol, a live
-`AdminWitness<RiskAdmin>`, bound account, registry, clearing house, both current
+`AdminWitness<RiskAdmin>`, reviewed digest, maximum historical delta, bound account, registry, clearing house, both current
 oracle storages and Clock. The clearing house is borrowed mutably; no object or
 coin is returned. An administrator obtains the witness through the shared ACL
 earlier in the same PTB, then calls this function. Recovery is Active-only.
@@ -3766,8 +3766,11 @@ fits and no orders rest. The usual market policy and funding checks apply
 after substituting the aligned lot. A previously settled funding change
 is netted with the local settlement. Its event may show identical before
 and after checkpoints if the venue had already settled everything.
-Review is a trust assumption. The transaction has
-no signed checkpoint digest and uses live state at execution.
+The signer commits to Blake2b-256 of the concatenated BCS vault ID, stored
+checkpoint and pre-settlement checkpoint. A changed capture requires review
+again. For reductions, cap the absolute change in allocated collateral in raw
+IFixed units. The event reports its direction, magnitude and signed limit.
+This caps net movement. Offsetting historical gains and costs can still cancel.
 
 A free-cash change, simultaneous lot and base change, changed position IMR, unexplained orders or a loss
 without a position reduction is outside this recovery path. Insolvency, stale
@@ -3848,8 +3851,8 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    the whole-atom floor of allocated collateral, leaving only a raw remainder
    below one atom at the venue. It sets `Settled`, zeroes the reserve book
    entry, and seals the holder allocation as `terminal_cash`. Protected closure
-   segregates reserve and seed cash with no exposed withdrawal path.
-   Admin closure segregates the reserve alone when eligible shares exist.
+   segregates the seed fraction with no exposed withdrawal path.
+   Admin closure distributes all recovery to eligible shares if any exist.
    Otherwise all recovery becomes admin cash. Read both allocations in
    `ShutdownFinalized`. If required position funding is
    not fully settled it aborts with adapter code 30; on a live market, settle
@@ -3921,6 +3924,9 @@ in basis points out of 10,000; leverage in basis points where 10,000 = 1x.
 - NAV per share `= N / S`, where `S` is total share supply including the
   locked seed. A whole share is worth `N * 10^9 / S` collateral atoms.
 
+At activation, the live tick must admit a positive representable limit in
+both directions. Later tick changes can still require venue settlement.
+
 #### Mint math
 
 ```text
@@ -3930,9 +3936,14 @@ reserve_fee  = fee - admin_fee
 C_exp        = deposit - fee
 R1           = min(R0* + reserve_fee, reserve ceiling at the new notional)
 N1           = E1 - R1                    (after the fills, same oracle pair)
-contribution = min(N1 - N0, C_exp)        (N1 <= N0 aborts, code 5)
-shares       = floor(S0 * contribution / N0)   (zero aborts, code 6)
+contribution = min(N1 - N0, E1 - E0, C_exp)   (both gains must be positive)
+shares       = floor(S0 * contribution / E0)   (zero aborts, code 6)
 ```
+
+Shares buy a fraction of full equity, including the reserve. An ordinary
+exit pays only the active NAV fraction. The difference can reduce an immediate
+round trip even at unchanged prices. A reserve release cannot inflate a
+depositor's contribution.
 
 The depositor pays the venue's taker fees and slippage through a smaller
 `N1 - N0`. A fill better than the oracle credits at most `C_exp`; the excess
@@ -3942,7 +3953,7 @@ Example (illustrative rates): deposit 1,000 USDC (1,000,000,000 atoms),
 `mint_fee_bps = 30`, `admin_share_bps = 2,000`. Fee = 3,000,000; admin fee =
 600,000 (kept by the Vault); reserve fee = 2,400,000 (deposited, credited to
 the reserve); `C_exp` = 997,000,000. If execution costs 1,000,000, the
-contribution is 996,000,000 and `shares = floor(S0 * 996,000,000 / N0)`.
+contribution is 996,000,000 and `shares = floor(S0 * 996,000,000 / E0)`.
 
 #### Redemption math
 
@@ -3994,7 +4005,7 @@ holders does not count against that reserve limit. The old reserve plus the
 full credit may exceed `u64` when the restored amount makes the final reserve fit.
 
 A credit may lift the stored reserve above its ceiling; priced operations
-value shares against the admitted reserve `R*`, so the excess counts as NAV
+compute active NAV against the admitted reserve `R*`, so the excess counts as NAV
 from the next priced operation on. Mint, redeem and donate store the clamped
 value. Trading losses, slippage, liquidation, ADL and socialized loss are never
 treated as funding. The reserve is bookkeeping inside the margin account, not
@@ -4048,18 +4059,16 @@ payout   = floor(terminal_cash * shares / eligible)
 For permissionless size-locked closure, finalization first allocates:
 
 ```text
-protected_reserve = min(actual_recovered_cash, full_recorded_reserve)
-share_cash = actual_recovered_cash - protected_reserve
-terminal_cash = floor(share_cash * eligible / total_supply)
-protected_seed = share_cash - terminal_cash
+protected_reserve = 0
+terminal_cash = floor(actual_recovered_cash * eligible / total_supply)
+protected_seed = actual_recovered_cash - terminal_cash
 ```
 
-Both protected amounts stay in the upgradeable adapter's `protected_cash`,
-including after all holder claims. No holder or admin withdrawal path exists
-under this code; upgrade governance remains a trust assumption (ADR 0130).
-Closing losses may exhaust holder cash; this does not guarantee seed capital.
-The full recorded reserve is retained under the flat-position policy, rather
-than releasing the last open position's excess reserve to holders (ADR 0130).
+Only the seed fraction stays in the adapter's `protected_cash`, including
+after all holder claims. There is no holder or admin withdrawal path.
+Losses can exhaust the recovery. Upgrade governance remains a trust assumption.
+See proposed ADR 0144.
+
 A closed-market direct close books funding at the enabled settlement
 collateral price before finalization. Attributable earlier funding and the
 close's funding are netted raw and converted to collateral atoms once. Trading
@@ -4075,9 +4084,7 @@ remains aborts; combine shares. If `terminal_cash` is zero, a burn with
 `minimum_collateral = 0` succeeds and returns a zero coin. If no eligible
 shares remain at administrator-approved finalization, recovered cash becomes
 admin cash. With circulating shares, administrator-approved closure distributes
-`actual_recovered_cash - protected_reserve`, including seed-backed cash.
-Both routes permanently forfeit the protected amounts under this code.
-A recovery at or below the recorded reserve can leave holders with zero. Admin cash never enters the holder pool.
+all recovered cash, including seed-backed cash. Admin cash stays separate.
 
 ### Time rules
 
@@ -4157,7 +4164,7 @@ types below from the adapter's `events` module (for example
 | `ProfitRealized` | `realize_profit` | vault ID, equity before/after, base closed and reopened, cash shortfall before/after, previous and new raw checkpoint. |
 | `Rebalanced` | `rebalance` | equity and base before and after, direction. Equity change is the execution cost (or gain) at the fixed pair. |
 | `FundingSettled` | synchronization or direct settlement unwind that adopts a changed checkpoint | cost or credit, raw IFixed and atom amounts (both may be 0), absorbed, uncovered, restored, reserve after, previous and new checkpoint. In a direct close the new checkpoint includes the close, but only explicit funding amounts affect reserves. Following terminal `CheckpointDrifted`, the previous checkpoint is that live baseline; unknown history is excluded. |
-| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint and capture before local funding; a following `FundingSettled` carries the attributable net settlement to the final checkpoint and reserve. |
+| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint, capture before local funding, historical loss flag, raw delta and maximum. A following `FundingSettled` carries the attributable net settlement to the final checkpoint and reserve. |
 | `CheckpointDrifted` | `sync_health` or `unwind` that finds unexplained venue state | After `sync_health` the accepted checkpoint stands and priced operations abort until ordinary synchronization or RiskAdmin recovery accepts it; `unwind` adopts the live state and closes it. |
 | `Donated` | `donate` | amount, reserve after. |
 | `ShutdownBegun` | `begin_shutdown` | declared reason. |
@@ -4335,7 +4342,7 @@ or anyone proves a size lock through `begin_protected_shutdown`. Anyone then cal
 `operations::finalize_shutdown`. Holders call
 `blast_boosts_aftermath::vault::redeem_shutdown` for a fee-free pro-rata share
 of the holder cash pool. Permissionless size-locked closure
-retains reserve and seed cash separately with no holder or admin withdrawal
+retains only the locked seed fraction with no holder or admin withdrawal
 path; the adapter remains upgradeable. The last claimant gets only the
 holder pool's dust. Administrator-approved closure retains its original payout.
 
@@ -4377,7 +4384,7 @@ Registry.
 | Object | Kind | Notes |
 | --- | --- | --- |
 | `blast_sui::vault::Vault` | shared singleton | holds both treasury caps (as dynamic object fields keyed `blast_sui::vault::TreasuryKey<CoinType>`), both coins' metadata caps and the receipt's display cap (keyed `blast_sui::vault::CapabilityKey<Capability>`), the delayed `validators` list, each listed pool's cached exchange rate (`pool_rates`), the fun and blast custody ledgers, and the delayed `redeem_fee`. Only one can exist: `blast_sui::vault::create` consumes both treasury caps. No call releases any capability. Every vault call takes it mutably, except `blast_sui::vault::unpause`. |
-| `package_version::PackageVersion<BLAST_SUI_PACKAGE>` | shared singleton | the active version and the three deposit pause bits; every vault call takes it and aborts on outdated bytecode |
+| `package_version::PackageVersion<BLAST_SUI_PACKAGE>` | shared singleton | native commit version and three deposit pause bits. The vault pins this object and stores its serving generation and build |
 | `deposit_receipt::BlastSuiDepositReceipt` | owned, `key` only | a pending blastSUI deposit: `vault_id` and the native `StakedSui`. It cannot be transferred, wrapped, or deleted except by this package's calls. |
 | `blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>` | shared | seals the package `Publisher` and `UpgradeCap`, and holds the delayed upgrade slot |
 | `Coin<FUN_SUI>`, `Coin<BLAST_SUI>` | owned coins | unrestricted |
@@ -4435,14 +4442,15 @@ schedule, apply, and cancel calls for delayed settings first **refreshes** the v
 1. Each listed pool whose validator address left the active set, or that has no
    exchange-rate entry this epoch while another listed pool has one, has departed:
    refresh retires it immediately only if neither ledger holds active tokens.
-   Otherwise it stays tracked. Anyone can call `blast_sui::vault::retire_departed_validator`
+   Otherwise it stays tracked and excluded from ordinary withdrawals even if the address rejoins. Anyone can call `blast_sui::vault::retire_departed_validator`
    with the vault, package version, system state and pool ID in a separate
    transaction. A failed native withdrawal leaves the position available for retry.
 2. For each remaining pool with a usable entry for the current epoch (both
    components positive), the vault caches it and converts every arrived blast
    pending receipt into the active position. Without an entry (a safe-mode epoch),
-   it searches the previous 31 epochs for a newer usable observation, then
-   falls back to the cache. Activation and delegation still require a current rate.
+   each sync checks up to 32 further epochs for the newest usable observation.
+   Repeat sync until the gap closes before redeeming blastSUI against active
+   stake. A backfill preserves the rate epoch. Activation and delegation need a current rate.
 3. Both ledgers are revalued at each pool's cached rate. With a current entry,
    arrived fun receipts convert oldest-first while fun custody's buffer `A_f - F`,
    minus the conversion's worst-case rounding loss
@@ -4453,7 +4461,7 @@ schedule, apply, and cancel calls for delayed settings first **refreshes** the v
 4. **Fun yield sweep**: fun assets above `F + R` move to blast custody, liquid
    SUI first (keeping `R` liquid), then active pool tokens, pool by pool in list
    order. Round retained tokens up to cover backing. The swept active amount
-   measures the increase in blast custody after conversion
+   measures the debit to fun custody. The blast credit may differ by one MIST per pool
    (emits `FunYieldSwept`). Fun principal never moves, and nothing ever moves from
    blast to fun.
 5. If funSUI exists, fun custody holds active pool tokens, and the fun buffer
@@ -4502,8 +4510,8 @@ have no update entry point. Correction requires a package upgrade.
 3. **Normal.** All flows below are open.
 4. **Safe-mode epoch** (no usable current rate entry). funSUI mints, both redemptions,
    deposit requests, donations, cancellations, and `sync` work on the cached
-   rate; claims abort; new SUI stays liquid until a normal epoch.
-5. **A validator leaves.** Departed or removed pools drop off the list; picking
+   rate once active reward gaps are checked. Claims wait. New SUI stays liquid.
+5. **A validator leaves.** Departed active stake awaits separate retirement. Picking
    one aborts with `EValidatorNotAccepted`, and its receipts can only be cancelled.
 6. **Empty list.** With no validator listed, mints, deposit requests, and claims
    abort; both redemptions, donations, top-ups, `sync`, and receipt cancellation
@@ -4555,14 +4563,14 @@ Transaction 2, any epoch from `activation_epoch` on with a current rate entry:
    be listed, and every listed pool must have a current rate.
 
 The receipt's own stake keeps earning rewards until you claim, and the claim
-values it at the current rate, so waiting loses nothing. Rewards that existing
+values it at the current rate, subject to conversion rounding. Rewards that existing
 holders earned before your stake activated stay with them.
 
 #### Cancel a deposit (receipt owner)
 
 1. `deposit_receipt::cancel` with the owned receipt and `SuiSystemState`. It
    needs neither the vault nor `PackageVersion`. Returns `Coin<SUI>`: the
-   principal before activation, principal plus rewards after. Emits
+   principal before activation, principal plus available pool rewards after. Emits
    `BlastSuiDepositCancelled`. Works at any time, including in safe mode and
    after the validator is removed.
 
@@ -4573,9 +4581,9 @@ holders earned before your stake activated stay with them.
 2. `blast_sui::vault::redeem_blast_sui` with a `Coin<BLAST_SUI>` and
    `min_sui_out`. Returns `Coin<SUI>`; emits `BlastSuiRedeemed` with
    `gross_sui`, `fee_sui`, and `net_sui`. An empty list is fine. During safe mode,
-   every pool with active tokens must have a usable rate within the search
-   window or at its lower boundary. Older observations leave an unchecked
-   gap and abort the redemption with code 13.
+   an unchecked reward gap on active stake aborts redemption with code 13.
+   Call `sync` separately to advance the rate search and retry. A fully checked
+   gap permits redemption using the last verified rate.
 
 #### Donate SUI to blastSUI holders (anyone)
 
@@ -4656,7 +4664,10 @@ Admission lifecycle events come from `blast_admin::delayed_set`, typed by
 Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
-in one PTB, which advances the version. See the administration guide.
+in one PTB. Commit advances the native version. The old build serves until
+the same role calls the candidate's `blast_sui::vault::activate_upgrade` with the vault,
+package admin and witness. Use a fresh marker for each candidate and increment
+the active generation by one. Only the latest committed package can activate.
 
 ### Economics
 
@@ -4711,8 +4722,8 @@ blastSUI). BPS are out of 10,000.
 
 The vault has no public getters; read object content over RPC, or use events.
 
-- Vault fields: `validators` (the listed pools, any pending admissions, and the
-  delay), `pool_rates` (per pool: `epoch`, `sui`, `pool_tokens`), `fun_custody` and
+- Vault fields: `version_id`, `generation`, `active_build`, `validators` (the listed pools, any pending admissions, and the
+  delay), `pool_rates` (per pool: `epoch`, `verified_through`, `departed`, `sui`, `pool_tokens`), `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
   `active_stake`, `active_sui`), `redeem_fee` (its `value`, `delay_ms`, and any
   pending change).
@@ -4721,7 +4732,9 @@ The vault has no public getters; read object content over RPC, or use events.
   `fun_supply` and `blast_supply` in the latest event snapshot.
 - blastSUI price: `A_b / B`, from the latest `custody` snapshot: `blast_liquid`
   plus every entry of `pools`' `blast_position.pending_sui` and
-  `blast_position.active_sui`, over `blast_supply`.
+  `blast_position.active_sui`, over `blast_supply`. Check the epoch on each
+  applied rate against the transaction epoch. Earlier rates give a cached
+  valuation. Admission can emit without refreshing the other pools.
 - Fresh numbers: dev-inspect `blast_sui::vault::sync` and read its
   `VaultSynced`; or dev-inspect the exact claim or redemption with a zero
   minimum.
@@ -4760,6 +4773,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiDonated` | `donate_sui` | `sui_in`, `custody` |
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
+| `blast_sui::events::BuildActivated` | `activate_upgrade` | `vault_id`, `previous`, `generation`, `build` |
 | `blast_sui::events::PoolUnwound` | refresh, `retire_departed_validator`, or `remove_validator` | `pool_id`, `custody` after it left |
 | `blast_sui::events::VaultSynced` | `sync`, `remove_validator` (after a refresh), `apply_validator` (no refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
@@ -4790,7 +4804,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 1.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | any refresh, funSUI mint or redeem | fun custody fell below supply; `blast_sui::vault::top_up_fun_reserve` restores it, and with active stake must exceed the gap by more than `fun_exit_low_water_mist` (901 MIST over the gap) |
-| 13 | `EStaleExchangeRate` | claim, create, apply validator, redeem blastSUI | wait for a usable rate or retire the departed pool |
+| 13 | `EStaleExchangeRate` | claim, create, apply validator, redeem blastSUI | sync to cover skipped epochs, wait for a current rate or retire the departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |
 | 16 | `EWrongReceiptVault` | claim | the receipt belongs to another vault |
@@ -4800,10 +4814,9 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 20 | `EMaxValidatorsReached` | schedule validator | remove or cancel one first |
 | 21 | `EValidatorStillActive` | retire departed validator | check membership and current pool entries |
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
+| 23 | `EInactiveBuild` | vault calls and activation | check the pinned version object, generation and marker ID |
 
-Calls into outdated bytecode after an upgrade abort with code 9 from
-`blast_admin`'s `package_version` module: rebuild the PTB against the latest
-package version. A paused deposit aborts with code 21 from the same module. A
+Build PTBs against the active package ID. A paused deposit aborts with code 21 from `blast_admin::package_version`. A
 role failure in `blast_acl::sign_in` aborts with `blast_admin` code 1 or 5.
 
 ### Pitfalls
@@ -4823,8 +4836,7 @@ role failure in `blast_acl::sign_in` aborts with `blast_admin` code 1 or 5.
 - The fee applies to every blastSUI redemption, however small or large.
 - Vault calls take the shared `Vault` mutably, so vault transactions are
   sequenced through consensus.
-- After an upgrade, PTBs pinned to the old package ID abort (code 9 from
-  `package_version`).
+- After activation, older vault calls abort with code 23. Receipt cancellation remains independent.
 
 ### Q&A
 
@@ -9647,12 +9659,9 @@ public fun unwind_constraints<Product>(
 
 /// Consumes the reserve book entry only after complete local cash recovery.
 /// Returns eligible supply, protected reserve cash and protected seed cash.
-/// Protected closure first retains the full recorded reserve up to recovered
-/// cash, then floors the circulating holders' fraction of the remainder using
-/// total supply including the locked seed. The adapter must segregate both
-/// protected amounts with no holder/admin withdrawal path. Admin shutdown
-/// also excludes unpriced reserve cash whenever circulating shares exist.
-/// Venue losses can reduce every allocation.
+/// The priced reserve joins terminal equity. Protected closure retains the
+/// locked seed's fraction of that equity, including the rounding remainder.
+/// The protected reserve field is zero in both modes.
 public fun finalize_shutdown<Product>(
     self: &mut State<Product>,
     total_share_supply: u64,
@@ -10269,6 +10278,9 @@ public struct CheckpointRebaselined<phantom Product> has copy, drop {
     vault_id: ID,
     previous_checkpoint: checkpoint::Checkpoint,
     checkpoint: checkpoint::Checkpoint,
+    historical_loss: bool,
+    historical_delta: u256,
+    max_historical_delta: u256,
 }
 
 /// Completed venue cash deposit allocated entirely to the funding buffer.
@@ -10542,11 +10554,16 @@ public fun donate<Product, Collateral>(
 /// venue; the caller supplies no replacement accounting. Funding settled here
 /// is isolated from the historical change and booked normally. Recovery checks
 /// prices and positive NAV without requiring margin for opening another trade.
+/// Sign the Blake2b-256 digest of BCS vault ID, accepted checkpoint and observed
+/// pre-settlement checkpoint concatenated in that order. The maximum absolute
+/// historical collateral movement is in raw IFixed units.
 /// This changes no share supply, admin cash, fees or lifecycle.
 public fun rebaseline<Product, Collateral>(
     vault: &mut vault::Vault<Product, Collateral>,
     protocol: &blast_boosts_aftermath::Protocol,
     witness: &blast_admin::blast_acl::AdminWitness<blast_boosts_core::blast_boosts_core::RiskAdmin>,
+    reviewed_digest: vector<u8>,
+    max_historical_delta: u256,
     account: &account::Account<Collateral>,
     registry: &registry::Registry,
     clearing_house: &mut clearing_house::ClearingHouse<Collateral>,
@@ -11049,6 +11066,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 20 | `EMaxValidatorsReached` | Admitted and pending validators already fill the hard cap. |
 | 21 | `EValidatorStillActive` | Permissionless retirement requires a departed validator. |
 | 22 | `EIncompatibleUpgradePolicy` |  |
+| 23 | `EInactiveBuild` | Only the active vault build serves calls and only the installed successor may activate. |
 
 ### `blast_sui::blast_events`
 
@@ -11129,10 +11147,10 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `native_min_stake_mist: u64 = 1_000_000_000`: Smallest SUI amount the native validator set accepts as one new stake request.  It is also the minimum protocol bootstrap deposit: a smaller bootstrap could not be delegated and would leave blast custody idle.
 - `max_validators: u64 = 15`: Most validators, admitted and pending together, the vault can track.  Refresh runs inside every exit and visits each pool, so this bounds the worst-case gas of an exit. Every fun safety bound is written against this compile-time value, so a change in the live count can never invalidate it.
 - `max_pending_stakes: u64 = 3`: Most pending native receipts one custody position holds at once.  Same-epoch requests join the newest receipt, refresh drains every arrived receipt at the first current-rate epoch, and delegation is gated by that same current-rate proof, so at most two receipts — one buffer-deferred and one current-epoch — can coexist. Three carries one slot of slack, and delegation skips a full position instead of aborting, so an unexpected third receipt costs deferred yield, never a user abort.
-- `native_redemption_rounding_margin: u64 = 30`: Extra MIST requested from one native FungibleStakedSui redemption.  Native redemption floors the pool's total SUI value, then floors the principal and reward portions separately, so redeeming `v` pool tokens returns at least `floor(v * sui / tokens) - 3` MIST at the current rate. Requesting ceil pool tokens for `amount + 3` therefore funds `amount`. The constant carries ten times that proven bound: the vault calls the live system package, and headroom keeps exact redemption alive if a system upgrade drifts native rounding by a few MIST. Over-requested residue stays liquid in custody. An unbounded rate decrease is not a rounding drift and still fails closed.
+- `native_redemption_rounding_margin: u64 = 30`: Extra MIST requested from one native FungibleStakedSui redemption.  Native redemption floors the pool's total SUI value, then floors the principal and reward portions separately, so redeeming `v` pool tokens returns at least `floor(v * sui / tokens) - 3` MIST at the current rate. Requesting ceil pool tokens for `amount + 3` therefore funds `amount`. The constant carries ten times that proven bound: the vault calls the live system package, and headroom keeps exact redemption alive if a system upgrade drifts native rounding by a few MIST. Over-requested residue stays liquid in custody. A full redemption can still lose a few MIST to native floors. Blast custody bears its own shortfall and fun custody uses its rounding reserve. An unbounded rate decrease is not a rounding drift and still fails closed.
 - `fun_rounding_reserve_mist: u64 = 100_000_000`: Protocol-funded fun exit and rounding reserve, in MIST.  Native conversion floors pool tokens and a full active-position redemption loses up to the redemption margin, so fun custody can fall a few MIST below the funSUI supply between rewarded epochs. The reserve absorbs those losses so exact 1:1 redemption never needs blast custody. One tenth of a SUI also makes adversarial depletion through repeated native rounding impractical.
 - `fun_exit_low_water_mist: u64 = 2 * max_validators!() * native_redemption_rounding_margin!()`: Buffer at which active fun stake is unwound before another redemption can exhaust backing.  One redemption touches at most `max_validators` positions and loses at most the native margin on each. Keeping twice that total lets a redemption across every position and the protective unwind of every position each absorb it.
-- `rate_lookback_epochs: u64 = 32`: Maximum exchange-rate window including the current epoch.
+- `rate_lookback_epochs: u64 = 32`: Maximum epochs advanced per backfill when the current rate is unusable.
 
 ### `blast_sui::custody`
 
@@ -11147,6 +11165,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 /// an epoch without a usable entry keeps the previous one, so `epoch` may trail the transaction.
 public struct PoolRate has copy, drop, store {
     epoch: u64,
+    verified_through: u64,
+    departed: bool,
     sui: u64,
     pool_tokens: u64,
 }
@@ -11192,7 +11212,9 @@ public struct BlastSuiDepositReceipt has key {
 /// Keeps a returned receipt in the transaction sender's account.
 public fun keep(self: BlastSuiDepositReceipt, ctx: &mut TxContext)
 
-/// Cancels an unclaimed deposit and returns its native principal plus any earned rewards.
+/// Returns the unclaimed principal in full. The framework caps rewards at
+/// the pool's available rewards, which can fall below the exchange-rate quote.
+/// No minimum blocks this independent exit.
 ///
 /// This exit deliberately needs neither the shared vault nor its package-version
 /// object. Native withdrawal works before activation and after validator removal.
@@ -11255,6 +11277,13 @@ public struct VaultCustody has copy, drop {
 #### Events
 
 ```move
+public struct BuildActivated has copy, drop {
+    vault_id: ID,
+    previous: u64,
+    generation: u64,
+    build: address,
+}
+
 /// Emitted after the vault is created from the owner seed and admits its first validator.
 ///
 /// `fun_reserve_sui` is the protocol-funded fun safety reserve and
@@ -11346,8 +11375,8 @@ public struct BlastSuiRedeemed has copy, drop {
 
 /// Emitted after fun yield above the funSUI claim and reserve moved into blast custody.
 ///
-/// `swept_liquid_sui` and `swept_active_sui` are the amounts moved, not balances, the latter
-/// valuing each pool's moved tokens at its applied rate; `swept_sui` is their total.
+/// The active amount measures the fun debit. Independent flooring can make the
+/// blast credit differ by one MIST per pool. Custody precedes later delegation.
 public struct FunYieldSwept has copy, drop {
     swept_liquid_sui: u64,
     swept_active_sui: u64,
@@ -11363,7 +11392,8 @@ public struct VaultSynced has copy, drop {
 }
 
 /// Emitted after a pool left the vault and both ledgers withdrew its native positions, on
-/// departure from the active set or on removal.
+/// departure from the active set or on removal. Other pools may still await
+/// revaluation and delegation when this intermediate snapshot is emitted.
 public struct PoolUnwound has copy, drop {
     pool_id: ID,
     custody: VaultCustody,
@@ -11400,16 +11430,22 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 /// blastSUI supply is therefore never zero after creation. `validators` lists the staking pools
 /// users may pick: admission waits its delay and removal is immediate. `pool_rates` caches each
 /// admitted pool's last usable exchange-rate entry; its keys always equal the admitted members,
-/// and a refresh in an epoch without a usable entry keeps the conservative cached rate.
+/// and refresh can backfill a missing rate without treating it as current.
 /// `redeem_fee` is the blastSUI redemption fee; every change waits its applied delay.
 public struct Vault has key {
     id: UID,
+    version_id: ID,
+    generation: u64,
+    active_build: address,
     validators: blast_admin::delayed_set::DelayedSet<ValidatorKey, ID>,
     pool_rates: VecMap<ID, custody::PoolRate>,
     fun_custody: custody::Custody,
     blast_custody: custody::Custody,
     redeem_fee: blast_admin::delayed::Delayed<RedeemFeeKey, u64>,
 }
+
+/// Use a newly defined marker for each candidate, including a repair.
+public struct Build1() has drop;
 
 /// Keys the validator admissions' delayed lifecycle.
 public struct ValidatorKey() has copy, drop, store;
@@ -11427,6 +11463,14 @@ public struct CapabilityKey<phantom Capability>() has copy, drop, store;
 #### Functions
 
 ```move
+/// Authorizes only the latest installed build to serve the next generation.
+/// A failed activation leaves all operations on the previously activated build.
+public fun activate_upgrade(
+    self: &mut Vault,
+    admin: &blast_admin::package_admin::PackageAdmin<blast_sui_package::BLAST_SUI_PACKAGE>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<blast_sui_package::BLAST_SUI_PACKAGE>>,
+)
+
 /// Creates and shares the vault from the owner seed, locking every seed share.
 ///
 /// Both treasury caps must be empty. The first validator is admitted here, at the zero

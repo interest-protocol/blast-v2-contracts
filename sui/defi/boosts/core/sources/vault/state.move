@@ -1254,12 +1254,9 @@ public fun unwind_constraints<Product>(
 
 /// Consumes the reserve book entry only after complete local cash recovery.
 /// Returns eligible supply, protected reserve cash and protected seed cash.
-/// Protected closure first retains the full recorded reserve up to recovered
-/// cash, then floors the circulating holders' fraction of the remainder using
-/// total supply including the locked seed. The adapter must segregate both
-/// protected amounts with no holder/admin withdrawal path. Admin shutdown
-/// also excludes unpriced reserve cash whenever circulating shares exist.
-/// Venue losses can reduce every allocation.
+/// The priced reserve joins terminal equity. Protected closure retains the
+/// locked seed's fraction of that equity, including the rounding remainder.
+/// The protected reserve field is zero in both modes.
 public fun finalize_shutdown<Product>(
     self: &mut State<Product>,
     total_share_supply: u64,
@@ -1279,13 +1276,9 @@ public fun finalize_shutdown<Product>(
             locked_shares > 0 && eligible > 0,
             blast_boosts_core::errors::invalid_share_supply!()
         );
-        let reserve_cash = self.maintenance_reserve.min(recovered_cash);
-        let share_cash = recovered_cash - reserve_cash;
-        let holder_cash = share_cash.mul_div(eligible, total_share_supply);
+        let holder_cash = recovered_cash.mul_div(eligible, total_share_supply);
 
-        (reserve_cash, share_cash - holder_cash)
-    } else if (eligible > 0) {
-        (self.maintenance_reserve.min(recovered_cash), 0)
+        (0, recovered_cash - holder_cash)
     } else {
         (0, 0)
     };

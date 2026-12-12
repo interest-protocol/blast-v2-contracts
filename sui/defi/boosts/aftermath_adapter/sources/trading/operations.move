@@ -568,11 +568,16 @@ public fun donate<Product, Collateral>(
 /// venue; the caller supplies no replacement accounting. Funding settled here
 /// is isolated from the historical change and booked normally. Recovery checks
 /// prices and positive NAV without requiring margin for opening another trade.
+/// Sign the Blake2b-256 digest of BCS vault ID, accepted checkpoint and observed
+/// pre-settlement checkpoint concatenated in that order. The maximum absolute
+/// historical collateral movement is in raw IFixed units.
 /// This changes no share supply, admin cash, fees or lifecycle.
 public fun rebaseline<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
     protocol: &Protocol,
     witness: &AdminWitness<RiskAdmin>,
+    reviewed_digest: vector<u8>,
+    max_historical_delta: u256,
     account: &Account<Collateral>,
     registry: &Registry,
     clearing_house: &mut ClearingHouse<Collateral>,
@@ -603,7 +608,7 @@ public fun rebaseline<Product, Collateral>(
         clock
     );
 
-    vault.complete_rebaseline(before, after, clock.timestamp_ms());
+    vault.complete_rebaseline(before, after, reviewed_digest, max_historical_delta, clock.timestamp_ms());
 }
 
 /// Settles due funding and reconciles the stored checkpoint with the venue,
@@ -1375,10 +1380,15 @@ fun complete_rebaseline<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
     before: CapturedSnapshot,
     after: CapturedSnapshot,
+    reviewed_digest: vector<u8>,
+    max_historical_delta: u256,
     now_at_ms: u64,
 ) {
     let previous = *vault.venue().checkpoint();
     let before_checkpoint = before.checkpoint();
+    let (historical_loss, historical_delta) = previous.reviewed_delta(
+        vault.id(), &before_checkpoint, reviewed_digest, max_historical_delta,
+    );
     let prior = if (previous.lot_size() != before_checkpoint.lot_size()) {
         previous.assert_forced_reduction(&before_checkpoint)
     } else {
@@ -1393,7 +1403,9 @@ fun complete_rebaseline<Product, Collateral>(
     vault.clear_notice();
     vault.venue_mut().replace_checkpoint(before_checkpoint);
 
-    events::checkpoint_rebaselined<Product>(vault.id(), previous, before_checkpoint);
+    events::checkpoint_rebaselined<Product>(
+        vault.id(), previous, before_checkpoint, historical_loss, historical_delta, max_historical_delta,
+    );
 
     vault.apply_post_capture(checkpoint, funding);
     vault.state().assert_recoverable_position(observation, now_at_ms);
@@ -1763,7 +1775,7 @@ fun begin_protected_shutdown_from_checkpoint<Product, Collateral>(
 ) {
     vault.state().assert_active();
     assert!(
-        vault.venue().checkpoint().classify_preexisting(&checkpoint).is_unchanged(),
+        vault.venue().checkpoint().matches_closure(&checkpoint),
         blast_boosts_aftermath::errors::unresolved_checkpoint!()
     );
 
@@ -1831,7 +1843,8 @@ public fun rebaseline_from_captures_for_testing<Product, Collateral>(
     now_at_ms: u64,
 ) {
     vault.assert_can_rebaseline(protocol, witness);
-    vault.complete_rebaseline(before, after, now_at_ms);
+    let digest = vault.venue().checkpoint().review_digest(vault.id(), &before.checkpoint());
+    vault.complete_rebaseline(before, after, digest, std::u256::max_value!(), now_at_ms);
 }
 
 #[test_only]

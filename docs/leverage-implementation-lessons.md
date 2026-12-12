@@ -20,7 +20,7 @@ the package README or the relevant ADR and delete it here.
 The pure sizing formula takes a contribution. Before the trade only the
 expected contribution `deposit - fee` exists, and that is what sizes the sealed
 order through `accounting_math::mint_base_to_buy_down`. After the
-trade the actual contribution `nav_after - nav_before` prices the shares. The
+trade the capped contribution prices the shares against pre-mint full equity. The
 Series must then call `assert_mint_base_within_bounds` with both
 values and the final absolute base. Never pass the post-trade contribution as
 the sizing input, and never skip the post-fill assertion because the venue
@@ -69,7 +69,7 @@ value is a simulation gate, but the shape of the decision is fixed:
 
 `redemption_quote` pays `min(nav_after_sell, nav_before) - equity_keep`, so the
 gross never exceeds the redeemer's proportional claim, and
-`allocated_mint_quote` credits `min(nav_after - nav_before, deposit - fee)`,
+`allocated_mint_quote` credits `min(nav_after - nav_before, equity_after - equity_before, deposit - fee)`,
 so a depositor never receives shares for more than they paid. Both caps live
 inside the quotes; a Series transition cannot bypass them and must not
 re-derive either value from a NAV of its own. Any favorable difference between
@@ -327,7 +327,8 @@ A terminal payout denominator that excludes inaccessible seed shares is safe
 only under its intended shutdown authority. Reusing it for permissionless entry
 can let a caller mint, redeem nearly everything and claim the seed plus reserves
 with one remaining share. Prove the exact largest accessible burn is blocked,
-then segregate reserve and seed recovery before calculating holder claims.
+then segregate the seed fraction of all recovered cash. Under proposed ADR 0144,
+the reserve is priced into each mint and participates in the split.
 Rounding must favor the protected allocation, including the final claimant.
 The protected allocation stays locked after all claims; legacy administrator
 shutdown remains a distinct, sealed settlement mode (ADR 0130).
