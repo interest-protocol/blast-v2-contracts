@@ -53,7 +53,11 @@ public fun init_for_testing(ctx: &mut TxContext) {
 #[test_only]
 /// An unshared, unpaused version for tests.
 public fun version_for_testing(ctx: &mut TxContext): PackageVersion<BLAST_PRESALE_PACKAGE> {
-    package_version::new_for_testing<_, PackageWitness>(constants::valid_pause_bits!(), ctx)
+    let mut version =
+        package_version::new_for_testing<_, PackageWitness>(constants::valid_pause_bits!(), ctx);
+    version.set_version_for_testing(constants::version!());
+
+    version
 }
 
 #[test_only]

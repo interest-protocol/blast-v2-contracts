@@ -7,7 +7,7 @@ import subprocess
 SOURCES = Path(__file__).resolve().parent.parent / "sources"
 READER = SOURCES.parents[1] / "launchpad/scripts/move_facts.awk"
 GUARD = "package_version.assert_current(constants::version!());"
-GUARDED = {'blast_presale': ['new', 'set_supply', 'set_token_allocations', 'set_participant_vesting', 'set_raise', 'set_windows', 'set_eligibility', 'set_uncapped_phase', 'set_hard_cap', 'set_fee_split', 'set_partner', 'finalize', 'share', 'set_protocol_fees', 'commit_open', 'commit_allowlisted', 'commit_uncapped', 'settle', 'cancel_unlaunched', 'claim', 'migrate', 'prove_owner', 'pay_protocol_fees_with_partner'], 'creation_policy': ['schedule_venue_delay', 'apply_venue_delay', 'cancel_venue_delay', 'set_quote_allowed', 'schedule_venue', 'apply_venue', 'cancel_venue', 'remove_venue', 'add_partner', 'remove_partner', 'unpause'], 'fee_policy': ['schedule_fees', 'apply_fees', 'cancel_fees']}
+GUARDED = {'blast_presale': ['new', 'set_supply', 'set_token_allocations', 'set_participant_vesting', 'set_raise', 'set_windows', 'set_eligibility', 'set_uncapped_phase', 'set_hard_cap', 'set_fee_split', 'set_partner', 'finalize', 'share', 'set_protocol_fees', 'commit_open', 'commit_allowlisted', 'commit_uncapped', 'settle', 'request_cancellation', 'cancel_unlaunched', 'claim', 'migrate', 'prove_owner', 'pay_protocol_fees_with_partner'], 'creation_policy': ['schedule_venue_delay', 'apply_venue_delay', 'cancel_venue_delay', 'allow_quote', 'set_quote_allowed', 'schedule_venue', 'apply_venue', 'cancel_venue', 'remove_venue', 'add_partner', 'remove_partner', 'unpause'], 'fee_policy': ['schedule_fees', 'apply_fees', 'cancel_fees']}
 # Deletion of an inert, caller-owned cap needs no version.
 EXEMPT = {"destroy_cap"}
 

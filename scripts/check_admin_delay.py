@@ -195,6 +195,7 @@ for package, module, current, actions in [
     ('presale', 'blast_presale', PRESALE_CURRENT, {
         'new': 'constants::create_pause_bit!()',
         'share': 'constants::create_pause_bit!()',
+        'request_cancellation': 'constants::migration_pause_bit!()',
         'commit_open': 'constants::commit_pause_bit!()',
         'commit_allowlisted': 'constants::commit_pause_bit!()',
         'commit_uncapped': 'constants::commit_pause_bit!()',
@@ -206,7 +207,9 @@ for package, module, current, actions in [
         body = fs[name][1]
         assert body.startswith(f'package_version.assert_current{current} package_version.assert_not_paused({bit});'), (package, name)
     for name, (_, body) in fs.items():
-        if name not in actions: assert 'assert_not_paused' not in body, (package, name)
+        if package == 'presale' and name == 'cancel_unlaunched':
+            require(body, 'if (now - deadline < constants::lp_max_extension_ms!()) { package_version.assert_not_paused(constants::migration_pause_bit!());', '>= constants::lp_notice_ms!()', 'self.cancel();')
+        elif name not in actions: assert 'assert_not_paused' not in body, (package, name)
 
 # The generic package administration every upgradeable package shares: role-gated, waits the
 # package's own upgrade delay, and keeps the native capabilities sealed.
@@ -359,7 +362,7 @@ for package, otw_module in [('launchpad', 'blast_fun')]:
                 or package == 'launchpad' and path.stem == 'runtime_config'
                 and name == 'schedule_creator_claim_signer'
                 or package == 'launchpad' and path.stem == 'launch'
-                and name in ('schedule_curve_fee_cap_reassignment', 'schedule_creator_metadata_cap_reassignment')
+                and name in ('schedule_curve_fee_cap_reassignment', 'schedule_creator_metadata_cap_reassignment', 'schedule_venue_recovery')
             )
             if action_only:
                 assert 'delay_ms: u64' not in signature, (path, name)

@@ -28,7 +28,7 @@ venue package over `blast_core` that creates no vault.
   declares an `entry` function. Within that set it fails when any module other
   than `cetus` and `bluefin` declares a venue witness or reaches the hand-off
   seams, when a migration does not create and share a vault from the redeemed
-  terms, or when a local venue interface other than Cetus's exists. A future
+  terms, or when a local venue interface outside the pinned Cetus and Bluefin trees exists. A future
   venue is separate work: it first defines and tests its tier validation, its
   preparation, its atomic migration into the vault, collection, settled split
   update, and event conformance, and then extends that gate. There is no
@@ -67,18 +67,21 @@ venue package over `blast_core` that creates no vault.
 - **Creator-chosen venue tiers.** The creator passes the pool tier to the
   venue's `prepare`, which validates it against the venue and records it in
   `venue_config::VenueConfig` before the product's `new` redeems the ticket; migration
-  reads it from there and never trusts a migration caller. There are no
-  administrator tier pins or compiled defaults. Cetus fixes the fee rate of each
+  reads it from there and never trusts a migration caller. The sealed-cap holder
+  can retry a discarded ticket only with the recorded pair and tier. The typed
+  pair marker is written with the original tier. Older reservations without that
+  marker cannot be retried. Ordinary migrations still read the original tier.
+  A Bluefin recovery without a prior tier uses spacing 60 and fee rate 3,000. Cetus fixes the fee rate of each
   registered tick spacing, so `cetus::prepare` takes only the tick spacing;
   Bluefin checks its bounds only when a pool is created, so `bluefin::prepare`
   applies them first. `VenueConfig` keeps only write-once venue records, under
   keys only their venue module constructs.
 - **Cetus LP Burn.** Cetus migration burns the full-range position with
   `lp_burn::burn_lp_v2` (original package
-  `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27`, version 8
-  at `0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9`, shared
+  `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27`, version 9
+  at `0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142`, shared
   `BurnManager` `0x1d94aa32518d0cb00f9de6ed60d450c9a2090761f326752ffad06b2e9404f845`).
-  Version 8 links Cetus CLMM version 15, integer_mate 7, move_stl 5, the CLMM
+  Version 9 links Cetus CLMM version 16, integer_mate 7, move_stl 6, the CLMM
   vester (`0x9d2f067d…`, version 2 at `0x48dcc510…`), and the CETUS token
   (`0x06864a6f…`); `interfaces/cetus_lp_burn` declares `burn_lp_v2` and
   `collect_fee` as read from the live bytecode (no type parameters on
@@ -100,8 +103,8 @@ venue package over `blast_core` that creates no vault.
   creates the pool with that capability at the recorded tick spacing and never
   adopts an existing pool. Cetus's pool-manager role can also create a reserved
   pair's pool without the capability. That is a trust assumption on the venue
-  operator: such a pool makes the pair's migration abort, and recovering the
-  sale would need a migrators upgrade.
+  operator: such a pool makes the pair's migration abort, and a graduated launch
+  can use delayed venue recovery. Presales retain the refund exit.
   The seal closes the window before `prepare` (ADR 0138;
   `venue_fork::cetus_pool_cannot_be_pre_created_before_prepare`, 2026-11-05):
   Cetus `pool_creator::create_pool_v3` refuses a seed range beside the initial
@@ -239,15 +242,14 @@ here instead.
 
 ## Published venue packages
 
-Re-verified on mainnet on 2026-09-02; Cetus CLMM re-pinned to revision 15 and
-re-verified on 2026-09-22. All rows, Cetus LP Burn included, passed
-`scripts/check_mainnet_abi.mjs` on 2026-11-04.
+Cetus CLMM and LP Burn are pinned to mainnet revisions 16 and 9 respectively.
+Both LP Burn and the migrators resolve CLMM v16 and MoveSTL v6.
 
 | Venue | Named address | Original package id | Current package id | Version | Package digest | Previous transaction |
 | --- | --- | --- | --- | --- | --- | --- |
 | Bluefin Spot | `bluefin_spot` | `0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267` | `0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c` | 17 | `4tyboYqrPbZzN6V5Lh2TccW8j9nbH65mJeQFynoQGxut` | `CShZDVqJQrXm4SYiCgDe49kKnFzadwhFV5viqHLgRfaX` |
-| Cetus CLMM | `cetus_clmm` | `0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb` | `0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084` | 15 | `9rZP5D79m4Yfq9fvtPujtpvU5rhfiYm1JS6LaxcMZVSu` | `5sSoTfTiti8kXjJhZeYuFWFcxxvjbZpFQ96rZ3dzeQbC` |
-| Cetus LP Burn | `lp_burn` | `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27` | `0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9` | 8 | `77pAM8TdzRbHqA4b5ccyLQHZzNNhj3k15cZMtD37qLHH` | `6m7WqScGvn4M6n5k9HE5241wGNW8izpdSCs69Smy3EKy` |
+| Cetus CLMM | `cetus_clmm` | `0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb` | `0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd` | 16 | `BqngzuHDMp5kQH6pSFKZkCB2tHuUzmGy8fvygpNaY3Zq` | `rcb6qN9evdcWiJ1KjfTLbeYkmDLfPwewS13zJ462E3K` |
+| Cetus LP Burn | `lp_burn` | `0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27` | `0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142` | 9 | `6YUU8F926b25tobBbC4KojQ2tE11zJ1QpkQV3ZZmWCqv` | `3LnHzp8gTR8ogY2YR9hvWGcADDW5iQYQSbpc6yn2ecie` |
 
 ## Committed module fingerprints
 
@@ -261,21 +263,21 @@ Only modules that declare a venue-consumed type or function are fingerprinted.
 | `bluefin_spot` | `position` | `ea83d3b9a65c7f62579dd0a902ddad8ade46cec277e5781ab9e52783c48caaec` |
 | `bluefin_spot` | `tick` | `2ac4cbe4fa1270ac16e3ffa4716fd745fef0a480dd9685947e17539b269a10f8` |
 | `cetus_clmm` | `clmm_math` | `851de164740b305acc2422452e30b34fff80f366113a286719c4ee8f25d41e6f` |
-| `cetus_clmm` | `config` | `d0575fcd8fa5e6d63a779a19fbc1ee276459d151d8045bc7e7a9f5f380adfad5` |
-| `cetus_clmm` | `factory` | `4cd33aca821e17cccb0004e3c78ec6033b7fec0360fdf17c03393e976efa5e9b` |
-| `cetus_clmm` | `pool` | `059cbeeb4502c7e54b1a9ada73709505f9572f4c80c441c1c31fbee64c32c7a1` |
+| `cetus_clmm` | `config` | `95f5ccd3590fcb9ea77aa507db3c25d68864e9f82e507d4a7e77628bf7ac7f97` |
+| `cetus_clmm` | `factory` | `14c4745651c7da016ccb8e0eb7df04911bdb4c24c28825be15228f1a8ca95a55` |
+| `cetus_clmm` | `pool` | `6f68b1ed7a8e8a5a820021000b0cdf51d6c22c3b6d9752607a464e435a5ab1f1` |
 | `cetus_clmm` | `pool_creator` | `23c78096ed45feda5349e098d9827f37cee0fce662544e98ea28de5f6e8c57b6` |
 | `cetus_clmm` | `position` | `78f71fd13a5ab6528509d1a2ceb279e4d6616cd8e6877baf4a5ee25627789cc3` |
-| `lp_burn` | `lp_burn` | `653b9673273bd5f5e237b3105959410e757abc11b08535481a40c6ae0d88930b` |
+| `lp_burn` | `lp_burn` | `cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457` |
 
 ## Normalized ABI coverage
 
 | Venue | Modules | Functions | Structs | Type origins |
 | --- | --- | --- | --- | --- |
-| Bluefin Spot | 4 | 15 | 5 | 5 |
+| Bluefin Spot | 4 | 18 | 5 | 5 |
 | Cetus CLMM | 6 | 21 | 7 | 7 |
 | Cetus LP Burn | 1 | 2 | 2 | 2 |
-| **Total** | **11** | **38** | **14** | **14** |
+| **Total** | **11** | **41** | **14** | **14** |
 
 The list contains only the Bluefin Spot, Cetus CLMM and Cetus LP Burn functions
 and structs the venues actually reference; `node scripts/check_mainnet_abi.mjs`
@@ -288,11 +290,12 @@ own packages are local path dependencies, listed in `Move.toml`.
 
 | Manifest dependency | Kind | Pin |
 | --- | --- | --- |
-| `BluefinSpot` | git `fireflyprotocol/bluefin-spot-contract-interface` | `91ce930575b2aa3decab9b7e129b8002deba80c1` |
-| `CetusClmm` | local `interfaces/cetus` | normalized from mainnet revision 15 |
+| `BluefinSpot` | local `interfaces/bluefin` | normalized from mainnet revision 17 |
+| `CetusClmm` | local `interfaces/cetus` | normalized from mainnet revision 16 |
 | `Sui` (override) | git `MystenLabs/sui`, subdir `crates/sui-framework/packages/sui-framework` | `06734f6ff0af45d8632a14a4dc4b100197f6b1a2` |
 | `IntegerMate` (override) | git `CetusProtocol/integer-mate` | `09a12d9b171122883d9350039d4ed6e8400033b9` |
 | `IntegerLibrary` (override) | git `fireflyprotocol/integer-library` | `8a534bd1c0b334cd3937c27987f3147a06ba6a18` |
+| `MoveSTL` (override) | git `CetusProtocol/cetus-contracts`, subdir `packages/cetus_clmm/vendor/move-stl` | `14d0ab67a978d8213e6d5e93163f3dabd047b87c` |
 
 Cetus's reviewed source manifest carries no `published-at`, so Cetus ships as a
 minimal local normalized interface. It preserves the venue's original type
@@ -300,22 +303,15 @@ address and sets `published-at` to the current mainnet revision. Its bodies are
 `abort 0` link stubs; they exist only to type-check and to bind the runtime
 package id.
 
-Upstream `BluefinSpot/Move.toml` itself declares mutable revisions
-(`Sui = mainnet-v1.35.2`, `IntegerMate = sui-v1.1.2`, `IntegerLibrary = v1.0.1`).
-The aggregate manifest overrides all three with full commits, and `Move.lock`
-resolves every node — including transitive ones — to a 40-hex commit, so the
-built graph contains no mutable revision.
+The upstream Bluefin interface omits `pool::set_manager`. The local interface binds the
+original address and links revision 17, including that function. The ABI gate checks the
+normalized signatures, package lineage, dependencies and lock graph. Confirm manager
+revocation against actual venue code in the fork before release.
 
 ## Resolved graph
 
-`Move.lock` and `scripts/check_mainnet_abi.mjs` own the exact node set that
-`sui move build` compiles for the `mainnet` environment.
-
-`IntegerMate_1` is the single `09a12d9b…` integer package; Bluefin's older
-`sui-v1.1.2` node is overridden away and never compiled. `MoveStdlib_2` and
-`Sui_2` are the one `06734f6f…` framework pair, which the Cetus local interface
-also binds in both lock environments; the lock's other framework nodes are the
-upstream pins of Bluefin and its integer libraries, likewise overridden away.
+The local interfaces resolve `Sui_1`, `MoveStdlib_1` and `IntegerMate` via pinned commits.
+The verifier owns the exact graph and the transitive MoveSTL edge.
 
 Only the addresses the aggregate package's own bytecode references enter the
 published linkage table:
@@ -497,10 +493,10 @@ Each Bluefin fixture must show:
   balance-derived `sqrt_price_x64`, full-range ticks aligned inward to the
   sale's spacing, and the caller's whole `Coin<SUI>` as the creation fee, which Bluefin
   accepts only at exactly its configured SUI amount (1038 for an unsupported fee
-  coin, 1039 for any other amount); the Quote's shared `Currency` supplies coin
-  B's symbol, decimals, and icon, while the Meme side passes its symbol (at most
-  32 bytes, bounded by `prepare`) and an empty icon URL, so a Meme icon of
-  about 256 KB still migrates;
+  coin, 1039 for any other amount); both symbols fit 32 bytes, both icons are empty,
+  and the sender relinquishes the manager role before opening the position.
+  A launch recovered without a Bluefin record uses spacing 60 and fee rate 3,000.
+  The migration and auto-LP positions forfeit external reward emissions on both venues.
 - liquidity is seeded with the exact handed-off balances, fixing the side with
   more atoms (Meme on a tie) unless Bluefin's `pool::get_liquidity_by_amount`
   says it would overdraw the other balance, which nearly equal amounts can do by

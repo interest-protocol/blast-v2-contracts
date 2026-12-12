@@ -12,8 +12,8 @@ Users never pay for a partner: a partner is only ever paid out of Blast's own
 fee. Initial shares apply immediately. A later share or managing cap Blast
 proposes applies only when someone applies it, at least seven days after the
 proposal. The module never changes that notice. Canonical immutability is
-deferred until final audit; a native compatible UpgradeCap remains at the
-multisig without an enforced upgrade notice.
+deferred until final audit; the UpgradeCap manager holds the native
+cap under a 48-hour notice.
 
 ### Objects and authority
 
@@ -147,9 +147,15 @@ change it.
    Registration also emits `delayed::DelayedCreated` for the share and for the cap.
 4. Blast's admin for each product adds the partner to that product's list.
 
-`blast_partners::blast_partners::register` accepts any ID as the cap. Confirm on
-chain that the `Partner`'s applied `cap_id.value` equals your cap's ID; a wrong
-ID can only be fixed by proposing a new cap and applying it seven days later.
+Before registration, verify that the proposed ID resolves to a live `PartnerCap`
+from the original partners package held by the agreed managing address. Obtain
+the company's signed confirmation of the cap and proof of control of the payout
+address. Repeat these checks when scheduling and applying a cap change and
+before changing the recipient. Ownership can change after a check.
+
+Registration accepts any ID without recipient acceptance. Before product
+admission, confirm on chain that the applied `cap_id.value` and recipient match
+the agreement. Replacing a wrong cap ID takes a new proposal and a seven-day wait.
 
 #### Change where a partner pays you (cap holder)
 
@@ -193,7 +199,7 @@ never call `pay` directly; products call it inside their own partnered functions
 | Boosts | on each trade: `operations::mint_with_partner` or `operations::redeem_with_partner`, passing the `Partner` immediately before the Aftermath account | Blast's admin fee that trade retained; never the reserve fee | push: paid in the same call |
 | Launchpad | once, at creation: `launch::set_partner` on the `LaunchInitializer` before `launch::finalize`; fixed for good | Blast's whole fee ledger on the launch: the creation fee (SUI), Blast's share of every curve trade fee (Meme and Quote), and Blast's one-time migration fee | held in the launch; paid when anyone calls `launch::claim_protocol_fees_with_partner` |
 | LP vault (launchpad and presale) | inherited from the launch or sale at migration, in its vault terms | Blast's LP fees on each collection, and protocol migration residuals | held in the vault; paid when anyone calls `blast_vault::vault::pay_protocol_fees_with_partner` |
-| Presale | once, at creation: `blast_presale::blast_presale::set_partner` on the `PresaleInitializer` before `blast_presale::blast_presale::finalize`; fixed for good | Blast's raise fee (Quote) only; Blast's token fee is never divided | held at migration; paid when anyone calls `blast_presale::blast_presale::pay_protocol_fees_with_partner` (once) |
+| Presale | once, at creation: `blast_presale::blast_presale::set_partner` on the `PresaleInitializer` before `blast_presale::blast_presale::finalize`; fixed for good | Blast's raise fee (Quote) and token fee | held at migration; paid when anyone calls `blast_presale::blast_presale::pay_protocol_fees_with_partner` (once) |
 
 Rules common to every product:
 
@@ -334,8 +340,15 @@ that product's module with that product's own error.
   `blast_partners::blast_partners::pay` is public, and anyone can pay a partner
   from their own balance. Pair it with the product event in the same
   transaction.
-- Each positive payment arrives as an owned `Coin<T>` at the recipient address.
-  Repeated payouts produce separate coins that the recipient can merge.
+- The applied share prices every unsettled balance, including older accruals. The cut
+  rounds down per asset and payment. Fractional dust stays with Blast.
+- The launch stack uses `credit_partner` for Quote and `pay` for the other legs.
+  Each nonzero Quote payment creates a separate owned credit. The event records allocation.
+  The recipient calls `blast_partners::blast_partners::withdraw_credit<Quote>` with each credit
+  and a read-only reference to the shared Sui `DenyList`. A restricted signer or global
+  pause blocks withdrawal. Use, merge or transfer the returned coin in the same PTB.
+- Before registration and any cap change, verify the live PartnerCap ID and current owner.
+  On-chain registration records the ID without checking possession.
 - On Boosts, check acceptance before building a partnered trade; otherwise call
   the plain `mint` or `redeem`.
 - On the launchpad and presales the partner is fixed at creation. Forgetting

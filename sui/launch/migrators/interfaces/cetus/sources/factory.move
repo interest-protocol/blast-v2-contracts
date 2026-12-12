@@ -1,4 +1,4 @@
-/// Minimal Cetus mainnet revision-15 interface. Link stubs must not execute.
+/// Minimal Cetus mainnet revision-16 interface. Link stubs must not execute.
 module cetus_clmm::factory;
 
 use cetus_clmm::config::GlobalConfig;

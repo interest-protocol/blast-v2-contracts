@@ -45,6 +45,9 @@ public struct CreationCapKey<phantom Meme>() has copy, drop, store;
 /// Sealed `VenueConfig` field name for the Meme type's Cetus tick spacing.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
+
 /// Transient dynamic-field name `cast` uses to retype a coin or balance.
 public struct CastKey() has copy, drop, store;
 
@@ -58,6 +61,8 @@ public struct CastKey() has copy, drop, store;
 /// can leave the sale's custody; the pair is registered at `tick_spacing`, and the spacing is
 /// recorded. Aborts, leaving Cetus unchanged, when Cetus does not register the spacing or refuses
 /// the pair at it, so the creator can choose another tier or venue instead.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
     venue_config: &mut VenueConfig,
@@ -69,31 +74,47 @@ public fun prepare<Meme, Quote>(
     ctx: &mut TxContext,
 ): VenueTicket<Meme, Quote> {
     migrators_version.assert_current(constants::version!());
+
     // Aborts unless Cetus registers the spacing.
     let _ = config::get_fee_rate(tick_spacing, cetus_config);
 
-    let pool_creation_cap = factory::mint_pool_creation_cap(
-        cetus_config,
-        pools,
-        sealed_treasury_cap.treasury_cap_mut(admission, Venue()),
-        ctx,
-    );
-    factory::register_permission_pair<Meme, Quote>(
-        cetus_config,
-        pools,
-        tick_spacing,
-        &pool_creation_cap,
-        ctx,
-    );
-    let pool_creation_cap_id = object::id(&pool_creation_cap);
-    venue_config.add_object(CreationCapKey<Meme>(), pool_creation_cap);
-    venue_config.add_value(PoolTierKey<Meme>(), tick_spacing);
+    let treasury_cap = sealed_treasury_cap.treasury_cap_mut(admission, Venue());
+    let pair = PreparedPairKey<Meme, Quote>();
 
-    events::cetus_pool_reserved<Meme, Quote>(pool_creation_cap_id, tick_spacing);
+    if (venue_config.has_value(PoolTierKey<Meme>())) {
+        assert!(venue_config.has_value(pair), blast_migrators::errors::wrong_coin_pair!());
+
+        let spacing: u32 = *venue_config.value(PoolTierKey<Meme>());
+        assert!(spacing == tick_spacing, blast_migrators::errors::invalid_tier!());
+    } else {
+        let pool_creation_cap = factory::mint_pool_creation_cap(
+            cetus_config,
+            pools,
+            treasury_cap,
+            ctx,
+        );
+
+        factory::register_permission_pair<Meme, Quote>(
+            cetus_config,
+            pools,
+            tick_spacing,
+            &pool_creation_cap,
+            ctx,
+        );
+
+        let pool_creation_cap_id = object::id(&pool_creation_cap);
+        venue_config.add_object(CreationCapKey<Meme>(), pool_creation_cap);
+        venue_config.add_value(PoolTierKey<Meme>(), tick_spacing);
+        venue_config.add_value(pair, true);
+
+        events::cetus_pool_reserved<Meme, Quote>(pool_creation_cap_id, tick_spacing);
+    };
 
     migration::issue_ticket(Venue())
 }
 
+/// External emissions on the locked position and auto-LP are forfeited. Do not fund rewards
+/// for vault positions.
 /// Migrates a sale into a Cetus pool and a `blast_vault` vault: `migration` is the hand-off the
 /// launch's or presale's own `migrate` returned earlier in the transaction. `CoinA` and `CoinB`
 /// name the sale's Meme and Quote in Cetus's canonical coin order.
@@ -118,10 +139,12 @@ public fun migrate<Meme, Quote, CoinA, CoinB>(
     ctx: &mut TxContext,
 ) {
     migrators_version.assert_current(constants::version!());
+
     assert!(
         factory::is_right_order<CoinA, CoinB>(),
         blast_migrators::errors::invalid_coin_order!(),
     );
+
     let meme_is_a = is_meme_coin_a<Meme, Quote, CoinA, CoinB>();
     let (meme, quote, terms) = migration.redeem(Venue());
 
@@ -167,6 +190,7 @@ public fun migrate<Meme, Quote, CoinA, CoinB>(
     let pool_id = position.pool_id();
     let liquidity = position.liquidity();
     let burn_proof = lp_burn::burn_lp_v2(burn_manager, position, ctx);
+
     vault::new<Meme, Quote, _>(registry, &Venue(), vault_version, terms, pool_id, ctx)
         .share_with_position(
             &Venue(),

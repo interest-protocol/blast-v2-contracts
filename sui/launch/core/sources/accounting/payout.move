@@ -98,6 +98,22 @@ public fun pay_or_vest<Asset>(
     option::some(schedule_id)
 }
 
+/// Allocates Quote without requiring any recipient to receive a coin in this transaction.
+/// Irrevocable vesting already isolates withdrawals. Outright allocations issue owned credits.
+public fun credit_or_vest<Quote>(
+    balance: &mut Balance<Quote>,
+    amount: u64,
+    recipient: &Recipient,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Option<ID> {
+    if (recipient.vesting_terms.is_some()) return pay_or_vest(balance, amount, recipient, clock, ctx);
+
+    blast_partners::blast_partners::credit(balance.split(amount), recipient.destination, ctx);
+
+    option::none()
+}
+
 /// Transfers `amount` split from `balance` to `destination` as a coin; a zero amount sends
 /// nothing.
 public fun pay<Asset>(

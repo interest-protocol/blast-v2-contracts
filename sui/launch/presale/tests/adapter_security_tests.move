@@ -11,7 +11,6 @@ module blast_presale::adapter_security_tests;
 
 public struct AdapterA() has drop;
 public struct AdapterB() has drop;
-public struct Quote() has drop;
 public enum Case has copy, drop {
     Early,
     Replacement,
@@ -103,12 +102,8 @@ fun exercise(case: Case) {
     clock.set_for_testing(1234);
     let admin = blast_acl::witness_for_testing<VenueAdmin>();
     let cancel = blast_acl::witness_for_testing<CancelAdmin>();
-    config.set_quote_allowed<Quote>(
-        &version,
-        &blast_acl::witness_for_testing<ListingAdmin>(),
-        true
-    );
-    if (case == Case::StaleSchedule) version.set_version_for_testing(2);
+    creation_policy_tests::allow_test_quote(&mut config, &version);
+    if (case == Case::StaleSchedule) version.set_version_for_testing(1);
     config.schedule_venue<AdapterA>(&version, &admin, &clock);
     if (case == Case::StaleSchedule) {
         destroy(config);
@@ -123,7 +118,7 @@ fun exercise(case: Case) {
         clock.set_for_testing(1234 + 2 * delay_ms() - 1);
     };
     if (case == Case::StaleCancel || case == Case::StaleRemove || case == Case::StaleApply)
-        version.set_version_for_testing(2);
+        version.set_version_for_testing(1);
     if (case == Case::Cancelled || case == Case::StaleCancel || case == Case::Success)
         config.cancel_venue<AdapterA>(&version, &cancel);
     if (case == Case::Removed || case == Case::StaleRemove)
@@ -164,8 +159,8 @@ fun delay_ms(): u64 {
 
 use blast_admin::blast_acl;
 
-use blast_core::blast_domain::{VenueAdmin, CancelAdmin, ListingAdmin};
+use blast_core::blast_domain::{VenueAdmin, CancelAdmin};
 
-use blast_presale::{blast_presale_package, creation_policy};
+use blast_presale::{blast_presale_package, creation_policy, creation_policy_tests::{Self, QUOTE as Quote}};
 
 use std::{type_name, unit_test::destroy};

@@ -26,6 +26,9 @@ public struct PoolTier has copy, drop, store {
 /// Sealed `VenueConfig` field name for the Meme type's Bluefin pool tier.
 public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 
+/// The exact pair whose sealed-cap holder may request another ticket at the original tier.
+public struct PreparedPairKey<phantom Meme, phantom Quote>() has copy, drop, store;
+
 // === Public Functions ===
 
 /// Prepares `Meme` for a Bluefin sale in `Quote` at the creator's tier, recording the tier, and
@@ -36,6 +39,8 @@ public struct PoolTierKey<phantom Meme>() has copy, drop, store;
 /// Bluefin checks the tier only when migration creates the pool, and a sale cannot change its
 /// tier, so the same bounds apply here first. The pool and its position store the Meme symbol, so
 /// it is bounded here too.
+/// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
+/// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
     venue_config: &mut VenueConfig,
@@ -46,19 +51,31 @@ public fun prepare<Meme, Quote>(
     _: &mut TxContext,
 ): VenueTicket<Meme, Quote> {
     migrators_version.assert_current(constants::version!());
+
     assert!(
         tick_spacing > 0 && tick_spacing <= constants::bluefin_max_tick_spacing!() && fee_rate > 0
             && fee_rate <= constants::bluefin_max_fee_rate!(),
         blast_migrators::errors::invalid_tier!(),
     );
+
     assert!(
         currency.symbol().length() <= constants::max_meme_symbol_length!(),
         blast_migrators::errors::symbol_too_long!(),
     );
 
-    venue_config.add_value(PoolTierKey<Meme>(), PoolTier { tick_spacing, fee_rate });
+    let pair = PreparedPairKey<Meme, Quote>();
 
-    events::bluefin_pool_tier_recorded<Meme, Quote>(tick_spacing, fee_rate);
+    if (venue_config.has_value(PoolTierKey<Meme>())) {
+        assert!(venue_config.has_value(pair), blast_migrators::errors::wrong_coin_pair!());
+
+        let tier: PoolTier = *venue_config.value(PoolTierKey<Meme>());
+        assert!(tier == PoolTier { tick_spacing, fee_rate }, blast_migrators::errors::invalid_tier!());
+    } else {
+        venue_config.add_value(PoolTierKey<Meme>(), PoolTier { tick_spacing, fee_rate });
+        venue_config.add_value(pair, true);
+
+        events::bluefin_pool_tier_recorded<Meme, Quote>(tick_spacing, fee_rate);
+    };
 
     migration::issue_ticket(Venue())
 }
@@ -70,9 +87,8 @@ public fun prepare<Meme, Quote>(
 /// Redeems the hand-off. The opening price derives from the handed-off balances, which
 /// seed the position on the side `is_meme_seed_side` chooses. `creation_fee` is paid whole, and
 /// Bluefin aborts unless it is exactly the configured SUI fee. The position and the venue
-/// residuals go to the vault, which has no withdrawal path. The caller receives no object; Bluefin
-/// records it as the new pool's manager, a role limited to the pool's reward emissions and to
-/// handing the role on (ADR 0088).
+/// residuals go to the vault, which has no withdrawal path. The caller retains no manager authority.
+/// External reward emissions are forfeited. Do not fund rewards for vault positions.
 public fun migrate<Meme, Quote>(
     migration: Migration<Meme, Quote>,
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
@@ -88,9 +104,22 @@ public fun migrate<Meme, Quote>(
     ctx: &mut TxContext,
 ) {
     migrators_version.assert_current(constants::version!());
+
+    assert!(
+        currency.symbol().length() <= constants::max_meme_symbol_length!()
+            && quote_currency.symbol().length() <= constants::max_meme_symbol_length!(),
+        blast_migrators::errors::symbol_too_long!(),
+    );
+
     let (meme, quote, terms) = migration.redeem(Venue());
 
-    let PoolTier { tick_spacing, fee_rate } = *venue_config.value(PoolTierKey<Meme>());
+    // Recovery from another venue has no Bluefin preparation. Use the fixed 0.30% tier
+    // in that case only. A prepared tier remains binding.
+    let PoolTier { tick_spacing, fee_rate } = if (venue_config.has_value(PoolTierKey<Meme>())) {
+        *venue_config.value(PoolTierKey<Meme>())
+    } else {
+        PoolTier { tick_spacing: 60, fee_rate: 3_000 }
+    };
     let (lower_tick, upper_tick) = bluefin_config.full_range_tick_range(tick_spacing);
 
     let mut pool = pool::create_pool_and_get_object<Meme, Quote, SUI>(
@@ -105,13 +134,17 @@ public fun migrate<Meme, Quote>(
         b"",
         quote_currency.symbol().into_bytes(),
         quote_currency.decimals(),
-        quote_currency.icon_url().into_bytes(),
+        b"",
         tick_spacing,
         fee_rate,
         migration::sqrt_price_x64(meme.value(), quote.value(), true),
         creation_fee.into_balance(),
         ctx,
     );
+
+    // Revoke the transaction sender before any pool object can escape.
+    pool::set_manager(bluefin_config, &mut pool, @0x0, ctx);
+
     let mut position = pool::open_position(bluefin_config, &mut pool, lower_tick, upper_tick, ctx);
     let (residual_meme, residual_quote) = pool.seed(
         bluefin_config,
@@ -123,6 +156,7 @@ public fun migrate<Meme, Quote>(
 
     let pool_id = position.pool_id();
     let liquidity = position.liquidity();
+
     vault::new<Meme, Quote, _>(registry, &Venue(), vault_version, terms, pool_id, ctx)
         .share_with_position(
             &Venue(),
@@ -133,6 +167,7 @@ public fun migrate<Meme, Quote>(
             residual_quote,
             ctx,
         );
+
     pool.share_pool_object();
 }
 

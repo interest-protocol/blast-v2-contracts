@@ -17,13 +17,25 @@ const REMOVED_AT_MS: u64 = 1_000;
 
 // === Test-Only Types ===
 
-public struct QUOTE() has drop;
+public struct QUOTE has key { id: UID }
 
 public struct OTHER_QUOTE() has drop;
 
 public struct VENUE() has drop;
 
 // === Tests ===
+
+#[test, expected_failure(
+    abort_code = blast_presale::errors::EQuoteCurrencyRequired,
+    location = blast_presale::creation_policy,
+)]
+fun the_legacy_setter_cannot_admit_an_arbitrary_type() {
+    let version = blast_presale::blast_presale_package::version_for_testing(&mut tx_context::dummy());
+    let mut policy = allowing_nothing();
+
+    policy.set_quote_allowed<u64>(&version, &listing_admin(), true);
+    abort
+}
 
 #[test]
 #[expected_failure(
@@ -50,7 +62,7 @@ fun the_admin_allows_a_quote_and_a_venue() {
     );
     let mut policy = allowing_nothing();
 
-    policy.set_quote_allowed<QUOTE>(&package_version, &listing_admin(), true);
+    allow_test_quote(&mut policy, &package_version);
     policy.set_venue_allowed_for_testing<VENUE>(
         &package_version,
         &venue_admin(),
@@ -95,7 +107,7 @@ fun an_allowed_quote_still_needs_an_allowed_venue() {
         &mut tx_context::dummy(),
     );
     let mut policy = allowing_nothing();
-    policy.set_quote_allowed<QUOTE>(&package_version, &listing_admin(), true);
+    allow_test_quote(&mut policy, &package_version);
 
     policy.assert_allowed<QUOTE>(type_name::with_original_ids<VENUE>());
     std::unit_test::destroy(package_version);
@@ -162,7 +174,7 @@ fun an_allowed_quote_cannot_be_allowed_again() {
     );
     let mut policy = allowing<QUOTE, VENUE>();
 
-    policy.set_quote_allowed<QUOTE>(&package_version, &listing_admin(), true);
+    allow_test_quote(&mut policy, &package_version);
     std::unit_test::destroy(package_version);
     abort
 }
@@ -524,8 +536,8 @@ fun stale_version_cannot_allow_quotes() {
     );
     let mut policy = allowing_nothing();
 
-    package_version.set_version_for_testing(2);
-    policy.set_quote_allowed<QUOTE>(&package_version, &listing_admin(), true);
+    package_version.set_version_for_testing(1);
+    allow_test_quote(&mut policy, &package_version);
     policy.set_venue_allowed_for_testing<VENUE>(
         &package_version,
         &venue_admin(),
@@ -557,12 +569,37 @@ fun stale_version_cannot_accept_partners() {
     let mut policy = empty_policy(&mut ctx);
     let partner = new_partner(&mut ctx);
 
-    package_version.set_version_for_testing(2);
+    package_version.set_version_for_testing(1);
     policy.add_partner(&package_version, &fee_admin(), &partner);
     abort
 }
 
 // === Test Helpers ===
+
+public fun allow_test_quote(
+    policy: &mut CreationPolicy,
+    version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+) {
+    let mut ctx = tx_context::dummy();
+    let mut registry = coin_registry::create_coin_data_registry_for_testing(&mut ctx);
+
+    let (initializer, treasury) = coin_registry::new_currency<QUOTE>(
+        &mut registry,
+        9,
+        b"Q".to_string(),
+        b"Quote".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+        &mut ctx,
+    );
+    let currency = coin_registry::unwrap_for_testing(initializer);
+
+    policy.allow_quote(version, &listing_admin(), &currency);
+
+    destroy(currency);
+    destroy(treasury);
+    destroy(registry);
+}
 
 fun allowing_nothing(): CreationPolicy {
     let mut ctx = tx_context::dummy();
@@ -644,6 +681,7 @@ fun last_event<Event: copy + drop>(): Event {
 
 // === Imports ===
 
+use blast_admin::package_version::PackageVersion;
 use blast_admin::{blast_acl::{Self, AdminWitness}, delayed_set::{MemberRemoved, SetApplied}};
 
 use blast_core::blast_domain::{VenueAdmin, FeeAdmin, ListingAdmin};
@@ -653,10 +691,11 @@ use blast_partners::{
     partner_list::{PartnerAdded, PartnerRemoved}
 };
 
+use blast_presale::blast_presale_package::BLAST_PRESALE_PACKAGE;
 use blast_presale::{creation_policy::{Self, CreationPolicy, VenueKey}, events::QuoteAllowed};
 
 use std::{type_name::{Self, TypeName}, unit_test::{assert_eq, destroy}};
 
-use sui::{clock::{Self, Clock}, event, test_scenario};
+use sui::{clock::{Self, Clock}, coin_registry, event, test_scenario};
 
 use fun assert_partner_at as CreationPolicy.assert_partner_at;

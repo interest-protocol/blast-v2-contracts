@@ -10,6 +10,10 @@ module blast_presale::events;
 
 // === Package Functions ===
 
+public(package) fun cancellation_requested<SaleToken, Quote>(presale_id: ID, requested_at_ms: u64) {
+    sui::event::emit(CancellationRequested<SaleToken, Quote> { presale_id, requested_at_ms });
+}
+
 public(package) fun quote_allowed<Quote>(allowed: bool) {
     sui::event::emit(QuoteAllowed<Quote> { allowed });
 }
@@ -314,6 +318,11 @@ public fun claimed_vesting_id<SaleToken, Quote>(event: &Claimed<SaleToken, Quote
 }
 
 // === Events ===
+
+public struct CancellationRequested<phantom SaleToken, phantom Quote> has copy, drop {
+    presale_id: ID,
+    requested_at_ms: u64,
+}
 
 /// Presales created afterward may (`allowed`) or may not raise `Quote`.
 public struct QuoteAllowed<phantom Quote> has copy, drop {

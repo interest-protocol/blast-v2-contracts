@@ -16,15 +16,16 @@ const EInvalidCoinOrder: u64 = 0;
 const EPositionPoolMismatch: u64 = 1;
 
 #[test_only]
-/// `CoinA` and `CoinB` must be exactly the sale's Meme and Quote.
+/// The coin pair must match the prepared pair on retry and the sale pair on migration.
 const EWrongCoinPair: u64 = 2;
 
 #[test_only]
 /// A Bluefin tier needs a tick spacing in 1..=400 and a fee rate in 1..=20,000.
+/// A retry on either venue must match the original tier.
 const EInvalidTier: u64 = 3;
 
 #[test_only]
-/// A Bluefin Meme symbol must be at most 32 bytes.
+/// Each Bluefin coin symbol must be at most 32 bytes.
 const ESymbolTooLong: u64 = 4;
 
 #[test_only]

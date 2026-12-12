@@ -8,7 +8,7 @@ module blast_migrators::constants;
 
 /// The package version this bytecode serves.
 macro public(package) fun version(): u64 {
-    1
+    2
 }
 
 /// Bluefin pool creation's own tick-spacing bound (`pool` aborts 1026 above it).

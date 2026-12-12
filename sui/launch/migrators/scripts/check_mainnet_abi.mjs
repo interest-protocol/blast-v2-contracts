@@ -38,33 +38,29 @@ const SUI_ADDRESS = `0x${'0'.repeat(63)}2`;
 const SUI_GIT = 'https://github.com/MystenLabs/sui.git';
 const SUI_FRAMEWORK_SUBDIR = 'crates/sui-framework/packages/sui-framework';
 const MOVE_STDLIB_SUBDIR = 'crates/sui-framework/packages/move-stdlib';
-const BLUEFIN_GIT =
-    'https://github.com/fireflyprotocol/bluefin-spot-contract-interface.git';
 const INTEGER_MATE_GIT = 'https://github.com/CetusProtocol/integer-mate.git';
 const INTEGER_LIBRARY_GIT =
     'https://github.com/fireflyprotocol/integer-library.git';
-const MOVE_STL_GIT = 'https://github.com/CetusProtocol/move-stl.git';
+const MOVE_STL_GIT = 'https://github.com/CetusProtocol/cetus-contracts.git';
+
+const MOVE_STL_SUBDIR = 'packages/cetus_clmm/vendor/move-stl';
 
 /// Every Git revision the built graph is allowed to resolve to.
 const REV = {
     sui: '06734f6ff0af45d8632a14a4dc4b100197f6b1a2',
     suiLegacy: '17a9eb8e19146cac2f1fd8921c85911054d29e50',
-    suiBluefin: '4e46da89efd5c5e59fe2b8e877bd960896601ec9',
-    bluefin: '91ce930575b2aa3decab9b7e129b8002deba80c1',
     integerMate: '09a12d9b171122883d9350039d4ed6e8400033b9',
-    integerMateBluefin: '06660f704c4ac1d443ab62346a46b5b60d49df33',
     integerLibrary: '8a534bd1c0b334cd3937c27987f3147a06ba6a18',
-    moveStl: '0681fec63a310ae753d03a06f7c05d3e2925bb09',
+    moveStl: '14d0ab67a978d8213e6d5e93163f3dabd047b87c',
 };
 
-/// The mainnet packages the pinned Git revisions of Cetus's libraries declare as `published-at`:
-/// integer-mate 09a12d9b is version 7 and move-stl 0681fec6 is version 5.
+/// The mainnet revisions of Cetus's libraries used by the local interface.
 const INTEGER_MATE_ORIGINAL =
     '0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57';
 const INTEGER_MATE_PUBLISHED =
     '0xdfaadf86be9af246900d1e3f3b996cf549e7948e662a9977bdd7646d8fa3a778';
 const MOVE_STL_ORIGINAL = '0xbe21a06129308e0495431d12286127897aff07a8ade3970495a4404d97f9eaaa';
-const MOVE_STL_PUBLISHED = '0x8569b7efebec65c73b9dc15c5ac2a9542870d286fa79a3feedffbaa94ed53002';
+const MOVE_STL_V6 = '0xab8e703f093e1d3efa04cca4494bd07ab926b2a189879fc9fe62f34532657464';
 
 /// The one Sui framework revision every local normalized interface must bind.
 const SUI_FRAMEWORK_REV = REV.sui;
@@ -127,7 +123,7 @@ const PACKAGES = [
         version: 17,
         digest: '4tyboYqrPbZzN6V5Lh2TccW8j9nbH65mJeQFynoQGxut',
         previousTransaction: 'CShZDVqJQrXm4SYiCgDe49kKnFzadwhFV5viqHLgRfaX',
-        manifest: null,
+        manifest: 'interfaces/bluefin/Move.toml',
         modules: [
             {
                 name: 'config',
@@ -145,6 +141,9 @@ const PACKAGES = [
                     'create_pool_and_get_object',
                     'current_sqrt_price',
                     'get_tick_manager',
+                    'set_manager',
+                    'get_liquidity_by_amount',
+                    'current_tick_index',
                     'open_position',
                     'share_pool_object',
                     'swap',
@@ -171,17 +170,17 @@ const PACKAGES = [
         originalId:
             '0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb',
         currentId:
-            '0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084',
-        version: 15,
-        digest: '9rZP5D79m4Yfq9fvtPujtpvU5rhfiYm1JS6LaxcMZVSu',
-        previousTransaction: '5sSoTfTiti8kXjJhZeYuFWFcxxvjbZpFQ96rZ3dzeQbC',
+            '0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd',
+        version: 16,
+        digest: 'BqngzuHDMp5kQH6pSFKZkCB2tHuUzmGy8fvygpNaY3Zq',
+        previousTransaction: 'rcb6qN9evdcWiJ1KjfTLbeYkmDLfPwewS13zJ462E3K',
         manifest: 'interfaces/cetus/Move.toml',
         // Cetus links the library versions the local interface's pinned Git revisions declare.
         linkage: [
-            [STD_ADDRESS, STD_ADDRESS, 25],
-            [SUI_ADDRESS, SUI_ADDRESS, 59],
+            [STD_ADDRESS, STD_ADDRESS, 26],
+            [SUI_ADDRESS, SUI_ADDRESS, 62],
             [INTEGER_MATE_ORIGINAL, INTEGER_MATE_PUBLISHED, 7],
-            [MOVE_STL_ORIGINAL, MOVE_STL_PUBLISHED, 5],
+            [MOVE_STL_ORIGINAL, MOVE_STL_V6, 6],
         ],
         modules: [
             {
@@ -192,13 +191,13 @@ const PACKAGES = [
             },
             {
                 name: 'config',
-                sha256: 'd0575fcd8fa5e6d63a779a19fbc1ee276459d151d8045bc7e7a9f5f380adfad5',
+                sha256: '95f5ccd3590fcb9ea77aa507db3c25d68864e9f82e507d4a7e77628bf7ac7f97',
                 structs: ['GlobalConfig'],
                 functions: ['get_fee_rate'],
             },
             {
                 name: 'factory',
-                sha256: '4cd33aca821e17cccb0004e3c78ec6033b7fec0360fdf17c03393e976efa5e9b',
+                sha256: '14c4745651c7da016ccb8e0eb7df04911bdb4c24c28825be15228f1a8ca95a55',
                 structs: ['PoolCreationCap', 'Pools'],
                 // Revision 8 introduced the pool-creation capability.
                 structOrigins: {
@@ -213,7 +212,7 @@ const PACKAGES = [
             },
             {
                 name: 'pool',
-                sha256: '059cbeeb4502c7e54b1a9ada73709505f9572f4c80c441c1c31fbee64c32c7a1',
+                sha256: '6f68b1ed7a8e8a5a820021000b0cdf51d6c22c3b6d9752607a464e435a5ab1f1',
                 structs: ['AddLiquidityReceipt', 'FlashSwapReceipt', 'Pool'],
                 functions: [
                     'add_liquidity_fix_coin',
@@ -250,15 +249,14 @@ const PACKAGES = [
         originalId:
             '0x12d73de9a6bc3cb658ec9dc0fe7de2662be1cea5c76c092fcc3606048cdbac27',
         currentId:
-            '0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9',
-        version: 8,
-        digest: '77pAM8TdzRbHqA4b5ccyLQHZzNNhj3k15cZMtD37qLHH',
-        previousTransaction: '6m7WqScGvn4M6n5k9HE5241wGNW8izpdSCs69Smy3EKy',
+            '0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142',
+        version: 9,
+        digest: '6YUU8F926b25tobBbC4KojQ2tE11zJ1QpkQV3ZZmWCqv',
+        previousTransaction: '3LnHzp8gTR8ogY2YR9hvWGcADDW5iQYQSbpc6yn2ecie',
         manifest: 'interfaces/cetus_lp_burn/Move.toml',
-        // LP Burn must call exactly the Cetus, vester, and token revisions this lock resolves.
         linkage: [
-            [STD_ADDRESS, STD_ADDRESS, 25],
-            [SUI_ADDRESS, SUI_ADDRESS, 59],
+            [STD_ADDRESS, STD_ADDRESS, 26],
+            [SUI_ADDRESS, SUI_ADDRESS, 62],
             [
                 '0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b',
                 '0x06864a6f921804860930db6ddbe2e16acdf8504495ea7481637a1c8b9a8fe54b',
@@ -266,8 +264,8 @@ const PACKAGES = [
             ],
             [
                 '0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb',
-                '0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084',
-                15,
+                '0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd',
+                16,
             ],
             [INTEGER_MATE_ORIGINAL, INTEGER_MATE_PUBLISHED, 7],
             [
@@ -275,12 +273,12 @@ const PACKAGES = [
                 '0x48dcc51091e692a0c8a64930fc839fb5a8e58de3590c084a8322b9cd34754c36',
                 2,
             ],
-            [MOVE_STL_ORIGINAL, MOVE_STL_PUBLISHED, 5],
+            [MOVE_STL_ORIGINAL, MOVE_STL_V6, 6],
         ],
         modules: [
             {
                 name: 'lp_burn',
-                sha256: '653b9673273bd5f5e237b3105959410e757abc11b08535481a40c6ae0d88930b',
+                sha256: 'cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457',
                 structs: ['BurnManager', 'CetusLPBurnProof'],
                 functions: ['burn_lp_v2', 'collect_fee'],
             },
@@ -340,9 +338,33 @@ const MANIFESTS = [
             blast_admin: { local: '../../governance/admin' },
             blast_core: { local: '../core' },
             blast_vault: { local: '../vault' },
-            BluefinSpot: { git: BLUEFIN_GIT, rev: REV.bluefin },
+            BluefinSpot: { local: 'interfaces/bluefin' },
             CetusClmm: { local: 'interfaces/cetus' },
             CetusLpBurn: { local: 'interfaces/cetus_lp_burn' },
+            Sui: {
+                git: SUI_GIT,
+                subdir: SUI_FRAMEWORK_SUBDIR,
+                rev: REV.sui,
+                override: true,
+            },
+            IntegerMate: {
+                git: INTEGER_MATE_GIT,
+                rev: REV.integerMate,
+                override: true,
+            },
+            IntegerLibrary: {
+                git: INTEGER_LIBRARY_GIT,
+                rev: REV.integerLibrary,
+                override: true,
+            },
+        },
+    },
+    {
+        path: 'interfaces/bluefin/Move.toml',
+        packageName: 'BluefinSpot',
+        packageKey: 'bluefin',
+        lockNode: 'BluefinSpot',
+        dependencies: {
             Sui: {
                 git: SUI_GIT,
                 subdir: SUI_FRAMEWORK_SUBDIR,
@@ -378,7 +400,12 @@ const MANIFESTS = [
                 rev: REV.integerMate,
                 override: true,
             },
-            MoveSTL: { git: MOVE_STL_GIT, rev: REV.moveStl, override: true },
+            MoveSTL: {
+                git: MOVE_STL_GIT,
+                subdir: MOVE_STL_SUBDIR,
+                rev: REV.moveStl,
+                override: true,
+            },
         },
     },
     {
@@ -445,20 +472,20 @@ const MANIFESTS = [
 /// Both environments resolve identical edges, so one table covers both.
 const LOCK_NODES = {
     BluefinSpot: {
-        source: { git: BLUEFIN_GIT, subdir: '.', rev: REV.bluefin },
+        source: { local: 'interfaces/bluefin' },
         deps: { IntegerLibrary: 'IntegerLibrary', IntegerMate: 'IntegerMate', Sui: 'Sui_1' },
     },
     CetusClmm: {
         source: { local: 'interfaces/cetus' },
-        deps: { IntegerMate: 'IntegerMate_1', MoveSTL: 'MoveSTL', Sui: 'Sui_2' },
+        deps: { IntegerMate: 'IntegerMate', MoveSTL: 'MoveSTL', Sui: 'Sui_1' },
     },
     CetusClmmVester: {
         source: { local: 'interfaces/cetus_clmm_vester' },
         deps: {
             CetusClmm: 'CetusClmm',
             CetusToken: 'CetusToken',
-            IntegerMate: 'IntegerMate_1',
-            Sui: 'Sui_2',
+            IntegerMate: 'IntegerMate',
+            Sui: 'Sui_1',
         },
     },
     CetusLpBurn: {
@@ -467,39 +494,31 @@ const LOCK_NODES = {
             CetusClmm: 'CetusClmm',
             CetusClmmVester: 'CetusClmmVester',
             CetusToken: 'CetusToken',
-            IntegerMate: 'IntegerMate_1',
-            Sui: 'Sui_2',
+            IntegerMate: 'IntegerMate',
+            Sui: 'Sui_1',
         },
     },
     CetusToken: {
         source: { local: 'interfaces/cetus_token' },
-        deps: { Sui: 'Sui_2' },
+        deps: { Sui: 'Sui_1' },
     },
     IntegerLibrary: {
         source: { git: INTEGER_LIBRARY_GIT, subdir: '.', rev: REV.integerLibrary },
         deps: { Sui: 'Sui' },
     },
     IntegerMate: {
-        source: { git: INTEGER_MATE_GIT, subdir: 'sui', rev: REV.integerMateBluefin },
-        deps: { Sui: 'Sui' },
-    },
-    IntegerMate_1: {
         source: { git: INTEGER_MATE_GIT, subdir: '.', rev: REV.integerMate },
-        deps: { std: 'MoveStdlib_2', sui: 'Sui_2' },
+        deps: { std: 'MoveStdlib_1', sui: 'Sui_1' },
     },
     MoveSTL: {
-        source: { git: MOVE_STL_GIT, subdir: '.', rev: REV.moveStl },
-        deps: { std: 'MoveStdlib_2', sui: 'Sui_2' },
+        source: { git: MOVE_STL_GIT, subdir: MOVE_STL_SUBDIR, rev: REV.moveStl },
+        deps: { std: 'MoveStdlib_1', sui: 'Sui_1' },
     },
     MoveStdlib: {
         source: { git: SUI_GIT, subdir: MOVE_STDLIB_SUBDIR, rev: REV.suiLegacy },
         deps: {},
     },
     MoveStdlib_1: {
-        source: { git: SUI_GIT, subdir: MOVE_STDLIB_SUBDIR, rev: REV.suiBluefin },
-        deps: {},
-    },
-    MoveStdlib_2: {
         source: { git: SUI_GIT, subdir: MOVE_STDLIB_SUBDIR, rev: REV.sui },
         deps: {},
     },
@@ -508,18 +527,14 @@ const LOCK_NODES = {
         deps: { MoveStdlib: 'MoveStdlib' },
     },
     Sui_1: {
-        source: { git: SUI_GIT, subdir: SUI_FRAMEWORK_SUBDIR, rev: REV.suiBluefin },
-        deps: { MoveStdlib: 'MoveStdlib_1' },
-    },
-    Sui_2: {
         source: { git: SUI_GIT, subdir: SUI_FRAMEWORK_SUBDIR, rev: REV.sui },
-        deps: { MoveStdlib: 'MoveStdlib_2' },
+        deps: { MoveStdlib: 'MoveStdlib_1' },
     },
     // The immutable shared administration package is a local, inward-only edge:
     // it pins the same framework revision and adds no venue dependency.
     blast_admin: {
         source: { local: '../../governance/admin' },
-        deps: { Sui: 'Sui_2' },
+        deps: { Sui: 'Sui_1' },
     },
     // The shared core and the vault are local, inward-only edges on the same
     // framework revision; none adds a venue dependency.
@@ -529,23 +544,23 @@ const LOCK_NODES = {
             blast_admin: 'blast_admin',
             blast_fun_vesting: 'blast_fun_vesting',
             blast_partners: 'blast_partners',
-            std: 'MoveStdlib_2',
-            sui: 'Sui_2',
+            std: 'MoveStdlib_1',
+            sui: 'Sui_1',
         },
     },
     blast_fun_vesting: {
         source: { local: '../../utilities/vesting' },
         deps: {
-            std: 'MoveStdlib_2',
-            sui: 'Sui_2',
+            std: 'MoveStdlib_1',
+            sui: 'Sui_1',
         },
     },
     blast_partners: {
         source: { local: '../partners' },
         deps: {
             blast_admin: 'blast_admin',
-            std: 'MoveStdlib_2',
-            sui: 'Sui_2',
+            std: 'MoveStdlib_1',
+            sui: 'Sui_1',
         },
     },
     blast_migrators: {
@@ -555,8 +570,8 @@ const LOCK_NODES = {
             CetusClmm: 'CetusClmm',
             CetusLpBurn: 'CetusLpBurn',
             IntegerLibrary: 'IntegerLibrary',
-            IntegerMate: 'IntegerMate_1',
-            Sui: 'Sui_2',
+            IntegerMate: 'IntegerMate',
+            Sui: 'Sui_1',
             blast_admin: 'blast_admin',
             blast_core: 'blast_core',
             blast_vault: 'blast_vault',
@@ -568,8 +583,8 @@ const LOCK_NODES = {
             blast_admin: 'blast_admin',
             blast_core: 'blast_core',
             blast_partners: 'blast_partners',
-            std: 'MoveStdlib_2',
-            sui: 'Sui_2',
+            std: 'MoveStdlib_1',
+            sui: 'Sui_1',
         },
     },
 };
@@ -595,6 +610,12 @@ const ABI = {
         'public fun current_sqrt_price<$0, $1>(&@self::pool::Pool<$0, $1>): u128',
     'bluefin_spot::pool::get_tick_manager':
         'public fun get_tick_manager<$0, $1>(&@self::pool::Pool<$0, $1>): &@self::tick::TickManager',
+    'bluefin_spot::pool::set_manager':
+        'public fun set_manager<$0, $1>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, address, &@sui::tx_context::TxContext)',
+    'bluefin_spot::pool::current_tick_index':
+        'public fun current_tick_index<$0, $1>(&@self::pool::Pool<$0, $1>): 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32',
+    'bluefin_spot::pool::get_liquidity_by_amount':
+        'public fun get_liquidity_by_amount(0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, u128, u64, bool): (u128, u64, u64)',
     'bluefin_spot::pool::open_position':
         'public fun open_position<$0, $1>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, u32, u32, &mut @sui::tx_context::TxContext): @self::position::Position',
     'bluefin_spot::pool::share_pool_object':
@@ -2087,7 +2108,7 @@ function selfTestCases() {
         },
         {
             name: 'dependency drift is rejected',
-            run: manifest(rootSpec, mutateSource(rootManifest, REV.sui, REV.suiBluefin)),
+            run: manifest(rootSpec, mutateSource(rootManifest, REV.sui, REV.suiLegacy)),
         },
         {
             name: 'commented-out dependency cannot satisfy an expectation',
@@ -2126,7 +2147,7 @@ function selfTestCases() {
         },
         {
             name: 'root Sui revision change is rejected',
-            run: manifest(rootSpec, mutateSource(rootManifest, REV.sui, REV.suiBluefin)),
+            run: manifest(rootSpec, mutateSource(rootManifest, REV.sui, REV.suiLegacy)),
         },
         {
             name: 'wrong Git repository is rejected',
@@ -2155,8 +2176,8 @@ function selfTestCases() {
                 rootSpec,
                 mutateSource(
                     rootManifest,
-                    `rev = "${REV.bluefin}" }`,
-                    `rev = "${REV.bluefin}", override = true }`,
+                    `local = "interfaces/bluefin" }`,
+                    `local = "interfaces/bluefin", override = true }`,
                 ),
             ),
         },
@@ -2211,7 +2232,7 @@ function selfTestCases() {
         // --- Negative: lock records ---
         {
             name: 'lock branch selector is rejected',
-            run: lockCase(mutateSource(lock, `rev = "${REV.bluefin}"`, 'branch = "main"')),
+            run: lockCase(mutateSource(lock, `rev = "${REV.integerLibrary}"`, 'branch = "main"')),
         },
         {
             name: 'lock tag selector is rejected',
@@ -2219,15 +2240,15 @@ function selfTestCases() {
         },
         {
             name: 'lock missing rev is rejected',
-            run: lockCase(mutateSource(lock, `, rev = "${REV.bluefin}"`, '')),
+            run: lockCase(mutateSource(lock, `, rev = "${REV.integerLibrary}"`, '')),
         },
         {
             name: 'lock wrong-but-40-hex Sui revision is rejected',
             run: lockCase(
                 mutateSource(
                     lock,
-                    `[pinned.mainnet.Sui_2]\nsource = { git = "${SUI_GIT}", subdir = "${SUI_FRAMEWORK_SUBDIR}", rev = "${REV.sui}" }`,
-                    `[pinned.mainnet.Sui_2]\nsource = { git = "${SUI_GIT}", subdir = "${SUI_FRAMEWORK_SUBDIR}", rev = "${REV.suiLegacy}" }`,
+                    `[pinned.mainnet.Sui_1]\nsource = { git = "${SUI_GIT}", subdir = "${SUI_FRAMEWORK_SUBDIR}", rev = "${REV.sui}" }`,
+                    `[pinned.mainnet.Sui_1]\nsource = { git = "${SUI_GIT}", subdir = "${SUI_FRAMEWORK_SUBDIR}", rev = "${REV.suiLegacy}" }`,
                 ),
             ),
         },
@@ -2236,8 +2257,8 @@ function selfTestCases() {
             run: lockCase(
                 mutateSource(
                     lock,
-                    'deps = { IntegerMate = "IntegerMate_1", MoveSTL = "MoveSTL", Sui = "Sui_2" }',
-                    'deps = { IntegerMate = "IntegerMate_1", MoveSTL = "MoveSTL", Sui = "Sui_1" }',
+                    'deps = { IntegerMate = "IntegerMate", MoveSTL = "MoveSTL", Sui = "Sui_1" }',
+                    'deps = { IntegerMate = "IntegerMate", MoveSTL = "MoveSTL", Sui = "Sui" }',
                 ),
             ),
         },
@@ -2250,14 +2271,14 @@ function selfTestCases() {
             run: lockCase(
                 mutateSource(
                     lock,
-                    `subdir = "sui", rev = "${REV.integerMateBluefin}"`,
-                    `subdir = ".", rev = "${REV.integerMateBluefin}"`,
+                    `subdir = ".", rev = "${REV.integerMate}"`,
+                    `subdir = "bad", rev = "${REV.integerMate}"`,
                 ),
             ),
         },
         {
             name: 'lock duplicate section is rejected',
-            run: lockCase(`${lock}\n[pinned.mainnet.Sui_2]\nsource = { root = true }\n`),
+            run: lockCase(`${lock}\n[pinned.mainnet.Sui_1]\nsource = { root = true }\n`),
         },
         {
             name: 'lock duplicate key is rejected',
@@ -2278,13 +2299,13 @@ function selfTestCases() {
         {
             name: 'lock testnet section is rejected',
             run: lockCase(
-                `${lock}\n[pinned.testnet.Sui_2]\nsource = { git = "${SUI_GIT}", subdir = "${SUI_FRAMEWORK_SUBDIR}", rev = "${REV.sui}" }\nuse_environment = "testnet"\nmanifest_digest = "00"\ndeps = {}\n`,
+                `${lock}\n[pinned.testnet.Sui_1]\nsource = { git = "${SUI_GIT}", subdir = "${SUI_FRAMEWORK_SUBDIR}", rev = "${REV.sui}" }\nuse_environment = "testnet"\nmanifest_digest = "00"\ndeps = {}\n`,
             ),
         },
         {
             name: 'rebound root dependency is rejected',
             run: lockCase(
-                mutateSource(lock, 'IntegerMate = "IntegerMate_1"', 'IntegerMate = "IntegerMate"'),
+                mutateSource(lock, 'IntegerMate = "IntegerMate"', 'IntegerMate = "IntegerLibrary"'),
             ),
         },
         {

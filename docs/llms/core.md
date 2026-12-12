@@ -9,6 +9,19 @@ venue and prove a sale's ownership to its vault. It holds no user funds of its o
 vaults embed its values and call it; integrators read its events and build PTBs that pass its
 values between product and venue calls.
 
+### Withdrawing Quote
+
+Outright project allocations, opening-round refunds, vault address routes and treasury
+and partner Quote legs use `blast_partners::blast_partners::PayoutCredit<Quote>`. This
+also applies to SUI used as Quote. Zero amounts create nothing. Each key-only object
+contains its own balance. Its owner passes the object by value and the shared Sui
+`DenyList` by immutable reference to `blast_partners::blast_partners::withdraw_credit<Quote>`.
+The function checks the signer against the legacy list, current and next epoch restrictions
+and both global pause settings. A restriction aborts the withdrawal and preserves the credit.
+On success it consumes the credit and returns a `Coin<Quote>`. Use, merge or transfer
+that coin in the same PTB. Use a recipient account that can sign. A payment event records allocation. Verify the originating
+product and transaction since anyone can issue a credit from their own balance.
+
 ### Units and payouts
 
 - `blast_core::bps::Bps` is a rate from 0 to 10,000 basis points; `blast_core::bps::new` aborts
@@ -135,10 +148,15 @@ read an admission.
 seeds a migrated pool at, from the migration's atomic Meme and Quote amounts:
 `floor(sqrt(B / A) * 2^64)`, where B / A is Quote / Meme when Meme is coin A and Meme / Quote
 otherwise. Display decimals never enter it, and the divisor amount must be positive.
-`migration::is_seedable_price` says whether both venues can seed a full-range pool at that price:
-it must lie within half of their shared sqrt-price range (from 2 x 4,295,048,016 to
-79,226,673,515,401,279,992,447,579,055 / 2). A product uses it to refuse a sale that could never
-migrate. Both are pure reads anyone may call.
+`migration::is_seedable_price` says whether a sqrt price can seed a full-range pool: strictly above
+2 × 4,295,048,016 and at most `floor(2^128 / (2 × 4,295,048,016 + 1))`, which is
+39,613,336,755,921,976,950,891,976,999. That upper bound is below half the venue maximum
+(79,226,673,515,401,279,992,447,579,055 / 2). Presale and launch check only the Meme-as-coin-A
+order. `migrate` does not repeat the check; it prices the pool in the venue's coin order. For
+every positive amount pair the other order is on the same side of these bounds. 1 Meme atom
+against 4,611,512,677,774,425,882 Quote atoms is still under half the maximum in one order and
+exactly twice the minimum in the other, so both orders are refused. A product uses the check to
+refuse a sale that is outside this range in either coin order. Both are pure reads anyone may call.
 
 ### Merkle proofs
 

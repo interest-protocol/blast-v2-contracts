@@ -95,6 +95,7 @@ public fun pay<Meme, Quote>(
     self.pay_treasury(treasury, 0, 0, 0, ctx);
 }
 
+/// Uses the applied share at settlement, flooring each asset per call. Quote legs issue credits.
 /// Pays the bound partner its cut of each asset, then the treasury the rest; an empty ledger sends
 /// and emits nothing. Aborts unless `partner` is the ledger's partner.
 public fun pay_with_partner<Meme, Quote>(
@@ -109,7 +110,7 @@ public fun pay_with_partner<Meme, Quote>(
     );
 
     let partner_meme_amount = partner.pay(&mut self.meme, ctx);
-    let partner_quote_amount = partner.pay(&mut self.quote, ctx);
+    let partner_quote_amount = partner.credit_partner(&mut self.quote, ctx);
     let partner_sui_amount = partner.pay(&mut self.sui, ctx);
 
     self.pay_treasury(treasury, partner_meme_amount, partner_quote_amount, partner_sui_amount, ctx);
@@ -161,6 +162,7 @@ fun pay_treasury<Meme, Quote>(
 ) {
     let destination = treasury.destination();
     let (meme_amount, quote_amount, sui_amount) = self.balances();
+
     if (
         meme_amount + partner_meme_amount == 0
             && quote_amount + partner_quote_amount == 0
@@ -168,7 +170,7 @@ fun pay_treasury<Meme, Quote>(
     ) return;
 
     payout::pay(&mut self.meme, meme_amount, destination, ctx);
-    payout::pay(&mut self.quote, quote_amount, destination, ctx);
+    blast_partners::blast_partners::credit(self.quote.withdraw_all(), destination, ctx);
     payout::pay(&mut self.sui, sui_amount, destination, ctx);
 
     blast_core_events::protocol_fees_paid<Meme, Quote>(

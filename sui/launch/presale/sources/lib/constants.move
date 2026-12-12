@@ -7,9 +7,19 @@ module blast_presale::constants;
 
 // === Package Constants ===
 
+/// Minimum notice before a funded sale may be cancelled.
+macro public(package) fun lp_notice_ms(): u64 {
+    60 * 60 * 1_000
+}
+
+/// Absolute limit on extra waiting, even if migration remains paused.
+macro public(package) fun lp_max_extension_ms(): u64 {
+    24 * 60 * 60 * 1_000
+}
+
 /// The package version this bytecode serves.
 macro public(package) fun version(): u64 {
-    1
+    2
 }
 
 /// Stops presale creation and sharing.

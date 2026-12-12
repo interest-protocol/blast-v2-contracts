@@ -10,6 +10,9 @@ module blast_presale::blast_presale;
 
 // === Public Types ===
 
+/// First unpaused notice after the LP deadline. Nobody may restart it.
+public struct CancellationNotice() has copy, drop, store;
+
 /// Shared singleton every presale's object ID derives from, so a client finds a coin's one sale
 /// from the coin type alone.
 public struct PresaleRegistry has key {
@@ -472,9 +475,11 @@ public fun finalize<SaleToken, Quote>(
 
     let eligibility = eligibility.destroy_or!(abort blast_presale::errors::missing_setting!());
     let fee_split = fee_split.destroy_or!(abort blast_presale::errors::missing_setting!());
+
     // Values built by superseded bytecode meet this version's rules too.
     eligibility.assert_valid_eligibility();
     uncapped.do_ref!(|phase| phase.assert_valid_uncapped_access());
+
     assert!(raise_target > 0, blast_presale::errors::invalid_raise_target!());
     assert_raise_allocations(&raise_allocations, protocol_fees.raise_bps());
     assert_token_allocations(
@@ -484,6 +489,7 @@ public fun finalize<SaleToken, Quote>(
         protocol_fees.token_bps(),
         &recipient_allocations,
     );
+
     assert!(
         commitment_duration_ms > 0
             && liquidity_window_duration_ms >= constants::min_liquidity_window_duration_ms!(),
@@ -670,29 +676,32 @@ public fun set_protocol_fees<SaleToken, Quote>(
                 clock.timestamp_ms() < self.start_ms,
                 blast_presale::errors::presale_started!(),
             );
+
             let current = self.protocol_fees;
             assert!(
                 raise_bps.value() <= current.raise_bps().value()
-                && token_bps.value() <= current.token_bps().value()
-                && lp_fee_meme_bps.value() <= current.lp_fee_meme_bps().value()
-                && lp_fee_quote_bps.value() <= current.lp_fee_quote_bps().value(),
+                    && token_bps.value() <= current.token_bps().value()
+                    && lp_fee_meme_bps.value() <= current.lp_fee_meme_bps().value()
+                    && lp_fee_quote_bps.value() <= current.lp_fee_quote_bps().value(),
                 blast_presale::errors::protocol_fees_increased!()
             );
         },
         _ => abort blast_presale::errors::invalid_lifecycle!(),
     };
+
     let protocol_fees = fee_policy::protocol_fees(
         raise_bps,
         token_bps,
         lp_fee_meme_bps,
         lp_fee_quote_bps,
     );
+
     let ceiling = fee_policy.fees();
     assert!(
         raise_bps.value() <= ceiling.raise_bps().value()
-        && token_bps.value() <= ceiling.token_bps().value()
-        && lp_fee_meme_bps.value() <= ceiling.lp_fee_meme_bps().value()
-        && lp_fee_quote_bps.value() <= ceiling.lp_fee_quote_bps().value(),
+            && token_bps.value() <= ceiling.token_bps().value()
+            && lp_fee_meme_bps.value() <= ceiling.lp_fee_meme_bps().value()
+            && lp_fee_quote_bps.value() <= ceiling.lp_fee_quote_bps().value(),
         blast_presale::errors::above_fee_policy!()
     );
     assert!(protocol_fees != self.protocol_fees, blast_presale::errors::protocol_fees_unchanged!());
@@ -704,6 +713,7 @@ public fun set_protocol_fees<SaleToken, Quote>(
     let unallocated_tokens = self.token_allocation + self.protocol_tokens.value();
     let protocol_quote = self.protocol_quote_at(raise_bps);
     let protocol_tokens = self.protocol_tokens_at(token_bps);
+
     assert!(protocol_quote < unallocated_raise, blast_presale::errors::invalid_raise_allocation!());
     assert!(
         protocol_tokens < unallocated_tokens,
@@ -848,8 +858,30 @@ public fun settle<SaleToken, Quote>(
     };
 }
 
-/// Cancels a funded presale still unmigrated at its LP deadline, preserving all
-/// Quote for refunds. Anyone may cancel.
+/// Anyone may start the final hour for migration once the deadline arrives and
+/// migration is available. The shared version exposes no historical pause timestamps.
+public fun request_cancellation<SaleToken, Quote>(
+    self: &mut Presale<SaleToken, Quote>,
+    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+    clock: &Clock,
+) {
+    package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::migration_pause_bit!());
+
+    assert!(self.lifecycle == Lifecycle::Funded, blast_presale::errors::invalid_lifecycle!());
+
+    let now = clock.timestamp_ms();
+    assert!(now >= self.liquidity_deadline_at_ms(), blast_presale::errors::liquidity_deadline_not_reached!());
+
+    if (!self.id.has_dynamic_field(CancellationNotice())) {
+        self.id.add_dynamic_field(CancellationNotice(), now);
+
+        events::cancellation_requested<SaleToken, Quote>(self.id.to_inner(), now);
+    };
+}
+
+/// Anyone may cancel after an unpaused notice and an hour of grace. A full day
+/// after the original deadline refunds are unconditional, even during a pause.
 public fun cancel_unlaunched<SaleToken, Quote>(
     self: &mut Presale<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -859,10 +891,25 @@ public fun cancel_unlaunched<SaleToken, Quote>(
     package_version.assert_current(constants::version!());
 
     assert!(self.lifecycle == Lifecycle::Funded, blast_presale::errors::invalid_lifecycle!());
-    assert!(
-        clock.timestamp_ms() >= self.liquidity_deadline_at_ms(),
-        blast_presale::errors::liquidity_deadline_not_reached!(),
-    );
+
+    let now = clock.timestamp_ms();
+    let deadline = self.liquidity_deadline_at_ms();
+    assert!(now >= deadline, blast_presale::errors::liquidity_deadline_not_reached!());
+
+    let noticed = self.id.has_dynamic_field(CancellationNotice());
+    if (now - deadline < constants::lp_max_extension_ms!()) {
+        package_version.assert_not_paused(constants::migration_pause_bit!());
+        assert!(
+            noticed
+                && now - *dynamic_field::borrow<_, u64>(&self.id, CancellationNotice())
+                    >= constants::lp_notice_ms!(),
+            blast_presale::errors::liquidity_deadline_not_reached!(),
+        );
+    };
+
+    if (noticed) {
+        self.id.remove_dynamic_field<_, u64>(CancellationNotice());
+    };
 
     self.cancel();
 }
@@ -945,6 +992,11 @@ public fun migrate<SaleToken, Quote>(
     self.pay_or_hold_protocol_fees(protocol_quote, treasury, ctx);
     self.pay_raise_allocations(&mut quote, clock, ctx);
     self.release_recipient_tokens(clock, ctx);
+
+    if (self.id.has_dynamic_field(CancellationNotice())) {
+        self.id.remove_dynamic_field<_, u64>(CancellationNotice());
+    };
+
     self.lifecycle = Lifecycle::Migrated;
 
     events::presale_migrated<SaleToken, Quote>(
@@ -1016,7 +1068,10 @@ public fun destroy_cap<SaleToken, Quote>(self: &Presale<SaleToken, Quote>, cap: 
 
 /// Aborts unless `cap` is the sale's creator capability.
 fun assert_cap<SaleToken, Quote>(self: &Presale<SaleToken, Quote>, cap: &PresaleCap) {
-    assert!(object::id(cap) == self.presale_cap_id, blast_presale::errors::wrong_presale_cap!());
+    assert!(
+        object::id(cap) == self.presale_cap_id && cap.presale_id == self.id.to_inner(),
+        blast_presale::errors::wrong_presale_cap!(),
+    );
 }
 
 /// Each share's recipient, in order.
@@ -1330,6 +1385,7 @@ fun assert_unregulated_currency_bytes(serialized: vector<u8>) {
     bytes.peel_vec_u8(); // symbol
     bytes.peel_vec_u8(); // description
     bytes.peel_vec_u8(); // icon_url
+
     assert!(
         bytes.peel_vec_length() == 1 // Some supply
             && bytes.peel_enum_tag() == 2 // SupplyState::Unknown
@@ -1401,7 +1457,9 @@ fun record_commitment<SaleToken, Quote>(
 ): Coin<Quote> {
     let uncapped = clock.timestamp_ms() >= self.uncapped_starts_at_ms();
     let hard_capped = self.is_hard_capped(clock.timestamp_ms());
-    let max_participants = self.participant_limit(uncapped, max_participants);
+    let (max_participants, min_commitment) =
+        self.phase_limits(uncapped, max_participants, min_commitment);
+
     let accepted_quote = self.acceptable_quote(quote_in.value(), hard_capped);
     let fills_raise = hard_capped && self.total_commitments + accepted_quote == self.raise_target;
 
@@ -1464,16 +1522,17 @@ fun anyone_limits(phase: UncappedPhase): (u64, u64) {
 
 /// The participant bound that applies now: the policy's until the uncapped phase starts, then
 /// the phase's own.
-fun participant_limit<SaleToken, Quote>(
+fun phase_limits<SaleToken, Quote>(
     self: &Presale<SaleToken, Quote>,
     uncapped: bool,
     policy_max_participants: u64,
-): u64 {
-    if (!uncapped) return policy_max_participants;
+    policy_min_commitment: u64,
+): (u64, u64) {
+    if (!uncapped) return (policy_max_participants, policy_min_commitment);
 
     match (self.uncapped.destroy_some().access) {
-        UncappedAccess::Anyone { max_participants, .. } => max_participants,
-        UncappedAccess::Eligible => policy_max_participants,
+        UncappedAccess::Anyone { max_participants, min_commitment } => (max_participants, min_commitment),
+        UncappedAccess::Eligible => (policy_max_participants, policy_min_commitment),
     }
 }
 
@@ -1620,13 +1679,14 @@ fun pay_raise_allocations<SaleToken, Quote>(
     ctx: &mut TxContext,
 ) {
     self.raise_payouts.do_ref!(|raise_payout| {
-        let vesting_id = payout::pay_or_vest(
+        let vesting_id = payout::credit_or_vest(
             quote,
             raise_payout.amount,
             &raise_payout.recipient,
             clock,
             ctx,
         );
+
         events::raise_allocated<SaleToken, Quote>(
             self.id.to_inner(),
             raise_payout.recipient.destination(),

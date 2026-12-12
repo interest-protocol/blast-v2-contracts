@@ -154,6 +154,9 @@ public fun set_meme_decimals_allowed(
 ) {
     package_version.assert_current(constants::version!());
 
+    // One billion whole tokens scaled by 10^11 exceeds u64. Always permit removal.
+    assert!(!allowed || decimals <= 10, blast_fun::errors::decimals_not_allowed!());
+
     if (allowed) self.meme_decimals.insert(decimals) else self.meme_decimals.remove(&decimals);
 
     events::meme_decimals_allowed(decimals, allowed);
@@ -413,6 +416,11 @@ public fun venue_admission<Venue: drop>(self: &LaunchConfig): VenueAdmission {
 }
 
 // === Package Functions ===
+
+/// Recovery must still be admitted when it executes.
+public(package) fun assert_recovery_venue(self: &LaunchConfig, venue: TypeName) {
+    assert!(self.venues.contains(&venue), blast_fun::errors::venue_not_allowed!());
+}
 
 /// Checks the Quote, the venue, and the decimals, and returns the trade fees.
 public(package) fun snapshot_for_launch<Quote>(

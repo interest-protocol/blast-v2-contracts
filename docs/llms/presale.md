@@ -120,7 +120,7 @@ signature:
 | `blast_admin::package_admin::CancelAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
-| `blast_core::blast_domain::ListingAdmin` | `creation_policy::set_quote_allowed` |
+| `blast_core::blast_domain::ListingAdmin` | `creation_policy::allow_quote`, `creation_policy::set_quote_allowed` |
 | `blast_core::blast_domain::VenueAdmin` | `creation_policy::schedule_venue`, `creation_policy::remove_venue`, `creation_policy::schedule_venue_delay` |
 | `blast_core::blast_domain::TreasuryAdmin` | The treasury's destination (core guide); the presale has no payee of its own. |
 
@@ -138,19 +138,19 @@ After migration, Blast's per-vault LP-fee share is the vault's own delayed setti
 ```
 Pending --share--> Open --settle (total >= raise)--> Funded --migrate--> Migrated
                      \--settle (total < raise)--> Cancelled
-                                 Funded --cancel_unlaunched (at LP deadline)--> Cancelled
+                                 Funded --cancel_unlaunched (after notice or hard stop)--> Cancelled
 ```
 
 | State | Exists | Allows |
 | --- | --- | --- |
 | `Pending` | Only inside the creation PTB, between `finalize` and `share` | `blast_presale::blast_presale::set_protocol_fees` (admin, when the creation PTB also signs in as `FeeAdmin`), `blast_presale::blast_presale::share` |
 | `Open` | From `share` until `settle` | Before `start_ms`: `blast_presale::blast_presale::set_protocol_fees` (admin), which may only keep or lower each rate. From `start_ms` until `end_ms`: commits. From `end_ms`, or earlier once the raise is full under a hard cap that closes the sale when filled: `blast_presale::blast_presale::settle` |
-| `Funded` | After a settle that met the raise | Migration at any time; `blast_presale::blast_presale::cancel_unlaunched` from the LP deadline |
+| `Funded` | After a settle that met the raise | Migration at any time; `blast_presale::blast_presale::cancel_unlaunched` after notice or hard stop |
 | `Migrated` | After migration | `blast_presale::blast_presale::claim` (tokens + overflow refund), `blast_presale::blast_presale::pay_protocol_fees_with_partner` on a partnered sale |
 | `Cancelled` | After an underfunded settle or `cancel_unlaunched` | `blast_presale::blast_presale::claim` (full refund), `blast_presale::blast_presale::destroy_cap` |
 
 `blast_presale::blast_presale::prove_owner` works in every state, but only a migrated sale has a
-vault to present the proof to. Migration and cancellation race once the LP deadline passes:
+vault to present the proof to. Migration and cancellation race after the notice or hard stop:
 whichever transaction lands first wins. Nobody can withdraw a commitment while the sale is `Open`
 or `Funded`. The current vault and venue code expose no position withdrawal. Their upgrade authorities can
 change custody behavior while those packages remain upgradeable.
@@ -522,11 +522,13 @@ in the `vesting_id` field of `blast_presale::events::RaiseAllocated`,
 
 #### Cancelling an unlaunched sale and refunds
 
-Who may call: *anyone*. `blast_presale::blast_presale::cancel_unlaunched(presale, package_version,
-clock)` once `now >= end_ms + liquidity_window_ms` while `Funded`. The sale becomes `Cancelled`
-and emits `blast_presale::events::PresaleCancelled`. Every wallet then claims a full refund
-with `blast_presale::blast_presale::claim`. A sale nobody settled can be settled and cancelled in
-one PTB after the LP deadline. All minted tokens stay locked in the cancelled sale forever.
+After the LP deadline anyone can call `blast_presale::blast_presale::request_cancellation`
+with the funded sale, version and clock while migration is unpaused. The first call emits
+`CancellationRequested` and starts a one-hour notice. Later calls never reset the timer.
+Anyone can call `cancel_unlaunched` with those same arguments once the hour passes and
+migration is unpaused. From 24 hours after the original deadline, it works even during a
+pause or without a request. The sale becomes `Cancelled`, emits `PresaleCancelled` and
+each participant can claim a full refund. All minted tokens stay locked in the cancelled sale forever.
 `blast_presale::blast_presale::destroy_cap(presale, presale_cap)` (*cap holder*) then deletes the
 `PresaleCap`; a migrated sale's cap cannot be destroyed.
 
@@ -570,7 +572,8 @@ Integrators cannot call these; they explain state changes. Each takes the
 | --- | --- |
 | `fee_policy::schedule_fees` | Rates new sales snapshot. Raise and token rates at most 1,000 BPS each; each LP-fee rate at most `blast_core::constants::max_lp_fee_bps` (3,000) (`blast_presale::errors::EInvalidFees`). Compiled maximums: raising one needs a package upgrade. Anyone applies it once ready with `fee_policy::apply_fees`, which emits `delayed::DelayedApplied<fee_policy::FeesKey, fee_policy::ProtocolFees>`. |
 | `blast_presale::blast_presale::set_protocol_fees` | Takes the live `FeePolicy`; each proposed rate must be at or below its applied rate (`blast_presale::errors::EAboveFeePolicy`). Replaces one sale's four rates in its creation PTB before `share` (`Pending`), where a rate may rise, or while `Open` and before `start_ms`, where each rate may only stay or fall (`blast_presale::errors::EProtocolFeesIncreased` otherwise). Emits `blast_presale::events::ProtocolFeesChanged`. |
-| `creation_policy::set_quote_allowed` | Allows or disallows a Quote type for later sales. Emits `blast_presale::events::QuoteAllowed`, typed by the Quote. |
+| `creation_policy::allow_quote` | ListingAdmin supplies the matching shared `Currency<Quote>` to admit a currency for later sales. Emits `blast_presale::events::QuoteAllowed` with true. |
+| `creation_policy::set_quote_allowed` | ListingAdmin passes false to remove a Quote for later sales. Emits `blast_presale::events::QuoteAllowed` with false. Passing true aborts with `EQuoteCurrencyRequired`. |
 | `creation_policy::schedule_venue` | Schedules admission of a venue witness; rejects primitives, vectors, and `0x1`/`0x2` types (`blast_presale::errors::EInvalidVenue`). Anyone applies it once ready with `creation_policy::apply_venue`, which emits `delayed_set::SetApplied<creation_policy::VenueKey, TypeName>`. `creation_policy::remove_venue` removes immediately (emitting `delayed_set::MemberRemoved` for an admitted venue) and cancels a pending admission. |
 | `creation_policy::add_partner` | Lets new sales name a partner at once (also cancels a pending removal). Emits `blast_partners::partner_list::PartnerAdded` with the policy's ID as `parent`. |
 | `creation_policy::remove_partner` | New sales may still name the partner for `blast_partners::blast_partners::delay_ms` (7 days). Sales that already name it keep paying it. Emits `blast_partners::partner_list::PartnerRemoved`. |
@@ -665,8 +668,8 @@ create is 1, commit is 2, migrate is 4. Pauses never expire; a paused call abort
 `blast_admin::blast_admin_events::Paused` and `blast_admin::blast_admin_events::Unpaused`, typed
 by `BLAST_PRESALE_PACKAGE`. `blast_presale::blast_presale::new` and
 `blast_presale::blast_presale::share` check the create bit, all three commitment paths the commit
-bit, and `blast_presale::blast_presale::migrate` the migrate bit. Settlement, claims, refunds,
-`cancel_unlaunched`, partner payouts, owner proofs, and fee collections stay open.
+bit, and migration and cancellation notices the migrate bit. Cancellation during a pause
+requires the hard stop. Settlement, claims, refunds, partner payouts and owner proofs stay open.
 
 `blast_presale::blast_presale::set_protocol_fees` remains immediate before the
 sale starts, but takes the live `FeePolicy`; every rate must be at or below
@@ -795,7 +798,7 @@ All times are Unix milliseconds from `Clock`.
 - `blast_presale::blast_presale::settle`: from `now >= end_ms`, at any later time, or earlier once the sale can close
   early.
 - Migration: any time while `Funded`, including after the LP deadline, until someone cancels.
-- `blast_presale::blast_presale::cancel_unlaunched`: from `now >= LP deadline`. The 7-day minimum means a funded
+- `blast_presale::blast_presale::cancel_unlaunched`: after the notice or at the 24-hour hard stop. The 7-day minimum means a funded
   sale stays migratable for at least a week after its end.
 - Vesting starts at migration for recipients and at each claim for participants.
 - `blast_presale::blast_presale::set_partner` needs the policy's partner list to accept the
@@ -1002,9 +1005,11 @@ maps each code to its name. Common ones by flow:
 - `min_commitment × max_participants` must reach the raise; size the policy before creating.
 - A cancelled sale's tokens are locked forever and its supply is already fixed or burn-only; the
   coin type cannot run another sale.
-- Payouts are pushed to recipients in the same transaction. If a regulated Quote's issuer blocks a
-  recipient, the paying transaction can abort: a blocked raise recipient can stall migration until
-  the LP deadline, and a blocked address route stalls that vault's collections.
+- Outright raise recipients and Quote fee recipients receive owned payout credits at
+  migration or settlement. They withdraw separately. Individual participant refunds and
+  vesting claims still require an eligible coin recipient.
+- During an Anyone phase all commitment routes use that phase's minimum and participant
+  limit. The exception for filling the last hard-cap remainder still applies.
 - `Committed` has no wallet field; take the wallet from the transaction sender.
 
 ### Vendor venues: the Aftermath DAO-pool presale
@@ -1123,8 +1128,7 @@ refund. Blast charges nothing, and the minted tokens stay locked forever.
 
 **Who migrates a funded sale, and what if nobody does?** Anyone, through the venue whose ticket
 started the sale, at any time until the sale is cancelled. From the LP deadline (`end_ms +
-liquidity_window_ms`, at least 7 days) anyone may call `blast_presale::blast_presale::cancel_unlaunched` instead,
-which makes every commitment fully refundable.
+liquidity_window_ms`, at least 7 days) anyone may request cancellation. See the notice and hard stop above.
 
 **What is the PTB to start a sale on Cetus?** `creation_policy::venue_admission` for
 `blast_migrators::cetus::Venue` (returns the `VenueAdmission`), `blast_migrators::cetus::prepare`

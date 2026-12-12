@@ -13,9 +13,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, de::DeserializeOwned};
 use sui_types::{
     TypeTag,
-    base_types::{ObjectID, SequenceNumber},
+    base_types::{ObjectID, SequenceNumber, SuiAddress},
+    dynamic_field::derive_dynamic_field_id,
     move_package::MovePackage,
-    object::Object,
+    object::{Object, Owner},
     parse_sui_type_tag,
 };
 
@@ -23,8 +24,8 @@ use crate::{Harness, Outcome};
 
 // === Pinned venue packages (see `fork/fetch.py`) ===
 
-pub const CETUS: &str = "0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084";
-pub const LP_BURN: &str = "0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9";
+pub const CETUS: &str = "0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd";
+pub const LP_BURN: &str = "0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142";
 pub const BLUEFIN: &str = "0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c";
 pub const USDC: &str = "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC";
 
@@ -325,6 +326,20 @@ pub struct BurnRecord {
     pub burned_position_id: ObjectID,
     pub position_id: ObjectID,
     pub pool_id: ObjectID,
+}
+
+/// Read Bluefin's persisted Field<String, address> after the migration transaction commits.
+/// A successful pool creation alone does not establish who controls its rewards.
+pub fn assert_bluefin_manager_surrendered(h: &Harness, pool: ObjectID) -> Result<()> {
+    let name = "manager";
+    let key = tag("0x1::string::String");
+    let field = derive_dynamic_field_id(pool, &key, &bcs::to_bytes(name)?)?;
+    ensure!(h.object(pool).is_shared(), "the migrated Bluefin pool must be shared");
+    ensure!(h.object(field).owner() == &Owner::ObjectOwner(pool.into()), "wrong manager field owner");
+    let (id, stored_name, manager): (ObjectID, String, SuiAddress) = bcs::from_bytes(&h.contents(field))?;
+    ensure!(id == field && stored_name == name, "wrong Bluefin manager field");
+    ensure!(manager == SuiAddress::ZERO, "Bluefin pool {pool} retained manager {manager}");
+    Ok(())
 }
 
 #[derive(Deserialize)]

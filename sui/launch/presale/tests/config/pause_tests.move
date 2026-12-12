@@ -43,7 +43,7 @@ fun stale_version_is_rejected_before_the_delay_gate() {
     let mut f = release_fixture_with(
         creation_policy::new_publication_for_testing(&mut tx_context::dummy()),
     );
-    f.version.set_version_for_testing(2);
+    f.version.set_version_for_testing(1);
     f.unpause(constants::create_pause_bit!());
     abort
 }

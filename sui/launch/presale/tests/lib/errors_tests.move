@@ -49,8 +49,9 @@ fun error_registry_is_stable() {
         errors::sale_token_not_unregulated!(),
         errors::above_fee_policy!(),
         errors::protocol_fees_increased!(),
+        errors::quote_currency_required!(),
     ];
-    assert_eq!(codes.length(), 39);
+    assert_eq!(codes.length(), 40);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

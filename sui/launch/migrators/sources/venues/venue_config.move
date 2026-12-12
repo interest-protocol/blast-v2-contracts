@@ -51,6 +51,11 @@ public(package) fun add_value<Key: copy + drop + store, Value: store>(
     self.id.add_dynamic_field(key, value);
 }
 
+/// A recovered launch may arrive without a prior Bluefin preparation.
+public(package) fun has_value<Key: copy + drop + store>(self: &VenueConfig, key: Key): bool {
+    dynamic_field::exists(&self.id, key)
+}
+
 /// Borrows the record added under `key`.
 public(package) fun value<Key: copy + drop + store, Value: store>(
     self: &VenueConfig,

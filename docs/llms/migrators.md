@@ -82,8 +82,8 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
   venue's key: the Cetus migration liquidity is also burned through Cetus LP Burn, whose
   `CetusLPBurnProof` can only collect fees.
 - **Venue operators.** Cetus's pool-manager role can create a reserved pair's pool without the
-  coin's `PoolCreationCap`. If it does so first, Cetus migration aborts, and only a migrators
-  upgrade could recover the sale. If Cetus stops registering the sale's tick spacing, migration
+  coin's `PoolCreationCap`. If it does so first, Cetus migration aborts, and a launch can use delayed
+  venue recovery. A funded presale retains its bounded refund exit. If Cetus stops registering the sale's tick spacing, migration
   aborts and the sale stays ready to migrate.
 - **Auto-LP price-move skim.** Auto-LP adds at the pool's current price. A caller can move the price
   in the same transaction, compound, and move it back, skimming part of that call's auto-LP amount.
@@ -96,7 +96,8 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
 
 1. **Prepare** (creation PTB): the venue records the coin's tier in `VenueConfig` and returns a
    `VenueTicket<Meme, Quote>`; the product's `new` redeems it and stores the venue. A coin is
-   prepared once: its records are write-once.
+   prepared once. The records are write-once. A later call can reissue a lost ticket
+   while the creator still holds the seal.
 2. **Sale**: the launch trades until `MigrationReady`, or the presale fills (product guides).
 3. **Migrate**: in one PTB the product's `migrate` returns the sale's `Migration`, and the venue's
    `migrate` redeems it, creates the pool, and creates and shares the vault. A `Migration` cannot be
@@ -199,13 +200,12 @@ Bluefin pools always have Meme as coin A: `Pool<Meme, Quote>`.
    `Currency<Quote>`, Bluefin `GlobalConfig` (mutable), `VaultRegistry` (mutable), the vault
    `PackageVersion`, `Treasury`, the `Coin<SUI>` fee (by value), and `Clock`.
 
-Inside the call: it redeems the `Migration` as above; reads the coin's tier from `VenueConfig`;
-creates `Pool<Meme, Quote>` at the tier, named `MEME-QUOTE` from the two Coin Registry symbols, with
-no Meme icon and the Quote's icon; opens a position across the widest tick range Bluefin's
-configured bounds allow at that spacing; seeds it with the handed-off balances; creates the vault
-with the position and Bluefin's leftovers (residuals, settled by the terms) and shares it; and
-shares the pool. The caller receives no object, but Bluefin records the caller as the new pool's
-manager, a Bluefin role limited to the pool's reward emissions and to handing the role on.
+The call redeems the hand-off and uses the prepared tier. When a recovered launch has no
+Bluefin record, the tier is spacing 60 and fee rate 3,000. Both symbols must fit 32 bytes.
+The pool uses both symbols and empty icons. Before opening the full-range position, Blast
+sets the pool manager to `0x0`. The caller retains no manager authority. The position and
+residuals follow the vault terms. External reward emissions for locked positions and auto-LP
+are forfeited on both venues. Do not fund those rewards.
 
 #### Collect LP fees (anyone)
 
@@ -318,7 +318,7 @@ relink of this package. `blast_admin::package_admin::schedule_make_immutable` sc
 `blast_admin::package_admin::make_immutable` executes only from this package's own code (a later
 upgrade must add that wrapper);
 `blast_admin::package_admin::schedule_upgrade_delay` changes the notice. The package defines no
-pause bits: migration stops with the product's migration pause bit, and buybacks with the vault's
+pause bits: migration stops with the product's migration pause bit, and collections and buybacks with the vault's
 admin pause bit.
 
 ### Economics
@@ -364,7 +364,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 
 ### Time rules
 
-- Preparation happens only in the sale's creation PTB; the tier never changes afterwards.
+- Prepare in the sale's creation PTB. The pair and tier stay fixed on retry.
 - The venue adds no migration deadline: the product decides when its `migrate` may return a
   `Migration`, and its migration pause bit stops it.
 - A proposed fee split waits a fixed 48 hours; once ready it stays ready until someone settles and
@@ -425,9 +425,10 @@ the same transactions.
 
 ### Pitfalls
 
-- Calling `prepare` outside the creation PTB. The `VenueTicket` cannot be stored, so prepare and the
-  product's creation calls (for a launch, `launch::new`, `launch::finalize`, and `launch::share`)
-  share one PTB.
+- Consuming a ticket without starting a sale. The holder of the still-sealed cap can
+  call `prepare` again with the same pair and tier. Cetus requires a fresh venue admission.
+  Neither venue emits a second tier or reservation event. A missing pair marker or a different
+  Quote aborts with `EWrongCoinPair`. A changed tier aborts with `EInvalidTier`.
 - Passing the sealed `TreasuryCap` by value to `prepare`. Cetus takes it by mutable reference and
   Bluefin by immutable reference; the product's `new` takes it by value afterwards.
 - Preparing on Cetus without the product's admission of the venue, or with another product's
@@ -482,7 +483,7 @@ in one PTB. After 48 hours anyone applies it with the venue's `settle_and_apply_
 first settles fees under the old split.
 
 **Does pausing a product stop collections?** No. A product's migration pause stops new migrations
-only; fee collection never pauses, and buybacks stop only with the vault's admin pause.
+only. The vault admin pause stops fee collection, split settlement and buybacks.
 
 **Why might a Cetus migration fail?** Cetus no longer registers the tick spacing, Cetus's
 pool-manager role created the pair's pool first, the vault registry does not admit the venue or the

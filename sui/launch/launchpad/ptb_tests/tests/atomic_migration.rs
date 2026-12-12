@@ -63,6 +63,7 @@ const BID: u64 = 1_000_000;
 const INVALID_LAUNCH_LIFECYCLE: u64 = 12;
 const OPENING_ROUND_ENDED: u64 = 15;
 const OPENING_ROUND_NOT_ENDED: u64 = 16;
+const CREATOR_CAP_NOT_LIVE: u64 = 18;
 const INVALID_CREATOR_RECIPIENT: u64 = 20;
 const ZERO_OPENING_ROUND_BID: u64 = 29;
 /// `blast_admin::errors` codes, raised by `blast_admin::package_version`.
@@ -478,8 +479,14 @@ fn cap_recipient_schedules_enforce_live_roles_and_roll_back_failed_replacements(
         ("creator_metadata_cap", "CreatorMetadataCap", "CreatorMetadataCapReassignment", "CreatorMetadataCapReassigned"),
     ] {
         let launch = w.open_launch(NO_OPENING_ROUND)?;
-        let watched = [launch.launch, launch.currency, w.version, w.acl, w.admin_cap, w.config];
+        let watched = [launch.launch, launch.currency, w.version, w.acl, w.admin_cap, w.config, w.runtime];
         let owners = [w.h.sender, recipient];
+        let blast = w.blast;
+        let unavailable = || Expected::Abort { package: blast, module: "launch", code: CREATOR_CAP_NOT_LIVE };
+        // Neither single-cap claim is available before reassignment.
+        let premature = w.remaining_cap_claim(&launch, cap)?;
+        w.h.assert_rolled_back(premature, unavailable(), &watched, &owners)?;
+
         // A real live AdminCap with other roles cannot schedule either cap replacement.
         let mut b = ProgrammableTransactionBuilder::new();
         w.append_cap_recipient(&mut b, &launch, cap, "CreatorAdmin", recipient)?;
@@ -530,7 +537,7 @@ fn cap_recipient_schedules_enforce_live_roles_and_roll_back_failed_replacements(
         w.h.assert_rolled_back(b.finish(),
             Expected::Abort { package: w.admin, module: "blast_acl", code: 5 }, &watched, &owners)?;
 
-        // Revocation blocks new schedules; accepted proposals remain permissionlessly applicable.
+        // Revocation blocks new schedules; only the nominated recipient can accept the proposal.
         w.h.sim.advance_clock(Duration::from_millis(ADMIN_DELAY_MS));
         let mut b = ProgrammableTransactionBuilder::new();
         let launch_arg = b.obj(w.h.shared(launch.launch, true))?;
@@ -538,7 +545,10 @@ fn cap_recipient_schedules_enforce_live_roles_and_roll_back_failed_replacements(
         let clock = b.obj(w.h.shared(SUI_CLOCK_OBJECT_ID, false))?;
         call(&mut b, w.blast, "launch", &format!("apply_{cap}_reassignment"),
             vec![launch.meme.clone(), sui()], vec![launch_arg, version, clock]);
-        let applied = w.h.execute(b.finish())?;
+        let pt = b.finish();
+        w.h.assert_rolled_back(pt.clone(),
+            Expected::Abort { package: w.blast, module: "launch", code: 25 }, &watched, &owners)?;
+        let applied = w.h.impersonate(recipient, pt)?;
         applied.assert_success();
         assert_eq!(applied.payload_names(w.blast), [reassigned_name]);
         let changes: Vec<ActionApplied<SuiAddress>> = applied.delayed("ActionApplied", "launch", key)?;
@@ -555,6 +565,22 @@ fn cap_recipient_schedules_enforce_live_roles_and_roll_back_failed_replacements(
             [bcs::to_bytes(&(launch.launch, caps[0], recipient))?.as_slice()]);
         let other_cap = if cap_type == "CreatorMetadataCap" { "CurveFeeCap" } else { "CreatorMetadataCap" };
         assert!(applied.created(&w.h, "creator_authority", other_cap).is_empty());
+
+        // Asking for the reassigned cap must leave the original creator's claim intact.
+        let wrong = w.remaining_cap_claim(&launch, cap)?;
+        w.h.assert_rolled_back(wrong, unavailable(), &watched, &owners)?;
+        let missing = if cap == "curve_fee_cap" { "creator_metadata_cap" } else { "curve_fee_cap" };
+        let claim = w.remaining_cap_claim(&launch, missing)?;
+        let claimed = w.h.execute(claim.clone())?;
+        claimed.assert_success();
+        let issued = claimed.created(&w.h, "creator_authority", other_cap);
+        assert_eq!(issued.len(), 1);
+        assert!(claimed.created(&w.h, "creator_authority", cap_type).is_empty());
+        assert_eq!(w.h.object(issued[0]).owner().get_address_owner_address()?, w.h.sender);
+        assert_eq!(w.h.object(caps[0]).owner().get_address_owner_address()?, recipient);
+        let ids = if cap == "curve_fee_cap" { (caps[0], issued[0]) } else { (issued[0], caps[0]) };
+        assert_eq!(claimed.events_of("events", "CreatorCapsClaimed"), [bcs::to_bytes(&ids)?.as_slice()]);
+        w.h.assert_rolled_back(claim, unavailable(), &watched, &owners)?;
     }
     Ok(())
 }
@@ -771,7 +797,7 @@ fn failed_migration_ptbs_commit_nothing_and_one_ptb_completes_atomically() -> Re
     let paid: MigrationAllocationPaid = bcs::from_bytes(paid[0])?;
     assert_eq!((paid.launch_id, paid.destination), (a.launch, DESTINATION.into()));
     assert!(paid.meme > 0 && paid.quote > 0);
-    assert_eq!(outcome.coins_created_for(&w.h, DESTINATION.into()), w.coins(&a, paid.meme, paid.quote));
+    assert_eq!(outcome.payouts_created_for(&w.h, DESTINATION.into(), sui()), w.coins(&a, paid.meme, paid.quote));
     let accrued = outcome.events_of("events", "ProtocolFeesAccrued");
     assert_eq!(accrued.len(), 1);
     let accrued: ProtocolFeesAccrued = bcs::from_bytes(accrued[0])?;
@@ -1609,23 +1635,33 @@ impl World {
         ]))
     }
 
-    /// The creator, the sender, claims both creator capabilities and keeps them; returns the
-    /// curve-fee cap.
-    fn claim_curve_fee_cap(&mut self, launch: &Launch) -> Result<ObjectID> {
-        let mut builder = ProgrammableTransactionBuilder::new();
+    fn append_creator_claim(
+        &self,
+        builder: &mut ProgrammableTransactionBuilder,
+        launch: &Launch,
+        function: &str,
+    ) -> Result<Argument> {
         let launch_arg = builder.obj(self.h.shared(launch.launch, true))?;
         let version = builder.obj(self.h.shared(self.version, false))?;
         let runtime = builder.obj(self.h.shared(self.runtime, false))?;
         let none = builder.pure(Option::<Vec<u8>>::None)?;
         let clock = builder.obj(self.h.shared(SUI_CLOCK_OBJECT_ID, false))?;
-        let Argument::Result(caps) = call(
-            &mut builder,
-            self.blast,
-            "launch",
-            "claim_creator_caps",
-            vec![launch.meme.clone(), sui()],
-            vec![launch_arg, version, runtime, none, clock],
-        ) else {
+        Ok(call(builder, self.blast, "launch", function, vec![launch.meme.clone(), sui()],
+            vec![launch_arg, version, runtime, none, clock]))
+    }
+
+    fn remaining_cap_claim(&self, launch: &Launch, cap: &str) -> Result<ProgrammableTransaction> {
+        let mut builder = ProgrammableTransactionBuilder::new();
+        let cap = self.append_creator_claim(&mut builder, launch, &format!("claim_remaining_{cap}"))?;
+        builder.transfer_args(self.h.sender, vec![cap]);
+        Ok(builder.finish())
+    }
+
+    /// The creator, the sender, claims both creator capabilities and keeps them; returns the
+    /// curve-fee cap.
+    fn claim_curve_fee_cap(&mut self, launch: &Launch) -> Result<ObjectID> {
+        let mut builder = ProgrammableTransactionBuilder::new();
+        let Argument::Result(caps) = self.append_creator_claim(&mut builder, launch, "claim_creator_caps")? else {
             unreachable!()
         };
         builder.transfer_args(self.h.sender, vec![Argument::NestedResult(caps, 0), Argument::NestedResult(caps, 1)]);

@@ -45,8 +45,8 @@ use blast_launchpad_ptb_tests::{
         BLUEFIN, BLUEFIN_MAX_SQRT_PRICE, BLUEFIN_MIN_SQRT_PRICE, BluefinPoolCreated, BurnPosition, BurnProof,
         BurnRecord, CETUS, CETUS_MAX_SQRT_PRICE, CETUS_MIN_SQRT_PRICE, CetusAddLiquidity, CetusCollectFee,
         CetusOpenPosition, CetusPoolState, CetusPosition, CreatePool, LiquidityProvided, MintPoolCreationCap,
-        RegisterPermissionPair, USDC, UserFeeCollected, apportion, cetus_name, expected_sqrt_price, id,
-        insert_snapshot, meme_is_cetus_a, sui, tag, venue_dependencies, venue_events,
+        RegisterPermissionPair, USDC, UserFeeCollected, apportion, assert_bluefin_manager_surrendered, cetus_name,
+        expected_sqrt_price, id, insert_snapshot, meme_is_cetus_a, sui, tag, venue_dependencies, venue_events,
     },
     publish_stack, sui_dir, unique_bps,
 };
@@ -252,6 +252,47 @@ fn cetus_pool_cannot_be_pre_created_before_prepare() -> Result<()> {
     w.report(format!("launch, graduate, migrate: migration created pool {}", migration.pool));
 
     w.print_report();
+    Ok(())
+}
+
+/// A discarded ticket must not strand the unique Cetus reservation.
+#[test]
+fn cetus_recovers_a_discarded_ticket_only_at_the_reserved_tier() -> Result<()> {
+    let mut w = World::new(Case::CetusMemeA)?;
+    let ticket = w.publish_ticket()?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let version = w.shared(&mut b, w.migrators_version, false)?;
+    let venue_config = w.shared(&mut b, w.venue_config, true)?;
+    let config = w.shared(&mut b, w.config, false)?;
+    let cetus_config = w.shared(&mut b, w.venue("cetus_global_config"), false)?;
+    let pools = w.shared(&mut b, w.venue("cetus_pools"), true)?;
+    let sealed = b.obj(w.h.owned(ticket.sealed_treasury_cap))?;
+    let witness = tag(&format!("{}::cetus::Venue", w.migrators));
+    let admission = call(&mut b, w.blast, "launch_config", "venue_admission", vec![witness], vec![config]);
+    let spacing = b.pure(w.cetus_tier.0)?;
+    let pair = vec![ticket.meme.clone(), w.quote()];
+    let prepared = call(&mut b, w.migrators, "cetus", "prepare", pair.clone(),
+        vec![version, venue_config, cetus_config, pools, sealed, admission, spacing]);
+    call(&mut b, w.core, "migration", "redeem_ticket", pair, vec![prepared]);
+    let first = w.h.execute(b.finish())?;
+    first.assert_success();
+    ensure!(w.events::<CetusPoolReserved>(&first, "CetusPoolReserved").len() == 1);
+
+    let split = initial_split();
+    let changed = w.create_launch_pt(&ticket, &split, (CETUS_UNADMITTED_SPACING, 0))?;
+    let watched = [
+        ticket.ticket, ticket.sealed_treasury_cap, ticket.currency, w.venue_config, w.venue("cetus_pools"),
+    ];
+    let expected = Expected::Abort { package: w.migrators, module: "cetus", code: INVALID_TIER };
+    w.h.assert_rolled_back(changed, expected, &watched, &[w.h.sender])?;
+
+    let retry = w.create_launch_pt(&ticket, &split, w.cetus_tier)?;
+    let created = w.h.execute(retry)?;
+    created.assert_success();
+    ensure!(created.created(&w.h, "launch", "Launch").len() == 1);
+    ensure!(created.consumed(ticket.sealed_treasury_cap));
+    ensure!(w.events::<CetusPoolReserved>(&created, "CetusPoolReserved").is_empty());
+    ensure!(venue_events::<MintPoolCreationCap>(&created, "factory", "MintPoolCreationCap").is_empty());
     Ok(())
 }
 
@@ -1431,7 +1472,7 @@ impl World {
         ensure!(paid.len() == 1 && paid[0].destination == DESTINATION.into());
         ensure!((paid[0].meme, paid[0].quote) == (ATOMIC_SUPPLY / 20, self.target() / 20));
         ensure!(
-            outcome.coins_created_for(&self.h, DESTINATION.into())
+            outcome.payouts_created_for(&self.h, DESTINATION.into(), self.quote())
                 == self.coins(launch, paid[0].meme, paid[0].quote)
         );
         let accrued: Vec<ProtocolFeesAccrued> = self.launchpad_events(&outcome, "ProtocolFeesAccrued");
@@ -1484,7 +1525,7 @@ impl World {
         ensure!(vault.fee_split.delay_ms == VAULT_FEE_DELAY_MS && vault.fee_split.pending.is_none());
         // Residuals go to the treasury at once: the ledger keeps nothing.
         ensure!((vault.protocol.meme, vault.protocol.quote, vault.protocol.sui) == (0, 0, 0));
-        ensure!(outcome.coins_created_for(&self.h, LP_PROTOCOL.into()) == self.coins(launch, residual.0, residual.1));
+        ensure!(outcome.payouts_created_for(&self.h, LP_PROTOCOL.into(), self.quote()) == self.coins(launch, residual.0, residual.1));
         let paid_to_treasury: Vec<ProtocolFeesPaid> =
             self.package_events(&outcome, self.core, "blast_core_events", "ProtocolFeesPaid");
         if residual == (0, 0) {
@@ -1548,6 +1589,7 @@ impl World {
         } else {
             let pools: Vec<BluefinPoolCreated> = venue_events(&outcome, "events", "PoolCreated");
             ensure!(pools.len() == 1 && pools[0].id == m.pool);
+            assert_bluefin_manager_surrendered(&self.h, m.pool)?;
             ensure!(
                 (pools[0].tick_spacing, pools[0].fee_rate) == (BLUEFIN_TICK_SPACING, BLUEFIN_FEE_RATE),
                 "pool at the launch's tier"
@@ -1836,7 +1878,7 @@ impl World {
                 bcs::from_bytes(&self.h.contents(self.migrators_version))?;
             let mut stale = original.clone();
             stale.data.try_as_move_mut().expect("PackageVersion")
-                .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, 2u64))?);
+                .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, 1u64))?);
             self.h.insert(stale);
             let stale_apply = self.collect_pt(launch, m, m.pool, update)?;
             self.h.assert_rolled_back(stale_apply, Expected::Abort {package: self.admin, module: "package_version", code: 9},
@@ -1906,7 +1948,7 @@ impl World {
             }
         }
         for (payee, (meme, quote)) in payees {
-            ensure!(outcome.coins_created_for(&self.h, payee) == self.coins(launch, meme, quote), "{payee} paid");
+            ensure!(outcome.payouts_created_for(&self.h, payee, self.quote()) == self.coins(launch, meme, quote), "{payee} paid");
         }
         // Fixture trades stay within these broad bounds around the seed price.
         // Production keepers must use a trusted external quote and their max slippage.
@@ -2142,10 +2184,15 @@ impl World {
             ensure!(proposals[0].delay_ms == 172_800_000, "recipient-only schedules retain the applied delay");
         }
         let pair = self.pair(launch);
-        blast_launchpad_ptb_tests::apply_admin_changes(&mut self.h, vec![
-            (self.blast, "launch", "apply_curve_fee_cap_reassignment", pair.clone(), launch.launch, self.version),
-            (self.blast, "launch", "apply_creator_metadata_cap_reassignment", pair, launch.launch, self.version),
-        ])?;
+        self.h.sim.advance_clock(std::time::Duration::from_millis(172_800_000));
+        let mut b = ProgrammableTransactionBuilder::new();
+        let launch_arg = self.shared(&mut b, launch.launch, true)?;
+        let version = self.shared(&mut b, self.version, false)?;
+        let clock = self.clock(&mut b)?;
+        for name in ["apply_curve_fee_cap_reassignment", "apply_creator_metadata_cap_reassignment"] {
+            call(&mut b, self.blast, "launch", name, pair.clone(), vec![launch_arg, version, clock]);
+        }
+        self.h.impersonate(CAP_HOLDER.into(), b.finish())?.assert_success();
 
         let owners = [self.h.sender, LP_PROTOCOL.into(), RECIPIENT_C.into()];
         let blast = self.blast;

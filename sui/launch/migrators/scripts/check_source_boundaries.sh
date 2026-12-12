@@ -187,6 +187,7 @@ events:package:fun bluefin_pool_tier_recorded<Meme, Quote>(tick_spacing: u32, fe
 events:package:fun cetus_pool_reserved<Meme, Quote>(pool_creation_cap_id: ID, tick_spacing: u32)
 venue_config:package:fun add_object<Key: copy + drop + store, Object: key + store>( self: &mut VenueConfig, key: Key, object: Object, )
 venue_config:package:fun add_value<Key: copy + drop + store, Value: store>( self: &mut VenueConfig, key: Key, value: Value, )
+venue_config:package:fun has_value<Key: copy + drop + store>(self: &VenueConfig, key: Key): bool
 venue_config:package:fun object<Key: copy + drop + store, Object: key + store>( self: &VenueConfig, key: Key, ): &Object
 venue_config:package:fun value<Key: copy + drop + store, Value: store>( self: &VenueConfig, key: Key, ): &Value
 EOF
@@ -291,8 +292,8 @@ for module in $matrix_venue_modules; do
 done
 [[ -n "$(find "$PACKAGE_DIR/interfaces" -mindepth 1 -maxdepth 1 -printf '%f\n')" \
     && -z "$(find "$PACKAGE_DIR/interfaces" -mindepth 1 -maxdepth 1 -printf '%f\n' \
-        | rg -v '^cetus(_[a-z_]+)?$')" ]] || \
-    fail "only Cetus packages may have local venue interfaces; an excluded venue keeps no interface"
+        | rg -v '^(bluefin|cetus(_[a-z_]+)?)$')" ]] || \
+    fail "only Bluefin and Cetus packages may have local venue interfaces; an excluded venue keeps no interface"
 # A sealed witness never leaves its venue: no venue function, whatever its visibility, names the
 # witness in its signature, so none returns it or fills a caller's container with it. Only the
 # two `prepare` routes return a ticket, and no route returns the hand-off.
@@ -443,6 +444,7 @@ require_text "$(move_facts "$VENUE_CONFIG_SOURCE" \
     "VenueConfig must expose exactly its package-only object and record functions" <<'EOF'
 package:fun add_object<Key: copy + drop + store, Object: key + store>( self: &mut VenueConfig, key: Key, object: Object, )
 package:fun add_value<Key: copy + drop + store, Value: store>( self: &mut VenueConfig, key: Key, value: Value, )
+package:fun has_value<Key: copy + drop + store>(self: &VenueConfig, key: Key): bool
 package:fun object<Key: copy + drop + store, Object: key + store>( self: &VenueConfig, key: Key, ): &Object
 package:fun value<Key: copy + drop + store, Value: store>( self: &VenueConfig, key: Key, ): &Value
 private:fun init(ctx: &mut TxContext)
@@ -454,14 +456,14 @@ if move_norm "$VENUE_CONFIG_SOURCE" | rg '\bborrow_mut\b|_field_mut\b|\bremove(_
         "$SOURCE_DIR"; then
     fail "venue entries must be write-once, and no admin tier or reservation policy may return"
 fi
-# Only the two preparations write records, and only the two migrations read them.
+# Only the two preparations write records, and only preparation retries and migrations read them.
 venue_record_sites="$(for module in bluefin cetus; do
     move_facts "$SOURCE_DIR/venues/${module}.move" | awk -F'\t' -v module="$module" '
         $1 == "FN" && $6 == 0 && index($10, "venue_config.add_value(") > 0 { print module ":" $2 " adds" }
         $1 == "FN" && $6 == 0 && index($10, "venue_config.value(") > 0 { print module ":" $2 " reads" }'
 done | LC_ALL=C sort | tr '\n' ' ')"
-[[ "$venue_record_sites" == 'bluefin:migrate reads bluefin:prepare adds cetus:migrate reads cetus:prepare adds ' ]] || \
-    fail "only each venue's prepare may record its tier and only its migrate may read it (found: ${venue_record_sites:-none})"
+[[ "$venue_record_sites" == 'bluefin:migrate reads bluefin:prepare adds bluefin:prepare reads cetus:migrate reads cetus:prepare adds cetus:prepare reads ' ]] || \
+    fail "only each venue's prepare may record its tier and only its prepare and migrate may read it (found: ${venue_record_sites:-none})"
 
 # === Bluefin ===
 
@@ -485,7 +487,7 @@ bluefin_body() {
     awk -F'\t' -v name="$1" '$1 == "FN" && $2 == name { print $10 }' <<<"$bluefin_facts" \
         | tr -d '[:space:]' | sed 's/,)/)/g'
 }
-[[ "$(bluefin_body prepare)" == 'migrators_version.assert_current(constants::version!());assert!(tick_spacing>0&&tick_spacing<=constants::bluefin_max_tick_spacing!()&&fee_rate>0&&fee_rate<=constants::bluefin_max_fee_rate!(),blast_migrators::errors::invalid_tier!());assert!(currency.symbol().length()<=constants::max_meme_symbol_length!(),blast_migrators::errors::symbol_too_long!());venue_config.add_value(PoolTierKey<Meme>(),PoolTier{tick_spacing,fee_rate});events::bluefin_pool_tier_recorded<Meme,Quote>(tick_spacing,fee_rate);migration::issue_ticket(Venue())' ]] \
+[[ "$(bluefin_body prepare)" == 'migrators_version.assert_current(constants::version!());assert!(tick_spacing>0&&tick_spacing<=constants::bluefin_max_tick_spacing!()&&fee_rate>0&&fee_rate<=constants::bluefin_max_fee_rate!(),blast_migrators::errors::invalid_tier!());assert!(currency.symbol().length()<=constants::max_meme_symbol_length!(),blast_migrators::errors::symbol_too_long!());letpair=PreparedPairKey<Meme,Quote>();if(venue_config.has_value(PoolTierKey<Meme>())){assert!(venue_config.has_value(pair),blast_migrators::errors::wrong_coin_pair!());lettier:PoolTier=*venue_config.value(PoolTierKey<Meme>());assert!(tier==PoolTier{tick_spacing,fee_rate},blast_migrators::errors::invalid_tier!());}else{venue_config.add_value(PoolTierKey<Meme>(),PoolTier{tick_spacing,fee_rate});venue_config.add_value(pair,true);events::bluefin_pool_tier_recorded<Meme,Quote>(tick_spacing,fee_rate);};migration::issue_ticket(Venue())' ]] \
     && [[ "$(move_production_type PoolTier <<<"$bluefin_facts")" == 'struct PoolTier has copy, drop, store { tick_spacing: u32, fee_rate: u64, }' ]] \
     && [[ "$(constant_body bluefin_max_tick_spacing)" == '400' ]] \
     && [[ "$(constant_body bluefin_max_fee_rate)" == '20_000' ]] \
@@ -496,7 +498,7 @@ bluefin_migrate_body="$(bluefin_body migrate)"
 # hand-off, creates the named pool priced from the handed-off balances with the caller's whole
 # creation fee, opens and seeds a full-range position, creates and shares the vault holding the
 # position under the redeemed terms, then shares the pool.
-[[ "$bluefin_migrate_body" == 'migrators_version.assert_current(constants::version!());let(meme,quote,terms)=migration.redeem(Venue());letPoolTier{tick_spacing,fee_rate}=*venue_config.value(PoolTierKey<Meme>());let(lower_tick,upper_tick)=bluefin_config.full_range_tick_range(tick_spacing);letmutpool=pool::create_pool_and_get_object<Meme,Quote,SUI>(clock,bluefin_config,currency.pool_name(quote_currency),b"",currency.symbol().into_bytes(),currency.decimals(),b"",quote_currency.symbol().into_bytes(),quote_currency.decimals(),quote_currency.icon_url().into_bytes(),tick_spacing,fee_rate,migration::sqrt_price_x64(meme.value(),quote.value(),true),creation_fee.into_balance(),ctx);letmutposition=pool::open_position(bluefin_config,&mutpool,lower_tick,upper_tick,ctx);let(residual_meme,residual_quote)=pool.seed(bluefin_config,&mutposition,meme,quote,clock);letpool_id=position.pool_id();letliquidity=position.liquidity();vault::new<Meme,Quote,_>(registry,&Venue(),vault_version,terms,pool_id,ctx).share_with_position(&Venue(),treasury,position,liquidity,residual_meme,residual_quote,ctx);pool.share_pool_object();' ]] \
+[[ "$bluefin_migrate_body" == 'migrators_version.assert_current(constants::version!());assert!(currency.symbol().length()<=constants::max_meme_symbol_length!()&&quote_currency.symbol().length()<=constants::max_meme_symbol_length!(),blast_migrators::errors::symbol_too_long!());let(meme,quote,terms)=migration.redeem(Venue());letPoolTier{tick_spacing,fee_rate}=if(venue_config.has_value(PoolTierKey<Meme>())){*venue_config.value(PoolTierKey<Meme>())}else{PoolTier{tick_spacing:60,fee_rate:3_000}};let(lower_tick,upper_tick)=bluefin_config.full_range_tick_range(tick_spacing);letmutpool=pool::create_pool_and_get_object<Meme,Quote,SUI>(clock,bluefin_config,currency.pool_name(quote_currency),b"",currency.symbol().into_bytes(),currency.decimals(),b"",quote_currency.symbol().into_bytes(),quote_currency.decimals(),b"",tick_spacing,fee_rate,migration::sqrt_price_x64(meme.value(),quote.value(),true),creation_fee.into_balance(),ctx);pool::set_manager(bluefin_config,&mutpool,@0x0,ctx);letmutposition=pool::open_position(bluefin_config,&mutpool,lower_tick,upper_tick,ctx);let(residual_meme,residual_quote)=pool.seed(bluefin_config,&mutposition,meme,quote,clock);letpool_id=position.pool_id();letliquidity=position.liquidity();vault::new<Meme,Quote,_>(registry,&Venue(),vault_version,terms,pool_id,ctx).share_with_position(&Venue(),treasury,position,liquidity,residual_meme,residual_quote,ctx);pool.share_pool_object();' ]] \
     && [[ "$(bluefin_body full_range_tick_range)" == 'let(minimum_tick,maximum_tick)=bluefin_config.get_tick_range();letspacing=i32::from(tick_spacing);(minimum_tick.div(spacing).mul(spacing).as_u32(),maximum_tick.div(spacing).mul(spacing).as_u32())' ]] || \
     fail "Bluefin migrate must redeem the hand-off, create and fund the pool, create and share the vault holding the position, then share the pool"
 # The pool and the position record no Meme icon, as Cetus: the position stores the URL it is given,
@@ -507,8 +509,8 @@ bluefin_migrate_body="$(bluefin_body migrate)"
 [[ "$(bluefin_body pool_name)" == 'letmutname=currency.symbol().into_bytes();name.append(b"_");name.append(quote_currency.symbol().into_bytes());name' \
     && "$(grep -o 'pool_name' <<<"$bluefin_migrate_body" | wc -l)" -eq 1 \
     && "$(move_norm "$BLUEFIN_SOURCE" | grep -o 'create_pool_and_get_object' | wc -l)" -eq 1 \
-    && "$(move_norm "$BLUEFIN_SOURCE" | grep -o 'icon_url()' | wc -l)" -eq 1 ]] || \
-    fail "bluefin::migrate must name the pool by the two symbols and pass an empty Meme icon URL"
+    && "$(move_norm "$BLUEFIN_SOURCE")" != *'icon_url()'* ]] || \
+    fail "bluefin::migrate must name the pool by the two symbols and omit both icon URLs"
 # The seed prefers to fix the side with more atoms, Meme on a tie, and fixes the other side when
 # Bluefin's own liquidity math, at the position's bounds and the new pool's price, says the
 # preferred side would overdraw its partner; nearly equal amounts can do that by one atom.
@@ -613,7 +615,7 @@ cetus_body() {
     awk -F'\t' -v name="$1" '$1 == "FN" && $2 == name && $6 == 0 { print $10 }' <<<"$cetus_facts" \
         | tr -d '[:space:]' | sed 's/,)/)/g'
 }
-[[ "$(cetus_body prepare)" == 'migrators_version.assert_current(constants::version!());let_=config::get_fee_rate(tick_spacing,cetus_config);letpool_creation_cap=factory::mint_pool_creation_cap(cetus_config,pools,sealed_treasury_cap.treasury_cap_mut(admission,Venue()),ctx);factory::register_permission_pair<Meme,Quote>(cetus_config,pools,tick_spacing,&pool_creation_cap,ctx);letpool_creation_cap_id=object::id(&pool_creation_cap);venue_config.add_object(CreationCapKey<Meme>(),pool_creation_cap);venue_config.add_value(PoolTierKey<Meme>(),tick_spacing);events::cetus_pool_reserved<Meme,Quote>(pool_creation_cap_id,tick_spacing);migration::issue_ticket(Venue())' ]] \
+[[ "$(cetus_body prepare)" == 'migrators_version.assert_current(constants::version!());let_=config::get_fee_rate(tick_spacing,cetus_config);lettreasury_cap=sealed_treasury_cap.treasury_cap_mut(admission,Venue());letpair=PreparedPairKey<Meme,Quote>();if(venue_config.has_value(PoolTierKey<Meme>())){assert!(venue_config.has_value(pair),blast_migrators::errors::wrong_coin_pair!());letspacing:u32=*venue_config.value(PoolTierKey<Meme>());assert!(spacing==tick_spacing,blast_migrators::errors::invalid_tier!());}else{letpool_creation_cap=factory::mint_pool_creation_cap(cetus_config,pools,treasury_cap,ctx);factory::register_permission_pair<Meme,Quote>(cetus_config,pools,tick_spacing,&pool_creation_cap,ctx);letpool_creation_cap_id=object::id(&pool_creation_cap);venue_config.add_object(CreationCapKey<Meme>(),pool_creation_cap);venue_config.add_value(PoolTierKey<Meme>(),tick_spacing);venue_config.add_value(pair,true);events::cetus_pool_reserved<Meme,Quote>(pool_creation_cap_id,tick_spacing);};migration::issue_ticket(Venue())' ]] \
     && [[ "$(cetus_body pool_creation_cap)" == 'venue_config.object(CreationCapKey<Meme>())' ]] || \
     fail "cetus::prepare must check Cetus registers the tick spacing, then mint the cap once, register the pair with it, store the cap and the tick spacing, record the reservation, and issue the ticket"
 pair_proof='letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();'
@@ -857,7 +859,7 @@ if rg -q 'PackageWitness\(\)' "$SOURCE_DIR" --glob '!blast_migrators.move' \
     || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 1 ]]; then
     fail "nothing may construct the package witness; the package defines no pause bits"
 fi
-[[ "$(constant_body version)" == '1' ]] || fail "Migrators must compile version one"
+[[ "$(constant_body version)" == '2' ]] || fail "Migrators must compile version two"
 
 # The roles are the core domain's ability-free role types, which its gate pins.
 CORE_ROLES="$(move_facts "$PACKAGE_DIR/../core/sources/blast_domain.move" \

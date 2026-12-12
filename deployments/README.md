@@ -218,3 +218,55 @@ The September 2026 OTC and vesting record retains its original repository URL
 and commit IDs as provenance. Their full Git history is imported here; see
 [utility verification](../docs/utilities.md). Consolidation does not publish,
 upgrade, or replace an on-chain package.
+
+## Release checks for shared administration consumers
+
+- Before granting roles, verify control of the live ACL root with a signed
+  challenge from the intended multisig. Verify the recipient before transfer.
+  Loss of the live root has no independent replacement path. Record separately
+  controlled upgrade and veto grants.
+- Verify that the package witness can be constructed by the consumer after
+  initialization. Check the native cap's package, initial version and compatible
+  policy before wrapping. Keep a nonzero upgrade notice and confirm no pending
+  reduction before releasing deposits or retiring authority.
+- Rehearse the exact next compiled version against the version advanced by
+  commit. Disclose the controlling multisigs and upgrade notice before issuance.
+- When destroying a managed cap, revoke the corresponding upgrade grant and
+  test pause release. Keep the delay guarded even after destruction. The shared
+  scheduler can still accept delay changes for a capless slot.
+- Confirm the partner company's control of the typed `PartnerCap` and receive
+  signed approval of its payout destination before registration or a change.
+  Recheck the applied values before product admission.
+- Before scheduling or applying a treasury destination, obtain proof of signing
+  control over the exact address and network. Check it again before withdrawal.
+  The treasury accepts a nonzero address without a recipient handshake.
+
+## Release checks for the proposed launch recovery changes
+
+1. Keep the published ACL and upgrade manager. Verify the existing role grants.
+   Reconcile the live native UpgradeCaps, pending digests, operational versions,
+   pause masks and dependency IDs against the records before scheduling anything.
+   Reject any artifact whose guarded version will differ from the committed version
+   after the upgrade. Rebuild and re-review if another upgrade lands first.
+2. For a fresh publication start with version one. Keep the publisher under approved
+   custody. Wrap the pristine cap immediately with its matching Publication.
+   Verify the shared admin, version and native cap ID before admission. Do not upgrade
+   a raw cap between publishing and wrapping. Quarantine a mismatched lineage.
+3. For an existing lineage pause affected paths, upgrade partners before core, then
+   relink the vault and both products against the reviewed dependencies. Relink the
+   migrators to that vault and the verified venue packages. Recheck all package
+   versions and active linkage before unpausing. Keep original type addresses.
+   Never reuse pre-review upgrade bytes or a pending digest built for earlier code.
+4. Require the fork checks in [ADR 0143](../docs/decisions/0143-launch-recovery-and-payouts.md).
+   Confirm client discovery and redemption of credits. Verify live Quote assets,
+   partner cap IDs, controlled recipient addresses and witness roles. Prepare and
+   consume a venue ticket atomically.
+5. Revalidate any previously listed presale Quote before activation. Delist invalid
+   entries and update admin clients to pass the matching Currency to `allow_quote`.
+   Confirm there are no abandoned legacy reservations. A missing pair marker
+   blocks ticket reissue and leaves normal migration unchanged.
+6. Before partner registration, cap scheduling and application run
+   `python3 scripts/check_partner_cap.py <cap_id> <expected_owner>` with Python 3.11+
+   using the managing address agreed independently with the partner. Check the ID
+   against the actual transaction or pending proposal. This reads mainnet and
+   rejects wrapped caps. Recheck after settlement because ownership can change.

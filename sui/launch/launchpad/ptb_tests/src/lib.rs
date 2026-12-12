@@ -54,6 +54,7 @@ const PINNED_SUI_REVISION: &str = "51d177ad7d65";
 pub const TEST_GENESIS_RECIPIENT: &str = "0xa";
 /// The upgrade delay each package's `package_admin::wrap` applies at publication.
 pub const PUBLICATION_UPGRADE_DELAY_MS: u64 = 172_800_000;
+pub const MIGRATORS_VERSION_UNDER_TEST: u64 = 2;
 
 /// Keep fixture output with its checkout even when Cargo's compiler cache is shared.
 pub fn test_work_dir() -> PathBuf {
@@ -740,6 +741,35 @@ impl Outcome {
             .collect()
     }
 
+    /// Outright payments create Meme coins and owner-bound Quote credits.
+    /// Require the right representation even when Quote is SUI.
+    pub fn payouts_created_for(
+        &self, harness: &Harness, owner: SuiAddress, quote: sui_types::TypeTag,
+    ) -> Vec<(String, u64)> {
+        let mut payments = Vec::new();
+        for (reference, created_owner) in self.effects.created() {
+            if created_owner != Owner::AddressOwner(owner) {
+                continue;
+            }
+            let object = harness.object(reference.0);
+            if let Some(asset) = object.coin_type_maybe() {
+                assert_ne!(asset.to_canonical_string(true), quote.to_canonical_string(true));
+                payments.push((asset.to_canonical_string(true), object.get_coin_value_unsafe()));
+            } else {
+                let value = object.data.try_as_move().expect("payout object");
+                let tag: StructTag = value.type_().clone().into();
+                assert_eq!((tag.module.as_str(), tag.name.as_str()), ("blast_partners", "PayoutCredit"));
+                assert_eq!(tag.type_params.as_slice(), std::slice::from_ref(&quote));
+                let (id, amount): (ObjectID, u64) = bcs::from_bytes(value.contents()).expect("credit balance");
+                assert_eq!(id, reference.0);
+                assert!(amount > 0);
+                payments.push((quote.to_canonical_string(true), amount));
+            }
+        }
+        payments.sort();
+        payments
+    }
+
     /// Canonical coin type and value of every coin this transaction created for `owner`, sorted.
     pub fn coins_created_for(&self, harness: &Harness, owner: SuiAddress) -> Vec<(String, u64)> {
         let mut coins: Vec<_> = self
@@ -1192,6 +1222,7 @@ impl Harness {
         ensure!(unpause_witness.ends_with("::blast_vault_package::PackageWitness"), "{unpause_witness}");
         self.assert_publication_upgrade_delay(package_admin[0])?;
 
+        self.seed_release_version(version[0], 2)?;
         Ok(VaultStack { package: vault, version: version[0], package_admin: package_admin[0], registry: registry[0] })
     }
 
@@ -1250,7 +1281,8 @@ impl Harness {
 
     /// Wraps the migrators' publication with its never-upgraded cap through `blast_admin`'s generic
     /// custody. The package defines no pause bits, so its version is shared unpaused at version
-    /// one with nothing to release.
+    /// one with nothing to release. The fork uses the current source, so seed the version
+    /// the migrators upgrade would activate before driving the venue callers.
     pub fn wrap_migrators(&mut self, admin: ObjectID, package: ObjectID, publication: &Outcome) -> Result<ObjectID> {
         ensure!(publication.created(self, "package_version", "PackageVersion").is_empty(), "no version before custody");
         let bootstrap = publication.created(self, "package_version", "Publication");
@@ -1270,12 +1302,27 @@ impl Harness {
         let package_admin = outcome.created(self, "package_admin", "PackageAdmin");
         ensure!(version.len() == 1 && package_admin.len() == 1);
         ensure!(self.object(version[0]).is_shared() && self.object(package_admin[0]).is_shared());
-        let (_, valid, paused, package_witness, stored_version): GenericPackageVersionContents =
+        let (id, valid, paused, package_witness, stored_version): GenericPackageVersionContents =
             bcs::from_bytes(&self.contents(version[0])).context("decode the migrators PackageVersion")?;
         ensure!((valid, paused, stored_version) == (0, 0, 1), "the migrators version defines no pause bits at version 1");
         ensure!(package_witness.ends_with("::blast_migrators::PackageWitness"), "{package_witness}");
         self.assert_publication_upgrade_delay(package_admin[0])?;
+        let mut current = self.object(version[0]);
+        current.data.try_as_move_mut().context("migrators PackageVersion")?
+            .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, package_witness, MIGRATORS_VERSION_UNDER_TEST))?);
+        self.insert(current);
         Ok(version[0])
+    }
+
+    /// Fixture only. Keep the published modules intact and simulate the post-upgrade
+    /// version after checking the actual v1 wrap. This does not exercise a native upgrade.
+    pub fn seed_release_version(&mut self, version: ObjectID, target: u64) -> Result<()> {
+        let (id, valid, paused, witness, _): GenericPackageVersionContents = bcs::from_bytes(&self.contents(version))?;
+        let mut current = self.object(version);
+        current.data.try_as_move_mut().context("PackageVersion")?
+            .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, target))?);
+        self.insert(current);
+        Ok(())
     }
 
     /// Releases `bits` of the presale through the real ACL: grants a fresh `AdminCap` the generic
