@@ -14,11 +14,12 @@ values between product and venue calls.
 Outright project allocations, opening-round refunds, vault address routes and treasury
 and partner Quote legs use `blast_partners::blast_partners::PayoutCredit<Quote>`. This
 also applies to SUI used as Quote. Zero amounts create nothing. Each key-only object
-contains its own balance. Its owner passes the object by value to
-`blast_partners::blast_partners::withdraw_credit<Quote>`. The function consumes the credit
-and transfers one coin to the signer. There is no alternate destination. Use an account
-that can sign. An issuer restriction can block that withdrawal while the separate
-allocation stays intact. A payment event records allocation. Verify the originating
+contains its own balance. Its owner passes the object by value and the shared Sui
+`DenyList` by immutable reference to `blast_partners::blast_partners::withdraw_credit<Quote>`.
+The function checks the signer against the legacy list, current and next epoch restrictions
+and both global pause settings. A restriction aborts the withdrawal and preserves the credit.
+On success it consumes the credit and returns a `Coin<Quote>`. Use, merge or transfer
+that coin in the same PTB. Use a recipient account that can sign. A payment event records allocation. Verify the originating
 product and transaction since anyone can issue a credit from their own balance.
 
 ### Units and payouts

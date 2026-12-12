@@ -341,7 +341,9 @@ that product's module with that product's own error.
   rounds down per asset and payment. Fractional dust stays with Blast.
 - The launch stack uses `credit_partner` for Quote and `pay` for the other legs.
   Each nonzero Quote payment creates a separate owned credit. The event records allocation.
-  The recipient must call `blast_partners::blast_partners::withdraw_credit<Quote>` per credit.
+  The recipient calls `blast_partners::blast_partners::withdraw_credit<Quote>` with each credit
+  and a read-only reference to the shared Sui `DenyList`. A restricted signer or global
+  pause blocks withdrawal. Use, merge or transfer the returned coin in the same PTB.
 - Before registration and any cap change, verify the live PartnerCap ID and current owner.
   On-chain registration records the ID without checking possession.
 - On Boosts, check acceptance before building a partnered trade; otherwise call

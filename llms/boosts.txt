@@ -1645,7 +1645,9 @@ that product's module with that product's own error.
   rounds down per asset and payment. Fractional dust stays with Blast.
 - The launch stack uses `credit_partner` for Quote and `pay` for the other legs.
   Each nonzero Quote payment creates a separate owned credit. The event records allocation.
-  The recipient must call `blast_partners::blast_partners::withdraw_credit<Quote>` per credit.
+  The recipient calls `blast_partners::blast_partners::withdraw_credit<Quote>` with each credit
+  and a read-only reference to the shared Sui `DenyList`. A restricted signer or global
+  pause blocks withdrawal. Use, merge or transfer the returned coin in the same PTB.
 - Before registration and any cap change, verify the live PartnerCap ID and current owner.
   On-chain registration records the ID without checking possession.
 - On Boosts, check acceptance before building a partnered trade; otherwise call
@@ -4713,6 +4715,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 2 | `EUnchanged` | An update must change the value it sets or proposes. |
 | 3 | `ENotLiveCap` | Only the partner's applied cap may set its recipient. |
 | 4 | `EPartnerNotAccepted` | The partner list does not accept the partner now. |
+| 5 | `EWithdrawalRestricted` | The credit owner is restricted or the issuer has paused this asset. |
 
 ### `blast_partners::blast_partners`
 
@@ -4765,8 +4768,14 @@ public struct PayoutCredit<phantom Asset> has key {
 /// Delivers a positive balance without creating a Coin in a multi-payee transaction.
 public fun credit<Asset>(balance: Balance<Asset>, recipient: address, ctx: &mut TxContext)
 
-/// Pay only the owner. Never expose a balance or a caller-selected alternate destination.
-public fun withdraw_credit<Asset>(self: PayoutCredit<Asset>, ctx: &mut TxContext)
+/// Return the coin to the owner's transaction. Check the signer before releasing
+/// the balance because a later command may spend the coin without sending it to the signer.
+/// Include the legacy list for coins whose issuers have yet to migrate their deny cap.
+public fun withdraw_credit<Asset>(
+    self: PayoutCredit<Asset>,
+    deny_list: &deny_list::DenyList,
+    ctx: &mut TxContext,
+): Coin<Asset>
 
 /// Credits the partner at settlement. Changes reprice all outstanding balances.
 /// Floor each payout separately, leaving fractional dust with Blast.

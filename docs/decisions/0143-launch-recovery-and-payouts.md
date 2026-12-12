@@ -33,7 +33,9 @@ mask without a history of pauses.
   to the zero address before opening a position. Forfeit external emissions on
   locked and auto-LP positions on both venues.
 - Issue key-only credits for outright Quote allocated in multi-party transactions.
-  Each balance is independently redeemable to the signer. SUI in the Quote leg
+  Only the owner can redeem a credit. Check the signer against the Sui deny list
+  and global pauses before returning a coin to the transaction. Include both
+  current and next epoch restrictions and the legacy list. SUI in the Quote leg
   follows the same rule. Other coin legs and vesting keep their own settlement.
   Claims and indexers must distinguish allocation from successful withdrawal.
   Partner terms at payment apply to all accrued balances. Floor each payment
@@ -54,8 +56,9 @@ mask without a history of pauses.
 A refund of curve purchases would need a new accounting policy for secondary buyers.
 An unlimited pause extension could prevent presale refunds. Storing only a per-sale
 pause observation would miss unobserved pauses. The notice therefore applies even to
-an ordinary funded sale. Redirectable credits would allow a claimant to change the
-committed beneficiary.
+an ordinary funded sale. Returning a coin lets an eligible owner merge or spend it in the same
+transaction. Checking eligibility before release prevents a restricted signer
+from using a later command to redirect the payment.
 
 ## Consequences
 

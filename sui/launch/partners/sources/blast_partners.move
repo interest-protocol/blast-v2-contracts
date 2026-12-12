@@ -69,12 +69,28 @@ public fun credit<Asset>(balance: Balance<Asset>, recipient: address, ctx: &mut 
     transfer::transfer(PayoutCredit { id: object::new(ctx), balance }, recipient);
 }
 
-/// Pay only the owner. Never expose a balance or a caller-selected alternate destination.
-#[allow(lint(self_transfer))]
-public fun withdraw_credit<Asset>(self: PayoutCredit<Asset>, ctx: &mut TxContext) {
+/// Return the coin to the owner's transaction. Check the signer before releasing
+/// the balance because a later command may spend the coin without sending it to the signer.
+/// Include the legacy list for coins whose issuers have yet to migrate their deny cap.
+#[allow(deprecated_usage)]
+public fun withdraw_credit<Asset>(
+    self: PayoutCredit<Asset>,
+    deny_list: &DenyList,
+    ctx: &mut TxContext,
+): Coin<Asset> {
+    let owner = ctx.sender();
+    assert!(
+        !coin::deny_list_contains<Asset>(deny_list, owner)
+            && !coin::deny_list_v2_contains_next_epoch<Asset>(deny_list, owner)
+            && !coin::deny_list_v2_is_global_pause_enabled_next_epoch<Asset>(deny_list)
+            && !coin::deny_list_v2_contains_current_epoch<Asset>(deny_list, owner, ctx)
+            && !coin::deny_list_v2_is_global_pause_enabled_current_epoch<Asset>(deny_list, ctx),
+        blast_partners::errors::withdrawal_restricted!(),
+    );
+
     let PayoutCredit { id, balance } = self;
     id.delete();
-    transfer::public_transfer(balance.into_coin(ctx), ctx.sender());
+    balance.into_coin(ctx)
 }
 
 /// Credits the partner at settlement. Changes reprice all outstanding balances.
@@ -340,4 +356,4 @@ const BASIS_POINTS: u64 = 10_000;
 
 use blast_admin::{blast_acl::AdminWitness, delayed::{Self, Delayed, Proposal}};
 
-use sui::{balance::Balance, clock::Clock, event};
+use sui::{balance::Balance, clock::Clock, coin::{Self, Coin}, deny_list::DenyList, event};

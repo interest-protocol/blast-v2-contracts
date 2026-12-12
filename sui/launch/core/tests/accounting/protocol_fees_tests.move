@@ -82,9 +82,9 @@ fun a_ledger_without_a_partner_pays_everything_to_the_treasury() {
     let meme_coin = scenario.take_from_address<Coin<MEME>>(TREASURY);
     assert!(!test_scenario::has_most_recent_for_address<Coin<QUOTE>>(TREASURY));
     let credit = scenario.take_from_sender<PayoutCredit<QUOTE>>();
-    credit.withdraw_credit(scenario.ctx());
-    scenario.next_tx(TREASURY);
-    let quote_coin = scenario.take_from_address<Coin<QUOTE>>(TREASURY);
+    let list = deny_list::new_for_testing(scenario.ctx());
+    let quote_coin = credit.withdraw_credit(&list, scenario.ctx());
+    destroy(list);
     let sui_coin = scenario.take_from_address<Coin<SUI>>(TREASURY);
     assert_eq!(vector[meme_coin.value(), quote_coin.value(), sui_coin.value()], vector[10, 20, 30]);
 
@@ -134,16 +134,17 @@ fun a_bound_partner_takes_its_cut_of_every_asset_before_the_treasury() {
 
     // Treasury can withdraw even while the partner credit stays untouched.
     scenario.next_tx(TREASURY);
-    scenario.take_from_sender<PayoutCredit<QUOTE>>().withdraw_credit(scenario.ctx());
-    scenario.next_tx(TREASURY);
-    let proceeds = scenario.take_from_sender<Coin<QUOTE>>();
+    let list = deny_list::new_for_testing(scenario.ctx());
+    let credit = scenario.take_from_sender<PayoutCredit<QUOTE>>();
+    let proceeds = credit.withdraw_credit(&list, scenario.ctx());
+    assert!(!test_scenario::has_most_recent_for_address<Coin<QUOTE>>(TREASURY));
     assert_eq!(proceeds.value(), 7);
     destroy(proceeds);
     scenario.next_tx(PARTNER);
     assert!(!test_scenario::has_most_recent_for_address<Coin<QUOTE>>(PARTNER));
-    scenario.take_from_sender<PayoutCredit<QUOTE>>().withdraw_credit(scenario.ctx());
-    scenario.next_tx(PARTNER);
-    let share = scenario.take_from_sender<Coin<QUOTE>>();
+    let credit = scenario.take_from_sender<PayoutCredit<QUOTE>>();
+    let share = credit.withdraw_credit(&list, scenario.ctx());
+    destroy(list);
     assert_eq!(share.value(), 3);
     destroy(share);
 
@@ -326,4 +327,4 @@ use blast_partners::blast_partners::{Self, PayoutCredit};
 
 use std::{type_name, unit_test::{assert_eq, destroy}};
 
-use sui::{balance, coin::Coin, event, sui::SUI, test_scenario};
+use sui::{balance, coin::Coin, deny_list, event, sui::SUI, test_scenario};

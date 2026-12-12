@@ -15,8 +15,9 @@ fun error_registry_is_stable() {
         errors::unchanged!(),
         errors::not_live_cap!(),
         errors::partner_not_accepted!(),
+        errors::withdrawal_restricted!(),
     ];
-    assert_eq!(codes.length(), 5);
+    assert_eq!(codes.length(), 6);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 
