@@ -226,7 +226,7 @@ fun stale_package_version_rejects_protocol_allocation_before_its_bounds() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.set_protocol_allocation_for_testing(10_000, 10_000);
     });
@@ -317,7 +317,7 @@ fun stale_package_version_rejects_protocol_lp_fees_before_their_bounds() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.set_protocol_lp_fees_for_testing(10_000, 10_000);
     });
@@ -446,7 +446,7 @@ fun stale_package_version_rejects_decimals_before_the_unchanged_check() {
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = listing_admin();
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.config.set_meme_decimals_allowed(&f.package_version, &admin_witness, 6, true);
     });
@@ -638,7 +638,7 @@ fun stale_package_version_rejects_quote_before_the_set_update() {
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = listing_admin();
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, false);
     });
@@ -809,7 +809,7 @@ fun stale_package_version_rejects_trade_fees_before_their_bounds() {
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = fee_admin();
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f
             .config
@@ -1047,7 +1047,7 @@ fun stale_package_version_rejects_a_venue_before_its_type_check() {
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = venue_admin();
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.config.set_venue_allowed_for_testing<bool>(&f.package_version, &admin_witness, true, f.ctx!());
     });
@@ -1134,7 +1134,7 @@ fun creation_fee_checks_the_version_before_the_current_value() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.set_creation_fee_for_testing(0);
     });
@@ -1272,7 +1272,7 @@ fun adding_a_partner_checks_the_version_first() {
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let partner = f.new_partner();
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.add_partner(&partner);
         destroy(partner);
@@ -1287,7 +1287,7 @@ fun removing_a_partner_checks_the_version_before_the_list() {
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let partner = f.new_partner();
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.remove_partner(&partner);
         destroy(partner);

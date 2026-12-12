@@ -26,7 +26,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
-use move_binary_format::CompiledModule;
+use move_binary_format::{CompiledModule, file_format::Bytecode};
 use move_core_types::{account_address::AccountAddress, identifier::Identifier, language_storage::StructTag};
 use rand::{SeedableRng, rngs::StdRng};
 use simulacrum::{InMemoryStore, Simulacrum};
@@ -1519,7 +1519,39 @@ pub fn publish_stack(h: &mut Harness, work: &Path) -> Result<Stack> {
     let base = publish_core_stack(h, work)?;
     let launchpad_source = sui_dir().join("launch/launchpad");
     let launchpad_code = build(&launchpad_source, &base.linked(), work)?;
-    let (launchpad, launchpad_publication) = h.publish(launchpad_code.clone())?;
+    // Fresh wraps begin at version 1. Adapt the fixture's guards while preserving
+    // the actual release bytecode for the native-upgrade test.
+    let mut initial_code = launchpad_code.clone();
+    let mut changed = 0;
+    for bytes in &mut initial_code.modules {
+        let mut module = CompiledModule::deserialize_with_defaults(bytes)?;
+        let assert_current: Vec<_> = module.function_instantiations.iter().enumerate()
+            .filter(|(_, instantiation)| {
+                let handle = &module.function_handles[instantiation.handle.0 as usize];
+                module.identifiers[handle.name.0 as usize].as_str() == "assert_current"
+            })
+            .map(|(index, _)| index as u16)
+            .collect();
+        let mut module_changed = 0;
+        for definition in &mut module.function_defs {
+            let Some(code) = definition.code.as_mut() else { continue };
+            for at in 1..code.code.len() {
+                if let Bytecode::CallGeneric(index) = code.code[at] {
+                    if assert_current.contains(&index.0) && code.code[at - 1] == Bytecode::LdU64(2) {
+                        code.code[at - 1] = Bytecode::LdU64(1);
+                        module_changed += 1;
+                    }
+                }
+            }
+        }
+        if module_changed > 0 {
+            changed += module_changed;
+            bytes.clear();
+            module.serialize_with_version(module.version, bytes)?;
+        }
+    }
+    assert!(changed > 0, "adapt the fixture to the initial operational version");
+    let (launchpad, launchpad_publication) = h.publish(initial_code)?;
 
     Ok(Stack { base, launchpad, launchpad_code, launchpad_publication, launchpad_source })
 }

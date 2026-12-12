@@ -1403,7 +1403,7 @@ fi
 
 # T-010: one permissionless call checks the version, the migration pause, and MigrationReady, reads
 # Blast's applied LP-fee share before any payout, then pays every project recipient, accrues Blast's one-time
-# migration fee, disposes of the curve's unsold Meme, commits Migrated, and returns a hand-off
+# migration fee, disposes of pending sell-burn, commits Migrated, and returns a hand-off
 # sealed by this package's witness: exactly the pool share, for the stored venue, with vault terms
 # carrying the stored split and partner and the residuals paid to Blast. The stored venue is the
 # only party that can redeem it, so no caller witness is checked. Only order anchors are pinned.
@@ -1423,16 +1423,17 @@ if [[ "$(launch_functions_containing 'self.lifecycle = Lifecycle::Migrated;')" !
     'let meme = self.allocated_meme.withdraw_all();' \
     'let quote = self.real_quote_reserve.withdraw_all();' \
     'self.pending_burn.withdraw_all()' \
-    'self.meme_reserve.withdraw_all()' \
+    'let disposed_meme = disposal.value();' \
     'self.lifecycle = Lifecycle::Migrated;' \
     'events::migrated<Meme,Quote>(' \
     'let terms = migration::vault_terms(package_witness(),&self.id,self.lp_fee_split,protocol_meme_bps,protocol_quote_bps,self.partner_id,migration::residuals_to_protocol());' \
     <<<"$launch_migrate_shape" \
+  || [[ "$launch_migrate_shape" == *'self.meme_reserve'* ]] \
   || [[ "$launch_migrate_shape" != *';migration::new(package_witness(),meme,quote,self.venue,terms)' ]] \
   || [[ "$(count_occurrences 'migration::(new|vault_terms|residuals_to_protocol)\(' <<<"$launch_source")" != 3 ]] \
   || rg -q '\bresiduals_to_owner\b|\bmigration::(redeem|issue_ticket)\b|\bVaultTerms\b' <<<"$launch_source" \
   || [[ "$(rg -l '\bmigration::' sources --glob '*.move' | tr '\n' ' ')" != 'sources/launch/launch.move ' ]]; then
-  echo 'T-010 must check the version, migration pause, and MigrationReady first, pay every project recipient, accrue Blast migration fees, dispose of the unsold Meme, and commit Migrated before returning a PackageWitness-sealed hand-off of exactly the pool share for the stored venue, with protocol residuals.' >&2
+  echo 'T-010 must check the version, migration pause, and MigrationReady first, pay every project recipient, accrue Blast migration fees, retain the unsold Meme, dispose of pending sell-burn, and commit Migrated before returning a PackageWitness-sealed hand-off of exactly the pool share for the stored venue, with protocol residuals.' >&2
   failures=$((failures + 1))
 fi
 

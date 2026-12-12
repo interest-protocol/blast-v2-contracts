@@ -105,7 +105,7 @@ fun protocol_fee_share_checks_the_version_before_the_current_value() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.set_protocol_fee_share_for_testing(bps::new(0));
     });
@@ -272,7 +272,7 @@ fun claim_signer_checks_the_version_before_the_key_length() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         f.schedule_creator_claim_signer(x"00");
     });

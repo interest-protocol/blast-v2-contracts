@@ -37,7 +37,6 @@ use blast_launchpad_ptb_tests::{
     GenericPackageVersionContents, RuntimeConfigContents, SetApplied, SetChange, SetScheduled,
     append_launchpad_unpause, build, call, launchpad_role, publish_stack,
 };
-use move_binary_format::{CompiledModule, file_format::Bytecode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sui_types::{
@@ -565,38 +564,7 @@ fn mixed_version_creation_rejects_each_stale_step_after_native_upgrade() -> Resu
     let mut w = world("mixed-version-creation")?;
     let ticket = w.publish_ticket()?;
     let original = w.blast;
-    // `constants::version!()` expands to the literal each `package_version::assert_current` call
-    // loads just before it, so the next version's bytecode loads 2 there instead of 1.
-    let mut code = w.launchpad_code.clone();
-    let mut changed = 0;
-    for bytes in &mut code.modules {
-        let mut module = CompiledModule::deserialize_with_defaults(bytes)?;
-        let assert_current: Vec<_> = module.function_instantiations.iter().enumerate()
-            .filter(|(_, instantiation)| {
-                let handle = &module.function_handles[instantiation.handle.0 as usize];
-                module.identifiers[handle.name.0 as usize].as_str() == "assert_current"
-            })
-            .map(|(index, _)| index as u16)
-            .collect();
-        let mut module_changed = 0;
-        for definition in &mut module.function_defs {
-            let Some(code) = definition.code.as_mut() else { continue };
-            for at in 1..code.code.len() {
-                if let Bytecode::CallGeneric(index) = code.code[at] {
-                    if assert_current.contains(&index.0) && code.code[at - 1] == Bytecode::LdU64(1) {
-                        code.code[at - 1] = Bytecode::LdU64(2);
-                        module_changed += 1;
-                    }
-                }
-            }
-        }
-        if module_changed > 0 {
-            changed += module_changed;
-            bytes.clear();
-            module.serialize_with_version(module.version, bytes)?;
-        }
-    }
-    assert!(changed > 0, "advance every compiled version check");
+    let code = w.launchpad_code.clone();
     let role = launchpad_role(w.admin, w.core, original, "UpgradeAdmin")?;
     let mut b = ProgrammableTransactionBuilder::new();
     let acl = b.obj(w.h.shared(w.acl, true))?;

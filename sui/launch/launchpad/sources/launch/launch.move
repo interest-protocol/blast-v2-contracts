@@ -827,8 +827,8 @@ public fun claim_protocol_fees_with_partner<Meme, Quote>(
 }
 
 /// Pays every project recipient, outright or into its vesting schedule starting now, accrues
-/// Blast's one-time Meme and Quote fee in the launch ledger, burns the curve's unsold Meme and
-/// pending sell-burn (or sends them to `@0x0` when the supply is fixed), and returns the hand-off
+/// Blast's one-time Meme and Quote fee in the launch ledger, retains unsold Meme in the graduated
+/// launch, disposes of pending sell-burn, and returns the hand-off
 /// only the stored venue can redeem: the pool's share and the vault's terms, with Blast's applied
 /// LP-fee share and the migration residuals paid to Blast.
 /// Anyone may call it; an unredeemed hand-off aborts the transaction.
@@ -895,11 +895,12 @@ public fun migrate<Meme, Quote>(
     let meme = self.allocated_meme.withdraw_all();
     let quote = self.real_quote_reserve.withdraw_all();
 
-    // Dispose of the unsold Meme and the pending sell-burn.
+    // The graduated launch retains its unsold reserve.
     let burnable = currency.is_supply_burn_only();
-    let mut disposal = self.pending_burn.withdraw_all();
-    let disposed_meme = disposal.join(self.meme_reserve.withdraw_all());
-    if (burnable) currency.burn_balance(disposal)
+    let disposal = self.pending_burn.withdraw_all();
+    let disposed_meme = disposal.value();
+    if (disposed_meme == 0) disposal.destroy_zero()
+    else if (burnable) currency.burn_balance(disposal)
     else transfer::public_transfer(disposal.into_coin(ctx), @0x0);
     self.lifecycle = Lifecycle::Migrated;
 
