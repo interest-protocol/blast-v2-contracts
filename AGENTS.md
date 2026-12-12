@@ -27,6 +27,27 @@ and vesting utilities ([utility integration](docs/utilities.md); `blast_core`
 depends on the published vesting package), and Boosts. External venue
 interfaces follow their upstream ABI.
 
+## Upgrade rehearsal
+
+Before scheduling a Sui upgrade, run an automated rehearsal on a disposable
+network from the deployed version to the reviewed candidate. Follow
+[the release runbook](deployments/README.md). Check compatibility with the
+published API and stored layouts, then exercise the actual upgrade flow
+against existing objects.
+
+- For `commit_upgrade_and_advance`, verify the candidate's compiled version
+  equals the live `PackageVersion` plus one before commit. After commit,
+  verify the stored version matches and old version-gated calls fail.
+- For Boosts, check the active Protocol generation plus one and a fresh build
+  marker. Rehearse separate activation. Failed activation must leave the
+  previous build usable. After activation, reject old and superseded builds.
+- Exercise user exits and affected dependent calls through the intended
+  package IDs. For shared `blast_admin` changes, check which consumers need
+  relinking and whether older callable versions bypass the new safeguards.
+
+Record the candidate digest, versions, package IDs and test results in the
+release evidence. Block scheduling if the rehearsal fails or is incomplete.
+
 ## Module layout
 
 Use one declaration order across first-party Move sources and tests, omitting
