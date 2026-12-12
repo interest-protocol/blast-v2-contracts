@@ -431,8 +431,9 @@ venue fails. `launch::migrate`:
    schedule IDs when the recipient vests. The venue's migrate passes the `Clock`.
 4. Moves Blast's one-time Meme and Quote allocation into the launch's fee ledger and, when either is
    non-zero, emits `blast_fun::events::ProtocolFeesAccrued`.
-5. Disposes of the curve's unsold Meme plus `pending_burn`: burned through the Coin Registry when
-   the supply is burn-only, otherwise sent to `@0x0`.
+5. Retains the unsold Meme in the graduated launch's `meme_reserve`. Disposes only of
+   `pending_burn`: burned through the Coin Registry for burn-only supply or sent to `@0x0`
+   for fixed supply.
 6. Sets `Migrated` and emits `blast_fun::events::Migrated`.
 7. Seals the vault's terms (`blast_core::migration::vault_terms`) under `blast_fun::blast_fun::PackageWitness`:
    this launch's ID, its LP-fee split, Blast's LP-fee share applied in `LaunchConfig` now, the
@@ -607,8 +608,8 @@ All amounts are atomic units. Rates are BPS out of 10,000. `ceil` rounds up, `fl
 Every generated coin has exactly `1_000_000_000 * 10^decimals` atoms, minted once. Finalization
 re-checks the ticket's balance and the treasury cap's supply against this amount and fixes the supply
 in the Coin Registry. After that no one can mint. Under a burn-only supply anyone can burn Meme
-through the Coin Registry; a fixed supply cannot be burned, so the launch sends its disposals to
-`@0x0` instead.
+through the Coin Registry. A fixed supply cannot be burned, so the launch sends any pending
+sell-burn to `@0x0` at migration.
 
 #### Allocation plan
 
@@ -633,7 +634,7 @@ for Meme, and pool, Blast, recipients for Quote. The parts sum exactly to the to
 
 At finalization the curve's part becomes `meme_reserve`; the pool, Blast, and recipient parts wait in
 `allocated_meme`. At migration recipients are paid, Blast's parts enter the fee ledger, and the
-pool's parts go to the venue. Unsold curve Meme is disposed of, never paid to anyone.
+pool's parts go to the venue. Unsold Meme stays locked in the graduated Launch object.
 
 #### Curve math
 
@@ -708,8 +709,8 @@ Meme and 10,000 pool Quote, Blast allocation 0, `V = T = 8,000 SUI`. Ignoring fe
   the whole supply).
 - At the target the curve holds about `800M * 8,000 / 16,000 = 400M` tokens: 400M sold for 8,000
   SUI; closing price `16,000 / 400M = 0.00004` SUI per token.
-- Migration seeds the pool with 200M tokens and 8,000 SUI (also 0.00004), and disposes of 400M
-  unsold tokens; a burn-only supply ends at 600M tokens.
+- Migration seeds the pool with 200M tokens and 8,000 SUI (also 0.00004), and the graduated launch
+  retains the 400M unsold tokens. Without sell-burn, the supply at migration is still one billion.
 
 With a 1% Quote fee and no Meme fee, a first buy of 100 SUI pays a 1 SUI fee and receives
 `floor(8 * 10^17 * 99 * 10^9 / (8 * 10^12 + 99 * 10^9)) = 9,778,985,059,883,936` atoms (about 9.78M
@@ -926,9 +927,10 @@ the launch stores: `launch::migrate`, then `blast_migrators::cetus::migrate` or
 `blast_migrators::bluefin::migrate` with the returned `Migration` in the same PTB, which only that
 venue can redeem.
 
-**What happens to unsold tokens and the sell burn?** Both are disposed of at migration: burned when
-the supply is burn-only, or sent to `@0x0` when it is fixed. `blast_fun::events::Migrated` reports
-`disposed_meme` and `total_supply_after`.
+**What happens to unsold tokens and the sell burn?** Starting with Launch version 2, the
+graduated launch holds its unsold tokens and its trade paths stay closed. Only pending sell-burn
+is burned or transferred to `@0x0` at migration. `blast_fun::events::Migrated` reports
+`disposed_meme` and `total_supply_after`. Version 1 included unsold tokens in the disposal.
 
 **Can the creator change the target, plan, fees, venue, tier, or LP-fee split after launch?** No; the
 launch fixes them. Only the metadata (name, description, icon) changes, with the metadata cap. After

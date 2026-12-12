@@ -226,7 +226,8 @@ fun start(): AdminDelayFixture {
     let cap = sui::package::test_publish(@blast_fun.to_id(), scenario.ctx());
     package_admin::wrap(publication, cap, scenario.ctx());
     scenario.next_tx(PUBLISHER);
-    let version = scenario.take_shared();
+    let mut version = scenario.take_shared<PackageVersion<BLAST_FUN>>();
+    version.set_version_for_testing(constants::version!());
     let clock = sui::clock::create_for_testing(scenario.ctx());
     AdminDelayFixture {
         admin: scenario.take_shared(),
@@ -273,6 +274,6 @@ use blast_admin::{
 
 use blast_core::blast_domain::{VenueAdmin, CancelAdmin, FeeAdmin};
 
-use blast_fun::{blast_fun::{Self as otw, BLAST_FUN}, launch_config::{Self, LaunchConfig, VenueKey}, runtime_config::{Self, RuntimeConfig}};
+use blast_fun::{blast_fun::{Self as otw, BLAST_FUN}, constants, launch_config::{Self, LaunchConfig, VenueKey}, runtime_config::{Self, RuntimeConfig}};
 use std::{type_name::TypeName, unit_test::{assert_eq, destroy}};
 use sui::{clock::Clock, test_scenario::{Self, Scenario}};

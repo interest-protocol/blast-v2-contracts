@@ -168,7 +168,7 @@ fun creation_fee_boundaries_and_cancel_reschedule() { exercise(Setting::Creation
 fun exercise(setting: Setting, case: Case) {
     let mut f = start(setting);
     let initial = snapshot(&f, setting);
-    if (case == Case::StaleSchedule) f.version.set_version_for_testing(2);
+    if (case == Case::StaleSchedule) f.version.set_version_for_testing(1);
     schedule(&mut f, setting, 100);
     assert_delay(&f, setting, 100, true);
     assert_eq!(snapshot(&f, setting), initial);
@@ -200,12 +200,12 @@ fun exercise(setting: Setting, case: Case) {
         },
         Case::StaleSchedule => destroy(f),
         Case::StaleApply => {
-            f.version.set_version_for_testing(2);
+            f.version.set_version_for_testing(1);
             apply(&mut f, setting);
             destroy(f);
         },
         Case::StaleCancel => {
-            f.version.set_version_for_testing(2);
+            f.version.set_version_for_testing(1);
             cancel(&mut f, setting);
             assert_delay(&f, setting, 100, false);
             destroy(f);
