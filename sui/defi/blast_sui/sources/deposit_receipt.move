@@ -27,7 +27,9 @@ public fun keep(self: BlastSuiDepositReceipt, ctx: &mut TxContext) {
     transfer::transfer(self, ctx.sender());
 }
 
-/// Cancels an unclaimed deposit and returns its native principal plus any earned rewards.
+/// Returns the unclaimed principal in full. The framework caps rewards at
+/// the pool's available rewards, which can fall below the exchange-rate quote.
+/// No minimum blocks this independent exit.
 ///
 /// This exit deliberately needs neither the shared vault nor its package-version
 /// object. Native withdrawal works before activation and after validator removal.

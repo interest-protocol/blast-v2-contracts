@@ -52,7 +52,7 @@ Three packages implement it:
 
 | Object | Type | Created by | Role |
 | --- | --- | --- | --- |
-| Vault | `blast_boosts_aftermath::vault::Vault<Product, Collateral>` | Blast issuer, once per product | Custody of the core `State`, the bound venue account, the share `TreasuryCap` and `MetadataCap` (dynamic object fields under `TreasuryKey<Product>` and `MetadataKey<Product>`), the locked seed count, earned admin cash, post-shutdown holder cash, and protected cash with no exposed withdrawal path from a size-locked exit. |
+| Vault | `blast_boosts_aftermath::vault::Vault<Product, Collateral>` | Blast issuer, once per product | Custody of the core `State`, the bound venue account, the share `TreasuryCap` and `MetadataCap` (dynamic object fields under `TreasuryKey<Product>` and `MetadataKey<Product>`), the locked seed count, earned admin cash, post-shutdown holder cash, and protected cash with no exposed withdrawal path from shutdown. |
 | Protocol | `blast_boosts_aftermath::blast_boosts_aftermath::Protocol` | package publish | The adapter's operational generation (ordinary calls require the current generation; upgrade activation requires exactly the next one) and the Boosts acceptance list of canonical Blast partner objects. |
 | PackageAdmin | `blast_admin::package_admin::PackageAdmin` | deployment | Sealed Publisher and UpgradeCap of the adapter. |
 | Package version | `blast_admin::package_version::PackageVersion` for the adapter | custody wrap | Gates issuance and minting with the deposit pause bit. |
@@ -131,14 +131,18 @@ trade size exists anywhere.
   limit order whose price is the oracle price moved by the applicable bound
   against the order and rounded to the market tick back toward the oracle, so
   no fill can cross the bound; the fill's average price is then checked against
-  the same bound.
+  the same adverse bound. Better prices may cross the opposite edge.
+  Bid limits saturate at the largest representable tick. A zero bid or
+  unrepresentable ask still aborts. Check both directions at issuance.
   Each active or unwind market-order fill also creates an internal receipt
   with no abilities. Its checkpoint proof consumes the receipt before the
   operation can finish and returns the checked amounts used for progress.
   This adds no transaction argument or result.
 - `price_policy` (`policy::PricePolicy`): `max_price_age_ms > 0`,
   `max_price_ahead_ms <= max_price_age_ms`, `max_confidence_bps < 10,000`,
-  `max_mark_divergence_bps < 10,000`.
+  `0 < max_mark_divergence_bps < 10,000`. Confidence bounds constrain only
+  reported intervals. Aftermath reports none, so the zero confidence input
+  cannot enforce a feed confidence threshold. Check source quality at admission.
 - Fees: `initial_mint_fee_bps <= mint_fee_cap_bps < 10,000`,
   `initial_redeem_fee_bps <= redeem_fee_cap_bps < 10,000`,
   `admin_share_cap_bps <= 10,000`.
@@ -278,7 +282,7 @@ What happens, in order, all atomic:
    `max_order_notional` at the highest admitted execution price (with one
    extra normalized price atom for sell rounding), at most 16 orders, each fill
    checked for no resting order, no liquidation, whole lots, actual collateral
-   notional at or under `max_order_notional`, and execution price within
+   notional at or under `max_order_notional`, and adverse execution within
    `max_slippage_bps` of the oracle price. A thin book fills part of an order
    and the next order carries the rest; an order that fills nothing aborts
    inside Aftermath.
@@ -469,8 +473,8 @@ venue; it does not grow with the gas bid.
    point. Tiny ordinary partial fills do not qualify simply by exhausting
    the order count; a smaller retained order cannot misrepresent a full fill.
    Emergency exposure reduction does not guarantee better leverage or margin.
-   An order with no fill still aborts the adapter transaction, including its
-   earlier fills; the progress rule does not guarantee liquidity.
+   The adapter stops at the first qualifying checkpoint. A dry book before
+   any qualifying progress still aborts the transaction.
 6. Store the checkpoint; emit `Rebalanced`. Reserve, supply and admin cash do
    not change; execution cost lowers NAV.
 
@@ -530,16 +534,16 @@ every drifted sync emits it again. Blast's separate trade-price and opening-marg
 checks do not apply here; binding mismatches and venue funding/price failures
 still abort. A failed transaction does not emit `CheckpointDrifted`.
 
-#### Recover a reviewed forced reduction (Blast admin: RiskAdmin)
+#### Recover a reviewed forced reduction or aligned lot change (Blast admin: RiskAdmin)
 
 `operations::rebaseline` takes the Vault, Protocol, a live
-`AdminWitness<RiskAdmin>`, bound account, registry, clearing house, both current
+`AdminWitness<RiskAdmin>`, reviewed digest, maximum historical delta, bound account, registry, clearing house, both current
 oracle storages and Clock. The clearing house is borrowed mutably; no object or
 coin is returned. An administrator obtains the witness through the shared ACL
 earlier in the same PTB, then calls this function. Recovery is Active-only.
 
 The call refreshes funding and captures immediately before and after settlement.
-The final position must be strictly smaller on the same side or exactly flat
+For a reduction the final position must be strictly smaller on the same side or exactly flat
 with zero entry quote. Allocated collateral may reflect realized profit or loss;
 free cash, lot size and position IMR cannot change; stored and final checkpoints
 must have no orders. Final funding snapshots must be current. Fresh-price,
@@ -558,7 +562,18 @@ fees and funding remain in holder NAV without inventing a reserve entitlement.
 Supply, admin cash, fee settings and lifecycle stay unchanged. Subsequent
 operations price the actual remaining position. An identical retry aborts.
 
-A free-cash change, changed lot or position IMR, unexplained orders or a loss
+For a lot-only change, RiskAdmin can adopt the new grid if the entire base
+fits and no orders rest. The usual market policy and funding checks apply
+after substituting the aligned lot. A previously settled funding change
+is netted with the local settlement. Its event may show identical before
+and after checkpoints if the venue had already settled everything.
+The signer commits to Blake2b-256 of the concatenated BCS vault ID, stored
+checkpoint and pre-settlement checkpoint. A changed capture requires review
+again. For reductions, cap the absolute change in allocated collateral in raw
+IFixed units. The event reports its direction, magnitude and signed limit.
+This caps net movement. Offsetting historical gains and costs can still cancel.
+
+A free-cash change, simultaneous lot and base change, changed position IMR, unexplained orders or a loss
 without a position reduction is outside this recovery path. Insolvency, stale
 prices and paused/frozen markets still block recovery. The independently
 authorized shutdown path remains available. See ADR 0121 for the auditor
@@ -590,7 +605,13 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    protocol, account, registry, clearing_house, base_oracle, collateral_oracle,
    clock)`. It authenticates a raw, accepted, order-free checkpoint and native
    supply. If even burning all circulating shares fails the ordinary minimum
-   order, it starts protected closure and emits `ProtectedShutdownBegun`. Flat,
+   order, the first call writes a `blast_boosts_aftermath::vault::ClosureNotice` under the Vault's
+   `blast_boosts_aftermath::vault::NoticeKey` dynamic field. Read `ready_at_ms` and call again after
+   48 hours. Early retries leave the timer intact. The second observation
+   must match base and lot size and still prove the lock. Only then does
+   `ProtectedShutdownBegun` mark closure. Supply changes, rebalance fills
+   changing base, and rebaseline clear the notice. Ordinary mint and redeem
+   reject results that lock every circulating share. Flat,
    seed-only and ordinary-exitable positions are rejected. It reads no live
    prices and requires neither positive NAV nor opening margin; unexplained
    account drift must first be reconciled. Market pause/freeze, margin policy
@@ -610,14 +631,15 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    and finalize in separate transactions because the market cannot be reused
    after this call.
    - Live market: synchronize (drift is reported with `CheckpointDrifted` and
-     the live venue state is adopted anyway), price at fresh oracles, then up
-     to 16 reduce-only limit orders under the order cap (with the one-lot
+     the live venue state is adopted anyway), price at fresh oracles, then one
+     reduce-only limit order under the order cap (with the one-lot
      closing exception described in Caps) and a bound that
      starts at `max_slippage_bps` when shutdown begins and widens linearly to
      `emergency_max_slippage_bps` over the following 24 hours, where it stays.
      Emits `OrderFilled` per order and `UnwindProgress`. Positive NAV and the
      reserve do not gate it. A flat position aborts (adapter code 31): go to
-     finalize.
+     finalize. If the lot changes, only whole lots close. A sub-lot
+     remainder still requires a compatible grid or direct venue settlement.
    - Market paused by Aftermath: once Aftermath has enabled positive
      settlement prices, the step closes the position at those prices without a
      venue order (`UnwindProgress` with `market_orders = 0`,
@@ -625,15 +647,15 @@ active checks still apply. No shares, no fees. Emits `Donated`.
 3. **Finalize** (anyone). `operations::finalize_shutdown<Product,
    Collateral>(vault, protocol, account, registry, clearing_house, base_oracle,
    collateral_oracle, clock)`. Requires exactly zero base and quote, no orders,
-   position funding snapshots equal to the market's (funding fully settled),
+   position funding snapshots current unless flat and unallocated,
    and nonnegative allocated collateral. It withdraws all free collateral plus
    the whole-atom floor of allocated collateral, leaving only a raw remainder
    below one atom at the venue. It sets `Settled`, zeroes the reserve book
    entry, and seals the holder allocation as `terminal_cash`. Protected closure
-   first segregates reserve and seed cash with no exposed withdrawal path; administrator-approved
-   closure retains its existing allocation, including admin cash when no
-   eligible shares exist. Emits `ShutdownFinalized`, including both protected
-   amounts (explicitly zero for admin shutdown). If position funding is
+   segregates the seed fraction with no exposed withdrawal path.
+   Admin closure distributes all recovery to eligible shares if any exist.
+   Otherwise all recovery becomes admin cash. Read both allocations in
+   `ShutdownFinalized`. If required position funding is
    not fully settled it aborts with adapter code 30; on a live market, settle
    it first, for example with `operations::sync_health` earlier in the same
    PTB.
@@ -670,7 +692,10 @@ The adapter-scoped upgrade administrator schedules the exact digest, waits the a
 notice (initially 48 hours), then calls `blast_admin::package_admin::authorize_upgrade`.
 Commit the native receipt with `blast_admin::package_admin::commit_upgrade_and_advance`.
 Call `blast_boosts_aftermath::package_admin::activate_upgrade` on the installed successor
-in a second transaction. The serving generation advances only by one and emits
+in a second transaction. Each candidate must define a new marker type, including every repair of an
+unactivated candidate. The Protocol's `ActiveBuildKey` stores its defining
+package ID. Calls require this ID and the compiled generation. A fresh
+Protocol starts with its compiled generation and marker. The serving generation advances only by one and emits
 `blast_boosts_aftermath::blast_boosts_aftermath::GenerationActivated`. A failed activation
 leaves the previous generation available. Immutability also requires notice and a call
 from the serving generation. The core remains immutable.
@@ -700,6 +725,9 @@ in basis points out of 10,000; leverage in basis points where 10,000 = 1x.
 - NAV per share `= N / S`, where `S` is total share supply including the
   locked seed. A whole share is worth `N * 10^9 / S` collateral atoms.
 
+At activation, the live tick must admit a positive representable limit in
+both directions. Later tick changes can still require venue settlement.
+
 #### Mint math
 
 ```text
@@ -709,9 +737,14 @@ reserve_fee  = fee - admin_fee
 C_exp        = deposit - fee
 R1           = min(R0* + reserve_fee, reserve ceiling at the new notional)
 N1           = E1 - R1                    (after the fills, same oracle pair)
-contribution = min(N1 - N0, C_exp)        (N1 <= N0 aborts, code 5)
-shares       = floor(S0 * contribution / N0)   (zero aborts, code 6)
+contribution = min(N1 - N0, E1 - E0, C_exp)   (both gains must be positive)
+shares       = floor(S0 * contribution / E0)   (zero aborts, code 6)
 ```
+
+Shares buy a fraction of full equity, including the reserve. An ordinary
+exit pays only the active NAV fraction. The difference can reduce an immediate
+round trip even at unchanged prices. A reserve release cannot inflate a
+depositor's contribution.
 
 The depositor pays the venue's taker fees and slippage through a smaller
 `N1 - N0`. A fill better than the oracle credits at most `C_exp`; the excess
@@ -721,7 +754,7 @@ Example (illustrative rates): deposit 1,000 USDC (1,000,000,000 atoms),
 `mint_fee_bps = 30`, `admin_share_bps = 2,000`. Fee = 3,000,000; admin fee =
 600,000 (kept by the Vault); reserve fee = 2,400,000 (deposited, credited to
 the reserve); `C_exp` = 997,000,000. If execution costs 1,000,000, the
-contribution is 996,000,000 and `shares = floor(S0 * 996,000,000 / N0)`.
+contribution is 996,000,000 and `shares = floor(S0 * 996,000,000 / E0)`.
 
 #### Redemption math
 
@@ -773,7 +806,7 @@ holders does not count against that reserve limit. The old reserve plus the
 full credit may exceed `u64` when the restored amount makes the final reserve fit.
 
 A credit may lift the stored reserve above its ceiling; priced operations
-value shares against the admitted reserve `R*`, so the excess counts as NAV
+compute active NAV against the admitted reserve `R*`, so the excess counts as NAV
 from the next priced operation on. Mint, redeem and donate store the clamped
 value. Trading losses, slippage, liquidation, ADL and socialized loss are never
 treated as funding. The reserve is bookkeeping inside the margin account, not
@@ -806,9 +839,12 @@ refuses an account whose equity does not exceed the admitted reserve.
   liquidity. A final lot that cannot retain the full reserve may need shutdown.
 - Minimum size: a mint or a non-flat redemption must move at least
   `lot_size * min_order_lots` of base. At initialization and each cap change,
-  the cap must cover that minimum in one order at current prices. Later price
-  or lot growth can block openings (core code 63) or make a normal redemption
-  exceed the 16-order budget. RiskAdmin can raise the cap. ShutdownAdmin can
+  the cap must cover that minimum in one order at current prices. Before a
+  mint or non-flat redemption, core verifies that the minimum fits in 16
+  orders at the live lot and prices. Code 63 means a smaller request cannot
+  fix the minimum. The adapter checks the whole request separately, so a
+  smaller trade may fit after adapter code 24. RiskAdmin can raise the cap.
+  ShutdownAdmin can
   instead begin shutdown, after which anyone can repeat unwind calls in
   separate transactions. Closing still needs fresh prices and executable
   liquidity inside the bound; a venue freeze or other venue restriction can
@@ -824,18 +860,16 @@ payout   = floor(terminal_cash * shares / eligible)
 For permissionless size-locked closure, finalization first allocates:
 
 ```text
-protected_reserve = min(actual_recovered_cash, full_recorded_reserve)
-share_cash = actual_recovered_cash - protected_reserve
-terminal_cash = floor(share_cash * eligible / total_supply)
-protected_seed = share_cash - terminal_cash
+protected_reserve = 0
+terminal_cash = floor(actual_recovered_cash * eligible / total_supply)
+protected_seed = actual_recovered_cash - terminal_cash
 ```
 
-Both protected amounts stay in the upgradeable adapter's `protected_cash`,
-including after all holder claims. No holder or admin withdrawal path exists
-under this code; upgrade governance remains a trust assumption (ADR 0130).
-Closing losses may exhaust holder cash; this does not guarantee seed capital.
-The full recorded reserve is retained under the flat-position policy, rather
-than releasing the last open position's excess reserve to holders (ADR 0130).
+Only the seed fraction stays in the adapter's `protected_cash`, including
+after all holder claims. There is no holder or admin withdrawal path.
+Losses can exhaust the recovery. Upgrade governance remains a trust assumption.
+See proposed ADR 0144.
+
 A closed-market direct close books funding at the enabled settlement
 collateral price before finalization. Attributable earlier funding and the
 close's funding are netted raw and converted to collateral atoms once. Trading
@@ -850,9 +884,8 @@ remaining **holder-pool** cash, dust included. A partial claim that rounds to ze
 remains aborts; combine shares. If `terminal_cash` is zero, a burn with
 `minimum_collateral = 0` succeeds and returns a zero coin. If no eligible
 shares remain at administrator-approved finalization, recovered cash becomes
-admin cash. Administrator-approved closure distributes recovered reserve and
-seed-backed cash to circulating holders when any exist; protected closure
-does not. Admin cash never enters the holder pool.
+admin cash. With circulating shares, administrator-approved closure distributes
+all recovered cash, including seed-backed cash. Admin cash stays separate.
 
 ### Time rules
 
@@ -932,13 +965,13 @@ types below from the adapter's `events` module (for example
 | `ProfitRealized` | `realize_profit` | vault ID, equity before/after, base closed and reopened, cash shortfall before/after, previous and new raw checkpoint. |
 | `Rebalanced` | `rebalance` | equity and base before and after, direction. Equity change is the execution cost (or gain) at the fixed pair. |
 | `FundingSettled` | synchronization or direct settlement unwind that adopts a changed checkpoint | cost or credit, raw IFixed and atom amounts (both may be 0), absorbed, uncovered, restored, reserve after, previous and new checkpoint. In a direct close the new checkpoint includes the close, but only explicit funding amounts affect reserves. Following terminal `CheckpointDrifted`, the previous checkpoint is that live baseline; unknown history is excluded. |
-| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint and capture before local funding; a following `FundingSettled` carries any local settlement to the final checkpoint and reserve. |
+| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint, capture before local funding, historical loss flag, raw delta and maximum. A following `FundingSettled` carries the attributable net settlement to the final checkpoint and reserve. |
 | `CheckpointDrifted` | `sync_health` or `unwind` that finds unexplained venue state | After `sync_health` the accepted checkpoint stands and priced operations abort until ordinary synchronization or RiskAdmin recovery accepts it; `unwind` adopts the live state and closes it. |
 | `Donated` | `donate` | amount, reserve after. |
 | `ShutdownBegun` | `begin_shutdown` | declared reason. |
 | `ProtectedShutdownBegun` | `begin_protected_shutdown` | accepted raw checkpoint, total supply and locked shares. |
 | `UnwindProgress` | `unwind` | live pre-close capture, after checkpoint, orders placed (`market_orders`), filled quote (`none` for settlement-price closes). For a direct settlement, the preceding `FundingSettled` already advances the reducer to the after checkpoint; the pre-close capture may differ from the previously stored checkpoint. |
-| `ShutdownFinalized` | `finalize_shutdown` | total recovered cash, eligible supply, final checkpoint, raw unrecoverable remainder (below one atom), protected reserve and seed cash (both zero for admin shutdown). Subtract protected cash to replay the holder pool. |
+| `ShutdownFinalized` | `finalize_shutdown` | total recovered cash, eligible supply, final checkpoint, raw unrecoverable remainder (below one atom), protected reserve and seed cash (only seed protection is always zero for admin shutdown). Subtract protected cash to replay the holder pool. |
 | `ShutdownRedeemed` | `redeem_shutdown` | shares, cash paid, cash and eligible supply remaining. |
 | `FeesUpdated`, `NavCapUpdated`, `MaxOrderNotionalUpdated` | admin calls | previous and new values. |
 | `MetadataUpdated` | `update_metadata` | the new name, description and icon URL. |
@@ -987,6 +1020,8 @@ stale serving generation aborts in the adapter marker module with code 0.
 | 35 | Recovery does not match the admitted forced-reduction shape | RiskAdmin must review the venue event; recovery cannot accept arbitrary drift. |
 | 36 | Redemption payout exceeds cash the venue can release | Realize profit first when eligible, then obtain a fresh quote; never discount the agreed payout. |
 | 37 | Profit realization did not sufficiently improve cash | Wait for better execution or cash conditions. |
+| 38 | The other capacity setting has a pending change | Apply or cancel it first. |
+| 39 | Completing this trade would lock all circulating shares | Re-quote with a different size or combine shares. |
 
 #### Core (`blast_boosts_core`)
 
@@ -1013,11 +1048,11 @@ stale serving generation aborts in the adapter marker module with code 0.
 | 53 | Payout below `minimum_collateral` | Re-quote. |
 | 54 | Rebalance while inside the band | Nothing to do. |
 | 55 | Rebalance made no admissible progress | Wait for depth or a better price. |
-| 63 | Cap cannot cover one opening lot, or a configured cap cannot cover `min_order_lots` live lots | RiskAdmin must raise the cap; shutdown closes retain the one-lot exception. |
+| 63 | Cap cannot cover the required lots at configuration or within the live order budget | RiskAdmin must raise the cap; shutdown closes retain the one-lot exception. |
 | 64 | No positive cash shortfall or profit to realize | No recovery trade is needed or possible. |
 | 65 | Profit realization is uneconomic or exceeds its cost allowance | Wait for better prices or sufficient profit. |
 | 66 | Initial margin leaves no cushion under the issuance policy and live venue rates | Choose compatible issuance settings before activation; the venue minimum still applies. |
-| 71 | Permissionless shutdown found no exact redemption size lock | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. Flat or malformed base aborts earlier with adapter code 31. |
+| 71 | Permissionless shutdown found no exact redemption size lock | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. The adapter checks the lock first and rejects an invalid observation with code 31. |
 | 17, 23, 39, 40, 47, 48, 58 | Admin transition or setting rejected (wrong state, invalid, above cap, unchanged) | Admin only. |
 
 ### Pitfalls
@@ -1108,7 +1143,7 @@ or anyone proves a size lock through `begin_protected_shutdown`. Anyone then cal
 `operations::finalize_shutdown`. Holders call
 `blast_boosts_aftermath::vault::redeem_shutdown` for a fee-free pro-rata share
 of the holder cash pool. Permissionless size-locked closure
-retains reserve and seed cash separately with no holder or admin withdrawal
+retains only the locked seed fraction with no holder or admin withdrawal
 path; the adapter remains upgradeable. The last claimant gets only the
 holder pool's dust. Administrator-approved closure retains its original payout.
 

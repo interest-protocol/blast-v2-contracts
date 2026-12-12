@@ -49,6 +49,45 @@ public enum CheckpointChange has drop {
 
 // === Package Functions ===
 
+/// Bind RiskAdmin approval to this vault and both sides of the reviewed interval.
+public(package) fun review_digest(self: &Checkpoint, vault_id: ID, observed: &Checkpoint): vector<u8> {
+    let mut bytes = std::bcs::to_bytes(&vault_id);
+    bytes.append(std::bcs::to_bytes(self));
+    bytes.append(std::bcs::to_bytes(observed));
+    sui::hash::blake2b256(&bytes)
+}
+
+/// Cap the signed collateral change accepted as mixed historical PnL and funding.
+/// A pure lot change accounts for its proven funding separately.
+public(package) fun reviewed_delta(
+    self: &Checkpoint,
+    vault_id: ID,
+    observed: &Checkpoint,
+    digest: vector<u8>,
+    max_historical_delta: u256,
+): (bool, u256) {
+    assert!(
+        digest == self.review_digest(vault_id, observed),
+        blast_boosts_aftermath::errors::invalid_rebaseline!(),
+    );
+    if (self.signed_base == observed.signed_base) return (false, 0);
+    let change = self.allocated_delta(observed);
+    assert!(
+        change.raw_amount() <= max_historical_delta,
+        blast_boosts_aftermath::errors::invalid_rebaseline!(),
+    );
+
+    (change.is_cost(), change.raw_amount())
+}
+
+/// Ignore only the grid at closure. The caller must prove whole-lot alignment
+/// on the live grid and reject pending orders before starting the notice.
+public(package) fun matches_closure(self: &Checkpoint, observed: &Checkpoint): bool {
+    let mut expected = *self;
+    expected.lot_size = observed.lot_size;
+    expected.classify_preexisting(observed).is_unchanged()
+}
+
 // --- Read ---
 
 /// Reads every raw venue field the checkpoint authenticates, in one pass and without normalization.
@@ -100,12 +139,29 @@ public(package) fun allocated_collateral(self: &Checkpoint): u256 { self.allocat
 
 // --- Recovery ---
 
-/// Admits only a same-side forced reduction with settled funding. This proves
+/// Admits an aligned lot change or a same-side reduction with settled funding. This proves
 /// the shape of the change, not its cause; RiskAdmin must review the venue event.
-/// Free cash, lot size, position IMR and all order fields stay exact. Market
-/// policy remains live under ADR 0115. Realized PnL may debit or credit allocated
-/// collateral; neither is mistaken for an attributable funding settlement.
-public(package) fun assert_forced_reduction(self: &Checkpoint, after: &Checkpoint) {
+/// Only an isolated lot change can carry independently attributable funding.
+/// A reduction keeps the lot exact and leaves mixed PnL in shareholder NAV.
+public(package) fun assert_forced_reduction(
+    self: &Checkpoint,
+    after: &Checkpoint,
+): CheckpointChange {
+    if (self.lot_size != after.lot_size && self.signed_base == after.signed_base) {
+        let mut expected = *self;
+        expected.lot_size = after.lot_size;
+        let funding = expected.classify_preexisting(after);
+        assert!(
+            funding.is_clean() && after.lot_size > 0
+                && after.pending_ask_base == 0 && after.pending_bid_base == 0
+                && after.pending_order_count == 0
+                && after.signed_base.abs() % ((after.lot_size as u256)
+                    * blast_boosts_aftermath::constants::base_atom_to_ifixed_scale!()) == 0,
+            blast_boosts_aftermath::errors::invalid_rebaseline!(),
+        );
+        return funding
+    };
+
     assert!(
         self.pending_ask_base == 0 && self.pending_bid_base == 0 && self.pending_order_count == 0
             && after.pending_ask_base == 0 && after.pending_bid_base == 0 && after.pending_order_count == 0
@@ -132,6 +188,8 @@ public(package) fun assert_forced_reduction(self: &Checkpoint, after: &Checkpoin
     expected.funding_snapshot_short = after.market_funding_short;
 
     assert!(&expected == after, blast_boosts_aftermath::errors::invalid_rebaseline!());
+
+    CheckpointChange::Unchanged
 }
 
 // --- Deposit ---
@@ -722,8 +780,12 @@ fun recoverable_cash_decoded(self: &Checkpoint, is_negative: bool, magnitude: u2
         self.signed_base == 0 && self.signed_quote_notional == 0
             && self.pending_ask_base == 0 && self.pending_bid_base == 0
             && self.pending_order_count == 0
-            && self.funding_snapshot_long == self.market_funding_long
-            && self.funding_snapshot_short == self.market_funding_short,
+            // Flat, unallocated accounts owe no funding even when a paused
+            // market cannot advance their snapshots.
+            && (self.allocated_collateral == 0 || (
+                self.funding_snapshot_long == self.market_funding_long
+                    && self.funding_snapshot_short == self.market_funding_short
+            )),
         blast_boosts_aftermath::errors::terminal_venue_unsettled!(),
     );
 

@@ -90,6 +90,17 @@ const EUnguardedDelay: u64 = 19;
 /// Admitted and pending validators already fill the hard cap.
 const EMaxValidatorsReached: u64 = 20;
 
+#[test_only]
+/// Permissionless retirement requires a departed validator.
+const EValidatorStillActive: u64 = 21;
+
+#[test_only]
+const EIncompatibleUpgradePolicy: u64 = 22;
+
+#[test_only]
+/// Only the active vault build serves calls and only the installed successor may activate.
+const EInactiveBuild: u64 = 23;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -131,3 +142,9 @@ macro public(package) fun wrong_delegation_pool(): u64 { 18 }
 macro public(package) fun unguarded_delay(): u64 { 19 }
 
 macro public(package) fun max_validators_reached(): u64 { 20 }
+
+macro public(package) fun validator_still_active(): u64 { 21 }
+
+macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
+
+macro public(package) fun inactive_build(): u64 { 23 }

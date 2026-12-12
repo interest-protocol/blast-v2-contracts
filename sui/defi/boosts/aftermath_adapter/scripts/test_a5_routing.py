@@ -28,7 +28,7 @@ def check_route(source):
     for caller, capture, advance in (
         ("fill_orders", ".capture_checkpoint(", "remaining = remaining - filled"),
         ("rebalance_orders", ".into_rebalance_observation(plan)", ".accept_rebalance_fill(plan, order, after, filled,"),
-        ("close_orders", ".capture_checkpoint(", "remaining = remaining - filled"),
+        ("close_orders", ".capture_checkpoint(", "(market, after, 1, quote)"),
         ("fill_exact_order", ".capture_checkpoint(", "(clearing_house, after)"),
     ):
         body = re.sub(r"\s+", "", function(source, caller))
@@ -40,8 +40,8 @@ def check_route(source):
         else:
             assert "receipt.filled" not in body
     close = re.sub(r"\s+", "", function(source, "close_orders"))
-    assert "let(filled,quote)=receipt.proven_fill(" in close
-    assert "filled_quote.checked_add(quote)" in close
+    assert "let(_,quote)=receipt.proven_fill(" in close
+    assert close.count(".place_order(") == 1 and "while(" not in close
 
 
 class FillReceiptRoutingTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class FillReceiptRoutingTests(unittest.TestCase):
             replace_code(source, "fun proven_fill(", "public(package) fun proven_fill("),
             replace_code(source, "let (filled, _) = receipt.proven_fill(&terms, &checkpoint, &after_checkpoint);", "let filled = receipt.filled;"),
             replace_code(source, "after, filled, clock.timestamp_ms()", "after, receipt.filled, clock.timestamp_ms()"),
-            replace_code(source, "filled_quote.checked_add(quote)", "filled_quote.checked_add(receipt.filled_quote)"),
+            replace_code(source, "(market, after, 1, quote)", "(market, after, 1, receipt.filled_quote)"),
             replace_code(source, "let (_, _) = receipt.proven_fill(&terms, before, &after);", ""),
             replace_code(source, "// === Test-Only Functions ===", "fun discard(receipt: FillReceipt) { let FillReceipt { .. } = receipt; }\n// === Test-Only Functions ==="),
         ]

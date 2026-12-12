@@ -188,6 +188,9 @@ public struct CheckpointRebaselined<phantom Product> has copy, drop {
     vault_id: ID,
     previous_checkpoint: Checkpoint,
     checkpoint: Checkpoint,
+    historical_loss: bool,
+    historical_delta: u256,
+    max_historical_delta: u256,
 }
 
 /// Completed venue cash deposit allocated entirely to the funding buffer.
@@ -535,8 +538,18 @@ public(package) fun checkpoint_rebaselined<Product>(
     vault_id: ID,
     previous_checkpoint: Checkpoint,
     checkpoint: Checkpoint,
+    historical_loss: bool,
+    historical_delta: u256,
+    max_historical_delta: u256,
 ) {
-    emit_event(CheckpointRebaselined<Product> { vault_id, previous_checkpoint, checkpoint });
+    emit_event(CheckpointRebaselined<Product> {
+        vault_id,
+        previous_checkpoint,
+        checkpoint,
+        historical_loss,
+        historical_delta,
+        max_historical_delta,
+    });
 }
 
 public(package) fun donated<Product>(
@@ -868,6 +881,11 @@ public fun funding_settled_fields<Product>(
 #[test_only]
 public fun checkpoint_drifted_fields<Product>(self: &CheckpointDrifted<Product>): (ID, Checkpoint) {
     (self.vault_id, self.checkpoint)
+}
+
+#[test_only]
+public fun historical_delta_fields<Product>(self: &CheckpointRebaselined<Product>): (bool, u256, u256) {
+    (self.historical_loss, self.historical_delta, self.max_historical_delta)
 }
 
 #[test_only]

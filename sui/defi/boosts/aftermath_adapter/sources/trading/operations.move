@@ -563,16 +563,21 @@ public fun donate<Product, Collateral>(
     vault.complete_donation(after, checkpoint, amount, clock.timestamp_ms());
 }
 
-/// Accepts a reviewed forced venue reduction without shutting down the vault.
+/// Accepts a reviewed forced reduction or aligned lot change without shutting down the vault.
 /// Only RiskAdmin may acknowledge the change. Every number comes from the bound
 /// venue; the caller supplies no replacement accounting. Funding settled here
 /// is isolated from the historical change and booked normally. Recovery checks
 /// prices and positive NAV without requiring margin for opening another trade.
+/// Sign the Blake2b-256 digest of BCS vault ID, accepted checkpoint and observed
+/// pre-settlement checkpoint concatenated in that order. The maximum absolute
+/// historical collateral movement is in raw IFixed units.
 /// This changes no share supply, admin cash, fees or lifecycle.
 public fun rebaseline<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
     protocol: &Protocol,
     witness: &AdminWitness<RiskAdmin>,
+    reviewed_digest: vector<u8>,
+    max_historical_delta: u256,
     account: &Account<Collateral>,
     registry: &Registry,
     clearing_house: &mut ClearingHouse<Collateral>,
@@ -603,7 +608,7 @@ public fun rebaseline<Product, Collateral>(
         clock
     );
 
-    vault.complete_rebaseline(before, after, clock.timestamp_ms());
+    vault.complete_rebaseline(before, after, reviewed_digest, max_historical_delta, clock.timestamp_ms());
 }
 
 /// Settles due funding and reconciles the stored checkpoint with the venue,
@@ -632,10 +637,12 @@ public fun sync_health<Product, Collateral>(
         base_oracle,
         collateral_oracle,
         clock,
+        false,
     );
 }
 
-/// Starts irreversible protected closure when the minimum order blocks every
+/// First call records a 48-hour notice. A second observation after the delay
+/// starts irreversible protected closure if the minimum order still blocks every
 /// ordinary redemption. Anyone may call with the bound account and market.
 /// Reads account facts without prices; market policy and cumulative funding may
 /// move. Stale feeds, low margin and nonpositive equity do not block entry.
@@ -1191,11 +1198,19 @@ fun complete_mint<Product, Collateral>(
     now_at_ms: u64,
     ctx: &mut TxContext,
 ): Coin<BlastBoost<Product>> {
+    let position = plan.mint_position();
+    let base = position.base() + plan.base_to_buy();
     let (amount, contribution, fee, admin, reserve_fee) = vault
         .state_mut()
         .complete_mint(plan, after, now_at_ms);
 
     let shares = vault.mint_shares(amount, ctx);
+    assert!(
+        !vault.state().is_redemption_size_locked(
+            base, position.lot_size(), vault.total_share_supply(), vault.locked_shares(),
+        ),
+        blast_boosts_aftermath::errors::would_lock_redemptions!(),
+    );
     vault.venue_mut().replace_checkpoint(checkpoint);
 
     events::minted<Product>(
@@ -1228,6 +1243,17 @@ fun settle_redemption<Product, Collateral>(
     assert!(
         shares.value() == plan.redemption_shares(),
         blast_boosts_aftermath::errors::redemption_share_mismatch!(),
+    );
+
+    let position = plan.redemption_position();
+    assert!(
+        !vault.state().is_redemption_size_locked(
+            position.base() - plan.base_to_sell(),
+            position.lot_size(),
+            vault.total_share_supply() - shares.value(),
+            vault.locked_shares(),
+        ),
+        blast_boosts_aftermath::errors::would_lock_redemptions!(),
     );
 
     vault.state_mut().complete_redemption(plan, after_sell, now_at_ms)
@@ -1299,6 +1325,9 @@ fun complete_rebalance<Product, Collateral>(
     let (before_equity, after_equity, before_base, after_base, increase) = vault
         .state()
         .complete_rebalance(plan);
+    if (vault.venue().checkpoint().signed_base() != checkpoint.signed_base()) {
+        vault.clear_notice();
+    };
 
     vault.venue_mut().replace_checkpoint(checkpoint);
 
@@ -1351,19 +1380,32 @@ fun complete_rebaseline<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
     before: CapturedSnapshot,
     after: CapturedSnapshot,
+    reviewed_digest: vector<u8>,
+    max_historical_delta: u256,
     now_at_ms: u64,
 ) {
     let previous = *vault.venue().checkpoint();
-    previous.assert_forced_reduction(&after.checkpoint());
     let before_checkpoint = before.checkpoint();
-    let funding = before_checkpoint.classify_change(&after.checkpoint(), before.collateral_fixed());
+    let (historical_loss, historical_delta) = previous.reviewed_delta(
+        vault.id(), &before_checkpoint, reviewed_digest, max_historical_delta,
+    );
+    let prior = if (previous.lot_size() != before_checkpoint.lot_size()) {
+        previous.assert_forced_reduction(&before_checkpoint)
+    } else {
+        previous.assert_forced_reduction(&after.checkpoint())
+    };
+    let local = before_checkpoint.classify_change(&after.checkpoint(), before.collateral_fixed());
+    let funding = prior.net_funding(local);
     assert!(funding.is_clean(), blast_boosts_aftermath::errors::invalid_rebaseline!());
 
     let (observation, checkpoint) = after.into_recovery_observation();
 
+    vault.clear_notice();
     vault.venue_mut().replace_checkpoint(before_checkpoint);
 
-    events::checkpoint_rebaselined<Product>(vault.id(), previous, before_checkpoint);
+    events::checkpoint_rebaselined<Product>(
+        vault.id(), previous, before_checkpoint, historical_loss, historical_delta, max_historical_delta,
+    );
 
     vault.apply_post_capture(checkpoint, funding);
     vault.state().assert_recoverable_position(observation, now_at_ms);
@@ -1394,7 +1436,8 @@ fun apply_post_capture<Product, Collateral>(
 
     // A zero-net interval still advances authenticated source identity and
     // needs a reducer-visible completed fact; identical retries remain quiet.
-    if (checkpoint_clean && stored_checkpoint != checkpoint) {
+    // Grid adoption can already include a prior settlement in the baseline.
+    if (checkpoint_clean && (stored_checkpoint != checkpoint || net.raw_amount() > 0)) {
         events::funding_settled<Product>(
             vault.id(),
             net.is_cost(),
@@ -1442,6 +1485,7 @@ fun synchronize<Product, Collateral>(
     base_oracle: &PriceFeedStorage,
     collateral_oracle: &PriceFeedStorage,
     clock: &Clock,
+    closing: bool,
 ): CapturedSnapshot {
     vault.state().assert_can_sync();
 
@@ -1479,10 +1523,11 @@ fun synchronize<Product, Collateral>(
             collateral_price,
         );
 
-    vault.apply_post_capture(
-        post_capture.checkpoint(),
-        preexisting_change.net_funding(local_change)
-    );
+    if (closing) {
+        vault.apply_unwind_funding(pre_checkpoint, post_capture.checkpoint(), preexisting_change, local_change);
+    } else {
+        vault.apply_post_capture(post_capture.checkpoint(), preexisting_change.net_funding(local_change));
+    };
 
     post_capture
 }
@@ -1505,7 +1550,8 @@ fun synchronize_or_fail<Product, Collateral>(
         clearing_house,
         base_oracle,
         collateral_oracle,
-        clock
+        clock,
+        false,
     );
     vault.venue().checkpoint().assert_unchanged(&capture.checkpoint());
 
@@ -1558,11 +1604,8 @@ fun unwind_settlement<Product, Collateral>(
 }
 
 /// One bounded unwind step on a live market: synchronize funding and the
-/// checkpoint exactly as every priced operation does, then place up to
-/// `max_active_orders` close-only orders under the bound the time since
-/// shutdown began admits, proving each fill against the checkpoint before the
-/// next. A venue the stored
-/// checkpoint cannot explain is reported as drift and adopted: shutdown closes
+/// checkpoint, then prove one close-only fill under the elapsed-time bound.
+/// A venue the stored checkpoint cannot explain is reported as drift and adopted: shutdown closes
 /// what the venue holds, whatever moved it there.
 fun unwind_market<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
@@ -1581,6 +1624,7 @@ fun unwind_market<Product, Collateral>(
         base_oracle,
         collateral_oracle,
         clock,
+        true,
     );
     let (terms, remaining, before) = vault.unwind_terms(&capture, clock.timestamp_ms());
 
@@ -1629,6 +1673,21 @@ fun complete_settlement_unwind<Product, Collateral>(
     vault.state().assert_unwinding();
     let local = before.direct_settlement_funding(&after, collateral_price);
     let preexisting = vault.venue().checkpoint().classify_preexisting(&before);
+    vault.apply_unwind_funding(before, after, preexisting, local);
+
+    events::unwind_progress<Product>(vault.id(), before, after, 0, option::none());
+}
+
+/// A terminal close may adopt unexplained history. Its own authenticated
+/// funding must still settle once before another checkpoint can replace it.
+fun apply_unwind_funding<Product, Collateral>(
+    vault: &mut Vault<Product, Collateral>,
+    before: Checkpoint,
+    after: Checkpoint,
+    preexisting: CheckpointChange,
+    local: CheckpointChange,
+) {
+    vault.state().assert_unwinding();
     let drifted = preexisting.is_unexpected();
     let net = if (drifted) { local } else { preexisting.net_funding(local) };
     assert!(net.is_clean(), blast_boosts_aftermath::errors::unresolved_checkpoint!());
@@ -1640,8 +1699,6 @@ fun complete_settlement_unwind<Product, Collateral>(
         vault.venue_mut().replace_checkpoint(before);
     };
     vault.apply_post_capture(after, net);
-
-    events::unwind_progress<Product>(vault.id(), before, after, 0, option::none());
 }
 
 /// Records one bounded market close after its fills and funding were proved.
@@ -1718,12 +1775,17 @@ fun begin_protected_shutdown_from_checkpoint<Product, Collateral>(
 ) {
     vault.state().assert_active();
     assert!(
-        vault.venue().checkpoint().classify_preexisting(&checkpoint).is_unchanged(),
+        vault.venue().checkpoint().matches_closure(&checkpoint),
         blast_boosts_aftermath::errors::unresolved_checkpoint!()
     );
 
     let base = checkpoint.base_to_close(vault.state().side());
     let (total_supply, locked) = (vault.total_share_supply(), vault.locked_shares());
+    assert!(
+        vault.state().is_redemption_size_locked(base, checkpoint.lot_size(), total_supply, locked),
+        blast_boosts_aftermath::errors::invalid_unwind_exposure!(),
+    );
+    if (!vault.notice_elapsed(base, checkpoint.lot_size(), now_at_ms)) return;
     vault
         .state_mut()
         .begin_protected_shutdown(base, checkpoint.lot_size(), total_supply, locked, now_at_ms);
@@ -1781,7 +1843,8 @@ public fun rebaseline_from_captures_for_testing<Product, Collateral>(
     now_at_ms: u64,
 ) {
     vault.assert_can_rebaseline(protocol, witness);
-    vault.complete_rebaseline(before, after, now_at_ms);
+    let digest = vault.venue().checkpoint().review_digest(vault.id(), &before.checkpoint());
+    vault.complete_rebaseline(before, after, digest, std::u256::max_value!(), now_at_ms);
 }
 
 #[test_only]
@@ -1951,6 +2014,19 @@ public fun apply_post_capture_for_testing<Product, Collateral>(
 }
 
 #[test_only]
+public fun sync_unwind_for_testing<Product, Collateral>(
+    vault: &mut Vault<Product, Collateral>,
+    before: Checkpoint,
+    after: Checkpoint,
+    collateral_price: u256,
+) {
+    let (prior, local) = vault.venue().checkpoint().classify_sync_changes(
+        &before, &after, collateral_price,
+    );
+    vault.apply_unwind_funding(before, after, prior, local);
+}
+
+#[test_only]
 public fun apply_post_captures_for_testing<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
     checkpoint: Checkpoint,
@@ -2067,6 +2143,8 @@ use perpetuals::{
 };
 
 use sui::{clock::Clock, coin::Coin, coin_registry::Currency};
+
+use fun apply_unwind_funding as Vault.apply_unwind_funding;
 
 use fun apply_post_capture as Vault.apply_post_capture;
 

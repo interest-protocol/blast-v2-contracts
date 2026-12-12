@@ -135,6 +135,13 @@ records below it decide what 0137 does not restate.
 | [0141](0141-blast-sui-validator-list.md) | Blast SUI stakes across a short delayed validator list | proposed |
 | [0142](0142-boosts-shared-governance.md) | Boosts uses launchpad governance | accepted |
 
+### Proposed Boosts and Blast SUI changes
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0144](0144-boosts-closure-and-venue-recovery.md) | Boosts closure, recovery and release identity | proposed |
+| [0145](0145-blast-sui-isolated-retirement.md) | Isolated retirement of departed staking pools | proposed |
+
 ## Open premises
 
 These ADRs depend on facts that require a live external-integration check. Each is named in the ADR

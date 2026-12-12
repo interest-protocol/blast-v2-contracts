@@ -86,6 +86,7 @@ public(package) fun capture_cash_liquidity<Collateral>(
         position.unrealized_pnl(params.base_oracle_price(base_oracle, clock)),
         collateral_price,
         haircut,
+        position.collateral(),
     )
 }
 
@@ -374,6 +375,7 @@ fun cash_liquidity(
     oracle_pnl_usd: u256,
     collateral_price: u256,
     haircut: u256,
+    allocated: u256,
 ): CashLiquidity {
     assert!(
         collateral_price > 0 && !collateral_price.is_neg() && haircut < constants::ifixed_one!()
@@ -391,13 +393,18 @@ fun cash_liquidity(
         collateral_price,
         true
     );
+    // Repay negative collateral at face value. Only a positive deposit
+    // above that debt is discounted by the venue.
+    let debt = if (allocated.is_neg()) { allocated.abs().min(deficit_collateral) } else { 0 };
     let (deficit_before_haircut, haircut_ok) = ifixed_math::usd_fixed_to_collateral_fixed(
-        deficit_collateral,
+        deficit_collateral - debt,
         constants::ifixed_one!() - haircut,
         true,
     );
     let (required, required_ok) = ifixed_math::fixed_to_u64_up(
-        deficit_before_haircut,
+        deficit_before_haircut.checked_add(debt).destroy_or!(
+            abort blast_boosts_aftermath::errors::normalization_overflow!()
+        ),
         constants::collateral_decimals!() as u64
     );
     let positive_profit = if (oracle_pnl_usd.is_neg()) { 0 } else { oracle_pnl_usd };
@@ -627,6 +634,14 @@ fun position_signs_coherent_decoded(
 // === Test-Only Functions ===
 
 #[test_only]
+public fun deficit_with_debt_for_testing(allocated: u256): u64 {
+    cash_liquidity(
+        0, 0, 20_000_000_000_000, 0, 1_000_000_000_000_000_000,
+        500_000_000_000_000_000, allocated,
+    ).shortfall()
+}
+
+#[test_only]
 public fun cash_liquidity_for_testing(
     free: u64,
     releasable_fixed: u256,
@@ -641,7 +656,8 @@ public fun cash_liquidity_for_testing(
         cash_deficit_usd,
         oracle_pnl_usd,
         collateral_price,
-        haircut
+        haircut,
+        0,
     )
 }
 

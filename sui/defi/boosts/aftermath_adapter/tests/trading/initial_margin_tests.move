@@ -93,7 +93,7 @@ fun old_inverse_has_no_cushion() {
 #[expected_failure(abort_code = core_errors::EInitialMarginHeadroom, location = blast_boosts_core::policy)]
 fun raw_ratio_rounds_up() {
     let issuance = issuance();
-    issuance.assert_initial_margin(389900000000000001, 0, 0, 0);
+    issuance.assert_initial_margin(389800000000000001, 0, 0, 0);
     destroy(issuance);
 }
 
@@ -136,7 +136,7 @@ fun issuance(): Issuance<Product> {
         &blast_acl::witness_for_testing<VaultIssuer>(),
         policy::new_vault_policy(
             policy::long(), policy::new_rebalance_policy(18_000, 20_000, 22_000, 25_000, 30, 100, 100),
-            policy::new_price_policy(60_000, 1_000, 100, 0),
+            policy::new_price_policy(60_000, 1_000, 100, 1),
             0, 0, 100, 100, 3_000, 65, 1_000,
         ), 1_000, 1_000_000, 9, 6,
     )

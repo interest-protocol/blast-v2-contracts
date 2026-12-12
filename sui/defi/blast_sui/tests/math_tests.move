@@ -6,6 +6,14 @@ module blast_sui::math_tests;
 
 // === Tests ===
 
+#[test]
+fun sweep_retains_exact_backing_and_cannot_repeat() {
+    assert_eq!(math::sweepable_tokens(3, 1, 3, 2), 1);
+    assert_eq!(math::sweepable_tokens(2, 0, 3, 2), 0);
+    let max = std::u64::max_value!();
+    assert_eq!(math::sweepable_tokens(7, max, 1, max), 7);
+}
+
 /// Catches assigning a later depositor any blast value earned before its deposit.
 #[test]
 fun later_blast_deposit_uses_current_assets_per_share() {
@@ -36,7 +44,7 @@ fun share_math_is_exact_when_division_has_no_remainder() {
     assert_eq!(math::blast_gross_sui_out_down(10, 40, 20), 20);
     assert_eq!(math::blast_redeem_fee_up(10_000, constants::default_redeem_fee_bps!()), 2);
     assert_eq!(math::sui_at_rate_down(6, 30, 20), 9);
-    assert_eq!(math::pool_tokens_at_rate_down(9, 30, 20), 6);
+    assert_eq!(math::sweepable_tokens(20, 9, 30, 20), 6);
     assert_eq!(math::pool_tokens_for_sui_up(33, 100, 165), 20);
 }
 
@@ -49,7 +57,7 @@ fun share_math_supports_maximum_u64_inputs() {
     assert_eq!(math::blast_gross_sui_out_down(max, max, max), max);
     assert_eq!(math::blast_redeem_fee_up(max, constants::max_redeem_fee_bps!()), max / 100 + 1);
     assert_eq!(math::sui_at_rate_down(max, max, max), max);
-    assert_eq!(math::pool_tokens_at_rate_down(max, max, max), max);
+    assert_eq!(math::sweepable_tokens(max, max, max, max), max);
     assert_eq!(math::pool_tokens_for_sui_up(max, max, max), max);
 }
 
@@ -90,7 +98,7 @@ fun redemption_quote_always_retains_the_live_fee() {
 fun rate_conversions_mirror_native_floors() {
     assert_eq!(math::sui_at_rate_down(500_000_000, 3_000_000_001, 1_500_000_000), 1_000_000_000);
     assert_eq!(
-        math::pool_tokens_at_rate_down(1_000_000_001, 3_000_000_001, 1_500_000_000),
+        math::sweepable_tokens(1_500_000_000, 1_000_000_001, 3_000_000_001, 1_500_000_000),
         500_000_000,
     );
 }

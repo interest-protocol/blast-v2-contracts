@@ -163,8 +163,8 @@ public fun new_rebalance_policy(
 /// larger than a staleness budget, and the rule catches a transposed pair
 /// that would otherwise reject every aged update and admit future-dated ones.
 ///
-/// Both relative bounds may be zero, which demands an exact price and an exact
-/// mark, and both must stay below the 10,000 basis-point denominator. At or
+/// Confidence may be zero. Mark divergence must allow at least one basis
+/// point of movement. Both bounds must stay below the 10,000 basis-point denominator. At or
 /// above the denominator a confidence interval may span the complete price and
 /// a divergence bound admits a zero mark, so the gate would stop constraining
 /// the observation at all.
@@ -192,7 +192,7 @@ public fun new_price_policy(
         blast_boosts_core::errors::invalid_max_confidence_bps!(),
     );
     assert!(
-        max_mark_divergence_bps < constants::basis_points_denominator!(),
+        max_mark_divergence_bps > 0 && max_mark_divergence_bps < constants::basis_points_denominator!(),
         blast_boosts_core::errors::invalid_max_mark_divergence_bps!(),
     );
 
@@ -278,10 +278,9 @@ public fun slippage_bps(self: &ExecutionBound): u64 {
 /// moved by the bound against the order, up for a bid and down for an ask,
 /// then rounded to a multiple of `tick_size` back toward the reference.
 ///
-/// The limit always stays inside the bound, so a venue that honors it cannot
-/// fill outside the bound, and the fill proof against the same reference
-/// cannot then fail on price. A tick wider than the bound leaves no such
-/// price and aborts; a zero reference or tick aborts first.
+/// A coarse tick may improve the price beyond the opposite edge. Never
+/// cross the adverse edge or send a zero bid. A bid above the integer range
+/// uses the largest representable multiple of the tick.
 public fun limit_price(
     self: &ExecutionBound,
     reference_price: u64,
@@ -300,18 +299,35 @@ public fun limit_price(
     let limit = if (is_ask) {
         (reference * (denominator - slippage)).div_ceil(denominator).div_ceil(tick) * tick
     } else {
-        reference * (denominator + slippage) / denominator / tick * tick
+        (reference * (denominator + slippage) / denominator)
+            .min(std::u64::max_value!() as u128) / tick * tick
     };
     assert!(
         limit <= std::u64::max_value!() as u128,
         blast_boosts_core::errors::arithmetic_overflow!()
     );
     assert!(
-        is_within_relative_tolerance(self.slippage_bps, reference_price, limit as u64),
+        limit > 0,
         blast_boosts_core::errors::execution_outside_max_slippage!(),
     );
 
     limit as u64
+}
+
+/// Proves the adverse edge for a directed fill. Price improvement is unlimited.
+public fun assert_order_execution(
+    self: &ExecutionBound,
+    reference_price: u64,
+    executed_price: u64,
+    is_ask: bool,
+) {
+    let adverse_price = if (is_ask) {
+        executed_price.min(reference_price)
+    } else {
+        executed_price.max(reference_price)
+    };
+    self.assert_execution(reference_price, adverse_price);
+    assert!(executed_price > 0, blast_boosts_core::errors::invalid_price!());
 }
 
 /// Rejects a price outside this bound of the reference; a zero reference

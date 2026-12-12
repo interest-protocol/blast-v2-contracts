@@ -16,6 +16,8 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    `blast_sui_domain::CancelAdmin`, and the
    `UpgradeAdmin`, `CancelAdmin`, `PauseAdmin`, and `UnpauseAdmin` roles of
    `blast_admin::package_admin` typed by `BLAST_SUI_PACKAGE`. Record who holds each.
+   Grant ValidatorAdmin and CancelAdmin to different AdminCaps under independent
+   signing keys. Verify cap policy 0 before wrapping and again before unpause.
 5. After the first validator has a current exchange-rate entry, call
    `vault::create` with both treasury caps, both metadata caps, the Display
    registry, the pool ID, and the `Clock`. Verify the listed pool, seed split, locked

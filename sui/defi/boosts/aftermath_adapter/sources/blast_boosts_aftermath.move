@@ -13,6 +13,12 @@ public struct BLAST_BOOSTS_AFTERMATH() has drop;
 
 public struct PackageWitness() has drop;
 
+/// Each upgrade adds a new marker type. Its defining ID identifies the
+/// installed package even when two candidates target the same generation.
+public struct Build1() has drop;
+
+public struct ActiveBuildKey() has copy, drop, store;
+
 /// The serving generation advances only when the successor activates (ADR 0123).
 public struct Protocol has key {
     id: UID,
@@ -42,6 +48,8 @@ public(package) fun package_witness(): PackageWitness { PackageWitness() }
 
 public(package) fun assert_current(self: &Protocol) {
     assert!(self.generation == PACKAGE_VERSION, EGenerationMismatch);
+    let active: &address = sui::dynamic_field::borrow(&self.id, ActiveBuildKey());
+    assert!(*active == build_id(), EGenerationMismatch);
 }
 
 public(package) fun activate(self: &mut Protocol) {
@@ -49,6 +57,7 @@ public(package) fun activate(self: &mut Protocol) {
     let previous = self.generation;
     assert!(previous + 1 == PACKAGE_VERSION, EGenerationMismatch);
     self.generation = PACKAGE_VERSION;
+    *sui::dynamic_field::borrow_mut(&mut self.id, ActiveBuildKey()) = build_id();
     blast_boosts_aftermath::blast_events::emit_event(GenerationActivated { protocol: self.id.to_inner(), previous, current: PACKAGE_VERSION });
 }
 
@@ -58,13 +67,23 @@ public(package) fun partners_mut(self: &mut Protocol): &mut PartnerList { &mut s
 
 // === Private Functions ===
 
+fun build_id(): address {
+    std::type_name::defining_id<Build1>()
+}
+
 fun new(ctx: &mut TxContext): Protocol {
-    let id = object::new(ctx);
+    let mut id = object::new(ctx);
+    sui::dynamic_field::add(&mut id, ActiveBuildKey(), build_id());
     let partners = partner_list::new(&id, ctx);
-    Protocol { id, generation: 1, partners }
+    Protocol { id, generation: PACKAGE_VERSION, partners }
 }
 
 // === Test-Only Functions ===
+
+#[test_only]
+public fun set_build_for_testing(self: &mut Protocol, build: address) {
+    *sui::dynamic_field::borrow_mut(&mut self.id, ActiveBuildKey()) = build;
+}
 
 #[test_only]
 public fun init_for_testing(ctx: &mut TxContext) { init(BLAST_BOOSTS_AFTERMATH(), ctx) }

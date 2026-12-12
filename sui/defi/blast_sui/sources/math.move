@@ -9,9 +9,9 @@
 /// All inputs are atomic MIST, atomic share units, or native pool tokens held
 /// in `u64`. Products use the framework `u128` intermediates of `mul_div` and
 /// `mul_div_ceil`; every result is a real MIST, share, or pool-token amount,
-/// bounded by total network SUI under the vault invariants (blast assets are
-/// always at least the supply, pool rates start one-to-one), so the `u64`
-/// narrowing cannot overflow on any reachable input.
+/// with checked narrowing. Each pending activation can lower blast backing
+/// by one conversion floor loss, up to ceil(rate_sui / rate_pool_tokens)
+/// MIST. Never assume that assets always cover one MIST per atomic share.
 module blast_sui::math;
 
 // === Package Functions ===
@@ -98,13 +98,14 @@ public(package) fun sui_at_rate_down(pool_tokens: u64, rate_sui: u64, rate_pool_
     pool_tokens.mul_div(rate_sui, rate_pool_tokens)
 }
 
-/// Mirrors native `get_token_amount` at a usable rate: pool tokens worth at most `sui_amount`.
-public(package) fun pool_tokens_at_rate_down(
-    sui_amount: u64,
-    rate_sui: u64,
-    rate_pool_tokens: u64,
-): u64 {
-    sui_amount.mul_div(rate_pool_tokens, rate_sui)
+/// Keep exactly enough tokens to back the retained value. Using the
+/// ceiling on the retained side makes this sweep idempotent and ensures
+/// the conversion always fits within the held tokens.
+public(package) fun sweepable_tokens(held: u64, surplus: u64, sui: u64, tokens: u64): u64 {
+    let value = sui_at_rate_down(held, sui, tokens);
+    let keep = value.saturating_sub(surplus).mul_div_ceil(tokens, sui);
+
+    held - keep
 }
 
 /// Maximum MIST that one StakedSui-to-pool-token conversion can lose at a usable rate.

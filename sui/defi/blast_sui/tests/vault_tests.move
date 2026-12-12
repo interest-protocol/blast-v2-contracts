@@ -787,7 +787,7 @@ fun fun_sui_pending_activation_stays_withdrawable_when_the_current_rate_is_missi
     let custody = fixture.redeem_fun(5 * MIST_PER_SUI);
     let (fun_custody, _, rate, fun_supply, _) = custody.vault_custody_fields();
     let (rate_epoch, _, _) = rate.exchange_rate_fields();
-    assert_eq!(rate_epoch, 1);
+    assert_eq!(rate_epoch, 2);
     assert_eq!(fun_supply, 15 * MIST_PER_SUI);
     assert!(fun_custody.pool_assets() >= fun_supply);
 
@@ -811,7 +811,7 @@ fun fun_sui_mint_keeps_activated_receipt_during_safe_mode() {
     assert_eq!(liquid, reserve + MIST_PER_SUI);
     assert_eq!(pending, 20 * MIST_PER_SUI);
     assert_eq!(tokens, 0);
-    assert_eq!(rate_epoch, 1);
+    assert_eq!(rate_epoch, 2);
     assert_eq!(fun_supply, 21 * MIST_PER_SUI);
     assert!(fun_custody.pool_assets() >= fun_supply);
 
@@ -1225,23 +1225,25 @@ fun donation_stays_open_and_liquid_after_the_validator_left() {
 }
 
 #[test]
-fun donation_is_the_first_mutation_that_unwinds_a_departed_validator() {
+fun donation_preserves_departed_stake_until_an_isolated_retirement() {
     let mut fixture = start_vault_with_deposit();
-    let amount = 2 * MIST_PER_SUI;
+    let pool = fixture.pool_id();
     fixture.remove_validator();
     fixture.advance_epoch();
 
-    let custody = fixture.donate(amount);
-    let unwound = events::collect_one<events::PoolUnwound>(0);
-    let (_, before_donation) = unwound.pool_unwound_fields();
-    let (_, blast_before, _, _, supply_before) = before_donation.vault_custody_fields();
-    let (_, blast_after, _, _, supply_after) = custody.vault_custody_fields();
-    assert_eq!(blast_after.pool_assets(), blast_before.pool_assets() + amount);
-    assert_eq!(supply_after, supply_before);
-    let (liquid, pending, tokens, _) = blast_after.ledger_totals_fields();
-    assert_eq!(liquid, blast_after.pool_assets());
-    assert_eq!(pending, 0);
-    assert_eq!(tokens, 0);
+    let custody = fixture.donate(2 * MIST_PER_SUI);
+    let (_, blast, _, _, supply) = custody.vault_custody_fields();
+    assert_eq!(events::collect<events::PoolUnwound>().length(), 0);
+    let (liquid, _, tokens, _) = blast.ledger_totals_fields();
+    assert_eq!(liquid, 2 * MIST_PER_SUI);
+    assert!(tokens > 0);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().retire_departed_validator(&f.version, f.system!(), pool, f.ctx!());
+        let (_, after) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+        let (_, recovered, _, _, final_supply) = after.vault_custody_fields();
+        assert_eq!(supply, final_supply);
+        assert_eq!(recovered.pool_assets(), blast.pool_assets());
+    });
 
     fixture.end();
 }
@@ -1266,7 +1268,7 @@ fun validator_address_reuse_cannot_mix_pools_or_brick_mutations() {
     let (_, blast_custody, rate, _, blast_supply) = custody.vault_custody_fields();
     let (liquid, pending, tokens, _) = blast_custody.ledger_totals_fields();
     let (rate_epoch, _, _) = rate.exchange_rate_fields();
-    assert_eq!(rate_epoch, 2);
+    assert_eq!(rate_epoch, 3);
     assert_eq!(liquid, MIST_PER_SUI);
     assert_eq!(pending, MIST_PER_SUI);
     assert!(tokens > 0);
@@ -1277,7 +1279,7 @@ fun validator_address_reuse_cannot_mix_pools_or_brick_mutations() {
     let (_, blast_custody, rate, _, _) = custody.vault_custody_fields();
     let (liquid, pending, tokens, _) = blast_custody.ledger_totals_fields();
     let (rate_epoch, _, _) = rate.exchange_rate_fields();
-    assert_eq!(rate_epoch, 2);
+    assert_eq!(rate_epoch, 3);
     assert_eq!(liquid, MIST_PER_SUI);
     assert_eq!(pending, MIST_PER_SUI);
     assert!(tokens > 0);
@@ -1353,14 +1355,14 @@ fun zero_donation_is_rejected() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_donation() {
+fun inactive_build_rejects_donation() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(USER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().donate_sui(
             &f.version,
             f.system!(),
@@ -1685,6 +1687,8 @@ fun validator_removal_unwinds_both_ledgers_and_records_the_unwind() {
     fixture.next_tx!(USER, |f| {
         f.vault!().sync(&f.version, f.system!(), f.ctx!());
 
+        let pool = f.vault!().pool_id_for_testing();
+        f.vault!().retire_departed_validator(&f.version, f.system!(), pool, f.ctx!());
         assert!(f.vault!().pools_for_testing().is_empty());
         let unwound = events::collect_one<events::PoolUnwound>(0);
         let (_, custody) = unwound.pool_unwound_fields();
@@ -1730,10 +1734,9 @@ fun blast_sui_mint_is_rejected_after_the_validator_left() {
 // Exchange-Rate Cache Tests
 
 /// A rewarded epoch with no vault interaction followed by a safe-mode epoch leaves
-/// the cache one rewarded epoch behind. Both ledgers keep that conservative value
-/// and no table scan recovers the unobserved entry.
+/// the cache one rewarded epoch behind. Refresh recovers that observation.
 #[test]
-fun safe_mode_after_an_unobserved_reward_epoch_keeps_the_cached_conservative_rate() {
+fun safe_mode_applies_the_last_unobserved_reward() {
     let mut fixture = start_vault();
     fixture.advance_epoch();
     fixture.sync();
@@ -1757,10 +1760,10 @@ fun safe_mode_after_an_unobserved_reward_epoch_keeps_the_cached_conservative_rat
         );
         let (rate_epoch, rate_sui, rate_pool_tokens) =
             f.vault!().exchange_rate_for_testing().exchange_rate_fields();
-        assert_eq!(rate_epoch, 2);
-        assert_eq!(rate_sui, cached.sui_amount());
-        assert_eq!(rate_pool_tokens, cached.pool_token_amount());
-        assert_eq!(f.vault!().blast_custody_for_testing().pool_assets(), stale_assets);
+        assert_eq!(rate_epoch, 3);
+        assert_eq!(rate_sui, rewarded.sui_amount());
+        assert_eq!(rate_pool_tokens, rewarded.pool_token_amount());
+        assert!(f.vault!().blast_custody_for_testing().pool_assets() > stale_assets);
         assert_eq!(f.ctx!().epoch(), 4);
     });
 
@@ -1817,7 +1820,7 @@ fun redemptions_and_fun_mints_stay_live_while_the_cached_rate_is_not_current() {
     let custody = fixture.redeem_fun(6 * MIST_PER_SUI);
     let (fun_custody, _, rate, fun_supply, _) = custody.vault_custody_fields();
     let (rate_epoch, _, _) = rate.exchange_rate_fields();
-    assert_eq!(rate_epoch, 3);
+    assert_eq!(rate_epoch, 4);
     assert_eq!(fun_supply, 14 * MIST_PER_SUI);
     assert!(fun_custody.pool_assets() >= fun_supply);
 
@@ -2011,17 +2014,95 @@ fun one_mist_blast_redemption_cannot_burn_for_zero_sui_after_fee() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_vault_mutation() {
+fun inactive_build_rejects_vault_mutation() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(USER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().sync(&f.version, f.system!(), f.ctx!());
     });
 
+    fixture.end();
+}
+
+#[test]
+fun native_commit_keeps_the_serving_build_live_and_activation_emits_the_exact_build() {
+    let mut fixture = start_vault();
+    fixture.mint_blast(4 * MIST_PER_SUI);
+    fixture.version.set_version_for_testing(2);
+    fixture.redeem_blast(MIST_PER_SUI);
+
+    fixture.next_tx!(OWNER, |f| {
+        let admin = blast_sui_package::package_admin_for_testing(f.ctx!());
+        let witness = blast_acl::witness_for_testing();
+        f.vault!().set_activation_for_testing(0, @0x42);
+        f.vault!().activate_upgrade(&admin, &witness);
+        f.vault!().sync(&f.version, f.system!(), f.ctx!());
+        let event = events::collect_one<events::BuildActivated>(0);
+        let (id, previous, generation, build) = event.activation_fields();
+        assert_eq!(id, object::id(f.vault!()));
+        assert_eq!(previous, 0);
+        assert_eq!(generation, constants::version!());
+        assert_eq!(build, @blast_sui);
+        destroy(admin);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInactiveBuild, location = blast_sui::vault)]
+fun repeated_activation_is_rejected() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let admin = blast_sui_package::package_admin_for_testing(f.ctx!());
+        f.vault!().activate_upgrade(&admin, &blast_acl::witness_for_testing());
+        destroy(admin);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInactiveBuild, location = blast_sui::vault)]
+fun a_superseded_build_at_the_same_generation_cannot_serve() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().set_activation_for_testing(constants::version!(), @0x42);
+        f.vault!().sync(&f.version, f.system!(), f.ctx!());
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInactiveBuild, location = blast_sui::vault)]
+fun activation_requires_a_committed_upgrade_cap() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let mut admin = blast_sui_package::package_admin_for_testing(f.ctx!());
+        admin.make_immutable_for_testing(
+            &blast_acl::witness_for_testing(),
+            blast_sui_package::package_witness(),
+            &f.version,
+            f.ctx!(),
+        );
+        f.vault!().set_activation_for_testing(0, @0x42);
+        f.vault!().activate_upgrade(&admin, &blast_acl::witness_for_testing());
+        destroy(admin);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInactiveBuild, location = blast_sui::vault)]
+fun a_different_version_object_cannot_supply_pause_bits() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(USER, |f| {
+        let other = blast_sui_package::version_for_testing(f.ctx!());
+        f.vault!().sync(&other, f.system!(), f.ctx!());
+        destroy(other);
+    });
     fixture.end();
 }
 
@@ -2230,15 +2311,15 @@ fun a_delay_change_keeps_the_fee_and_governs_the_next_change() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_fee_scheduling_before_its_cap() {
+fun inactive_build_rejects_fee_scheduling_before_its_cap() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().schedule_redeem_fee(
             &f.version,
             &fee_admin(),
@@ -2254,15 +2335,15 @@ fun stale_package_version_rejects_fee_scheduling_before_its_cap() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_fee_application_before_its_readiness() {
+fun inactive_build_rejects_fee_application_before_its_readiness() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(USER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().apply_redeem_fee(&f.version, &clock);
         clock.destroy_for_testing();
     });
@@ -2272,14 +2353,14 @@ fun stale_package_version_rejects_fee_application_before_its_readiness() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_fee_cancellation_before_its_pending_check() {
+fun inactive_build_rejects_fee_cancellation_before_its_pending_check() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(OWNER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().cancel_redeem_fee(&f.version, &cancel_admin());
     });
 
@@ -2306,15 +2387,15 @@ fun stale_package_version_rejects_create_before_its_supply_checks() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_a_paused_fun_mint_before_its_pause_check() {
+fun inactive_build_rejects_a_paused_fun_mint_before_its_pause_check() {
     let mut fixture = start_vault();
     fixture.pause(constants::fun_mint_pause_bit!());
 
     fixture.next_tx!(USER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         let pick = f.pick();
         let fun_coin = f.vault!().mint_fun_sui(
             &f.version,
@@ -2331,14 +2412,14 @@ fun stale_package_version_rejects_a_paused_fun_mint_before_its_pause_check() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_fun_redemption_before_its_amount_check() {
+fun inactive_build_rejects_fun_redemption_before_its_amount_check() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(USER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         let sui_out = f.vault!().redeem_fun_sui(
             &f.version,
             f.system!(),
@@ -2353,14 +2434,14 @@ fun stale_package_version_rejects_fun_redemption_before_its_amount_check() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_a_blast_request_before_its_minimum_check() {
+fun inactive_build_rejects_a_blast_request_before_its_minimum_check() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(USER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         let pick = f.pick();
         let receipt = f.vault!().request_blast_sui(
             &f.version,
@@ -2377,17 +2458,17 @@ fun stale_package_version_rejects_a_blast_request_before_its_minimum_check() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_a_blast_claim_before_its_binding_checks() {
+fun inactive_build_rejects_a_blast_claim_before_its_binding_checks() {
     let mut fixture = start_vault();
     fixture.request_blast(DEPOSIT);
     fixture.advance_epoch();
 
     fixture.next_tx!(USER, |f| {
         let receipt = f.runner.scenario_mut().take_from_sender<BlastSuiDepositReceipt>();
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         let blast_coin = f.vault!().claim_blast_sui(&f.version, f.system!(), receipt, 0, f.ctx!());
         destroy(blast_coin);
     });
@@ -2397,14 +2478,14 @@ fun stale_package_version_rejects_a_blast_claim_before_its_binding_checks() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_blast_redemption_before_its_amount_check() {
+fun inactive_build_rejects_blast_redemption_before_its_amount_check() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(USER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         let sui_out = f.vault!().redeem_blast_sui(
             &f.version,
             f.system!(),
@@ -2420,14 +2501,14 @@ fun stale_package_version_rejects_blast_redemption_before_its_amount_check() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_a_fun_top_up_before_its_amount_check() {
+fun inactive_build_rejects_a_fun_top_up_before_its_amount_check() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(USER, |f| {
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().top_up_fun_reserve(&f.version, coin::zero(f.ctx!()));
     });
 
@@ -2436,15 +2517,15 @@ fun stale_package_version_rejects_a_fun_top_up_before_its_amount_check() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
+    abort_code = errors::EInactiveBuild,
+    location = blast_sui::vault,
 )]
-fun stale_package_version_rejects_unpause_before_its_guard_check() {
+fun inactive_build_rejects_unpause_before_its_guard_check() {
     let mut fixture = start_vault();
 
     fixture.next_tx!(OWNER, |f| {
         let package_admin = blast_sui_package::package_admin_for_testing(f.ctx!());
-        f.version.set_version_for_testing(2);
+        f.vault!().set_activation_for_testing(2, @0x42);
         f.vault!().unpause(
             &mut f.version,
             &unpause_admin(),
@@ -2587,6 +2668,40 @@ fun a_paused_deployment_can_open_deposits_after_vault_creation() {
     fixture.unpause(constants::valid_pause_bits!());
     fixture.mint_fun(MIST_PER_SUI);
 
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EIncompatibleUpgradePolicy, location = blast_sui::vault)]
+fun incompatible_upgrade_cap_blocks_deposit_release() {
+    let mut fixture = start_vault();
+    fixture.set_validator_delay(DELAY_MS);
+    fixture.pause(constants::valid_pause_bits!());
+    fixture.next_tx!(OWNER, |f| {
+        let admin = blast_sui_package::narrowed_admin_for_testing(f.ctx!());
+        f.vault!().unpause(&mut f.version, &unpause_admin(), &admin, constants::fun_mint_pause_bit!());
+        destroy(admin);
+    });
+    fixture.end();
+}
+
+#[test]
+fun guarded_capless_admin_can_still_release_deposits() {
+    let mut fixture = start_vault();
+    fixture.set_validator_delay(DELAY_MS);
+    fixture.pause(constants::valid_pause_bits!());
+    fixture.next_tx!(OWNER, |f| {
+        let mut admin = blast_sui_package::package_admin_for_testing(f.ctx!());
+        admin.make_immutable_for_testing(
+            &blast_acl::witness_for_testing(),
+            blast_sui_package::package_witness(),
+            &f.version,
+            f.ctx!(),
+        );
+        f.vault!().unpause(&mut f.version, &unpause_admin(), &admin, constants::fun_mint_pause_bit!());
+        destroy(admin);
+    });
+    fixture.mint_fun(MIST_PER_SUI);
     fixture.end();
 }
 
@@ -2957,8 +3072,12 @@ fun start_unwound_vault(fun_amount: u64): VaultFixture {
     };
     fixture.advance_epoch();
     fixture.sync();
+    let id = fixture.pool_id();
     fixture.remove_validator();
     fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().retire_departed_validator(&f.version, f.system!(), id, f.ctx!());
+    });
     fixture.sync();
 
     fixture

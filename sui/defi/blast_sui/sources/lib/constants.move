@@ -90,7 +90,9 @@ macro public(package) fun max_pending_stakes(): u64 {
 /// The constant carries ten times that proven bound: the vault calls the
 /// live system package, and headroom keeps exact redemption alive if a
 /// system upgrade drifts native rounding by a few MIST. Over-requested
-/// residue stays liquid in custody. An unbounded rate decrease is not a
+/// residue stays liquid in custody. A full redemption can still lose a few
+/// MIST to native floors. Blast custody bears its own shortfall and fun
+/// custody uses its rounding reserve. An unbounded rate decrease is not a
 /// rounding drift and still fails closed.
 macro public(package) fun native_redemption_rounding_margin(): u64 {
     30
@@ -115,3 +117,6 @@ macro public(package) fun fun_rounding_reserve_mist(): u64 {
 macro public(package) fun fun_exit_low_water_mist(): u64 {
     2 * max_validators!() * native_redemption_rounding_margin!()
 }
+
+/// Maximum epochs advanced per backfill when the current rate is unusable.
+macro public(package) fun rate_lookback_epochs(): u64 { 32 }

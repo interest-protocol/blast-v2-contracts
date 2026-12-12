@@ -228,7 +228,11 @@ let nativeCount = 1;
 const markerPath = join(adapterPath, 'sources/blast_boosts_aftermath.move');
 const markerSource = readFileSync(markerPath, 'utf8');
 async function upgrade(name, generation, abort) {
-  writeFileSync(markerPath, markerSource.replace('const PACKAGE_VERSION: u64 = 1;', `const PACKAGE_VERSION: u64 = ${generation};`));
+  const markers = Array.from({ length: nativeCount }, (_, i) => `public struct Build${i + 2}() has drop;`).join('\n');
+  writeFileSync(markerPath, markerSource
+    .replace('const PACKAGE_VERSION: u64 = 1;', `const PACKAGE_VERSION: u64 = ${generation};`)
+    .replace('public struct Build1() has drop;', `public struct Build1() has drop;\n${markers}`)
+    .replace('defining_id<Build1>()', `defining_id<Build${nativeCount + 1}>()`));
   // The standalone compiler selects mainnet's pinned dependency environment.
   // Its pubfile needs that environment's chain label, while the IDs still refer
   // exclusively to this localnet. Never use this file for publication.
@@ -278,7 +282,8 @@ await upgrade('wrong-version-upgrade', 1);
 await activate('wrong-version-activation', latest, mismatch);
 assert.equal(await activeGeneration(), 1);
 await ordinaryOperation('old-operation-after-bad-build', original);
-await upgrade('skipped-version-upgrade', 3);
+await ordinaryOperation('same-generation-candidate-is-inactive', latest, mismatch);
+const skipped = await upgrade('skipped-version-upgrade', 3);
 await activate('skipped-version-activation', latest, mismatch);
 await ordinaryOperation('old-operation-after-skipped-build', original);
 const repaired = await upgrade('corrected-upgrade', 2);
@@ -303,6 +308,7 @@ tx = new Transaction();
 roleChange(tx, 'grant_role', upgradeRole);
 await execute('restore-upgrade-role', tx);
 await activate('next-activation', next);
+await ordinaryOperation('superseded-candidate-is-inactive', skipped, mismatch);
 await ordinaryOperation('next-operation', next);
 tx = new Transaction();
 tx.moveCall({ target: `${admin}::package_admin::schedule_make_immutable`, typeArguments: [otw],

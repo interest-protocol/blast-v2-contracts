@@ -215,6 +215,7 @@ actual_policy_public="$(
     | sort
 )"
 expected_policy_public="$(printf '%s\n' \
+  assert_order_execution \
   assert_execution \
   limit_price \
   long \
@@ -250,11 +251,13 @@ expected_state_public="$(printf '%s\n' \
   base_to_realize \
   base_to_sell \
   begin_shutdown \
+  is_redemption_size_locked \
   begin_protected_shutdown \
   bound \
   collateral_price \
   complete_mint \
   complete_profit_realization \
+  can_complete_rebalance \
   complete_rebalance \
   complete_redemption \
   donate \
@@ -270,6 +273,7 @@ expected_state_public="$(printf '%s\n' \
   lot_size \
   maintenance_reserve \
   max_order_base \
+  max_active_orders \
   max_rebalance_orders \
   mint_position \
   needs_rebalance \

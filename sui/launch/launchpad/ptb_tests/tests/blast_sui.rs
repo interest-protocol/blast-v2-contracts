@@ -159,11 +159,18 @@ fn a_departed_validator_leaves_the_list_and_the_rest_keep_running() -> Result<()
 
     let synced = stack.sync(&mut h)?;
     synced.assert_success();
-    assert_eq!(emitted(&synced, "PoolUnwound"), 1);
+    assert_eq!(emitted(&synced, "PoolUnwound"), 0);
 
     let departed = stack.mint_and_keep(&mut h, pools[1].pool_id, 2 * MIST_PER_SUI)?;
     assert_failed_with(&departed, "MoveAbort");
     stack.mint_and_keep(&mut h, pools[2].pool_id, 2 * MIST_PER_SUI)?.assert_success();
+
+    let retired = stack.retire_departed(&mut h, pools[1].pool_id)?;
+    retired.assert_success();
+    assert_eq!(emitted(&retired, "PoolUnwound"), 1);
+    let retry = stack.retire_departed(&mut h, pools[1].pool_id)?;
+    assert_failed_with(&retry, "MoveAbort");
+    stack.sync(&mut h)?.assert_success();
 
     Ok(())
 }
