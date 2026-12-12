@@ -403,43 +403,68 @@ public fun claim_creator_caps<Meme, Quote>(
     (curve_fee_cap, creator_metadata_cap)
 }
 
-/// Completes the authenticated creator claim after one reassignment. The already assigned
-/// authority stays live. Only the missing sibling leaves this function.
-public fun claim_remaining_creator_cap<Meme, Quote>(
+/// Claims the curve-fee cap only if the metadata cap was reassigned before the creator claimed.
+public fun claim_remaining_curve_fee_cap<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
     config: &RuntimeConfig,
     account_attestation: Option<vector<u8>>,
     clock: &Clock,
     ctx: &mut TxContext,
-): (Option<CurveFeeCap<Meme>>, Option<CreatorMetadataCap<Meme>>) {
+): CurveFeeCap<Meme> {
     package_version.assert_current(constants::version!());
     assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
     assert!(
-        self.curve_fee_cap_id.is_some() != self.creator_metadata_cap_id.is_some(),
+        self.curve_fee_cap_id.is_none() && self.creator_metadata_cap_id.is_some(),
         blast_fun::errors::creator_cap_not_live!(),
     );
-    let (fee, metadata) = creator_authority::claim_creator_caps<Meme>(
+
+    creator_authority::authenticate_creator<Meme>(
         self.creator.extract(),
         &config.creator_claim_signers(),
         account_attestation,
         clock,
         ctx,
     );
-    let (claimed_fee, claimed_metadata) = if (self.curve_fee_cap_id.is_none()) {
-        self.curve_fee_cap_id = option::some(object::id(&fee));
-        creator_authority::destroy_creator_metadata_cap(metadata);
-        (option::some(fee), option::none())
-    } else {
-        self.creator_metadata_cap_id = option::some(object::id(&metadata));
-        creator_authority::destroy_curve_fee_cap(fee);
-        (option::none(), option::some(metadata))
-    };
-    events::creator_caps_claimed<Meme, Quote>(
-        *self.curve_fee_cap_id.borrow(),
-        *self.creator_metadata_cap_id.borrow(),
+
+    let cap = creator_authority::new_curve_fee_cap<Meme>(ctx);
+    let cap_id = object::id(&cap);
+    self.curve_fee_cap_id = option::some(cap_id);
+    events::creator_caps_claimed<Meme, Quote>(cap_id, *self.creator_metadata_cap_id.borrow());
+
+    cap
+}
+
+/// Claims the metadata cap only if the curve-fee cap was reassigned before the creator claimed.
+public fun claim_remaining_creator_metadata_cap<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    config: &RuntimeConfig,
+    account_attestation: Option<vector<u8>>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): CreatorMetadataCap<Meme> {
+    package_version.assert_current(constants::version!());
+    assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
+    assert!(
+        self.creator_metadata_cap_id.is_none() && self.curve_fee_cap_id.is_some(),
+        blast_fun::errors::creator_cap_not_live!(),
     );
-    (claimed_fee, claimed_metadata)
+
+    creator_authority::authenticate_creator<Meme>(
+        self.creator.extract(),
+        &config.creator_claim_signers(),
+        account_attestation,
+        clock,
+        ctx,
+    );
+
+    let cap = creator_authority::new_creator_metadata_cap<Meme>(ctx);
+    let cap_id = object::id(&cap);
+    self.creator_metadata_cap_id = option::some(cap_id);
+    events::creator_caps_claimed<Meme, Quote>(*self.curve_fee_cap_id.borrow(), cap_id);
+
+    cap
 }
 
 /// Changes only this launch's curve-fee cap delay, after its applied delay.

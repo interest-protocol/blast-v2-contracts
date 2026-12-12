@@ -1424,8 +1424,8 @@ Aborts).
 - `creator_authority::CreatorMetadataCap<Meme>` (`key, store`): authority to change the coin's name,
   description, and icon URL through the launch. The launch honors only the cap ID in
   `creator_metadata_cap_id`.
-- Both caps are issued once by `launch::claim_creator_caps` to the creator recipient, or reissued
-  by a Blast creator admin. A holder may delete a cap with
+- The creator normally claims both caps together. If a Blast creator admin reassigns one before
+  the first claim, the creator can still claim the other. A holder may delete a cap with
   `creator_authority::destroy_curve_fee_cap` or `creator_authority::destroy_creator_metadata_cap`;
   deleting the live cap leaves fees unclaimable (or metadata frozen) until an admin reassigns it.
 
@@ -1512,7 +1512,7 @@ Integrators cannot call admin functions. What each setter changes is under "Admi
 | `Migrated` | `launch::migrate`, called inside the venue's migrate | nothing on the curve |
 
 Separately, `public_start_ms` is set once by `launch::share`. In every state:
-`launch::claim_creator_caps` (after share), `launch::claim_creator_fees`, `launch::prove_owner`,
+creator cap claims (after share), `launch::claim_creator_fees`, `launch::prove_owner`,
 metadata updates, `launch::claim_protocol_fees` and `launch::claim_protocol_fees_with_partner`, and
 admin reassignments. `launch::deliver_opening_round` works in every state after `OpeningRound`,
 including `Migrated`. A launch that never reaches its target stays `Live` forever: there is no
@@ -1701,10 +1701,19 @@ take no deadline and no `Clock`: the minimum output is the only price protection
 
 #### Claim the creator caps (creator recipient, after share)
 
-`launch::claim_creator_caps` takes the shared launch, `PackageVersion`, `RuntimeConfig`, an
-`Option<vector<u8>>` attestation, and `Clock`. It returns a `CurveFeeCap<Meme>` and a
-`CreatorMetadataCap<Meme>`; transfer both to the sender. It works once, in any state after share.
-Emits `blast_fun::events::CreatorCapsClaimed`.
+All three calls take the shared launch, `PackageVersion`, `RuntimeConfig`, an
+`Option<vector<u8>>` attestation, and `Clock`. Choose the call by the cap IDs recorded on the launch.
+
+| IDs already set | Call | Returns |
+| --- | --- | --- |
+| Neither | `launch::claim_creator_caps` | `(CurveFeeCap<Meme>, CreatorMetadataCap<Meme>)` |
+| Metadata only | `launch::claim_remaining_curve_fee_cap` | `CurveFeeCap<Meme>` |
+| Curve fee only | `launch::claim_remaining_creator_metadata_cap` | `CreatorMetadataCap<Meme>` |
+| Both | No creator claim remains | — |
+
+Each successful call consumes the original creator claim and emits
+`blast_fun::events::CreatorCapsClaimed` with both live IDs. A single-cap claim preserves the
+reassigned cap and its owner. Use or transfer the returned objects in the same PTB.
 
 - Address recipient: the sender must be that address; pass `None`.
 - Account recipient: pass `Some(attestation)`, obtained from the Blast backend for the sending
@@ -2222,7 +2231,8 @@ fee-payout aborts from `blast_core`, and partner-list aborts from `blast_partner
 | join | 12, 15 `blast_fun::errors::EOpeningRoundEnded`, 29 `blast_fun::errors::EZeroOpeningRoundBid` (`launch`) | join during the round with a non-zero coin |
 | settle | 12, 16 `blast_fun::errors::EOpeningRoundNotEnded` (`launch`) | wait for the end; settle once |
 | deliver | 12 (`launch`); `sui::dynamic_field` code 1 | settle first; the address has no undelivered bid |
-| creator claim | 12 (`launch`) before share; `std::option` `EOPTION_NOT_SET` when both caps are already issued, or when an account claim passes `None` | claim once, after share |
+| creator claim | 12 (`launch`) before share; `std::option` `EOPTION_NOT_SET` on a repeated two-cap claim, or when an account claim passes `None` | claim once, after share |
+| creator claim | 18 `blast_fun::errors::ECreatorCapNotLive` (`launch`) | request both caps if neither ID is set. A single-cap call requires exactly the requested cap to be missing |
 | creator claim | 25 `blast_fun::errors::ECreatorNotSender`, 23 `blast_fun::errors::EInvalidCreatorClaimAttestation`, 24 `blast_fun::errors::ECreatorClaimExpired`, 26 `blast_fun::errors::EInvalidCreatorClaimSignature` (`creator_authority`); a truncated attestation aborts in `sui::bcs` | send from the recipient address with `None`, or a fresh, well-formed attestation for this sender |
 | creator fees, owner proof, metadata | 18 `blast_fun::errors::ECreatorCapNotLive` (`launch`); 17 `blast_fun::errors::ENothingAccrued` (`launch`); 19 `blast_fun::errors::EUnchanged` (`launch`) | use the live cap; wait for fees; pass a new value |
 | Blast launch-fee claim | 7 `blast_core::errors::EPartnerMismatch` (`blast_core::protocol_fees`) | use the call that matches `partner_id`, with that partner |
@@ -2263,9 +2273,8 @@ live admin cap or lacks the role.
 - Indexing opening-round bidders from events alone: `blast_fun::events::OpeningRoundJoined` has no
   bidder field; use the transaction sender, or the launch's `launch::OpeningRoundBidKey` dynamic
   fields, to know whom to deliver to.
-- After one cap is reassigned before initial claim, the original creator uses
-  `launch::claim_remaining_creator_cap` with the usual claim arguments. It returns a pair of
-  options with only the missing cap present. The normal two-cap claim aborts in this state.
+- Calling the two-cap claim after one reassignment. The original creator must use the single-cap
+  call for the missing ID. Requesting the reassigned cap aborts and leaves the claim available.
 - Deleting a live cap: curve fees, vault owner calls, or metadata stay locked until a creator admin
   reassigns it.
 - Reusing an `OwnerProof`: each one is consumed by one vault call.
@@ -2308,8 +2317,9 @@ migration the curve-fee cap holder can propose a new split to the vault with an 
 48-hour notice.
 
 **How does the creator get paid?** The creator recipient claims a `CurveFeeCap<Meme>` once with
-`launch::claim_creator_caps`, then calls `launch::claim_creator_fees` at any time for its share of
-every trade fee. After migration it calls `launch::prove_owner` and
+`launch::claim_creator_caps` or, if only the metadata cap has been reassigned,
+`launch::claim_remaining_curve_fee_cap`. The cap holder can call `launch::claim_creator_fees` at
+any time for its share of every trade fee. After migration it calls `launch::prove_owner` and
 `blast_vault::vault::claim_owner_balances` in one PTB for the owner route's LP fees.
 
 **How much of the LP fees does Blast take?** The `LaunchConfig.protocol_lp_fees` share applied at
@@ -7498,16 +7508,25 @@ public fun claim_creator_caps<Meme, Quote>(
     ctx: &mut TxContext,
 ): (creator_authority::CurveFeeCap<Meme>, creator_authority::CreatorMetadataCap<Meme>)
 
-/// Completes the authenticated creator claim after one reassignment. The already assigned
-/// authority stays live. Only the missing sibling leaves this function.
-public fun claim_remaining_creator_cap<Meme, Quote>(
+/// Claims the curve-fee cap only if the metadata cap was reassigned before the creator claimed.
+public fun claim_remaining_curve_fee_cap<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_fun::BLAST_FUN>,
     config: &runtime_config::RuntimeConfig,
     account_attestation: Option<vector<u8>>,
     clock: &Clock,
     ctx: &mut TxContext,
-): (Option<creator_authority::CurveFeeCap<Meme>>, Option<creator_authority::CreatorMetadataCap<Meme>>)
+): creator_authority::CurveFeeCap<Meme>
+
+/// Claims the metadata cap only if the curve-fee cap was reassigned before the creator claimed.
+public fun claim_remaining_creator_metadata_cap<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_fun::BLAST_FUN>,
+    config: &runtime_config::RuntimeConfig,
+    account_attestation: Option<vector<u8>>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): creator_authority::CreatorMetadataCap<Meme>
 
 /// Changes only this launch's curve-fee cap delay, after its applied delay.
 /// Apply through `apply_curve_fee_cap_delay`; replaces any pending reassignment.

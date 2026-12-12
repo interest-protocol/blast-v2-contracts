@@ -1019,9 +1019,9 @@ launch_authority_violations=''
 # record authority, claim from either ledger owner, retire the pending claim, reach the native
 # MetadataCap, or transfer value outside the approved paths (ADR 0082).
 for authority_spec in \
-  'self.curve_fee_cap_id = |apply_curve_fee_cap_reassignment claim_creator_caps claim_remaining_creator_cap ' \
-  'self.creator_metadata_cap_id = |apply_creator_metadata_cap_reassignment claim_creator_caps claim_remaining_creator_cap ' \
-  'self.creator.extract()|claim_creator_caps claim_remaining_creator_cap ' \
+  'self.curve_fee_cap_id = |apply_curve_fee_cap_reassignment claim_creator_caps claim_remaining_curve_fee_cap ' \
+  'self.creator_metadata_cap_id = |apply_creator_metadata_cap_reassignment claim_creator_caps claim_remaining_creator_metadata_cap ' \
+  'self.creator.extract()|claim_creator_caps claim_remaining_creator_metadata_cap claim_remaining_curve_fee_cap ' \
   'self.creator = |apply_creator_metadata_cap_reassignment apply_curve_fee_cap_reassignment ' \
   'self.creator_meme_fees.withdraw_all(|claim_creator_fees ' \
   'self.creator_quote_fees.withdraw_all(|claim_creator_fees ' \
@@ -1122,23 +1122,27 @@ check_launch_needles() {
 }
 
 # T-004 keeps owned construction permissionless while creator authentication remains
-# post-share: only a shared launch releases the creator claim, and the claim itself issues both
-# creator capabilities to the caller.
+# post-share. A partial claim may issue only the cap that has no live ID.
 check_launch_needles T-004 \
-  'creator_authority::claim_creator_caps<|claim_creator_caps claim_remaining_creator_cap ' \
+  'creator_authority::claim_creator_caps<|claim_creator_caps ' \
+  'creator_authority::authenticate_creator<|claim_remaining_creator_metadata_cap claim_remaining_curve_fee_cap ' \
+  'creator_authority::new_curve_fee_cap<|apply_curve_fee_cap_reassignment claim_remaining_curve_fee_cap ' \
+  'creator_authority::new_creator_metadata_cap<|apply_creator_metadata_cap_reassignment claim_remaining_creator_metadata_cap ' \
   'clock.timestamp_ms()|has_opening_round_ended share ' \
   'curve::cap_buy_quote_input(|buy_from_curve ' \
   'curve::quote_buy(|buy_from_curve ' \
   'transfer::share_object(self)|share ' \
   'events::launch_shared<Meme, Quote>(|share ' \
   'events::bought<Meme, Quote>(|buy_from_curve '
-if ! in_order \
-  'package_version.assert_current(constants::version!());' \
-  'self.public_start_ms.is_some()' \
-  'self.creator.extract()' \
-  <<<"$(move_production_body claim_creator_caps <<<"$launch_facts")"; then
-  launch_authority_violations+='  T-004 claim_creator_caps must be version-gated and release the creator claim only after share'$'\n'
-fi
+for claim in claim_creator_caps claim_remaining_curve_fee_cap claim_remaining_creator_metadata_cap; do
+  if ! in_order \
+    'package_version.assert_current(constants::version!());' \
+    'self.public_start_ms.is_some()' \
+    'self.creator.extract()' \
+    <<<"$(move_production_body "$claim" <<<"$launch_facts")"; then
+    launch_authority_violations+="  T-004 ${claim} must be version-gated and release the creator claim only after share"$'\n'
+  fi
+done
 
 # ADR 0093 starts public time at share and keeps one opening-round bid record per bidder, written
 # only by joining and removed only by delivery; the whole pot buys through the one curve path.
@@ -1152,6 +1156,7 @@ check_launch_needles 'ADR 0093' \
 
 for setup_visibility in \
   T-004:share:public T-004:claim_creator_caps:public T-004:buy:public \
+  T-004:claim_remaining_curve_fee_cap:public T-004:claim_remaining_creator_metadata_cap:public \
   'ADR 0093:join_opening_round:public' 'ADR 0093:settle_opening_round:public' \
   'ADR 0093:deliver_opening_round:public' 'ADR 0093:buy_from_curve:private'; do
   setup_ticket="${setup_visibility%%:*}"
@@ -1257,7 +1262,7 @@ receiver_syntax_violations="$(
       | move_normalized_source \
       | sed 's/ *:: */::/g; s/ *(/(/g' \
       | rg -o \
-        '\b(blast_acl::(grant_admin|revoke_admin|destroy_admin_cap|begin_super_admin_transfer|cancel_super_admin_transfer|accept_super_admin_transfer|destroy_retired_super_admin_cap|sign_in)|runtime_config::((schedule|apply|cancel)_(creator_claim_signer|creator_claim_signer_delay|protocol_fee_share|treasury)|revoke_creator_claim_signer|creator_claim_signers|protocol_fee_share|treasury)|launch_config::(set_meme_decimals_allowed|set_quote_allowed|(schedule|apply|cancel)_(trade_fees|protocol_allocation|protocol_lp_fees|venue|venue_delay|creation_fee)|remove_venue|snapshot_for_launch|protocol_allocation|protocol_lp_fees|is_guarded|allowed_meme_decimals_count_for_testing|allowed_quote_count_for_testing|allowed_venue_count_for_testing)|allocation::(add_protocol|apportion_meme|apportion_quote|destinations)|launch::(set_virtual_quote|set_graduation_target|set_allocation_plan|set_lp_fee_split|set_opening_round|set_partner|finalize|share|claim_creator_caps|apply_curve_fee_cap_(reassignment|delay)|apply_metadata_cap_(reassignment|delay)|migrate|prove_owner|set_name|set_description|set_icon_url)|launch_ticket::(destroy|decimals)|fees::(accrue|claim_creator_fees|claim_protocol_fees)|package::test_upgrade|package_admin::(authorize_upgrade|commit_upgrade|publisher_id_for_testing|upgrade_cap_id_for_testing|package_id_for_testing|version_for_testing|policy_for_testing))(<[^>]+>)?\(' \
+        '\b(blast_acl::(grant_admin|revoke_admin|destroy_admin_cap|begin_super_admin_transfer|cancel_super_admin_transfer|accept_super_admin_transfer|destroy_retired_super_admin_cap|sign_in)|runtime_config::((schedule|apply|cancel)_(creator_claim_signer|creator_claim_signer_delay|protocol_fee_share|treasury)|revoke_creator_claim_signer|creator_claim_signers|protocol_fee_share|treasury)|launch_config::(set_meme_decimals_allowed|set_quote_allowed|(schedule|apply|cancel)_(trade_fees|protocol_allocation|protocol_lp_fees|venue|venue_delay|creation_fee)|remove_venue|snapshot_for_launch|protocol_allocation|protocol_lp_fees|is_guarded|allowed_meme_decimals_count_for_testing|allowed_quote_count_for_testing|allowed_venue_count_for_testing)|allocation::(add_protocol|apportion_meme|apportion_quote|destinations)|launch::(set_virtual_quote|set_graduation_target|set_allocation_plan|set_lp_fee_split|set_opening_round|set_partner|finalize|share|claim_creator_caps|claim_remaining_curve_fee_cap|claim_remaining_creator_metadata_cap|apply_curve_fee_cap_(reassignment|delay)|apply_metadata_cap_(reassignment|delay)|migrate|prove_owner|set_name|set_description|set_icon_url)|launch_ticket::(destroy|decimals)|fees::(accrue|claim_creator_fees|claim_protocol_fees)|package::test_upgrade|package_admin::(authorize_upgrade|commit_upgrade|publisher_id_for_testing|upgrade_cap_id_for_testing|package_id_for_testing|version_for_testing|policy_for_testing))(<[^>]+>)?\(' \
       || true; } | sed "s|^|  ${move_file}: |"
   done
 )"
@@ -1347,6 +1352,7 @@ if rg -n '\b[a-z_]*claimed:[[:space:]]*bool|\bissue_creator_cap\b|\btransfer::' 
     <<<"$creator_authority_source" \
   || rg -v -Fx 'use blast_fun::constants;' sources/launch/creator_authority.move | rg '^use blast_fun::' >/dev/null \
   || [[ "$(move_production_function_contract claim_creator_caps <<<"$creator_authority_facts")" != 'package:0:0:fun claim_creator_caps<Meme>( recipient: CreatorRecipient, signer_public_keys: &vector<vector<u8>>, attestation: Option<vector<u8>>, clock: &Clock, ctx: &mut TxContext, ): (CurveFeeCap<Meme>, CreatorMetadataCap<Meme>)' ]] \
+  || [[ "$(move_production_function_contract authenticate_creator <<<"$creator_authority_facts")" != 'package:0:0:fun authenticate_creator<Meme>( recipient: CreatorRecipient, signer_public_keys: &vector<vector<u8>>, attestation: Option<vector<u8>>, clock: &Clock, ctx: &TxContext, )' ]] \
   || [[ "$(move_production_function_contract new_curve_fee_cap <<<"$creator_authority_facts")" \
     != 'package:0:0:fun new_curve_fee_cap<Meme>(ctx: &mut TxContext): CurveFeeCap<Meme>' ]] \
   || [[ "$(move_production_function_contract new_creator_metadata_cap <<<"$creator_authority_facts")" \
@@ -1354,7 +1360,7 @@ if rg -n '\b[a-z_]*claimed:[[:space:]]*bool|\bissue_creator_cap\b|\btransfer::' 
   || [[ "$(move_production_type CreatorClaimMessage <<<"$creator_authority_facts")" \
     != 'struct CreatorClaimMessage has drop { meme: TypeName, account_commitment: vector<u8>, claimant: address, expiry_ms: u64, }' ]] \
   || rg -q '\bed25519_signature_length\b' sources; then
-  echo 'Creator claims must return exactly one CurveFeeCap and one CreatorMetadataCap, and creator_authority.move must import no Blast module but constants and carry no version or admin gate, native MetadataCap pass-through, flag, or transfer.' >&2
+  echo 'Creator authentication and cap constructors must keep their package signatures, and creator_authority.move must import no Blast module but constants and carry no version or admin gate, native MetadataCap pass-through, flag, or transfer.' >&2
   failures=$((failures + 1))
 fi
 if rg -n 'schema_version|action_tag|nonce' sources/launch/creator_authority.move; then

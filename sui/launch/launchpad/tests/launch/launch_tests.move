@@ -2694,13 +2694,12 @@ fun fee_reassignment_preserves_the_original_metadata_claim() {
     fixture.next_tx!(CREATOR, |f| {
         let mut launch = f.take_launch();
         let live = launch.curve_fee_cap_id_for_testing();
-        let (fee, metadata) = launch.claim_remaining_creator_cap(
+        let metadata = launch.claim_remaining_creator_metadata_cap(
             &f.package_version, &f.runtime_config, option::none(), &f.clock, f.ctx!(),
         );
-        assert!(fee.is_none() && metadata.is_some());
+        assert_eq!(launch.creator_metadata_cap_id_for_testing(), option::some(object::id(&metadata)));
         assert_eq!(launch.curve_fee_cap_id_for_testing(), live);
         assert!(!launch.has_creator_authority_for_testing());
-        destroy(fee);
         destroy(metadata);
         launch.put_back();
     });
@@ -2708,8 +2707,60 @@ fun fee_reassignment_preserves_the_original_metadata_claim() {
     fixture.end();
 }
 
+#[test]
+fun metadata_reassignment_preserves_the_original_fee_claim() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        let admin_witness = creator_admin();
+
+        f.as_sender(NEW_CREATOR);
+        launch.reassign_creator_metadata_cap_for_testing(&f.package_version, &admin_witness, NEW_CREATOR, f.ctx!());
+        launch.put_back();
+    });
+
+    fixture.next_tx!(CREATOR, |f| {
+        let mut launch = f.take_launch();
+        let live = launch.creator_metadata_cap_id_for_testing();
+        let fee = launch.claim_remaining_curve_fee_cap(
+            &f.package_version, &f.runtime_config, option::none(), &f.clock, f.ctx!(),
+        );
+        assert_eq!(launch.curve_fee_cap_id_for_testing(), option::some(object::id(&fee)));
+        assert_eq!(launch.creator_metadata_cap_id_for_testing(), live);
+        assert!(!launch.has_creator_authority_for_testing());
+        destroy(fee);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_fun::errors::ECreatorNotSender, location = blast_fun::creator_authority)]
+fun reassigned_fee_recipient_cannot_claim_the_remaining_metadata_cap() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        let admin_witness = creator_admin();
+
+        f.as_sender(NEW_CREATOR);
+        launch.reassign_curve_fee_cap_for_testing(&f.package_version, &admin_witness, NEW_CREATOR, f.ctx!());
+        let metadata = launch.claim_remaining_creator_metadata_cap(
+            &f.package_version, &f.runtime_config, option::none(), &f.clock, f.ctx!(),
+        );
+
+        destroy(metadata);
+        destroy(launch);
+    });
+
+    fixture.end();
+}
+
 #[test, expected_failure(abort_code = blast_fun::errors::ECreatorCapNotLive, location = blast_fun::launch)]
-fun reassignment_prevents_the_original_recipient_from_claiming() {
+fun reassignment_prevents_the_original_recipient_from_claiming_both_caps() {
     let mut fixture = start();
 
     fixture.next_tx!(CREATOR, |f| {

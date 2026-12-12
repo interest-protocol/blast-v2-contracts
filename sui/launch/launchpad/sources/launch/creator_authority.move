@@ -74,10 +74,6 @@ public fun destroy_creator_metadata_cap<Meme>(self: CreatorMetadataCap<Meme>) {
 // === Package Functions ===
 
 /// Authenticates the sender as `recipient` and issues both creator caps.
-///
-/// An account claim carries `attestation`, the BCS `(expiry_ms, signature)` a backend key in
-/// `signer_public_keys` signed over `CREATOR_CLAIM_DOMAIN` followed by the BCS
-/// `CreatorClaimMessage`; an address claim carries none.
 public(package) fun claim_creator_caps<Meme>(
     recipient: CreatorRecipient,
     signer_public_keys: &vector<vector<u8>>,
@@ -85,6 +81,23 @@ public(package) fun claim_creator_caps<Meme>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): (CurveFeeCap<Meme>, CreatorMetadataCap<Meme>) {
+    authenticate_creator<Meme>(recipient, signer_public_keys, attestation, clock, ctx);
+
+    (new_curve_fee_cap<Meme>(ctx), new_creator_metadata_cap<Meme>(ctx))
+}
+
+/// Authenticates the sender as `recipient`.
+///
+/// An account claim carries `attestation`, the BCS `(expiry_ms, signature)` a backend key in
+/// `signer_public_keys` signed over `CREATOR_CLAIM_DOMAIN` followed by the BCS
+/// `CreatorClaimMessage`; an address claim carries none.
+public(package) fun authenticate_creator<Meme>(
+    recipient: CreatorRecipient,
+    signer_public_keys: &vector<vector<u8>>,
+    attestation: Option<vector<u8>>,
+    clock: &Clock,
+    ctx: &TxContext,
+) {
     let claimant = ctx.sender();
 
     match (recipient) {
@@ -109,8 +122,6 @@ public(package) fun claim_creator_caps<Meme>(
             );
         },
     };
-
-    (new_curve_fee_cap<Meme>(ctx), new_creator_metadata_cap<Meme>(ctx))
 }
 
 public(package) fun new_curve_fee_cap<Meme>(ctx: &mut TxContext): CurveFeeCap<Meme> {
