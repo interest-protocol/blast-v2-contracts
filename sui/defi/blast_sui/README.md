@@ -5,6 +5,8 @@ accepted in
 [ADR 0053](../../../docs/decisions/0053-single-validator-funsui-and-blastsui.md),
 staking across the short list of validators set by
 [ADR 0141](../../../docs/decisions/0141-blast-sui-validator-list.md).
+[Proposed ADR 0144](../../../docs/decisions/0144-blast-sui-isolated-retirement.md)
+covers isolated retirement and pricing while exchange rates are missing.
 It depends only on `SuiSystem` and the workspace `blast_admin` package.
 
 Administration is not implemented here. `blast_admin` owns the singleton Blast

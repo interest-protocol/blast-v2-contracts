@@ -33,6 +33,10 @@ settlement mode: recovered reserves and the locked seed's cash share are
 excluded from holder claims and remain in adapter custody with no exposed
 withdrawal path; adapter upgrade governance remains trusted
 ([ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md)).
+Under [proposed ADR 0143](../../../../docs/decisions/0143-boosts-closure-and-venue-recovery.md),
+the adapter verifies a 48-hour notice before protected closure. Both modes
+exclude the recorded reserve when shares circulate. This can leave zero
+cash for claimants.
 
 This is pre-publication source preparation, not a deployment or live-parity
 claim. Series1 remains immutable after publication. The
