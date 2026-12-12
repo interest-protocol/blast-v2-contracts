@@ -36,6 +36,11 @@ macro public(package) fun max_asset_decimals(): u8 {
     18
 }
 
+/// Maximum orders per atomic mint or redemption.
+macro public(package) fun max_active_orders(): u64 {
+    16
+}
+
 /// One rebalance's bounded execution and capacity projection share this budget.
 macro public(package) fun max_rebalance_orders(): u64 {
     16

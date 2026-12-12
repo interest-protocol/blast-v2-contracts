@@ -177,6 +177,20 @@ fun a_rebalance_can_shrink_below_the_accessible_minimum_then_holders_exit() {
 }
 
 #[test]
+#[expected_failure(abort_code = errors::EOrderCapBelowMinimum, location = blast_boosts_core::state)]
+fun live_budget_rejects_a_minimum_that_needs_a_seventeenth_order() {
+    let state = seeded(policy::long(), 0);
+    // At 200,000 collateral units per lot, four lots fit per order but 65 are required.
+    let price = 200_000 * PRICE;
+    let live = observation::new_position(
+        20_000_000, 200, 1, policy::long(), observation::new_price(price, 0, NOW),
+        observation::new_price(PRICE, 0, NOW), price,
+    );
+    destroy(state.prepare_redemption(live, 325, 1_000, 0, NOW));
+    state.destroy_for_testing();
+}
+
+#[test]
 fun admin_shutdown_excludes_the_unpriced_reserve() {
     let mut state = seeded(policy::long(), 100);
     state.begin_shutdown(NOW);

@@ -1379,12 +1379,13 @@ fun complete_rebaseline<Product, Collateral>(
 ) {
     let previous = *vault.venue().checkpoint();
     let before_checkpoint = before.checkpoint();
-    if (previous.lot_size() != before_checkpoint.lot_size()) {
-        previous.assert_forced_reduction(&before_checkpoint);
+    let prior = if (previous.lot_size() != before_checkpoint.lot_size()) {
+        previous.assert_forced_reduction(&before_checkpoint)
     } else {
-        previous.assert_forced_reduction(&after.checkpoint());
+        previous.assert_forced_reduction(&after.checkpoint())
     };
-    let funding = before_checkpoint.classify_change(&after.checkpoint(), before.collateral_fixed());
+    let local = before_checkpoint.classify_change(&after.checkpoint(), before.collateral_fixed());
+    let funding = prior.net_funding(local);
     assert!(funding.is_clean(), blast_boosts_aftermath::errors::invalid_rebaseline!());
 
     let (observation, checkpoint) = after.into_recovery_observation();
@@ -1423,7 +1424,8 @@ fun apply_post_capture<Product, Collateral>(
 
     // A zero-net interval still advances authenticated source identity and
     // needs a reducer-visible completed fact; identical retries remain quiet.
-    if (checkpoint_clean && stored_checkpoint != checkpoint) {
+    // Grid adoption can already include a prior settlement in the baseline.
+    if (checkpoint_clean && (stored_checkpoint != checkpoint || net.raw_amount() > 0)) {
         events::funding_settled<Product>(
             vault.id(),
             net.is_cost(),
@@ -1590,11 +1592,8 @@ fun unwind_settlement<Product, Collateral>(
 }
 
 /// One bounded unwind step on a live market: synchronize funding and the
-/// checkpoint exactly as every priced operation does, then place up to
-/// `max_active_orders` close-only orders under the bound the time since
-/// shutdown began admits, proving each fill against the checkpoint before the
-/// next. A venue the stored
-/// checkpoint cannot explain is reported as drift and adopted: shutdown closes
+/// checkpoint, then prove one close-only fill under the elapsed-time bound.
+/// A venue the stored checkpoint cannot explain is reported as drift and adopted: shutdown closes
 /// what the venue holds, whatever moved it there.
 fun unwind_market<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,

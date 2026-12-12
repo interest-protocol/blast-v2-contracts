@@ -25,6 +25,7 @@ fun backing rounded up and measure yield by the actual blast custody gain.
 ## Consequences
 
 A stale pool can still delay claims until retirement. A redemption needing
-its tokens still depends on native payment. Safe-mode valuation can lag
-beyond the search window. Operators should monitor pool membership and
+its tokens still depends on native payment. Reject blastSUI redemption when
+an active stake observation predates the search boundary. This can delay
+redemption until a normal epoch or successful retirement. Operators should monitor pool membership and
 rates, retry retirements separately and keep the cancellation route visible.

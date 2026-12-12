@@ -39,6 +39,31 @@ fun pure_lot_change_requires_exact_alignment() {
 }
 
 #[test]
+fun aligned_lot_change_preserves_a_prior_funding_settlement() {
+    let mut before = stored();
+    before.base = 6_000_000_000;
+    let mut after = before;
+    after.lot = 3;
+    after.market_long = 11;
+    after.snapshot_long = 11;
+    after.allocated = 990;
+    let funding = before.checkpoint().assert_forced_reduction(&after.checkpoint());
+    assert!(funding.is_cost());
+    assert!(funding.raw_amount() == 10);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun aligned_lot_change_rejects_unexplained_collateral_movement() {
+    let mut before = stored();
+    before.base = 6_000_000_000;
+    let mut after = before;
+    after.lot = 3;
+    after.allocated = 990;
+    before.checkpoint().assert_forced_reduction(&after.checkpoint());
+}
+
+#[test]
 #[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
 fun reject_off_grid_lot_change() {
     let mut before = stored();

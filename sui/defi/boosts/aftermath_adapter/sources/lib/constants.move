@@ -53,7 +53,7 @@ macro public(package) fun max_initialization_orders(): u64 {
 
 /// Hard ceiling on venue market calls in one active atomic operation.
 macro public(package) fun max_active_orders(): u64 {
-    16
+    blast_boosts_core::state::max_active_orders()
 }
 
 /// Aftermath's immediate-or-cancel order type for `clearing_house::place_limit_order`.

@@ -244,6 +244,14 @@ impl BlastSui {
         h.execute(b.finish())
     }
 
+    pub fn retire_departed(&self, h: &mut Harness, pool: ObjectID) -> Result<Outcome> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let (vault, version, system) = self.inputs(h, &mut b)?;
+        let pool_id = b.pure(pool)?;
+        call(&mut b, self.package, "vault", "retire_departed_validator", vec![], vec![vault, version, system, pool_id]);
+        h.execute(b.finish())
+    }
+
     /// The sender's coins of a package coin type, largest set first in store order.
     pub fn coins_of(&self, h: &Harness, coin: &str) -> Vec<ObjectID> {
         let needle = format!("{}::{coin}", self.package);

@@ -374,8 +374,8 @@ public fun top_up_fun_reserve(
 /// Every redemption is partial against the total supply because the locked
 /// seed shares can never be presented, so every redemption pays the applied
 /// redemption fee, which stays in blast custody. Redemptions never pause. The
-/// quote uses the cached conservative valuation, so the caller's `min_sui_out`
-/// is its protection during a safe-mode epoch.
+/// quote requires a verified valuation for active stake, including any
+/// fun yield due to blast holders. Use `min_sui_out` to bound the payout.
 public fun redeem_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -389,6 +389,18 @@ public fun redeem_blast_sui(
     let shares = blast_in.value();
     assert!(shares > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
+
+    // Refresh checked every epoch after this floor. An older observation
+    // leaves a gap in which a reward could have gone unseen.
+    let floor = ctx.epoch().saturating_sub(constants::rate_lookback_epochs!());
+    assert!(
+        self.pool_rates.keys().all!(|id|
+            self.pool_rates[id].epoch() >= floor
+                || (self.blast_custody.active_pool_tokens(id) == 0
+                    && self.fun_custody.active_pool_tokens(id) == 0)
+        ),
+        blast_sui::errors::stale_exchange_rate!(),
+    );
 
     let (gross_sui, fee_sui, net_sui) = math::blast_redemption_quote(
         shares,
@@ -732,6 +744,9 @@ fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut
             if (self.fun_custody.active_pool_tokens(&pool_id) == 0
                 && self.blast_custody.active_pool_tokens(&pool_id) == 0) {
                 self.retire_pool(system_state, pool_id, ctx);
+            } else {
+                // Pick up rewards recorded before departure without activating new stake.
+                self.refresh_pool(system_state, pool_id, option::none(), ctx);
             };
         } else {
             self.refresh_pool(system_state, pool_id, entry, ctx);

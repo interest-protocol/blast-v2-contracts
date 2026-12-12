@@ -509,6 +509,8 @@ fun emergency_fill_can_keep_real_exposure_reduction_despite_ratio_costs() {
         filled,
         NOW
     );
+    assert!(state.can_complete_rebalance(&plan));
+    assert!(state.next_rebalance_order(&plan).order_base() > 0);
     state.complete_rebalance(plan);
     state.destroy_for_testing();
 }

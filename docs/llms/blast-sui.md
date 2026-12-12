@@ -221,8 +221,10 @@ holders earned before your stake activated stay with them.
    payout.
 2. `blast_sui::vault::redeem_blast_sui` with a `Coin<BLAST_SUI>` and
    `min_sui_out`. Returns `Coin<SUI>`; emits `BlastSuiRedeemed` with
-   `gross_sui`, `fee_sui`, and `net_sui`. Works in safe mode (on the cached
-   rates) and with an empty list.
+   `gross_sui`, `fee_sui`, and `net_sui`. An empty list is fine. During safe mode,
+   every pool with active tokens must have a usable rate within the search
+   window or at its lower boundary. Older observations leave an unchecked
+   gap and abort the redemption with code 13.
 
 #### Donate SUI to blastSUI holders (anyone)
 
@@ -437,7 +439,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 1.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | any refresh, funSUI mint or redeem | fun custody fell below supply; `blast_sui::vault::top_up_fun_reserve` restores it, and with active stake must exceed the gap by more than `fun_exit_low_water_mist` (901 MIST over the gap) |
-| 13 | `EStaleExchangeRate` | claim, create, apply validator | safe-mode epoch or a pool in its first epoch; retry in the next normal epoch |
+| 13 | `EStaleExchangeRate` | claim, create, apply validator, redeem blastSUI | wait for a usable rate or retire the departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |
 | 16 | `EWrongReceiptVault` | claim | the receipt belongs to another vault |

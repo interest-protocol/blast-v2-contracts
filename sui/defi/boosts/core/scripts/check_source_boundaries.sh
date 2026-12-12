@@ -257,6 +257,7 @@ expected_state_public="$(printf '%s\n' \
   collateral_price \
   complete_mint \
   complete_profit_realization \
+  can_complete_rebalance \
   complete_rebalance \
   complete_redemption \
   donate \
@@ -272,6 +273,7 @@ expected_state_public="$(printf '%s\n' \
   lot_size \
   maintenance_reserve \
   max_order_base \
+  max_active_orders \
   max_rebalance_orders \
   mint_position \
   needs_rebalance \

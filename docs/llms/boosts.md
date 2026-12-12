@@ -473,8 +473,8 @@ venue; it does not grow with the gas bid.
    point. Tiny ordinary partial fills do not qualify simply by exhausting
    the order count; a smaller retained order cannot misrepresent a full fill.
    Emergency exposure reduction does not guarantee better leverage or margin.
-   An order with no fill still aborts the adapter transaction, including its
-   earlier fills; the progress rule does not guarantee liquidity.
+   The adapter stops at the first qualifying checkpoint. A dry book before
+   any qualifying progress still aborts the transaction.
 6. Store the checkpoint; emit `Rebalanced`. Reserve, supply and admin cash do
    not change; execution cost lowers NAV.
 
@@ -563,8 +563,11 @@ Supply, admin cash, fee settings and lifecycle stay unchanged. Subsequent
 operations price the actual remaining position. An identical retry aborts.
 
 For a lot-only change, RiskAdmin can adopt the new grid if the entire base
-fits and no orders rest. Before local funding, every other field except market
-funding rates must match. Review is a trust assumption. The transaction has
+fits and no orders rest. The usual market policy and funding checks apply
+after substituting the aligned lot. A previously settled funding change
+is netted with the local settlement. Its event may show identical before
+and after checkpoints if the venue had already settled everything.
+Review is a trust assumption. The transaction has
 no signed checkpoint digest and uses live state at execution.
 
 A free-cash change, simultaneous lot and base change, changed position IMR, unexplained orders or a loss
@@ -825,9 +828,12 @@ refuses an account whose equity does not exceed the admitted reserve.
   liquidity. A final lot that cannot retain the full reserve may need shutdown.
 - Minimum size: a mint or a non-flat redemption must move at least
   `lot_size * min_order_lots` of base. At initialization and each cap change,
-  the cap must cover that minimum in one order at current prices. Later price
-  or lot growth can block openings (core code 63) or make a normal redemption
-  exceed the 16-order budget. RiskAdmin can raise the cap. ShutdownAdmin can
+  the cap must cover that minimum in one order at current prices. Before a
+  mint or non-flat redemption, core verifies that the minimum fits in 16
+  orders at the live lot and prices. Code 63 means a smaller request cannot
+  fix the minimum. The adapter checks the whole request separately, so a
+  smaller trade may fit after adapter code 24. RiskAdmin can raise the cap.
+  ShutdownAdmin can
   instead begin shutdown, after which anyone can repeat unwind calls in
   separate transactions. Closing still needs fresh prices and executable
   liquidity inside the bound; a venue freeze or other venue restriction can
@@ -952,7 +958,7 @@ types below from the adapter's `events` module (for example
 | `ProfitRealized` | `realize_profit` | vault ID, equity before/after, base closed and reopened, cash shortfall before/after, previous and new raw checkpoint. |
 | `Rebalanced` | `rebalance` | equity and base before and after, direction. Equity change is the execution cost (or gain) at the fixed pair. |
 | `FundingSettled` | synchronization or direct settlement unwind that adopts a changed checkpoint | cost or credit, raw IFixed and atom amounts (both may be 0), absorbed, uncovered, restored, reserve after, previous and new checkpoint. In a direct close the new checkpoint includes the close, but only explicit funding amounts affect reserves. Following terminal `CheckpointDrifted`, the previous checkpoint is that live baseline; unknown history is excluded. |
-| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint and capture before local funding; a following `FundingSettled` carries any local settlement to the final checkpoint and reserve. |
+| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint and capture before local funding; a following `FundingSettled` carries the attributable net settlement to the final checkpoint and reserve. |
 | `CheckpointDrifted` | `sync_health` or `unwind` that finds unexplained venue state | After `sync_health` the accepted checkpoint stands and priced operations abort until ordinary synchronization or RiskAdmin recovery accepts it; `unwind` adopts the live state and closes it. |
 | `Donated` | `donate` | amount, reserve after. |
 | `ShutdownBegun` | `begin_shutdown` | declared reason. |
@@ -1035,7 +1041,7 @@ stale serving generation aborts in the adapter marker module with code 0.
 | 53 | Payout below `minimum_collateral` | Re-quote. |
 | 54 | Rebalance while inside the band | Nothing to do. |
 | 55 | Rebalance made no admissible progress | Wait for depth or a better price. |
-| 63 | Cap cannot cover one opening lot, or a configured cap cannot cover `min_order_lots` live lots | RiskAdmin must raise the cap; shutdown closes retain the one-lot exception. |
+| 63 | Cap cannot cover the required lots at configuration or within the live order budget | RiskAdmin must raise the cap; shutdown closes retain the one-lot exception. |
 | 64 | No positive cash shortfall or profit to realize | No recovery trade is needed or possible. |
 | 65 | Profit realization is uneconomic or exceeds its cost allowance | Wait for better prices or sufficient profit. |
 | 66 | Initial margin leaves no cushion under the issuance policy and live venue rates | Choose compatible issuance settings before activation; the venue minimum still applies. |

@@ -737,6 +737,33 @@ fun short_rebaseline_books_local_funding_credit_from_the_short_rate() {
 }
 
 #[test]
+fun aligned_grid_recovery_books_a_previous_settlement_once_even_without_local_funding() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    let mut replay = replay_issued(events::collect_one<events::VaultIssued<Product>>(0));
+    replay.replay_initialized(events::collect_one<events::VaultInitialized<Product>>(0));
+    let market = RATE + ONE_FIXED / 20;
+    let live = checkpoint::checkpoint_for_testing(
+        0, 910 * ATOM_FIXED, 1_800 * ATOM_FIXED, 1_800 * ATOM_FIXED,
+        market, RATE, market, RATE, 2, 0, 0, 0, 0, false, 1, 1, 1,
+    );
+    let before = snapshot::captured_position_for_testing(
+        live, 910, 1_800 * BASE_PER_NOTIONAL, policy::long(), true, true,
+    );
+    let after = snapshot::captured_position_for_testing(
+        live, 910, 1_800 * BASE_PER_NOTIONAL, policy::long(), true, true,
+    );
+    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, REFERENCE_AT_MS);
+    replay.replay_rebaseline(events::collect_one<events::CheckpointRebaselined<Product>>(0));
+    replay.replay_funding(events::collect_one<events::FundingSettled<Product>>(0));
+    replay.assert_replay(&vault);
+    assert_eq!(vault.state().maintenance_reserve(), SEED_RESERVE - 90);
+    assert!(vault.venue().checkpoint().classify_preexisting(&live).is_unchanged());
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
 fun flat_rebaseline_replays_locally_refreshed_snapshots_with_zero_funding() {
     let mut fixture = start();
     let previous = recovery_checkpoint(1_000, 1_800);

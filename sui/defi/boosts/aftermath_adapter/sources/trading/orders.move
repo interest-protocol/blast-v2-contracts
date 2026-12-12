@@ -214,9 +214,8 @@ public(package) fun fill_orders<Product, Collateral>(
     clearing_house
 }
 
-/// Places the core's next rebalance order until it sizes zero or the per-call
-/// budget is spent, proving each fill against the checkpoint and handing it
-/// to the plan; each order is priced and proved under the bound the core gave it.
+/// Stops as soon as the proven fills qualify for completion so a later
+/// empty order cannot undo progress. The core also bounds the order count.
 ///
 /// Returns the market and the checkpoint the last fill left.
 public(package) fun rebalance_orders<Product, Collateral>(
@@ -265,6 +264,7 @@ public(package) fun rebalance_orders<Product, Collateral>(
         vault.state().accept_rebalance_fill(plan, order, after, filled, clock.timestamp_ms());
 
         checkpoint = after_checkpoint;
+        if (vault.state().can_complete_rebalance(plan)) break;
         index = index + 1;
     };
 

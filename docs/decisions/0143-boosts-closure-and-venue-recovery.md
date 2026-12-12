@@ -34,16 +34,22 @@ zero even if some cash was recovered. This is a permanent forfeiture under
 the proposed code, and any change needs a separate governance decision.
 
 Accept better-than-limit fills subject to the actual notional cap. Size active
-requests against remaining order capacity. Execute one proven close-only IOC
+requests against remaining order capacity. Check the calibrated minimum at
+live prices before minting or redeeming. If even the minimum exceeds the
+budget, the cap needs review or the vault may need shutdown. Stop a rebalance
+at the first checkpoint that meets the existing progress rules.
+Execute one proven close-only IOC
 per unwind transaction so another order cannot roll back progress on a thin
 book. This can require more transactions. Only whole lots can trade. Account
 for proven local funding after reporting unknown history. Direct settlement
 or a compatible venue grid may still be necessary for residual exposure.
 
-RiskAdmin can adopt a pure lot change against an order-free aligned position.
+RiskAdmin can adopt a lot change against an order-free aligned position.
+Reconcile attributable prior funding on the new grid with local settlement.
 It cannot combine the grid update with an unexplained cash or base change.
 The separate forced-reduction path trusts review of live state at execution.
-Historical funding mixed with realized PnL stays in NAV. Only independently
+Historical funding mixed with realized PnL stays in NAV. Holders absorb
+those costs and credits without reserve or deficit adjustments. Only independently
 attributable settlement affects the reserve.
 
 Bind the serving generation to the defining ID of a newly introduced marker

@@ -743,6 +743,31 @@ fun safe_mode_finds_the_latest_rate_across_skipped_syncs() {
 }
 
 #[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_rejects_an_unobserved_reward_beyond_the_rate_window() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.mint_blast(pool, 50 * MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(1_000);
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+fun an_idle_pool_beyond_the_rate_window_does_not_block_liquid_redemption() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    let (shares, _) = fixture.mint_blast(pool, 4 * MIST_PER_SUI);
+    fixture.remove(pool);
+    fixture.admit(pool);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch_safe_mode());
+    let (net, _) = fixture.redeem_blast(shares);
+    assert!(net > 0);
+    fixture.end();
+}
+
+#[test]
 fun safe_mode_keeps_every_pool_at_its_cached_rate() {
     let mut fixture = start(3, 3);
     let pools = fixture.pools();
