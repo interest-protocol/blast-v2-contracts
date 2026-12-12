@@ -41,7 +41,7 @@ fun wrapping_the_publication_shares_a_fully_paused_version() {
 
     assert_eq!(paused, constants::valid_pause_bits!());
     assert_eq!(valid_pause_bits, constants::valid_pause_bits!());
-    assert_eq!(version, constants::version!());
+    assert_eq!(version, 1);
 }
 
 // === Test Helpers ===

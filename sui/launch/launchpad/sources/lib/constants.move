@@ -8,7 +8,7 @@ module blast_fun::constants;
 
 /// The package version this bytecode serves.
 macro public(package) fun version(): u64 {
-    1
+    2
 }
 
 /// Stops launch creation, finalization, and sharing.

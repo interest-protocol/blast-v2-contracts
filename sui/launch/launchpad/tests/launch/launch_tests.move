@@ -242,7 +242,7 @@ fun security_curve_fee_cap_stale_schedule() {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
         f.clock.set_for_testing(1234);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.schedule_curve_fee_cap_reassignment(
             &f.package_version,
             &creator_admin(),
@@ -268,7 +268,7 @@ fun security_curve_fee_cap_stale_apply() {
             &f.clock
         );
         f.clock.set_for_testing(172_801_234);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.apply_curve_fee_cap_reassignment(&f.package_version, &f.clock, f.ctx!());
         launch.put_back();
     });
@@ -289,7 +289,7 @@ fun security_curve_fee_cap_stale_cancel() {
             &f.clock
         );
         f.clock.set_for_testing(172_801_234);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.cancel_curve_fee_cap_reassignment(
             &f.package_version,
             &blast_acl::witness_for_testing<CancelAdmin>()
@@ -516,7 +516,7 @@ fun security_creator_metadata_cap_stale_schedule() {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
         f.clock.set_for_testing(1234);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.schedule_creator_metadata_cap_reassignment(
             &f.package_version,
             &creator_admin(),
@@ -542,7 +542,7 @@ fun security_creator_metadata_cap_stale_apply() {
             &f.clock
         );
         f.clock.set_for_testing(172_801_234);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.apply_creator_metadata_cap_reassignment(&f.package_version, &f.clock, f.ctx!());
         launch.put_back();
     });
@@ -563,7 +563,7 @@ fun security_creator_metadata_cap_stale_cancel() {
             &f.clock
         );
         f.clock.set_for_testing(172_801_234);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.cancel_creator_metadata_cap_reassignment(
             &f.package_version,
             &blast_acl::witness_for_testing<CancelAdmin>()
@@ -1325,7 +1325,7 @@ fun set_virtual_quote_rejects_a_stale_version() {
     fixture.next_tx!(LAUNCHER, |f| {
         let ticket = f.new_ticket(CREATOR);
         let mut initializer = f.configured_initializer(ticket);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         initializer.set_virtual_quote(&f.package_version, 0);
         destroy(initializer);
@@ -1341,7 +1341,7 @@ fun set_graduation_target_rejects_a_stale_version() {
     fixture.next_tx!(LAUNCHER, |f| {
         let ticket = f.new_ticket(CREATOR);
         let mut initializer = f.configured_initializer(ticket);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         initializer.set_graduation_target(&f.package_version, 0);
         destroy(initializer);
@@ -1357,7 +1357,7 @@ fun set_allocation_plan_rejects_a_stale_version() {
     fixture.next_tx!(LAUNCHER, |f| {
         let ticket = f.new_ticket(CREATOR);
         let mut initializer = f.configured_initializer(ticket);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         initializer.set_allocation_plan(&f.package_version, default_plan());
         destroy(initializer);
@@ -1373,7 +1373,7 @@ fun set_lp_fee_split_rejects_a_stale_version() {
     fixture.next_tx!(LAUNCHER, |f| {
         let ticket = f.new_ticket(CREATOR);
         let mut initializer = f.configured_initializer(ticket);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         initializer.set_lp_fee_split(&f.package_version, default_fee_split());
         destroy(initializer);
@@ -1389,7 +1389,7 @@ fun set_opening_round_rejects_a_stale_version() {
     fixture.next_tx!(LAUNCHER, |f| {
         let ticket = f.new_ticket(CREATOR);
         let mut initializer = f.configured_initializer(ticket);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         initializer.set_opening_round(&f.package_version, 1);
         destroy(initializer);
@@ -1406,7 +1406,7 @@ fun set_partner_checks_the_version_before_partner_admission() {
         let partner = partners::new_for_testing(PARTNER, PARTNER_SHARE_BPS, f.ctx!());
         let ticket = f.new_ticket(CREATOR);
         let mut initializer = f.configured_initializer(ticket);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         initializer.set_partner(&f.package_version, &f.config, &partner, &f.clock);
         destroy(initializer);
@@ -1423,7 +1423,7 @@ fun finalize_checks_the_version_before_missing_settings() {
     fixture.next_tx!(LAUNCHER, |f| {
         let ticket = f.new_ticket(CREATOR);
         let initializer = f.start_launch<TEST_QUOTE, _>(ticket, TestVenue());
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         destroy(f.finalize_launch(initializer));
     });
@@ -1438,7 +1438,7 @@ fun share_checks_the_version_before_already_shared_lifecycle() {
     fixture.next_tx!(LAUNCHER, |f| {
         let launch = f.new_launch_with(MIGRATION_QUOTE_TARGET, default_plan());
         let launch = f.open_launch(launch);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         launch.share(&f.package_version, &f.clock, f.ctx!());
     });
@@ -1835,7 +1835,7 @@ fun buy_checks_the_version_first() {
 
     fixture.next_tx!(LAUNCHER, |f| {
         let mut launch = f.new_default_launch(CREATOR);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         let (meme, refund) = f.buy(&mut launch, 1_000, 0);
 
         destroy(meme);
@@ -2177,7 +2177,7 @@ fun curve_fee_cap_schedule_checks_version_before_zero_recipient() {
     let mut fixture = start();
     fixture.next_tx!(LAUNCHER, |f| {
         let mut launch = f.new_default_launch(CREATOR);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.schedule_curve_fee_cap_reassignment(
             &f.package_version,
             &creator_admin(),
@@ -2224,7 +2224,7 @@ fun creator_metadata_cap_schedule_checks_version_before_zero_recipient() {
     let mut fixture = start();
     fixture.next_tx!(LAUNCHER, |f| {
         let mut launch = f.new_default_launch(CREATOR);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         launch.schedule_creator_metadata_cap_reassignment(
             &f.package_version,
             &creator_admin(),
@@ -2419,7 +2419,7 @@ fun creator_claim_checks_the_version_before_the_sender() {
     fixture.next_tx!(LAUNCHER, |f| {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         let (curve_fee_cap, metadata_cap) = f.claim(&mut launch);
 
         destroy(curve_fee_cap);
@@ -3493,7 +3493,7 @@ fun claim_protocol_fees_checks_the_version_before_the_partner() {
         let partner = f.accepted_partner();
         let ticket = f.new_ticket(CREATOR);
         let mut launch = f.intake_with_partner(ticket, &partner);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         launch.claim_protocol_fees(&f.package_version, &f.treasury, f.ctx!());
 
@@ -3515,7 +3515,7 @@ fun claim_protocol_fees_with_partner_checks_the_version_before_the_partner() {
         let other = f.accepted_partner();
         let ticket = f.new_ticket(CREATOR);
         let mut launch = f.intake_with_partner(ticket, &partner);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         launch.claim_protocol_fees_with_partner(
             &f.package_version,
@@ -3803,6 +3803,7 @@ fun migration_pays_recipients_and_accrues_blast_allocation() {
         let mut launch = f.take_launch();
         let launch_id = object::id(&launch);
         f.graduate(&mut launch);
+        let (unsold_meme, _, _, _) = launch.balances_for_testing();
         let (protocol_meme_before, _, protocol_quote_before, _) = launch
             .fee_totals_for_testing();
         let mut currency = f.take_currency();
@@ -3837,7 +3838,9 @@ fun migration_pays_recipients_and_accrues_blast_allocation() {
             bcs::to_bytes(&collect_one<ProtocolFeesAccrued<LAUNCH_TESTS, TEST_QUOTE>>()),
             u64_payload(launch_id, vector[EXPECTED_PROTOCOL_MEME, EXPECTED_PROTOCOL_QUOTE]),
         );
-        assert_eq!(curve + real_quote + pending_burn + allocated, 0);
+        assert!(unsold_meme > 0);
+        assert_eq!(curve, unsold_meme);
+        assert_eq!(real_quote + pending_burn + allocated, 0);
         launch.assert_lifecycle(false, false, true);
 
         destroy(meme);
@@ -4038,7 +4041,47 @@ fun migration_pays_sixteen_project_recipients() {
 }
 
 #[test]
-fun fixed_supply_migration_sends_the_disposal_to_zero() {
+fun fixed_supply_without_sell_burn_keeps_one_billion_at_graduation() {
+    let mut fixture = start();
+    fixture.next_tx!(LAUNCHER, |f| {
+        let ticket = f.new_ticket_with(CREATOR, false, MEME_DECIMALS, b"LAUNCH", 0);
+        let launch = f.intake(ticket, TestVenue(), MIGRATION_QUOTE_TARGET, default_plan());
+        f.share_launch(launch);
+    });
+
+    fixture.next_tx!(LAUNCHER, |f| {
+        let mut launch = f.take_launch();
+        f.graduate(&mut launch);
+        let (unsold_meme, _, _, _) = launch.balances_for_testing();
+        let mut currency = f.take_currency();
+        let (meme, quote, _) = launch
+            .migrate(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
+            .redeem(TestVenue());
+        let (remaining_meme, _, pending_burn, _) = launch.balances_for_testing();
+
+        assert!(unsold_meme > 0);
+        assert_eq!(remaining_meme, unsold_meme);
+        assert_eq!(pending_burn, 0);
+        assert_eq!(meme.value(), EXPECTED_POOL_MEME);
+        assert_eq!(currency.total_supply().destroy_some(), INITIAL_MEME_SUPPLY);
+        assert_eq!(
+            bcs::to_bytes(&collect_one<Migrated<LAUNCH_TESTS, TEST_QUOTE>>()),
+            migrated_bytes(object::id(&launch), meme.value(), quote.value(), 0, INITIAL_MEME_SUPPLY),
+        );
+
+        destroy(meme);
+        destroy(quote);
+        destroy(currency);
+        launch.put_back();
+    });
+    fixture.next_tx!(LAUNCHER, |f| {
+        assert!(!f.has_coin<LAUNCH_TESTS>(@0x0));
+    });
+    fixture.end();
+}
+
+#[test]
+fun fixed_supply_migration_retains_unsold_and_sends_only_sell_burn_to_zero() {
     let mut fixture = start();
     let disposed_meme;
 
@@ -4050,12 +4093,16 @@ fun fixed_supply_migration_sends_the_disposal_to_zero() {
     fixture.next_tx!(LAUNCHER, |f| {
         let mut launch = f.take_launch();
         disposed_meme = f.reach_migration_after_sell(&mut launch);
+        let (unsold_meme, _, _, _) = launch.balances_for_testing();
         let mut currency = f.take_currency();
         let supply = currency.total_supply().destroy_some();
         let (meme, quote, _) = launch
             .migrate(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(TestVenue());
 
+        let (remaining_meme, _, pending_burn, _) = launch.balances_for_testing();
+        assert_eq!(remaining_meme, unsold_meme);
+        assert_eq!(pending_burn, 0);
         assert_eq!(meme.value(), EXPECTED_POOL_MEME);
         assert_eq!(currency.total_supply().destroy_some(), supply);
         assert_eq!(
@@ -4083,7 +4130,7 @@ fun fixed_supply_migration_sends_the_disposal_to_zero() {
 }
 
 #[test]
-fun burn_only_migration_burns_the_disposal_from_native_supply() {
+fun burn_only_migration_retains_unsold_and_burns_only_pending_sell_burn() {
     let mut fixture = start();
 
     fixture.next_tx!(LAUNCHER, |f| {
@@ -4100,12 +4147,17 @@ fun burn_only_migration_burns_the_disposal_from_native_supply() {
     fixture.next_tx!(LAUNCHER, |f| {
         let mut launch = f.take_launch();
         let disposed_meme = f.reach_migration_after_sell(&mut launch);
+        let (unsold_meme, _, _, _) = launch.balances_for_testing();
         let mut currency = f.take_currency();
         let supply = currency.total_supply().destroy_some();
         let (meme, quote, _) = launch
             .migrate(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(TestVenue());
 
+        let (remaining_meme, _, pending_burn, _) = launch.balances_for_testing();
+        assert_eq!(remaining_meme, unsold_meme);
+        assert_eq!(pending_burn, 0);
+        assert_eq!(meme.value(), EXPECTED_POOL_MEME);
         assert_eq!(currency.total_supply().destroy_some(), supply - disposed_meme);
         assert_eq!(
             bcs::to_bytes(&collect_one<Migrated<LAUNCH_TESTS, TEST_QUOTE>>()),
@@ -4198,7 +4250,7 @@ fun stale_package_version_aborts_migration_before_its_lifecycle_check() {
     fixture.next_tx!(LAUNCHER, |f| {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
         let mut currency = f.take_currency();
         let migration = launch.migrate(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!());
 
@@ -4368,7 +4420,7 @@ fun prove_owner_checks_the_version_before_the_cap() {
         let mut launch = f.open_launch(launch);
         let (curve_fee_cap, metadata_cap) = f.claim(&mut launch);
         launch.reassign_curve_fee_cap_for_testing(&f.package_version, &creator_admin(), NEW_CREATOR, f.ctx!());
-        f.package_version.set_version_for_testing(2);
+        f.package_version.set_version_for_testing(1);
 
         let proof = launch.prove_owner(&f.package_version, &curve_fee_cap);
 
@@ -4622,7 +4674,7 @@ fun launch_new_ticket_with_decimals(
     burnable: bool,
     decimals: u8,
 ): LaunchTicket<LAUNCH_TESTS> {
-    self.new_ticket_with(creator, burnable, decimals, b"LAUNCH")
+    self.new_ticket_with(creator, burnable, decimals, b"LAUNCH", SELL_BURN_BPS)
 }
 
 fun launch_new_ticket_with(
@@ -4631,6 +4683,7 @@ fun launch_new_ticket_with(
     burnable: bool,
     decimals: u8,
     symbol: vector<u8>,
+    sell_burn_bps: u64,
 ): LaunchTicket<LAUNCH_TESTS> {
     let (ticket, treasury_cap) = launch_ticket::new(
         test_utils::create_one_time_witness<LAUNCH_TESTS>(),
@@ -4641,7 +4694,7 @@ fun launch_new_ticket_with(
         b"".to_string(),
         creator_authority::new_address(creator),
         burnable,
-        SELL_BURN_BPS,
+        sell_burn_bps,
         self.ctx!(),
     );
     // The sender holds the cap as a venue would while preparing the coin; `start_launch` takes it.
@@ -4905,8 +4958,7 @@ fun launch_graduate(self: &mut LaunchFixture, launch: &mut Launch<LAUNCH_TESTS, 
     destroy(refund);
 }
 
-/// Buys, sells everything back to accrue a sell burn, then graduates. Returns the Meme that
-/// migration will dispose of: the curve's unsold reserve plus the pending burn.
+/// Buys, sells everything back to accrue a sell burn, then graduates. Returns the pending sell-burn.
 fun reach_migration_after_sell(
     self: &mut LaunchFixture,
     launch: &mut Launch<LAUNCH_TESTS, TEST_QUOTE>,
@@ -4930,7 +4982,7 @@ fun reach_migration_after_sell(
     assert!(meme_reserve > 0);
     assert!(launch.is_migration_ready_for_testing());
 
-    meme_reserve + pending_burn
+    pending_burn
 }
 
 fun launch_claim(

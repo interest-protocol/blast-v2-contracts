@@ -73,7 +73,7 @@ fun exercise(case: Case) {
         &blast_acl::witness_for_testing<ListingAdmin>(),
         true
     );
-    if (case == Case::StaleSchedule) version.set_version_for_testing(2);
+    if (case == Case::StaleSchedule) version.set_version_for_testing(1);
     config.schedule_venue<VenueA>(&version, &admin, &clock);
     if (case == Case::StaleSchedule) {
         destroy(config);
@@ -88,7 +88,7 @@ fun exercise(case: Case) {
         clock.set_for_testing(1234 + 2 * DELAY - 1);
     };
     if (case == Case::StaleCancel || case == Case::StaleRemove || case == Case::StaleApply)
-        version.set_version_for_testing(2);
+        version.set_version_for_testing(1);
     if (case == Case::Cancelled || case == Case::StaleCancel || case == Case::Success)
         config.cancel_venue<VenueA>(&version, &cancel);
     if (case == Case::Removed || case == Case::StaleRemove)

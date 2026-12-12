@@ -25,13 +25,13 @@ deps = { Sui = "Sui" }
 [pinned.mainnet.blast_core]
 source = { local = "../core" }
 use_environment = "mainnet"
-manifest_digest = "9CE506844EBD14541322B1AA0DDCB6E887F311260F08F7DB7BD871A37987F635"
+manifest_digest = "54CB30832867631BB9143E071CF7A1D6D18017C70ECDCF43D1B9D37B9E945053"
 deps = { blast_admin = "blast_admin", blast_fun_vesting = "blast_fun_vesting", blast_partners = "blast_partners", std = "MoveStdlib", sui = "Sui" }
 
 [pinned.mainnet.blast_fun]
 source = { root = true }
 use_environment = "mainnet"
-manifest_digest = "E12781373163C6F0BF389DA440468BA512094AE57D59065A7DFCEC565A42919D"
+manifest_digest = "6223027AE5CBD74806107F901615DD7B2EBFDE4110B7E46B819712FC54B7F80B"
 deps = { blast_admin = "blast_admin", blast_core = "blast_core", blast_partners = "blast_partners", std = "MoveStdlib", sui = "Sui" }
 
 [pinned.mainnet.blast_fun_vesting]
@@ -43,5 +43,5 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.mainnet.blast_partners]
 source = { local = "../partners" }
 use_environment = "mainnet"
-manifest_digest = "2EE0BE6CC23D1718E36913BC8AFF07AB623F8E972B9E6253C5BE9AFEE9962448"
+manifest_digest = "6314E4C05FDEA489F3DBA810029C66D1C6561E5DE4962FE77001F481127140E7"
 deps = { blast_admin = "blast_admin", std = "MoveStdlib", sui = "Sui" }
