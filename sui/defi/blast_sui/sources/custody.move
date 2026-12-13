@@ -21,7 +21,7 @@ module blast_sui::custody;
 /// an epoch without a usable entry keeps the previous one, so `epoch` may trail the transaction.
 public struct PoolRate has copy, drop, store {
     epoch: u64,
-    verified_through: u64,
+    checked_through_epoch: u64,
     departed: bool,
     sui: u64,
     pool_tokens: u64,
@@ -44,12 +44,12 @@ public struct Position has store {
 
 /// Constructs a pool's applied exchange-rate entry.
 public(package) fun new_rate(epoch: u64, sui: u64, pool_tokens: u64): PoolRate {
-    PoolRate { epoch, verified_through: epoch, departed: false, sui, pool_tokens }
+    PoolRate { epoch, checked_through_epoch: epoch, departed: false, sui, pool_tokens }
 }
 
 /// Last epoch checked for newer rewards, including missing entries.
-public(package) fun verified_through(self: &PoolRate): u64 {
-    self.verified_through
+public(package) fun checked_through_epoch(self: &PoolRate): u64 {
+    self.checked_through_epoch
 }
 
 /// Preserve a confirmed departure if the validator reuses its address.
@@ -59,7 +59,7 @@ public(package) fun is_departed(self: &PoolRate): bool {
 
 /// Recording progress never changes the epoch of the rate itself.
 public(package) fun record_refresh(self: &mut PoolRate, through: u64, departed: bool) {
-    self.verified_through = through;
+    self.checked_through_epoch = through;
     self.departed = departed;
 }
 

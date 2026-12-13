@@ -364,10 +364,13 @@ blastSUI). BPS are out of 10,000.
 The vault has no public getters; read object content over RPC, or use events.
 
 - Vault fields: `validators` (the listed pools, any pending admissions, and the
-  delay), `pool_rates` (per pool: `epoch`, `verified_through`, `departed`, `sui`, `pool_tokens`), `fun_custody` and
+  delay), `pool_rates`, `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
   `active_stake`, `active_sui`), `redeem_fee` (its `value`, `delay_ms`, and any
   pending change).
+- Each entry in `pool_rates` stores `sui`, `pool_tokens` and `departed`.
+  `epoch` identifies the applied rate. `checked_through_epoch` records how far
+  the vault has checked for a newer rate, including epochs with no usable entry.
 - Supplies: the `total_supply` of the treasury caps under the vault's dynamic
   object fields `TreasuryKey<FUN_SUI>` and `TreasuryKey<BLAST_SUI>`, or
   `fun_supply` and `blast_supply` in the latest event snapshot.

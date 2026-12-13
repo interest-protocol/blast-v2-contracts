@@ -389,7 +389,7 @@ public fun redeem_blast_sui(
     // A long gap can require several permissionless syncs before pricing active stake.
     assert!(
         self.pool_rates.keys().all!(|id|
-            self.pool_rates[id].verified_through() == ctx.epoch()
+            self.pool_rates[id].checked_through_epoch() == ctx.epoch()
                 || (self.blast_custody.active_pool_tokens(id) == 0
                     && self.fun_custody.active_pool_tokens(id) == 0)
         ),
@@ -771,7 +771,7 @@ fun refresh_pool(
         // separate so a backfill cannot activate pending stake.
         let mut rate = self.pool_rates[&pool_id];
         let now = ctx.epoch();
-        let start = rate.verified_through();
+        let start = rate.checked_through_epoch();
         let through = start + now.saturating_sub(start).min(constants::rate_lookback_epochs!());
         let mut cursor = through;
         while (cursor > start) {
