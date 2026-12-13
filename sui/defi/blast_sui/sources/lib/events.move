@@ -146,16 +146,14 @@ public struct FunYieldSwept has copy, drop {
     custody: VaultCustody,
 }
 
-/// The vault's full custody snapshot. `sync` and `remove_validator` emit it after refreshing
-/// every pool; `apply_validator` emits it without a refresh, so other pools' rates may predate
-/// the current epoch.
+/// Full custody after a sync, admission or removal. Only `sync` refreshes all pools.
+/// Admission and removal leave the other pools at their cached rates.
 public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }
 
-/// Emitted after a pool left the vault and both ledgers withdrew its native positions, on
-/// departure from the active set or on removal. Other pools may still await
-/// revaluation and delegation when this intermediate snapshot is emitted.
+/// Emitted after isolated retirement or admin removal. Both ledgers hold the
+/// proceeds as liquid SUI. Other pools retain their cached valuations.
 public struct PoolUnwound has copy, drop {
     pool_id: ID,
     custody: VaultCustody,
@@ -333,8 +331,7 @@ public(package) fun fun_yield_swept(
     });
 }
 
-/// Sync and removal refresh first. Validator admission emits without a
-/// refresh and can show older rates for other pools.
+/// Emits custody after sync, admission or removal. Only sync refreshes all pools.
 public(package) fun vault_synced(custody: VaultCustody) {
     blast_sui::blast_events::emit_event(VaultSynced { custody });
 }

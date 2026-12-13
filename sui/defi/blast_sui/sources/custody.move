@@ -57,6 +57,12 @@ public(package) fun is_departed(self: &PoolRate): bool {
     self.departed
 }
 
+/// Only a live pool with a current rate can take stake or convert pending receipts.
+/// A departed pool can have a final entry in its departure epoch.
+public(package) fun is_live_at(self: &PoolRate, epoch: u64): bool {
+    !self.departed && self.epoch == epoch
+}
+
 /// Recording progress never changes the epoch of the rate itself.
 public(package) fun record_refresh(self: &mut PoolRate, through: u64, departed: bool) {
     self.checked_through_epoch = through;
@@ -139,6 +145,11 @@ public(package) fun oldest_pending_activation_epoch(self: &Custody, pool_id: &ID
     }
 }
 
+/// Whether any pending receipt could have earned rewards before this rate.
+public(package) fun has_pending_before(self: &Custody, pool_id: &ID, epoch: u64): bool {
+    self.oldest_pending_activation_epoch(pool_id).is_some_and!(|activation| *activation < epoch)
+}
+
 /// Returns a pool's active fungible pool-token units, or zero when it has no active stake.
 public(package) fun active_pool_tokens(self: &Custody, pool_id: &ID): u64 {
     self.positions[pool_id].active_tokens()
@@ -180,7 +191,7 @@ public(package) fun stake_pick(
     let stakeable = amount.min(self.liquid_sui.value().saturating_sub(retain_liquid));
     if (
         stakeable < constants::native_min_stake_mist!()
-            || rate.epoch != ctx.epoch()
+            || !rate.is_live_at(ctx.epoch())
             || !self.positions[pool_id].accepts_stake(ctx)
     ) return 0;
 
@@ -293,7 +304,7 @@ public(package) fun revalue(self: &mut Custody, pool_id: &ID, rate: PoolRate) {
 
 /// Moves exactly `amount` MIST out of custody in the vault's order, never the caller's.
 ///
-/// Liquid first, then pending stake across pools by pending principal, largest first, then
+/// Skip departed positions. Use liquid first, then pending stake by principal, largest first, then
 /// active stake by `active_sui`, largest first, the earliest on a tie. Each position is touched
 /// at most once per phase, so an exit loses at most one native margin per position.
 ///
@@ -321,7 +332,7 @@ public(package) fun withdraw_exact(
     self.liquid_sui.split(amount)
 }
 
-/// Redeem only positions with current rates during a global refresh.
+/// Redeem only live positions with current rates during a global refresh.
 public(package) fun unwind_current(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -329,7 +340,7 @@ public(package) fun unwind_current(
     ctx: &mut TxContext,
 ) {
     self.positions.keys().do!(|pool_id| {
-        if (pool_rates[&pool_id].epoch == ctx.epoch()) {
+        if (pool_rates[&pool_id].is_live_at(ctx.epoch())) {
             self.unwind_position(system_state, &pool_id, ctx);
         };
     });
@@ -396,7 +407,7 @@ fun pools_accepting_stake(
     ctx: &TxContext,
 ): vector<ID> {
     self.positions.keys().filter!(|pool_id| {
-        pool_rates[pool_id].epoch == ctx.epoch() && self.positions[pool_id].accepts_stake(ctx)
+        pool_rates[pool_id].is_live_at(ctx.epoch()) && self.positions[pool_id].accepts_stake(ctx)
     })
 }
 
@@ -436,7 +447,7 @@ fun redeem_active_largest_first(
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
-    let mut pools = self.positions.keys().filter!(|id| pool_rates[id].epoch == ctx.epoch());
+    let mut pools = self.positions.keys().filter!(|id| pool_rates[id].is_live_at(ctx.epoch()));
     let mut stale = self.positions.keys().filter!(|id|
         pool_rates[id].epoch != ctx.epoch() && !pool_rates[id].departed
     );

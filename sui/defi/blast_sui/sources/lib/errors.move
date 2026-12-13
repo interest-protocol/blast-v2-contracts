@@ -23,7 +23,7 @@ const EZeroBlastShares: u64 = 2;
 const EZeroSuiRedemption: u64 = 3;
 
 #[test_only]
-/// The picked validator pool is not admitted by the vault.
+/// The pool is unlisted or a deposit targets a confirmed departure.
 const EValidatorNotAccepted: u64 = 4;
 
 #[test_only]
@@ -39,7 +39,7 @@ const ENonzeroInitialSupply: u64 = 6;
 const ESlippageExceeded: u64 = 7;
 
 #[test_only]
-/// Native redemption returned less SUI than the custody ledger's conservative valuation.
+/// Eligible positions and liquid SUI cannot cover the requested amount.
 const EInsufficientNativeRedemption: u64 = 8;
 
 #[test_only]
@@ -59,7 +59,7 @@ const ERedeemFeeAboveMaximum: u64 = 11;
 const EFunBackingBelowSupply: u64 = 12;
 
 #[test_only]
-/// A staking pool has no usable exchange-rate entry for the current epoch.
+/// A required rate or pending reward remains unsettled.
 const EStaleExchangeRate: u64 = 13;
 
 #[test_only]

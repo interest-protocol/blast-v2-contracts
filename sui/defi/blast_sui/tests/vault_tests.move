@@ -1709,14 +1709,25 @@ fun validator_removal_unwinds_both_ledgers_and_records_the_unwind() {
 }
 
 #[test]
-fun validator_removal_before_activation_withdraws_pending_principal() {
+fun only_isolated_retirement_withdraws_pending_principal_from_both_ledgers() {
     let mut fixture = start_vault();
     fixture.mint_fun(20 * MIST_PER_SUI);
     fixture.remove_validator();
     fixture.advance_epoch();
     let synced = fixture.sync();
 
-    let (fun_custody, blast_custody, _, _, _) = synced.vault_custody_fields();
+    let (fun_before, blast_before, _, _, _) = synced.vault_custody_fields();
+    assert_pool(&fun_before, constants::fun_rounding_reserve_mist!(), 20 * MIST_PER_SUI, 0, 0);
+    assert_pool(&blast_before, 0, BOOTSTRAP, 0, 0);
+    assert!(events::collect<events::PoolUnwound>().is_empty());
+
+    let pool = fixture.pool_id();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().retire_departed_validator(&f.version, f.system!(), pool, f.ctx!());
+    });
+    let (retired, custody) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+    assert_eq!(retired, pool);
+    let (fun_custody, blast_custody, _, _, _) = custody.vault_custody_fields();
     assert_pool(&fun_custody, 20 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!(), 0, 0, 0);
     assert_pool(&blast_custody, BOOTSTRAP, 0, 0, 0);
 

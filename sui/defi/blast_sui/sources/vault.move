@@ -153,11 +153,7 @@ public fun mint_fun_sui(
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
-    self.assert_accepted(&pool_id);
-    assert!(
-        !self.pool_rates[&pool_id].is_departed(),
-        blast_sui::errors::validator_not_accepted!(),
-    );
+    self.assert_deposit_pool(&pool_id);
 
     self.fun_custody.deposit(sui_in.into_balance());
     let fun_coin = self.treasury_cap_mut<FUN_SUI>().mint(amount, ctx);
@@ -228,11 +224,7 @@ public fun request_blast_sui(
         blast_sui::errors::blast_deposit_below_native_minimum!(),
     );
     self.refresh(system_state, ctx);
-    self.assert_accepted(&pool_id);
-    assert!(
-        !self.pool_rates[&pool_id].is_departed(),
-        blast_sui::errors::validator_not_accepted!(),
-    );
+    self.assert_deposit_pool(&pool_id);
 
     let validator = system_state.validator_address_by_pool_id(&pool_id);
     let staked_sui = system_state.request_add_stake_non_entry(sui_in, validator, ctx);
@@ -256,9 +248,9 @@ public fun request_blast_sui(
 /// Consumes an activated receipt and mints blastSUI at the current fair rate.
 ///
 /// The receipt's native stake is external to blast custody until this call.
-/// Existing holders therefore keep every reward earned before its activation. Every admitted
-/// pool must have a current rate: a stale one understates blast assets and would over-mint.
-/// A removed pool's receipt cannot be claimed; `deposit_receipt::cancel` stays open.
+/// Live pools need current rates. A departed pool can contribute its final valuation
+/// once all rewards are accounted for. A receipt from a departed or removed pool
+/// can still be cancelled through `deposit_receipt::cancel`.
 public fun claim_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -278,8 +270,8 @@ public fun claim_blast_sui(
 
     self.refresh(system_state, ctx);
     let pool_id = receipt.pool_id();
-    self.assert_accepted(&pool_id);
-    assert!(self.has_every_rate_at(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
+    self.assert_deposit_pool(&pool_id);
+    assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
     let (receipt_id, principal_sui) = (receipt.id(), receipt.principal_sui());
     let active_stake = system_state.convert_to_fungible_staked_sui(
@@ -318,8 +310,8 @@ public fun claim_blast_sui(
 ///
 /// The donation increases assets per existing share, including the permanently
 /// locked bootstrap shares. Anyone may donate; the caller receives no receipt,
-/// shares, or withdrawal authority. Idle donations are delegated to pools with a
-/// current rate and remain liquid otherwise.
+/// shares, or withdrawal authority. Idle donations are delegated to live pools
+/// with a current rate and remain liquid otherwise.
 public fun donate_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -341,9 +333,7 @@ public fun donate_sui(
 
 /// Adds SUI to fun custody without refreshing, minting, or delegating.
 ///
-/// This is the recovery path for `fun_backing_below_supply`: every other entry point
-/// refreshes first and aborts while fun custody is below the funSUI supply, so a top-up
-/// that must not depend on that check restores 1:1 backing for every later call. While fun
+/// A top-up can restore 1:1 backing even while a refresh would abort. While fun
 /// custody holds active stake, the top-up must exceed the gap by more than
 /// `fun_exit_low_water_mist`, so the next refresh skips the protective
 /// unwind, whose rounding could drop custody below the supply again. A smaller top-up loses
@@ -511,9 +501,9 @@ public fun cancel_validator(
 
 /// Removes a validator immediately, because reducing risk is never delayed.
 ///
-/// A member's positions unwind in this call and its SUI re-delegates to the remaining members;
-/// a pending admission is discarded. Removal during safe mode can forfeit deferred rewards.
-/// A member that the refresh itself finds departed is already gone, and the call succeeds.
+/// Discards a pending admission or unwinds only this member into liquid SUI.
+/// Other pools keep their cached rates. A later sync can delegate the proceeds.
+/// Removal during safe mode can forfeit deferred rewards.
 public fun remove_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -524,21 +514,12 @@ public fun remove_validator(
 ) {
     package_version.assert_current(constants::version!());
 
-    let is_pending = self.validators.is_pending(&pool_id);
-    assert!(
-        is_pending || self.validators.contains(&pool_id),
-        blast_sui::errors::validator_not_accepted!(),
-    );
-    self.refresh(system_state, ctx);
-
-    if (is_pending) {
+    if (self.validators.is_pending(&pool_id)) {
         self.validators.remove(pool_id);
-    } else if (self.validators.contains(&pool_id)) {
+    } else {
+        self.assert_accepted(&pool_id);
         self.retire_pool(system_state, pool_id, ctx);
-        self.protect_fun_exit_liquidity(system_state, ctx);
-        self.assert_fun_backed();
     };
-    self.stake_idle(system_state, ctx);
 
     events::vault_synced(self.custody());
 }
@@ -626,11 +607,10 @@ public fun retire_departed_validator(
     );
 
     self.retire_pool(system_state, pool_id, ctx);
-    self.assert_fun_backed();
 }
 
-/// Permissionless refresh: retires departed pools without active tokens, converts activated stake,
-/// revalues both ledgers, sweeps fun yield, and delegates idle SUI.
+/// Marks departures without redeeming those positions, refreshes both ledgers, sweeps fun yield
+/// and delegates idle SUI to eligible pools. Anyone can call this function.
 public fun sync(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -704,6 +684,7 @@ fun retire_pool(
     self.blast_custody.retire_position(system_state, &pool_id, ctx);
     self.validators.remove(pool_id);
     self.pool_rates.remove(&pool_id);
+    self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
 }
@@ -718,13 +699,10 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
     self.assert_fun_backed();
 }
 
-/// A departed pool holding fungible stake needs an isolated withdrawal.
-/// Its stale rate excludes it from delegation until retirement.
-///
-/// A pool has departed when its validator address left the active set, or when it has no raw
-/// entry this epoch while some tracked pool has one: only safe mode leaves every pool without
-/// an entry, so a lone gap means the address now belongs to a different pool. A zero entry is
-/// present but unusable, so it is not departure.
+/// Record departures without attempting a native withdrawal. A validator can rejoin
+/// at the same address with a new pool. A missing entry for the old pool identifies
+/// that case when another pool has an entry. Safe mode alone proves no departure.
+/// A zero entry counts as present for this check, even though it cannot price stake.
 fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     let epoch = ctx.epoch();
     let active = system_state.active_validator_addresses_ref();
@@ -735,25 +713,15 @@ fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut
     pools.do!(|pool_id| {
         let entry = entries.remove(0);
         let validator = system_state.validator_address_by_pool_id(&pool_id);
-        if (self.pool_rates[&pool_id].is_departed()
-            || !active.contains(&validator) || (entry.is_none() && has_some_entry)) {
-            if (self.fun_custody.active_pool_tokens(&pool_id) == 0
-                && self.blast_custody.active_pool_tokens(&pool_id) == 0) {
-                self.retire_pool(system_state, pool_id, ctx);
-            } else {
-                // Pick up rewards recorded before departure without activating new stake.
-                self.refresh_pool(system_state, pool_id, option::none(), true, ctx);
-            };
-        } else {
-            self.refresh_pool(system_state, pool_id, entry, false, ctx);
-        };
+        let departed = self.pool_rates[&pool_id].is_departed()
+            || !active.contains(&validator)
+            || (entry.is_none() && has_some_entry);
+        self.refresh_pool(system_state, pool_id, entry, departed, ctx);
     });
 }
 
-/// Applies a usable entry, activates arrived blast receipts, and revalues both positions.
-///
-/// A missing or empty entry keeps the cached rate, which never exceeds the live rate because
-/// pool rates only grow.
+/// Use a departed pool's final rate for accounting only. Sui can record that rate
+/// in the same epoch that it deactivates the pool.
 fun refresh_pool(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
@@ -762,18 +730,15 @@ fun refresh_pool(
     departed: bool,
     ctx: &mut TxContext,
 ) {
-    if (is_usable_entry(&entry)) {
-        let current = entry.destroy_some();
-        *&mut self.pool_rates[&pool_id] = current;
-        self.blast_custody.activate_pending(system_state, &pool_id, current, ctx);
+    let now = ctx.epoch();
+    let mut rate = self.pool_rates[&pool_id];
+    let through = if (is_usable_entry(&entry)) {
+        rate = entry.destroy_some();
+        now
     } else {
-        // A sync commits one bounded batch. Keep the actual rate epoch
-        // separate so a backfill cannot activate pending stake.
-        let mut rate = self.pool_rates[&pool_id];
-        let now = ctx.epoch();
         let start = rate.checked_through_epoch();
-        let through = start + now.saturating_sub(start).min(constants::rate_lookback_epochs!());
-        let mut cursor = through;
+        let end = start + now.saturating_sub(start).min(constants::rate_lookback_epochs!());
+        let mut cursor = end;
         while (cursor > start) {
             if (cursor < now) {
                 let previous = system_state.exchange_rate_at(&pool_id, cursor);
@@ -784,23 +749,25 @@ fun refresh_pool(
             };
             cursor = cursor - 1;
         };
-        rate.record_refresh(through, departed);
-        *&mut self.pool_rates[&pool_id] = rate;
+        end
     };
-
-    let rate = self.pool_rates[&pool_id];
+    rate.record_refresh(through, departed);
+    *&mut self.pool_rates[&pool_id] = rate;
+    if (rate.is_live_at(now)) {
+        self.blast_custody.activate_pending(system_state, &pool_id, rate, ctx);
+    };
     self.fun_custody.revalue(&pool_id, rate);
     self.blast_custody.revalue(&pool_id, rate);
 }
 
-/// Resolves arrived fun receipts of every pool with a current rate.
+/// Resolves arrived fun receipts of live pools with current rates.
 fun resolve_all_fun_receipts(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     ctx: &mut TxContext,
 ) {
     self.pool_rates.keys().do!(|pool_id| {
-        if (self.pool_rates[&pool_id].epoch() == ctx.epoch()) {
+        if (self.pool_rates[&pool_id].is_live_at(ctx.epoch())) {
             self.resolve_fun_receipts(system_state, pool_id, ctx);
         };
     });
@@ -910,7 +877,7 @@ fun sweep_pool_yield(self: &mut Vault, pool_id: ID, retained: u64, ctx: &mut TxC
     before - self.fun_custody.assets()
 }
 
-/// Delegates both ledgers' idle SUI across the pools with a current rate.
+/// Delegates both ledgers' idle SUI across live pools with a current rate.
 ///
 /// Fun custody keeps the rounding reserve liquid; blast custody stakes
 /// everything. Safe mode can temporarily leave new SUI liquid; the next normal
@@ -946,9 +913,26 @@ fun assert_accepted(self: &Vault, pool_id: &ID) {
     assert!(self.validators.contains(pool_id), blast_sui::errors::validator_not_accepted!());
 }
 
-/// Whether every admitted pool's rate was read at `epoch`.
-fun has_every_rate_at(self: &Vault, epoch: u64): bool {
-    self.pool_rates.keys().all!(|pool_id| self.pool_rates[pool_id].epoch() == epoch)
+/// Membership persists until retirement, but deposits stop at confirmed departure.
+fun assert_deposit_pool(self: &Vault, pool_id: &ID) {
+    self.assert_accepted(pool_id);
+    assert!(!self.pool_rates[pool_id].is_departed(), blast_sui::errors::validator_not_accepted!());
+}
+
+/// A departed pool earns no more rewards. Its final rate prices active tokens once
+/// the search is complete. Pending stake is booked at principal, so an earlier
+/// activation could hide rewards and over-mint shares until retirement.
+fun has_claim_rates(self: &Vault, epoch: u64): bool {
+    self.pool_rates.keys().all!(|id| {
+        let rate = self.pool_rates[id];
+        if (rate.is_departed()) {
+            rate.checked_through_epoch() == epoch
+                && !self.blast_custody.has_pending_before(id, rate.epoch())
+                && !self.fun_custody.has_pending_before(id, rate.epoch())
+        } else {
+            rate.epoch() == epoch
+        }
+    })
 }
 
 /// Fun custody's conservative assets must cover the exact 1:1 funSUI claim.
