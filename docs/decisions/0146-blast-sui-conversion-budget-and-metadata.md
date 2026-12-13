@@ -18,10 +18,10 @@ if governance makes the package immutable.
 
 ## Decision
 
-Fund a separate blast reserve from the owner seed. Allocate two MIST for
-each of three pending slots across fifteen validators, or 90 MIST. This sizes
-initial funding. The vault checks the ceiling of the actual SUI per pool
-token before every conversion, including when that ceiling exceeds two.
+Set aside 10 SUI from the owner seed for blast conversion rounding.
+This fixed amount gives the vault room for repeated rounding losses even
+when no rewards accrue. At two MIST per draw it covers five billion draws.
+The vault still checks the live rate and available budget for each receipt.
 
 Revalue existing positions first. Require blast assets to cover supply
 before conversion so a prior deficit cannot consume the reserve. Convert
@@ -38,9 +38,11 @@ The role has no treasury, staking, validator or upgrade powers.
 
 ## Consequences
 
-Creation requires at least 1,100,000,090 MIST. The reserve mints no shares
-and stays outside both ledgers until drawn. Indexers read its remaining
-balance separately in custody snapshots. Ordinary rewards and donations
+Creation requires at least 11.1 SUI, covering the 10 SUI blast reserve,
+the 0.1 SUI fun reserve and a minimum 1 SUI bootstrap. The blast reserve
+mints no shares and stays outside both ledgers until drawn. Unused funds
+earn no staking rewards and cannot be withdrawn. Indexers read the
+remaining balance separately in custody snapshots. Ordinary rewards and donations
 can cover future conversions even after the reserve runs out. Native
 redemption losses and changes in pool value can still affect the share price.
 

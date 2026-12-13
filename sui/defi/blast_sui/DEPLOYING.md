@@ -23,8 +23,8 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    the cap IDs and their controlling signers. Repeat after any role or key change.
 5. After the first validator has a current exchange-rate entry, call
    `vault::create` with both treasury caps, both metadata caps, the Display
-   registry, the pool ID, the `Clock` and at least 1,100,000,090 MIST. Check
-   `VaultCreated` for 100,000,000 MIST in fun custody, 90 MIST in
+   registry, the pool ID, the `Clock` and at least 11.1 SUI (11,100,000,000 MIST).
+   Check `VaultCreated` for 100,000,000 MIST in fun custody, 10,000,000,000 MIST in
    `custody.blast_reserve_sui` and the remainder staked as the bootstrap.
    Only the bootstrap mints shares. Verify the listed pool, locked
    shares, initial redemption fee, 48-hour fee delay, zero validator delay, and that

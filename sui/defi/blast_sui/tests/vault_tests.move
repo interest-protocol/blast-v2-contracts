@@ -82,7 +82,7 @@ fun create_funds_both_reserves_and_stakes_only_the_blast_bootstrap() {
         assert_eq!(emitted_pool_id, f.vault!().pool_id_for_testing());
         assert_eq!(emitted_pool_id, f.system!().validator_staking_pool_id(validator));
         assert_eq!(fun_reserve_sui, reserve);
-        assert_eq!(custody.blast_reserve_sui(), constants::blast_rounding_reserve_mist!());
+        assert_eq!(custody.blast_reserve_sui(), 10 * MIST_PER_SUI);
         assert_eq!(bootstrap_sui, BOOTSTRAP);
         assert_eq!(locked_blast_sui, BOOTSTRAP);
         assert_eq!(fee, constants::default_redeem_fee_bps!());
@@ -162,7 +162,7 @@ fun create_seals_every_package_capability_and_sets_the_initial_fee_delay() {
     fixture.end();
 }
 
-/// The seed must fund the fun reserve and still leave a one-SUI blast bootstrap.
+/// The seed must fund both reserves and still leave a one-SUI blast bootstrap.
 #[test]
 #[expected_failure(abort_code = errors::EBootstrapBelowNativeMinimum, location = blast_sui::vault)]
 fun create_rejects_a_seed_one_mist_below_the_minimum_plus_both_reserves() {
@@ -756,7 +756,7 @@ fun blast_bootstrap_draws_only_the_realized_shortfall_and_never_prices_the_reser
     assert_eq!(supply, MIST_PER_SUI + 1);
     assert_pool(&blast, 1, 0, 500_000_000, MIST_PER_SUI);
     assert_eq!(blast.pool_assets(), supply);
-    assert_eq!(custody.blast_reserve_sui(), constants::blast_rounding_reserve_mist!() - 1);
+    assert_eq!(custody.blast_reserve_sui(), 10 * MIST_PER_SUI - 1);
     assert_eq!(fun_ledger.pool_assets(), constants::fun_rounding_reserve_mist!());
     assert_eq!(fixture.sync(), custody);
     fixture.end();

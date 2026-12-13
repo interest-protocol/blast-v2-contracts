@@ -15,8 +15,8 @@ use sui_types::{
 
 use crate::{Harness, Outcome, build, call, sui_dir};
 
-/// The seed covers both reserves and a blast bootstrap above the native minimum.
-pub const SEED_MIST: u64 = 2 * MIST_PER_SUI;
+/// Exercise the minimum seed with 10 SUI for blast rounding, 0.1 for fun and 1 staked.
+pub const SEED_MIST: u64 = 11 * MIST_PER_SUI + MIST_PER_SUI / 10;
 
 /// A genesis validator and the staking pool it runs.
 #[derive(Clone, Copy, Debug)]

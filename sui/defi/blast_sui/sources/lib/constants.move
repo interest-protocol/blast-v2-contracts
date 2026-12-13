@@ -109,10 +109,10 @@ macro public(package) fun fun_rounding_reserve_mist(): u64 {
     100_000_000
 }
 
-/// Unminted blast capital for one full queue at up to two MIST per token.
-/// This sizes the initial funding only. Each conversion uses its actual rate.
+/// Ten SUI of owner-funded rounding capital, separate from priced blast assets.
+/// Each conversion still checks the live rate and draws only its shortfall.
 macro public(package) fun blast_rounding_reserve_mist(): u64 {
-    2 * max_validators!() * max_pending_stakes!()
+    10_000_000_000
 }
 
 /// Buffer at which active fun stake is unwound before another redemption can exhaust backing.

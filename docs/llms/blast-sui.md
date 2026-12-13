@@ -65,10 +65,10 @@ The vault keeps two separate ledgers, each a `custody::Custody`:
 - **blast custody** backs blastSUI, including the bootstrap seed whose shares
   are locked forever at `0x0`.
 
-The owner also supplies 90 MIST for blast conversion rounding. The vault keeps
-this balance outside both ledgers until needed. It mints no shares and does
-not enter the blastSUI price. The 90 MIST covers 15 pools with three pending
-receipts each at two MIST per pool token. The live rate determines each check.
+The owner also supplies 10 SUI (10,000,000,000 MIST) for blast conversion
+rounding. The vault keeps this balance outside both ledgers until needed.
+It mints no shares and stays out of the blastSUI price. The unused balance
+earns no staking rewards and has no withdrawal or refill function.
 
 Each ledger holds `liquid_sui`, SUI at face value, and one position per listed
 pool. A position has three layers:
@@ -155,10 +155,10 @@ the blastSUI share price below one SUI.
    into the shared `PackageAdmin` and a `PackageVersion` with every deposit bit
    paused.
 2. **Creation.** `blast_sui::vault::create` (holder of both treasury caps and both
-   metadata caps) takes the Display registry, an owner seed of at least 1.100000090 SUI,
+   metadata caps) takes the Display registry, an owner seed of at least 11.1 SUI,
    the first pool ID, and the `Clock`. The pool's validator must be active and the
    pool must have a usable current-epoch rate. The vault sets aside `R` for fun
-   custody and 90 MIST for the blast reserve. The remainder enters blast
+   custody and 10 SUI for the blast reserve. The remainder enters blast
    custody, mints one atomic blastSUI per MIST, is staked, and every minted blastSUI is
    sent to `0x0`. blastSUI supply is therefore never zero, and the seed's backing
    can never be redeemed. The redemption fee starts with a 48-hour delay for
@@ -500,7 +500,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 7 | `ESlippageExceeded` | claim, redeem blastSUI | lower the minimum or retry |
 | 8 | `EInsufficientNativeRedemption` | redemptions | liquid SUI and eligible positions cannot cover this amount. Retry after retirement or with a smaller amount |
 | 9 | `EBlastAssetsDepleted` | claim, redeem blastSUI | blast custody holds nothing to price shares |
-| 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 1.100000090 SUI |
+| 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | refresh, funSUI mint or redeem, pool retirement or removal | fun custody fell below supply; `blast_sui::vault::top_up_fun_reserve` restores it, and with active stake must exceed the gap by more than `fun_exit_low_water_mist` (901 MIST over the gap) |
 | 13 | `EStaleExchangeRate` | claim, create, apply validator, redeem blastSUI | sync to cover skipped epochs, wait for a current rate or retire the departed pool |
