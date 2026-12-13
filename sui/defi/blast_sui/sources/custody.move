@@ -10,9 +10,9 @@
 /// to `max_pending_stakes` pending `StakedSui` receipts — each worth exactly its principal
 /// until conversion, ordered by strictly increasing activation epoch because same-epoch
 /// requests join — and at most one active `FungibleStakedSui` of that pool. `active_sui` is the
-/// conservative SUI valuation of the active tokens: the floor value at the pool's last applied
-/// exchange rate, reduced by exact native output between refreshes. The vault owns the applied
-/// rates; a ledger never reads them from the system state.
+/// floor value of the remaining active tokens at the pool's last applied exchange rate.
+/// Native redemption credits the actual payout to liquid SUI and revalues any remaining tokens
+/// separately. The vault supplies the rates to both ledgers.
 module blast_sui::custody;
 
 // === Public Types ===
