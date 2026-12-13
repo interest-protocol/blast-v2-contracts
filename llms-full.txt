@@ -4405,6 +4405,10 @@ Roles in Blast's shared ACL (see the administration guide):
   `blast_admin::package_admin::CancelAdmin<BLAST_SUI_PACKAGE>`: schedule and
   cancel upgrades.
 
+Keep the validator and cancellation roles on separate AdminCaps controlled by
+independent keys. The shared ACL permits both on one cap. Verify the grants and
+signers at deployment and whenever they change.
+
 Pausing covers deposits only. There is no administrative withdrawal and no claim
 on the reserve or on fees in the current source. At most 15 validators can be
 listed and pending together.
@@ -4482,12 +4486,12 @@ Then active pool tokens, current pools before stale ones, largest `active_sui` f
 (requesting enough for the amount plus a 30-MIST rounding margin, rounded up). Ties
 go by list order. Any excess withdrawn stays liquid in the same ledger.
 
-Native rewards are capped by the framework rewards pool. Cancellation has no
-minimum output. Conversion floors active tokens and requires revaluation at
-the pool rate before using backing. Native redemption can trail booked value
-by a few MIST. The affected ledger bears that difference. Fun custody uses its
-rounding buffer and rechecks backing. The sealed metadata and Display caps
-have no update entry point. Correction requires a package upgrade.
+Converting a pending receipt rounds the pool tokens down. The vault immediately
+revalues the position. Each conversion can cost up to
+`ceil(rate_sui / rate_pool_tokens)` MIST. Redeeming a full active position at
+the same rate can return up to 3 MIST less than its booked value. Fun custody
+uses its rounding buffer and rechecks backing. Blast holders bear their
+ledger's losses through the share price, which can fall below one SUI.
 
 ### Lifecycle
 
@@ -4537,8 +4541,9 @@ must be listed.
 #### Redeem funSUI (anyone)
 
 1. `blast_sui::vault::redeem_fun_sui` with a `Coin<FUN_SUI>` (positive value).
-   Returns `Coin<SUI>` of exactly the same value; emits `FunSuiRedeemed`. No
-   fee, no minimum-out parameter. Works in safe mode and with an empty list.
+   Returns `Coin<SUI>` of exactly the same value and emits `FunSuiRedeemed`.
+   There is no fee or minimum output. Safe mode allows redemption. If liquid
+   SUI and eligible positions cannot cover the full amount, the call aborts.
 
 #### Deposit SUI for blastSUI (anyone)
 
@@ -4569,9 +4574,11 @@ holders earned before your stake activated stay with them.
 
 1. `deposit_receipt::cancel` with the owned receipt and `SuiSystemState`. It
    needs neither the vault nor `PackageVersion`. Returns `Coin<SUI>`: the
-   principal before activation, principal plus available pool rewards after. Emits
-   `BlastSuiDepositCancelled`. Works at any time, including in safe mode and
-   after the validator is removed.
+   full principal plus any rewards paid by the framework. The pool's available
+   reward balance can limit payment below the exchange-rate quote. There is no
+   minimum output. Read `principal_sui` and `returned_sui` on
+   `BlastSuiDepositCancelled` for the actual amounts. Cancellation stays open
+   in safe mode and after validator removal.
 
 #### Redeem blastSUI (anyone)
 
@@ -4678,7 +4685,13 @@ Upgrades use the generic `blast_admin::package_admin` calls typed by
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
 in one PTB. `blast_admin::package_admin::commit_upgrade_and_advance` increments
 the shared version in that transaction. Vault calls require the compiled version
-to match the shared version, including calls to redeem either coin.
+to match the shared version, including calls to redeem either coin. A mismatch
+can block both exits. Rehearse the exact next version before scheduling.
+
+The vault seals both coins' metadata caps and the receipt Display cap. No
+current call can edit either coin's metadata or the Display. Correcting them
+requires a governed package upgrade. Making the package immutable without
+adding an update function would make those settings permanent.
 
 ### Economics
 
@@ -4702,9 +4715,10 @@ blastSUI). BPS are out of 10,000.
   pays the fee.
 - **Redemption fee**: default 2 BPS, maximum 100 BPS (1%), changed by `FeeAdmin`
   after its delay. Zero is the only fee-free setting.
-- **Dust**: every rounding favors the vault's remaining holders: share minting
-  rounds down, redemption gross rounds down, the fee rounds up, and pool-token
-  valuations round down. Over-withdrawn SUI stays liquid in the ledger.
+- **Dust**: share minting and gross redemption round down and fees round up.
+  These remainders favor existing holders. Native conversion and redemption
+  can reduce backing as described under **Custody model**. Over-withdrawn SUI
+  stays liquid in the ledger.
 - **Picks**: a pick directs stake only. Yield from every pool is shared by every
   blastSUI holder, and a pick pays no one.
 - **Yield**: blast custody keeps its own staking rewards, every redemption fee,
@@ -4746,17 +4760,17 @@ The vault has no public getters; read object content over RPC, or use events.
   the vault has checked for a newer rate, including epochs with no usable entry.
 - Supplies: the `total_supply` of the treasury caps under the vault's dynamic
   object fields `TreasuryKey<FUN_SUI>` and `TreasuryKey<BLAST_SUI>`, or
-  `fun_supply` and `blast_supply` in the latest event snapshot.
-- blastSUI price: `A_b / B`, from the latest `custody` snapshot: `blast_liquid`
-  plus every entry of `pools`' `blast_position.pending_sui` and
-  `blast_position.active_sui`, over `blast_supply`. Check the epoch on each
+  `fun_supply` and `blast_supply` at the time of a given snapshot.
+- The blastSUI price in a `custody` snapshot is `A_b / B`. Start with `blast_liquid`,
+  add each pool's `blast_position.pending_sui` and `blast_position.active_sui`,
+  then divide by `blast_supply`. Check the epoch on each
   applied rate against the transaction epoch. Earlier rates give a cached
   valuation. Admission, removal and retirement leave other rates unchanged.
   Check `pool_rates` for `departed` before offering a deposit. A final rate
   can have the current epoch even though the pool has left.
-- Fresh numbers: dev-inspect `blast_sui::vault::sync` and read its
-  `VaultSynced`; or dev-inspect the exact claim or redemption with a zero
-  minimum.
+- For a refreshed snapshot, dev-inspect `blast_sui::vault::sync` and read its
+  `VaultSynced`. A long gap can require more than one committed sync. For an
+  exact quote, dev-inspect the intended claim or redemption with a zero minimum.
 - Validators: derive each from its pool ID through the Sui system state;
   `VaultCreated` records the first.
 - A receipt: `vault_id` and `staked_sui` (`pool_id`, `stake_activation_epoch`,
@@ -4777,9 +4791,9 @@ Snapshot types embedded in most events:
 - `blast_sui::events::PositionCustody`: `pending_sui`, `active_pool_tokens`,
   `active_sui`. A ledger's assets are its liquid plus every position's
   `pending_sui + active_sui`.
-- `blast_sui::events::ExchangeRate`: `epoch`, `sui_amount`, `pool_token_amount`,
-  the rate entry applied; `epoch` may trail the transaction's epoch after a
-  safe-mode epoch.
+- `blast_sui::events::ExchangeRate` contains the applied entry's `epoch`,
+  `sui_amount` and `pool_token_amount`. Its epoch can be older than the
+  transaction on a backfill, a departed pool or an unrefreshed snapshot.
 
 | Event | Emitted by | Key fields |
 | --- | --- | --- |
@@ -4866,22 +4880,21 @@ value grows with staking rewards, including the rewards on the SUI backing
 funSUI.
 
 **How long until my deposit becomes blastSUI?** Your SUI is staked at once and
-activates at the next epoch. From then on, in any normal epoch, call
-`blast_sui::vault::claim_blast_sui` with your receipt. Until you claim, your
-stake keeps earning and is counted in your claim.
+activates at the next epoch. Claim with `blast_sui::vault::claim_blast_sui`
+when the pool is live and the vault can price all rewards. See **Time rules**.
+If the pool has departed, cancel the receipt.
 
 **Can I get my SUI back before claiming?** Yes. `deposit_receipt::cancel`
-returns your principal, plus rewards once active, at any time, without touching
+returns your full principal and any rewards the pool can pay, without touching
 the vault.
 
 **What does redeeming blastSUI cost?** `ceil(gross * redeem_fee_bps / 10,000)`
 MIST, where the fee starts at 2 BPS and can never exceed 100 BPS. The fee stays
 in the vault for the remaining holders.
 
-**Is funSUI always redeemable one-to-one?** Yes: redemption returns exactly one
-MIST per unit with no fee, from fun custody only. The vault checks fun custody
-covers the funSUI supply after every operation; if it ever did not, the call
-would abort rather than underpay.
+**Is funSUI always redeemable one-to-one?** A successful redemption returns
+exactly one MIST per unit with no fee. If fun custody cannot pay in full
+without using a departed pool, try a smaller amount or wait for retirement.
 
 **Which validators does the vault use, and can they change?** The pools in
 `validators`, up to 15. Blast admits a pool after a delay and can remove one at once.
@@ -4900,8 +4913,9 @@ package after its 48-hour delay.
 
 **How do I compute the blastSUI to SUI rate?** Divide blast custody's assets
 (`blast_liquid` plus every pool's `blast_position.pending_sui` and
-`blast_position.active_sui`) by `blast_supply`, from the latest event snapshot or a
-dev-inspected `sync`.
+`blast_position.active_sui`) by `blast_supply` in a dev-inspected `sync`.
+Check each applied rate's epoch against the transaction epoch. A snapshot
+can still include cached rates. For a payout quote, inspect the redemption.
 
 **Why can't blastSUI supply reach zero?** Creation sends the bootstrap shares to
 `0x0`, where no one can redeem them. This removes every empty-vault edge case,
@@ -11251,10 +11265,10 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 #### Types
 
 ```move
-/// One ledger's native stake in one pool after a completed transition.
+/// One ledger's native stake in one pool at emission.
 ///
 /// `active_sui` is the floor valuation of `active_pool_tokens` at the pool's last applied
-/// exchange rate less exact native output since.
+/// exchange rate. A partial exit revalues the remaining tokens at that rate.
 public struct PositionCustody has copy, drop {
     pending_sui: u64,
     active_pool_tokens: u64,
@@ -11264,8 +11278,8 @@ public struct PositionCustody has copy, drop {
 /// A pool's exchange-rate entry the vault last observed and applies to both ledgers.
 ///
 /// `epoch` is the entry's table key; `sui_amount` and `pool_token_amount` are
-/// the native primitives. A refresh in an epoch without a usable entry (safe mode)
-/// keeps the previous entry, so `epoch` may trail the transaction epoch.
+/// the native primitives. A search through earlier epochs can apply an older
+/// rate. Its epoch can also trail the transaction epoch on an unrefreshed snapshot.
 public struct ExchangeRate has copy, drop {
     epoch: u64,
     sui_amount: u64,
@@ -11280,7 +11294,8 @@ public struct PoolSnapshot has copy, drop {
     blast_position: PositionCustody,
 }
 
-/// Final custody and supply snapshot after a completed transition.
+/// Custody and supply at emission. A later operation in the same transaction
+/// can change either ledger. In particular, a yield sweep precedes settlement.
 ///
 /// A ledger's conservative backing is its liquid SUI plus, for every pool, its position's
 /// `pending_sui` and `active_sui`.

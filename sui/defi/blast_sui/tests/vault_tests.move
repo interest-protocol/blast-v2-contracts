@@ -493,6 +493,44 @@ fun activation_receipt_prevents_epoch_boundary_reward_sniping() {
     fixture.end();
 }
 
+/// The claim must settle transferable fun yield before minting. A second
+/// refresh in the same transaction cannot credit that yield to the new shares.
+#[test]
+fun a_zero_fee_claim_and_redemption_sweep_fun_yield_only_once() {
+    let mut fixture = start_vault();
+    fixture.set_redeem_fee_after_delay(0);
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.request_blast(10 * MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(130);
+
+    fixture.next_tx!(USER, |f| {
+        let before = f.vault!().fun_custody_for_testing();
+        let (liquid, pending, held, _) = before.ledger_totals_fields();
+        let receipt = f.runner.scenario_mut().take_from_sender<BlastSuiDepositReceipt>();
+        let shares = f.vault!().claim_blast_sui(&f.version, f.system!(), receipt, 0, f.ctx!());
+        let claimed = events::collect_one<events::BlastSuiDepositClaimed>(0);
+        let (_, _, _, contributed, _, _, _) = claimed.blast_sui_deposit_claimed_fields();
+        let swept = events::collect_one<events::FunYieldSwept>(0);
+        let (liquid_debit, active_debit, debit, snapshot) = swept.fun_yield_swept_fields();
+        let (after, _, rate, supply, _) = snapshot.vault_custody_fields();
+        let (_, sui, tokens) = rate.exchange_rate_fields();
+        let revalued = liquid + pending + held.mul_div(sui, tokens);
+        assert!(active_debit > 0);
+        assert_eq!(liquid_debit + active_debit, debit);
+        assert_eq!(debit, revalued - after.pool_assets());
+        assert!(after.pool_assets() >= supply + constants::fun_rounding_reserve_mist!());
+
+        let payout = f.vault!().redeem_blast_sui(&f.version, f.system!(), shares, 0, f.ctx!());
+        assert!(payout.value() <= contributed);
+        assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
+        assert_eq!(f.vault!().fun_assets_for_testing(), after.pool_assets());
+        transfer::public_transfer(payout, USER);
+    });
+    fixture.end();
+}
+
 // funSUI Tests
 
 #[test]

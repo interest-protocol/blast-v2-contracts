@@ -253,9 +253,9 @@ public(package) fun activate_pending(
 
 /// Converts only a pool's oldest pending receipt into its active position.
 ///
-/// Callers guard on a present receipt whose activation epoch has arrived and budget one
-/// conversion's floor loss per call, at most ceil(rate_sui / rate_pool_tokens)
-/// MIST. Update the active value immediately after joining.
+/// The oldest receipt must have reached activation. Revalue immediately after joining.
+/// Each conversion can cost up to ceil(rate_sui / rate_pool_tokens) MIST.
+/// Fun custody checks its buffer first. Blast holders absorb the loss in their share price.
 public(package) fun activate_oldest_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,

@@ -272,6 +272,34 @@ fun withdrawing_more_than_principal_is_funded_by_an_activated_receipts_rewards()
 }
 
 #[test]
+fun activating_at_a_rewarded_rate_books_the_conversion_floor_immediately() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+    let principal = 2 * MIST_PER_SUI + 1;
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(principal)));
+    fixture.advance_epoch_with_rewards(130);
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        let pool_id = f.pool();
+        let epoch = f.ctx!().epoch();
+        let entry = &f.system!().pool_exchange_rates(&pool_id)[epoch];
+        let (sui, tokens) = (entry.sui_amount(), entry.pool_token_amount());
+        assert!(sui > tokens);
+        let rate = custody::new_rate(epoch, sui, tokens);
+        ledger.activate_pending(f.system!(), &pool_id, rate, f.ctx!());
+
+        let held = ledger.active_pool_tokens(&pool_id);
+        assert_eq!(held, principal.mul_div(tokens, sui));
+        assert_eq!(ledger.assets(), held.mul_div(sui, tokens));
+        assert!(ledger.assets() < principal);
+        assert!(principal - ledger.assets() <= sui.div_ceil(tokens));
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+#[test]
 fun activate_pending_converts_every_arrived_receipt() {
     let mut fixture = start();
     let mut ledger = option::none();

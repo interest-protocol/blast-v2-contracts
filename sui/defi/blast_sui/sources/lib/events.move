@@ -5,10 +5,10 @@ module blast_sui::events;
 
 // === Public Types ===
 
-/// One ledger's native stake in one pool after a completed transition.
+/// One ledger's native stake in one pool at emission.
 ///
 /// `active_sui` is the floor valuation of `active_pool_tokens` at the pool's last applied
-/// exchange rate less exact native output since.
+/// exchange rate. A partial exit revalues the remaining tokens at that rate.
 public struct PositionCustody has copy, drop {
     pending_sui: u64,
     active_pool_tokens: u64,
@@ -18,8 +18,8 @@ public struct PositionCustody has copy, drop {
 /// A pool's exchange-rate entry the vault last observed and applies to both ledgers.
 ///
 /// `epoch` is the entry's table key; `sui_amount` and `pool_token_amount` are
-/// the native primitives. A refresh in an epoch without a usable entry (safe mode)
-/// keeps the previous entry, so `epoch` may trail the transaction epoch.
+/// the native primitives. A search through earlier epochs can apply an older
+/// rate. Its epoch can also trail the transaction epoch on an unrefreshed snapshot.
 public struct ExchangeRate has copy, drop {
     epoch: u64,
     sui_amount: u64,
@@ -34,7 +34,8 @@ public struct PoolSnapshot has copy, drop {
     blast_position: PositionCustody,
 }
 
-/// Final custody and supply snapshot after a completed transition.
+/// Custody and supply at emission. A later operation in the same transaction
+/// can change either ledger. In particular, a yield sweep precedes settlement.
 ///
 /// A ledger's conservative backing is its liquid SUI plus, for every pool, its position's
 /// `pending_sui` and `active_sui`.
