@@ -15,7 +15,7 @@ use sui_types::{
 
 use crate::{Harness, Outcome, build, call, sui_dir};
 
-/// The vault's seed: its fun reserve plus a blast bootstrap above the native minimum.
+/// The seed covers both reserves and a blast bootstrap above the native minimum.
 pub const SEED_MIST: u64 = 2 * MIST_PER_SUI;
 
 /// A genesis validator and the staking pool it runs.
@@ -32,6 +32,9 @@ pub struct BlastSui {
     pub version: ObjectID,
     pub package_admin: ObjectID,
     pub vault: ObjectID,
+    pub receipt_display: ObjectID,
+    pub pending_fun_currency: ObjectID,
+    pub pending_blast_currency: ObjectID,
     pub admin_cap: ObjectID,
     pub admin_publication: Outcome,
 }
@@ -91,6 +94,8 @@ impl BlastSui {
         };
         use sui_types::effects::TransactionEffectsAPI;
         let (fun, blast) = ("fun_sui::FUN_SUI", "blast_sui::BLAST_SUI");
+        let pending_fun_currency = created_of(h, &format!("Currency<{package}::{fun}>"))?;
+        let pending_blast_currency = created_of(h, &format!("Currency<{package}::{blast}>"))?;
         let fun_cap = created_of(h, &format!("TreasuryCap<{package}::{fun}>"))?;
         let blast_cap = created_of(h, &format!("TreasuryCap<{package}::{blast}>"))?;
         let fun_metadata = created_of(h, &format!("MetadataCap<{package}::{fun}>"))?;
@@ -137,8 +142,11 @@ impl BlastSui {
         let vault = created.created(h, "vault", "Vault")[0];
         ensure!(h.object(vault).is_shared(), "the vault is shared");
 
-        let stack =
-            Self { admin, package, version, package_admin, vault, admin_cap, admin_publication };
+        let receipt_display = created.created(h, "display_registry", "Display")[0];
+        let stack = Self {
+            admin, package, version, package_admin, vault, admin_cap, admin_publication,
+            receipt_display, pending_fun_currency, pending_blast_currency,
+        };
         for pool in &pools[1..] {
             stack.admit(h, pool)?;
         }

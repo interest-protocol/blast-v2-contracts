@@ -10,6 +10,9 @@ const OWNER: address = @0xAD;
 
 const USER: address = @0xA11CE;
 
+/// OTW initialization sends the currencies here before registry finalization.
+const COIN_REGISTRY: address = @0xc;
+
 /// Holder of the seed shares `vault::create` locks forever.
 const ZERO_ADDRESS: address = @0x0;
 
@@ -50,7 +53,7 @@ public struct VaultFixture {
 // Creation Tests
 
 #[test]
-fun create_seeds_the_fun_reserve_and_stakes_the_bootstrap_in_blast_custody_only() {
+fun create_funds_both_reserves_and_stakes_only_the_blast_bootstrap() {
     let mut fixture = start_create();
     let validator = fixture.validator();
     let reserve = constants::fun_rounding_reserve_mist!();
@@ -79,6 +82,7 @@ fun create_seeds_the_fun_reserve_and_stakes_the_bootstrap_in_blast_custody_only(
         assert_eq!(emitted_pool_id, f.vault!().pool_id_for_testing());
         assert_eq!(emitted_pool_id, f.system!().validator_staking_pool_id(validator));
         assert_eq!(fun_reserve_sui, reserve);
+        assert_eq!(custody.blast_reserve_sui(), constants::blast_rounding_reserve_mist!());
         assert_eq!(bootstrap_sui, BOOTSTRAP);
         assert_eq!(locked_blast_sui, BOOTSTRAP);
         assert_eq!(fee, constants::default_redeem_fee_bps!());
@@ -161,7 +165,7 @@ fun create_seals_every_package_capability_and_sets_the_initial_fee_delay() {
 /// The seed must fund the fun reserve and still leave a one-SUI blast bootstrap.
 #[test]
 #[expected_failure(abort_code = errors::EBootstrapBelowNativeMinimum, location = blast_sui::vault)]
-fun create_rejects_a_seed_below_the_native_minimum_plus_the_fun_reserve() {
+fun create_rejects_a_seed_one_mist_below_the_minimum_plus_both_reserves() {
     let mut fixture = start_create();
     let validator = fixture.validator();
 
@@ -170,6 +174,47 @@ fun create_rejects_a_seed_below_the_native_minimum_plus_the_fun_reserve() {
         f.create_vault(validator, pool_id, MIST_PER_SUI - 1, 0);
     });
 
+    fixture.end();
+}
+
+#[test]
+fun metadata_admin_corrects_both_coins_and_the_receipt_display_without_touching_backing() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let before = f.vault!().custody_for_testing();
+        f.correct_currency<FUN_SUI>();
+        f.correct_currency<BLAST_SUI>();
+        f.correct_display();
+        assert_eq!(f.vault!().custody_for_testing(), before);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun stale_package_version_rejects_coin_metadata_updates() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        f.version.set_version_for_testing(2);
+        f.correct_currency<BLAST_SUI>();
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun stale_package_version_rejects_receipt_display_updates() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        f.version.set_version_for_testing(2);
+        f.correct_display();
+    });
     fixture.end();
 }
 
@@ -471,7 +516,7 @@ fun activation_receipt_prevents_epoch_boundary_reward_sniping() {
         supply_after_reward = f.vault!().blast_supply_for_testing();
         let (_, rate_sui, rate_pool_tokens) =
             f.vault!().exchange_rate_for_testing().exchange_rate_fields();
-        conversion_loss_bound = math::fun_conversion_loss_bound_up(rate_sui, rate_pool_tokens);
+        conversion_loss_bound = math::conversion_loss_bound_up(rate_sui, rate_pool_tokens);
     });
     assert!(assets_after_reward > assets_before);
     assert_eq!(supply_after_reward, supply_before);
@@ -698,6 +743,22 @@ fun full_fun_exit_after_a_reward_sweep_redeems_every_active_token_exactly() {
     assert!(fun_custody.pool_assets() <= reserve + 2);
     assert_eq!(blast_custody.pool_assets(), blast_assets_before);
 
+    fixture.end();
+}
+
+/// The first activation loses one MIST at 2:1 before any blast rewards exist.
+#[test]
+fun blast_bootstrap_draws_only_the_realized_shortfall_and_never_prices_the_reserve() {
+    let mut fixture = start_vault_with_bootstrap(MIST_PER_SUI + 1);
+    fixture.advance_epoch_with_rewards(200);
+    let custody = fixture.sync();
+    let (fun_ledger, blast, _, _, supply) = custody.vault_custody_fields();
+    assert_eq!(supply, MIST_PER_SUI + 1);
+    assert_pool(&blast, 1, 0, 500_000_000, MIST_PER_SUI);
+    assert_eq!(blast.pool_assets(), supply);
+    assert_eq!(custody.blast_reserve_sui(), constants::blast_rounding_reserve_mist!() - 1);
+    assert_eq!(fun_ledger.pool_assets(), constants::fun_rounding_reserve_mist!());
+    assert_eq!(fixture.sync(), custody);
     fixture.end();
 }
 
@@ -2907,7 +2968,7 @@ fun random_sequences_preserve_fun_backing_and_the_sweep_bound() {
             // Post-sweep retention: at most one floored pool token of surplus
             // stays behind beyond the supply plus the rounding reserve.
             let (_, rate_sui, rate_pool_tokens) = rate.exchange_rate_fields();
-            let slack = math::fun_conversion_loss_bound_up(rate_sui, rate_pool_tokens) + 1;
+            let slack = math::conversion_loss_bound_up(rate_sui, rate_pool_tokens) + 1;
             assert!(fun_custody.pool_assets() <= fun_supply + reserve + slack);
         };
     });
@@ -3000,7 +3061,7 @@ fun start_create_in_genesis_epoch(): CreateFixture {
     CreateFixture { runner, version, system_state: option::none() }
 }
 
-/// OWNER seeds the shared vault against the second genesis validator with `bootstrap` plus the fun reserve.
+/// OWNER seeds the shared vault against the second genesis validator with `bootstrap` plus both reserves.
 ///
 /// The `bootstrap` shares are locked at `@0x0`; nobody holds redeemable blastSUI yet.
 fun start_vault_with_bootstrap(bootstrap: u64): VaultFixture {
@@ -3104,7 +3165,10 @@ fun create_vault(
         blast_cap,
         fun_metadata_cap,
         blast_metadata_cap,
-        coin::mint_for_testing(bootstrap + constants::fun_rounding_reserve_mist!(), self.ctx!()),
+        coin::mint_for_testing(
+            bootstrap + constants::fun_rounding_reserve_mist!() + constants::blast_rounding_reserve_mist!(),
+            self.ctx!(),
+        ),
         pool_id,
         &clock,
         self.ctx!(),
@@ -3201,6 +3265,71 @@ fun fee_scheduled(): DelayedScheduled<RedeemFeeKey, u64> {
     let mut scheduled = event::events_by_type<DelayedScheduled<RedeemFeeKey, u64>>();
     assert_eq!(scheduled.length(), 1);
     scheduled.pop_back()
+}
+
+fun correct_currency<CoinType>(self: &mut VaultFixture) {
+    let mut currency = self.runner.scenario_mut().take_from_address<Currency<CoinType>>(COIN_REGISTRY);
+    let symbol = currency.symbol();
+    let cap_id = currency.metadata_cap_id();
+    let name = b"Corrected name".to_string();
+    let description = b"Updated description".to_string();
+    let icon_url = b"https://www.blast.fun/coin.png".to_string();
+    self.vault!().update_coin_metadata(
+        &self.version,
+        &blast_acl::witness_for_testing<MetadataAdmin>(),
+        &mut currency,
+        name,
+        description,
+        icon_url,
+    );
+    assert_eq!(currency.symbol(), symbol);
+    assert_eq!(currency.metadata_cap_id(), cap_id);
+    assert!(self.vault!().has_capability_for_testing<MetadataCap<CoinType>>());
+    assert_eq!(currency.name(), name);
+    assert_eq!(currency.description(), description);
+    assert_eq!(currency.icon_url(), icon_url);
+    let event = events::collect_one<events::CoinMetadataUpdated<CoinType>>(0);
+    let (vault_id, currency_id, written_name, written_description, written_icon) =
+        event.coin_metadata_fields();
+    assert_eq!(vault_id, object::id(self.vault!()));
+    assert_eq!(currency_id, object::id(&currency));
+    assert_eq!(written_name, name);
+    assert_eq!(written_description, description);
+    assert_eq!(written_icon, icon_url);
+    test_scenario::return_to_address(COIN_REGISTRY, currency);
+}
+
+fun correct_display(self: &mut VaultFixture) {
+    let mut display = self.runner.scenario_mut().take_shared<Display<BlastSuiDepositReceipt>>();
+    let name = b"Deposit".to_string();
+    let description = b"Your pending deposit".to_string();
+    let image = b"https://www.blast.fun/receipt.png".to_string();
+    let link = b"https://www.blast.fun/deposits".to_string();
+    self.vault!().update_receipt_display(
+        &self.version,
+        &blast_acl::witness_for_testing<MetadataAdmin>(),
+        &mut display,
+        name,
+        description,
+        image,
+        link,
+    );
+    assert_eq!(display.fields().length(), 4);
+    assert_eq!(display.fields()[&b"name".to_string()], name);
+    assert_eq!(display.fields()[&b"description".to_string()], description);
+    assert_eq!(display.fields()[&b"image_url".to_string()], image);
+    assert_eq!(display.fields()[&b"link".to_string()], link);
+    assert!(self.vault!().has_capability_for_testing<DisplayCap<BlastSuiDepositReceipt>>());
+    let event = events::collect_one<events::ReceiptDisplayUpdated>(0);
+    let (vault_id, display_id, written_name, written_description, written_image, written_link) =
+        event.receipt_display_fields();
+    assert_eq!(vault_id, object::id(self.vault!()));
+    assert_eq!(display_id, object::id(&display));
+    assert_eq!(written_name, name);
+    assert_eq!(written_description, description);
+    assert_eq!(written_image, image);
+    assert_eq!(written_link, link);
+    test_scenario::return_shared(display);
 }
 
 fun fee_admin(): AdminWitness<FeeAdmin> {
@@ -3589,7 +3718,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::{Self as blast_coin, BLAST_SUI},
-    blast_sui_domain::{CancelAdmin, FeeAdmin, ValidatorAdmin},
+    blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorAdmin},
     blast_sui_package::{Self, BLAST_SUI_PACKAGE},
     constants,
     deposit_receipt::{Self, BlastSuiDepositReceipt},
@@ -3605,8 +3734,8 @@ use std::unit_test::{assert_eq, destroy};
 use sui::{
     clock,
     coin::{Self, Coin},
-    coin_registry::MetadataCap,
-    display_registry::{DisplayCap, DisplayRegistry},
+    coin_registry::{Currency, MetadataCap},
+    display_registry::{Display, DisplayCap, DisplayRegistry},
     event,
     test_scenario,
 };

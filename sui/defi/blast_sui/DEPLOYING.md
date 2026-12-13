@@ -14,7 +14,7 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    `PackageVersion` with every deposit bit paused.
 4. On the singleton Blast ACL, have its `SuperAdminCap` holder grant
    `blast_sui_domain::FeeAdmin`, `blast_sui_domain::ValidatorAdmin`,
-   `blast_sui_domain::CancelAdmin`, and the
+   `blast_sui_domain::CancelAdmin`, `blast_sui_domain::MetadataAdmin`, and the
    `UpgradeAdmin`, `CancelAdmin`, `PauseAdmin`, and `UnpauseAdmin` roles of
    `blast_admin::package_admin` typed by `BLAST_SUI_PACKAGE`. Record who holds each.
    Grant `blast_sui_domain::ValidatorAdmin` and `blast_sui_domain::CancelAdmin`
@@ -23,9 +23,14 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    the cap IDs and their controlling signers. Repeat after any role or key change.
 5. After the first validator has a current exchange-rate entry, call
    `vault::create` with both treasury caps, both metadata caps, the Display
-   registry, the pool ID, and the `Clock`. Verify the listed pool, seed split, locked
+   registry, the pool ID, the `Clock` and at least 1,100,000,090 MIST. Check
+   `VaultCreated` for 100,000,000 MIST in fun custody, 90 MIST in
+   `custody.blast_reserve_sui` and the remainder staked as the bootstrap.
+   Only the bootstrap mints shares. Verify the listed pool, locked
    shares, initial redemption fee, 48-hour fee delay, zero validator delay, and that
-   the vault holds all three sealed capabilities.
+   the vault holds all three sealed capabilities. Record the shared Currency
+   and receipt Display IDs. Monitor `CoinMetadataUpdated` and
+   `ReceiptDisplayUpdated` for immediate changes to wallet fields.
 6. List the remaining validators while the validator delay is still zero:
    `vault::schedule_validator`, then `vault::apply_validator`, once each. Each pool
    must be active with a current exchange-rate entry.
@@ -41,4 +46,5 @@ result in the format required by [`deployments/README.md`](../../../deployments/
 The package behavior and exact callable signatures live in source. The rationale
 lives in [ADR 0053](../../../docs/decisions/0053-single-validator-funsui-and-blastsui.md)
 [ADR 0136](../../../docs/decisions/0136-blast-sui-custody-before-activation-and-delayed-administration.md),
-and [ADR 0141](../../../docs/decisions/0141-blast-sui-validator-list.md).
+[ADR 0141](../../../docs/decisions/0141-blast-sui-validator-list.md)
+and [proposed ADR 0146](../../../docs/decisions/0146-blast-sui-conversion-budget-and-metadata.md).

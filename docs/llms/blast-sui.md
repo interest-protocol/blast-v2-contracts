@@ -25,7 +25,7 @@ Registry.
 
 | Object | Kind | Notes |
 | --- | --- | --- |
-| `blast_sui::vault::Vault` | shared singleton | holds both treasury caps (as dynamic object fields keyed `blast_sui::vault::TreasuryKey<CoinType>`), both coins' metadata caps and the receipt's display cap (keyed `blast_sui::vault::CapabilityKey<Capability>`), the delayed `validators` list, each listed pool's cached exchange rate (`pool_rates`), the fun and blast custody ledgers, and the delayed `redeem_fee`. Only one can exist: `blast_sui::vault::create` consumes both treasury caps. No call releases any capability. Every vault call takes it mutably, except `blast_sui::vault::unpause`. |
+| `blast_sui::vault::Vault` | shared singleton | holds both treasury caps (as dynamic object fields keyed `blast_sui::vault::TreasuryKey<CoinType>`), both coins' metadata caps and the receipt's display cap (keyed `blast_sui::vault::CapabilityKey<Capability>`), the delayed `validators` list, each listed pool's cached exchange rate (`pool_rates`), the fun and blast custody ledgers, the separate `blast_reserve`, and the delayed `redeem_fee`. Only one can exist: `blast_sui::vault::create` consumes both treasury caps. No call releases any capability. `blast_sui::vault::unpause`, `blast_sui::vault::update_coin_metadata` and `blast_sui::vault::update_receipt_display` borrow it read-only. |
 | `package_version::PackageVersion<BLAST_SUI_PACKAGE>` | shared singleton | holds the active package version and three deposit pause bits. Every vault call checks the compiled version first. |
 | `deposit_receipt::BlastSuiDepositReceipt` | owned, `key` only | a pending blastSUI deposit: `vault_id` and the native `StakedSui`. It cannot be transferred, wrapped, or deleted except by this package's calls. |
 | `blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>` | shared | seals the package `Publisher` and `UpgradeCap`, and holds the delayed upgrade slot |
@@ -36,6 +36,7 @@ Roles in Blast's shared ACL (see the administration guide):
 
 - `blast_sui_domain::FeeAdmin`: schedules the blastSUI redemption fee and its
   delay.
+- `blast_sui_domain::MetadataAdmin` corrects both coins and the receipt Display.
 - `blast_sui_domain::ValidatorAdmin`: schedules validator admissions and their
   delay, and removes validators immediately.
 - `blast_sui_domain::CancelAdmin`: cancels a pending fee change, validator
@@ -52,7 +53,7 @@ independent keys. The shared ACL permits both on one cap. Verify the grants and
 signers at deployment and whenever they change.
 
 Pausing covers deposits only. There is no administrative withdrawal and no claim
-on the reserve or on fees in the current source. At most 15 validators can be
+on either reserve or on fees in the current source. At most 15 validators can be
 listed and pending together.
 
 ### Custody model
@@ -63,6 +64,11 @@ The vault keeps two separate ledgers, each a `custody::Custody`:
   reserve `R` = 0.1 SUI (100,000,000 MIST) that mints nothing.
 - **blast custody** backs blastSUI, including the bootstrap seed whose shares
   are locked forever at `0x0`.
+
+The owner also supplies 90 MIST for blast conversion rounding. The vault keeps
+this balance outside both ledgers until needed. It mints no shares and does
+not enter the blastSUI price. The 90 MIST covers 15 pools with three pending
+receipts each at two MIST per pool token. The live rate determines each check.
 
 Each ledger holds `liquid_sui`, SUI at face value, and one position per listed
 pool. A position has three layers:
@@ -95,13 +101,18 @@ Minting, requesting or claiming a deposit, donating, redeeming and calling
    the current rate is missing or unusable, each sync checks up to 32 further
    epochs for the newest usable rate. Repeat sync until the gap closes before
    redeeming blastSUI against active stake. A backfill preserves the rate epoch.
-3. Both ledgers are revalued at each pool's cached rate. In a live pool with a
-   current entry, arrived fun receipts convert oldest-first while fun custody's buffer `A_f - F`,
-   minus the conversion's worst-case rounding loss
-   `ceil(rate_sui / rate_pool_tokens)`, stays above `fun_exit_low_water_mist`
-   (900 MIST). A receipt that cannot convert safely waits through its activation
-   epoch and is then withdrawn to liquid SUI with its rewards in a later epoch
-   that has a current rate.
+3. The vault revalues both ledgers at each pool's cached rate. Live pools with
+   a current rate process arrived receipts oldest first. Each conversion needs
+   a budget of `L = ceil(rate_sui / rate_pool_tokens)` MIST.
+   - Blast custody converts only if `A_b >= B` and
+     `A_b - B + blast_reserve_sui >= L`.
+     It immediately revalues the joined tokens, draws only the shortfall
+     below `B` from the reserve and checks the budget again for the next receipt.
+   - Fun custody converts only if `A_f - F - L` stays above
+     `fun_exit_low_water_mist` (900 MIST).
+   - Either ledger keeps a receipt with insufficient budget through the
+     activation epoch. If the budget is still insufficient in a later live
+     epoch with a current rate, it withdraws principal and rewards to liquid SUI.
 4. **Fun yield sweep**: fun assets above `F + R` move to blast custody, liquid
    SUI first (keeping `R` liquid), then active pool tokens, pool by pool in list
    order. Round retained tokens up to cover backing. The swept active amount
@@ -132,8 +143,9 @@ Converting a pending receipt rounds the pool tokens down. The vault immediately
 revalues the position. Each conversion can cost up to
 `ceil(rate_sui / rate_pool_tokens)` MIST. Redeeming a full active position at
 the same rate can return up to 3 MIST less than its booked value. Fun custody
-uses its rounding buffer and rechecks backing. Blast holders bear their
-ledger's losses through the share price, which can fall below one SUI.
+uses its rounding buffer and rechecks backing. The blast reserve covers
+conversion shortfalls only. Native redemption losses can still reduce
+the blastSUI share price below one SUI.
 
 ### Lifecycle
 
@@ -143,10 +155,11 @@ ledger's losses through the share price, which can fall below one SUI.
    into the shared `PackageAdmin` and a `PackageVersion` with every deposit bit
    paused.
 2. **Creation.** `blast_sui::vault::create` (holder of both treasury caps and both
-   metadata caps) takes the Display registry, an owner seed of at least 1.1 SUI,
+   metadata caps) takes the Display registry, an owner seed of at least 1.100000090 SUI,
    the first pool ID, and the `Clock`. The pool's validator must be active and the
-   pool must have a usable current-epoch rate. `R` goes to fun custody; the rest goes to blast
-   custody, mints one blastSUI per MIST, is staked, and every minted blastSUI is
+   pool must have a usable current-epoch rate. The vault sets aside `R` for fun
+   custody and 90 MIST for the blast reserve. The remainder enters blast
+   custody, mints one atomic blastSUI per MIST, is staked, and every minted blastSUI is
    sent to `0x0`. blastSUI supply is therefore never zero, and the seed's backing
    can never be redeemed. The redemption fee starts with a 48-hour delay for
    changes. Blast then lists its other validators, raises the validator delay, and
@@ -330,10 +343,20 @@ the shared version in that transaction. Vault calls require the compiled version
 to match the shared version, including calls to redeem either coin. A mismatch
 can block both exits. Rehearse the exact next version before scheduling.
 
-The vault seals both coins' metadata caps and the receipt Display cap. No
-current call can edit either coin's metadata or the Display. Correcting them
-requires a governed package upgrade. Making the package immutable without
-adding an update function would make those settings permanent.
+#### Wallet corrections (Blast admin)
+
+Both calls require the current `PackageVersion`, the shared vault and an
+`AdminWitness<MetadataAdmin>` obtained with `blast_acl::sign_in`. Changes
+take effect immediately, including during deposit pauses. The vault borrows
+the matching sealed cap and keeps it after each call.
+
+- `blast_sui::vault::update_coin_metadata<CoinType>` takes the mutable
+  Coin Registry `Currency<CoinType>` for `FUN_SUI` or `BLAST_SUI` and writes
+  `name`, `description` and `icon_url` together. The symbol stays fixed.
+- `blast_sui::vault::update_receipt_display` takes the mutable shared
+  `Display<BlastSuiDepositReceipt>` and writes `name`, `description`,
+  `image_url` and `link` for all receipts. Individual receipt objects stay
+  unchanged.
 
 ### Economics
 
@@ -395,7 +418,7 @@ The vault has no public getters; read object content over RPC, or use events.
 - Vault fields: `validators` (the listed pools, any pending admissions, and the
   delay), `pool_rates`, `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
-  `active_stake`, `active_sui`), `redeem_fee` (its `value`, `delay_ms`, and any
+  `active_stake`, `active_sui`), `blast_reserve`, `redeem_fee` (its `value`, `delay_ms`, and any
   pending change).
 - Each entry in `pool_rates` stores `sui`, `pool_tokens` and `departed`.
   `epoch` identifies the applied rate. `checked_through_epoch` records how far
@@ -405,7 +428,7 @@ The vault has no public getters; read object content over RPC, or use events.
   `fun_supply` and `blast_supply` at the time of a given snapshot.
 - The blastSUI price in a `custody` snapshot is `A_b / B`. Start with `blast_liquid`,
   add each pool's `blast_position.pending_sui` and `blast_position.active_sui`,
-  then divide by `blast_supply`. Check the epoch on each
+  then divide by `blast_supply`. Exclude `blast_reserve_sui`. Check the epoch on each
   applied rate against the transaction epoch. Earlier rates give a cached
   valuation. Admission, removal and retirement leave other rates unchanged.
   Check `pool_rates` for `departed` before offering a deposit. A final rate
@@ -426,7 +449,7 @@ filter on the envelope type with the payload as its type argument.
 
 Snapshot types embedded in most events:
 
-- `blast_sui::events::VaultCustody`: `fun_liquid`, `blast_liquid`, `pools`,
+- `blast_sui::events::VaultCustody`: `fun_liquid`, `blast_liquid`, `blast_reserve_sui`, `pools`,
   `fun_supply`, `blast_supply`.
 - `blast_sui::events::PoolSnapshot`: `pool_id`, `exchange_rate`, `fun_position`,
   `blast_position`, one per listed pool.
@@ -440,6 +463,8 @@ Snapshot types embedded in most events:
 | Event | Emitted by | Key fields |
 | --- | --- | --- |
 | `blast_sui::events::VaultCreated` | `create` | `vault_id`, `validator`, `pool_id`, `fun_reserve_sui`, `bootstrap_sui`, `locked_blast_sui`, `redeem_fee_bps`, `custody` |
+| `blast_sui::events::CoinMetadataUpdated<CoinType>` | `update_coin_metadata` | `vault_id`, `currency_id`, `name`, `description`, `icon_url` |
+| `blast_sui::events::ReceiptDisplayUpdated` | `update_receipt_display` | `vault_id`, `display_id`, `name`, `description`, `image_url`, `link` |
 | `blast_sui::events::FunSuiMinted` | `mint_fun_sui` | `pool_id`, `sui_in`, `delegated_sui`, `custody` |
 | `blast_sui::events::FunSuiRedeemed` | `redeem_fun_sui` | `fun_in`, `custody` |
 | `blast_sui::events::BlastSuiDepositRequested` | `request_blast_sui` | `receipt_id`, `vault_id`, `pool_id`, `principal_sui`, `activation_epoch`, `custody` |
@@ -475,7 +500,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 7 | `ESlippageExceeded` | claim, redeem blastSUI | lower the minimum or retry |
 | 8 | `EInsufficientNativeRedemption` | redemptions | liquid SUI and eligible positions cannot cover this amount. Retry after retirement or with a smaller amount |
 | 9 | `EBlastAssetsDepleted` | claim, redeem blastSUI | blast custody holds nothing to price shares |
-| 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 1.1 SUI |
+| 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 1.100000090 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | refresh, funSUI mint or redeem, pool retirement or removal | fun custody fell below supply; `blast_sui::vault::top_up_fun_reserve` restores it, and with active stake must exceed the gap by more than `fun_exit_low_water_mist` (901 MIST over the gap) |
 | 13 | `EStaleExchangeRate` | claim, create, apply validator, redeem blastSUI | sync to cover skipped epochs, wait for a current rate or retire the departed pool |

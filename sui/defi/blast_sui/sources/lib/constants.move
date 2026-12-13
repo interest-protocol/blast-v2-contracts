@@ -109,6 +109,12 @@ macro public(package) fun fun_rounding_reserve_mist(): u64 {
     100_000_000
 }
 
+/// Unminted blast capital for one full queue at up to two MIST per token.
+/// This sizes the initial funding only. Each conversion uses its actual rate.
+macro public(package) fun blast_rounding_reserve_mist(): u64 {
+    2 * max_validators!() * max_pending_stakes!()
+}
+
 /// Buffer at which active fun stake is unwound before another redemption can exhaust backing.
 ///
 /// One redemption touches at most `max_validators` positions and loses at most the native

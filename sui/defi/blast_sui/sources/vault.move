@@ -14,7 +14,8 @@ module blast_sui::vault;
 ///
 /// `fun_custody` backs only funSUI plus the protocol-funded rounding reserve, and
 /// `blast_custody` backs only blastSUI, including the seed shares locked at `@0x0` by `create`;
-/// blastSUI supply is therefore never zero after creation. `validators` lists the staking pools
+/// blastSUI supply is therefore never zero after creation. `blast_reserve` is unpriced
+/// SUI used only to cover conversion shortfalls. `validators` lists the staking pools
 /// users may pick: admission waits its delay and removal is immediate. `pool_rates` caches each
 /// admitted pool's last usable exchange-rate entry; its keys always equal the admitted members,
 /// and refresh can backfill a missing rate without treating it as current.
@@ -25,6 +26,7 @@ public struct Vault has key {
     pool_rates: VecMap<ID, PoolRate>,
     fun_custody: Custody,
     blast_custody: Custody,
+    blast_reserve: Balance<SUI>,
     redeem_fee: Delayed<RedeemFeeKey, u64>,
 }
 
@@ -47,20 +49,20 @@ public struct CapabilityKey<phantom Capability>() has copy, drop, store;
 /// Both treasury caps must be empty. The first validator is admitted here, at the zero
 /// notice: its pool's validator must be active and the pool must have a usable exchange-rate
 /// entry for the current epoch.
-/// The seed must cover the fun rounding reserve plus a blast bootstrap of at
-/// least the native minimum stake: the reserve enters fun custody as liquid
-/// protocol capital that mints nothing, and the remainder enters blast custody,
-/// mints one blastSUI share per MIST, and is delegated in this transaction.
+/// The seed funds both rounding reserves without minting shares. The fun reserve
+/// enters fun custody. The blast reserve stays separate from share pricing until
+/// drawn. The remainder must cover the native minimum stake and enters blast
+/// custody, mints one blastSUI share per MIST and is delegated here.
 /// The complete minted `Coin<BLAST_SUI>` is transferred to `@0x0` here, so
 /// blastSUI supply stays permanently positive and the bootstrap backing can
 /// never be redeemed. Nothing is returned; the treasury total supply and the
 /// `VaultCreated` fact record the locked amount.
 ///
 /// Both metadata caps and the deposit-receipt display cap are sealed as children of
-/// the vault with no accessor. The default redemption fee applies immediately, and changes
-/// to the fee or its delay initially wait 48 hours. The validator delay starts at zero so the
-/// bootstrap can list validators; deposits stay paused until `unpause`, which refuses while
-/// it is zero.
+/// the vault. Only MetadataAdmin may correct wallet fields. The default redemption fee
+/// applies immediately. Changes to the fee or its delay initially wait 48 hours. The
+/// validator delay starts at zero so the bootstrap can list validators. Deposits stay
+/// paused until `unpause`, which refuses while the delay is zero.
 public fun create(
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
     system_state: &mut SuiSystemState,
@@ -82,13 +84,15 @@ public fun create(
     );
 
     let fun_reserve_sui = constants::fun_rounding_reserve_mist!();
+    let blast_reserve_sui = constants::blast_rounding_reserve_mist!();
     assert!(
-        owner_seed.value() >= constants::native_min_stake_mist!() + fun_reserve_sui,
+        owner_seed.value() >= constants::native_min_stake_mist!() + fun_reserve_sui + blast_reserve_sui,
         blast_sui::errors::bootstrap_below_native_minimum!(),
     );
 
     let mut seed = owner_seed.into_balance();
     let fun_reserve = seed.split(fun_reserve_sui);
+    let blast_reserve = seed.split(blast_reserve_sui);
     let bootstrap_sui = seed.value();
     let id = object::new(ctx);
     let redeem_fee = delayed::new(
@@ -104,6 +108,7 @@ public fun create(
         pool_rates: vec_map::empty(),
         fun_custody: custody::new(),
         blast_custody: custody::new(),
+        blast_reserve,
         redeem_fee,
     };
 
@@ -132,6 +137,59 @@ public fun create(
 
     transfer::public_transfer(locked_coin, @0x0);
     transfer::share_object(self);
+}
+
+/// Corrects the name, description and icon of funSUI or blastSUI. Only these
+/// two currencies have a matching sealed cap. Symbols remain fixed.
+public fun update_coin_metadata<CoinType>(
+    self: &Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    _: &AdminWitness<MetadataAdmin>,
+    currency: &mut Currency<CoinType>,
+    name: String,
+    description: String,
+    icon_url: String,
+) {
+    package_version.assert_current(constants::version!());
+
+    let cap = self.id.dynamic_object_field(CapabilityKey<MetadataCap<CoinType>>());
+    currency.set_name(cap, name);
+    currency.set_description(cap, description);
+    currency.set_icon_url(cap, icon_url);
+
+    events::coin_metadata_updated<CoinType>(
+        self.id.to_inner(),
+        object::id(currency),
+        name,
+        description,
+        icon_url,
+    );
+}
+
+/// Corrects the shared receipt Display without changing any outstanding receipt.
+public fun update_receipt_display(
+    self: &Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    _: &AdminWitness<MetadataAdmin>,
+    display: &mut Display<BlastSuiDepositReceipt>,
+    name: String,
+    description: String,
+    image_url: String,
+    link: String,
+) {
+    package_version.assert_current(constants::version!());
+
+    let cap = self.id.dynamic_object_field(CapabilityKey<DisplayCap<BlastSuiDepositReceipt>>());
+    deposit_receipt::configure_display(display, cap, vector[name, description, image_url, link]);
+
+    events::receipt_display_updated(
+        self.id.to_inner(),
+        object::id(display),
+        name,
+        description,
+        image_url,
+        link,
+    );
 }
 
 /// Mints funSUI one-to-one for SUI held in fun custody, delegating it to the picked pool.
@@ -634,7 +692,7 @@ fun add_treasury_cap<CoinType>(
     self.id.add_dynamic_object_field(TreasuryKey<CoinType>(), treasury_cap);
 }
 
-/// Seals one package capability; nothing reads it on chain, so it has no accessor.
+/// Keeps the capability in the vault for read-only borrowing during corrections.
 fun add_capability<Capability: key + store>(self: &mut Vault, capability: Capability) {
     self.id.add_dynamic_object_field(CapabilityKey<Capability>(), capability);
 }
@@ -692,7 +750,7 @@ fun retire_pool(
 /// Brings both ledgers to the current epoch, then settles fun yield and exit liquidity.
 fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.refresh_pools(system_state, ctx);
-    self.resolve_all_fun_receipts(system_state, ctx);
+    self.resolve_receipts(system_state, ctx);
 
     self.sweep_fun_yield(ctx);
     self.protect_fun_exit_liquidity(system_state, ctx);
@@ -703,7 +761,7 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
 /// at the same address with a new pool. A missing entry for the old pool identifies
 /// that case when another pool has an entry. Safe mode alone proves no departure.
 /// A zero entry counts as present for this check, even though it cannot price stake.
-fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
+fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &TxContext) {
     let epoch = ctx.epoch();
     let active = system_state.active_validator_addresses_ref();
     let pools = self.pool_rates.keys();
@@ -716,7 +774,7 @@ fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut
         let departed = self.pool_rates[&pool_id].is_departed()
             || !active.contains(&validator)
             || (entry.is_none() && has_some_entry);
-        self.refresh_pool(system_state, pool_id, entry, departed, ctx);
+        self.refresh_pool(system_state, pool_id, entry, departed, epoch);
     });
 }
 
@@ -728,9 +786,8 @@ fun refresh_pool(
     pool_id: ID,
     entry: Option<PoolRate>,
     departed: bool,
-    ctx: &mut TxContext,
+    now: u64,
 ) {
-    let now = ctx.epoch();
     let mut rate = self.pool_rates[&pool_id];
     let through = if (is_usable_entry(&entry)) {
         rate = entry.destroy_some();
@@ -753,21 +810,28 @@ fun refresh_pool(
     };
     rate.record_refresh(through, departed);
     *&mut self.pool_rates[&pool_id] = rate;
-    if (rate.is_live_at(now)) {
-        self.blast_custody.activate_pending(system_state, &pool_id, rate, ctx);
-    };
     self.fun_custody.revalue(&pool_id, rate);
     self.blast_custody.revalue(&pool_id, rate);
 }
 
-/// Resolves arrived fun receipts of live pools with current rates.
-fun resolve_all_fun_receipts(
+/// Budget conversions only after all existing positions have been revalued.
+fun resolve_receipts(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     ctx: &mut TxContext,
 ) {
+    let blast_supply = self.treasury_cap<BLAST_SUI>().total_supply();
     self.pool_rates.keys().do!(|pool_id| {
-        if (self.pool_rates[&pool_id].is_live_at(ctx.epoch())) {
+        let rate = self.pool_rates[&pool_id];
+        if (rate.is_live_at(ctx.epoch())) {
+            self.blast_custody.activate_pending(
+                system_state,
+                &pool_id,
+                rate,
+                blast_supply,
+                &mut self.blast_reserve,
+                ctx,
+            );
             self.resolve_fun_receipts(system_state, pool_id, ctx);
         };
     });
@@ -785,7 +849,7 @@ fun resolve_fun_receipts(
 ) {
     let epoch = ctx.epoch();
     let rate = self.pool_rates[&pool_id];
-    let loss_bound = math::fun_conversion_loss_bound_up(rate.sui(), rate.pool_tokens());
+    let loss_bound = math::conversion_loss_bound_up(rate.sui(), rate.pool_tokens());
 
     loop {
         let fun_activation_epoch = self.fun_custody.oldest_pending_activation_epoch(&pool_id);
@@ -964,6 +1028,7 @@ fun custody(self: &Vault): events::VaultCustody {
     events::vault_custody(
         self.fun_custody.liquid_sui(),
         self.blast_custody.liquid_sui(),
+        self.blast_reserve.value(),
         pools,
         self.treasury_cap<FUN_SUI>().total_supply(),
         self.treasury_cap<BLAST_SUI>().total_supply(),
@@ -1086,7 +1151,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::BLAST_SUI,
-    blast_sui_domain::{CancelAdmin, FeeAdmin, ValidatorAdmin},
+    blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorAdmin},
     blast_sui_package::{BLAST_SUI_PACKAGE, package_witness},
     constants,
     custody::{Self, Custody, PoolRate},
@@ -1096,11 +1161,14 @@ use blast_sui::{
     math,
 };
 
+use std::string::String;
+
 use sui::{
+    balance::Balance,
     clock::Clock,
     coin::{Coin, TreasuryCap},
-    coin_registry::MetadataCap,
-    display_registry::DisplayRegistry,
+    coin_registry::{Currency, MetadataCap},
+    display_registry::{Display, DisplayCap, DisplayRegistry},
     dynamic_object_field,
     sui::SUI,
     vec_map::{Self, VecMap},

@@ -112,11 +112,11 @@ fun only_rates_with_both_components_positive_are_usable() {
 }
 
 #[test]
-fun fun_conversion_loss_bound_rounds_up() {
-    assert_eq!(math::fun_conversion_loss_bound_up(1, 1), 1);
-    assert_eq!(math::fun_conversion_loss_bound_up(3, 2), 2);
+fun conversion_loss_bound_rounds_up() {
+    assert_eq!(math::conversion_loss_bound_up(1, 1), 1);
+    assert_eq!(math::conversion_loss_bound_up(3, 2), 2);
     assert_eq!(
-        math::fun_conversion_loss_bound_up(
+        math::conversion_loss_bound_up(
             std::u64::max_value!(),
             std::u64::max_value!(),
         ),

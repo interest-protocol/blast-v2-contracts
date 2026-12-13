@@ -42,10 +42,11 @@ fi
 [ "$(rg '^public struct ' "$sources/blast_sui_domain.move" | sort)" == "$(printf '%s\n' \
   'public struct CancelAdmin()' \
   'public struct FeeAdmin()' \
+  'public struct MetadataAdmin()' \
   'public struct ValidatorAdmin()' | sort)" ] \
   || fail "blast_sui_domain must declare exactly the reviewed ability-free roles."
 if rg -n '^[^/]*AdminWitness<' "$sources" \
-  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
+  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|MetadataAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
   fail "Every administrator witness must name one concrete blast_sui role."
 fi
 
@@ -65,6 +66,15 @@ rg -q '^public\(package\) fun create_display\(' "$sources/deposit_receipt.move" 
 [ "$(rg -c 'create_display\(' "$vault")" -eq 1 ] \
   && function_text "$vault" create | grep -q 'create_display(' \
   || fail "Only vault::create may create the receipt Display."
+
+for setter in update_coin_metadata update_receipt_display; do
+  setter_body="$(function_text "$vault" "$setter")"
+  grep -Fq 'package_version: &PackageVersion<BLAST_SUI_PACKAGE>' <<<"$setter_body" \
+    && grep -Fq '_: &AdminWitness<MetadataAdmin>' <<<"$setter_body" \
+    || fail "$setter must require the current package and MetadataAdmin."
+done
+[ "$(rg -c 'AdminWitness<MetadataAdmin>' "$vault")" -eq 2 ] \
+  || fail "MetadataAdmin may correct only currency metadata and the receipt Display."
 
 # 6. Pause covers exactly the three deposit paths, each with its own bit, directly after the
 #    version check. Every exit stays live.

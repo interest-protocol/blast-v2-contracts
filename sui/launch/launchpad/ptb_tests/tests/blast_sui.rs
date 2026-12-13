@@ -2,9 +2,11 @@
 //! each changed entry point's result feeds a later command, and each misuse rolls back.
 
 use anyhow::Result;
-use blast_launchpad_ptb_tests::{Harness, Outcome, blast_sui::*, call, test_work_dir};
+use blast_launchpad_ptb_tests::{Expected, Harness, Outcome, blast_sui::*, call, test_work_dir};
 use sui_types::{
-    TypeTag, effects::TransactionEffectsAPI, gas_coin::MIST_PER_SUI,
+    SUI_COIN_REGISTRY_OBJECT_ID, SUI_FRAMEWORK_PACKAGE_ID, TypeTag,
+    base_types::ObjectID, effects::TransactionEffectsAPI, gas_coin::MIST_PER_SUI,
+    parse_sui_type_tag, transaction::{ObjectArg, ProgrammableTransaction},
     programmable_transaction_builder::ProgrammableTransactionBuilder,
 };
 
@@ -43,6 +45,74 @@ fn emitted(outcome: &Outcome, name: &str) -> usize {
 fn assert_failed_with(outcome: &Outcome, expected: &str) {
     let status = format!("{:?}", outcome.effects.status());
     assert!(status.contains(expected), "expected {expected}, got {status}");
+}
+
+fn register_coin(h: &mut Harness, pending: ObjectID, coin: &TypeTag) -> Result<ObjectID> {
+    let mut b = ProgrammableTransactionBuilder::new();
+    let registry = b.obj(h.shared(SUI_COIN_REGISTRY_OBJECT_ID, true))?;
+    let receiving = b.obj(ObjectArg::Receiving(h.object(pending).compute_object_reference()))?;
+    call(
+        &mut b, SUI_FRAMEWORK_PACKAGE_ID, "coin_registry", "finalize_registration",
+        vec![coin.clone()], vec![registry, receiving],
+    );
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    Ok(outcome.created(h, "coin_registry", "Currency")[0])
+}
+
+#[test]
+fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display() -> Result<()> {
+    let (mut h, stack, _) = deploy("blast_sui_metadata")?;
+    let package_type = |name: &str| parse_sui_type_tag(&format!("{}::{name}", stack.package));
+    let fun = package_type("fun_sui::FUN_SUI")?;
+    let blast = package_type("blast_sui::BLAST_SUI")?;
+    let currencies = [
+        (register_coin(&mut h, stack.pending_fun_currency, &fun)?, fun),
+        (register_coin(&mut h, stack.pending_blast_currency, &blast)?, blast),
+    ];
+    let role = package_type("blast_sui_domain::MetadataAdmin")?;
+    let correct = |h: &Harness, cap: ObjectID| -> Result<ProgrammableTransaction> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let witness = h.sign_in_as(&mut b, stack.admin, &stack.admin_publication, cap, role.clone())?;
+        let vault = b.obj(h.shared(stack.vault, false))?;
+        let version = b.obj(h.shared(stack.version, false))?;
+        let description = b.pure(b"Corrected description".to_vec())?;
+        let image = b.pure(b"https://www.blast.fun/icon.png".to_vec())?;
+        for (id, ty) in &currencies {
+            let currency = b.obj(h.shared(*id, true))?;
+            let name = b.pure(b"Updated coin".to_vec())?;
+            call(
+                &mut b, stack.package, "vault", "update_coin_metadata", vec![ty.clone()],
+                vec![vault, version, witness, currency, name, description, image],
+            );
+        }
+        let display = b.obj(h.shared(stack.receipt_display, true))?;
+        let receipt_name = b.pure(b"Receipt".to_vec())?;
+        let link = b.pure(b"https://www.blast.fun/deposits".to_vec())?;
+        call(
+            &mut b, stack.package, "vault", "update_receipt_display", vec![],
+            vec![vault, version, witness, display, receipt_name, description, image, link],
+        );
+        Ok(b.finish())
+    };
+
+    let before = h.contents(stack.vault);
+    let denied = correct(&h, stack.admin_cap)?;
+    h.assert_rolled_back(
+        denied,
+        Expected::Abort { package: stack.admin, module: "blast_acl", code: 5 }, // EAdminRoleNotGranted
+        &[stack.admin_cap, stack.vault, stack.receipt_display, currencies[0].0, currencies[1].0],
+        &[h.sender],
+    )?;
+
+    let cap = h.grant_roles(stack.admin, &stack.admin_publication, std::slice::from_ref(&role))?;
+    let authorized = correct(&h, cap)?;
+    let updated = h.execute(authorized)?;
+    updated.assert_success();
+    assert_eq!(emitted(&updated, "CoinMetadataUpdated"), 2);
+    assert_eq!(emitted(&updated, "ReceiptDisplayUpdated"), 1);
+    assert_eq!(h.contents(stack.vault), before);
+    Ok(())
 }
 
 #[test]

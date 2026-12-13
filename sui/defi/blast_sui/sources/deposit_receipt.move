@@ -71,7 +71,7 @@ public(package) fun create_display(
         internal::permit<BlastSuiDepositReceipt>(),
         ctx,
     );
-    display.configure(&cap);
+    display.configure(&cap, default_display_values());
 
     display.share();
 
@@ -124,39 +124,40 @@ public(package) fun destroy(self: BlastSuiDepositReceipt): StakedSui {
     staked_sui
 }
 
-// === Private Functions ===
-
-/// Applies the canonical wallet metadata to a new Display V2 object.
-fun configure_display(
+/// Creation and corrections use the same four wallet fields in the same order.
+public(package) fun configure_display(
     display: &mut Display<BlastSuiDepositReceipt>,
     cap: &DisplayCap<BlastSuiDepositReceipt>,
+    values: vector<String>,
 ) {
-    let (fields, values) = display_metadata();
-    fields.zip_do!(values, |field, value| display.set(cap, field, value));
+    display_fields().zip_do!(values, |field, value| display.set(cap, field, value));
 }
 
-fun display_metadata(): (vector<String>, vector<String>) {
-    (
-        vector[
-            b"name".to_string(),
-            b"description".to_string(),
-            b"image_url".to_string(),
-            b"link".to_string(),
-        ],
-        vector[
-            b"blastSUI Deposit Receipt".to_string(),
-            b"SUI delegated to a Blast validator. Claim blastSUI after activation, or cancel for SUI at any time.".to_string(),
-            b"https://www.blast.fun/art/generated/blast-sui-mark-gpt-v4.png".to_string(),
-            b"https://www.blast.fun".to_string(),
-        ],
-    )
+// === Private Functions ===
+
+fun display_fields(): vector<String> {
+    vector[
+        b"name".to_string(),
+        b"description".to_string(),
+        b"image_url".to_string(),
+        b"link".to_string(),
+    ]
+}
+
+fun default_display_values(): vector<String> {
+    vector[
+        b"blastSUI Deposit Receipt".to_string(),
+        b"SUI delegated to a Blast validator. Claim blastSUI after activation, or cancel for SUI at any time.".to_string(),
+        b"https://www.blast.fun/art/generated/blast-sui-mark-gpt-v4.png".to_string(),
+        b"https://www.blast.fun".to_string(),
+    ]
 }
 
 // === Test-Only Functions ===
 
 #[test_only]
 public fun display_metadata_for_testing(): (vector<String>, vector<String>) {
-    display_metadata()
+    (display_fields(), default_display_values())
 }
 
 #[test_only]

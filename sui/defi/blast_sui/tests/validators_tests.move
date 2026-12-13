@@ -1408,7 +1408,7 @@ fun sweeping_across_pools_keeps_the_supply_plus_reserve_and_moves_only_yield() {
     let mut residual_bound = 0;
     pools.do!(|pool_id| {
         let (_, rate_sui, rate_tokens) = custody.rate_of(pool_id).exchange_rate_fields();
-        residual_bound = residual_bound + math::fun_conversion_loss_bound_up(rate_sui, rate_tokens);
+        residual_bound = residual_bound + math::conversion_loss_bound_up(rate_sui, rate_tokens);
     });
     assert!(fun_custody.pool_assets() - retained <= residual_bound);
 
@@ -1886,7 +1886,7 @@ fun start_from(builders: vector<ValidatorBuilder>, members: u64): Fixture {
     let mut display_registry = runner.scenario_mut().take_shared<DisplayRegistry>();
     let clock = clock::create_for_testing(runner.ctx());
     let seed = coin::mint_for_testing(
-        BOOTSTRAP + constants::fun_rounding_reserve_mist!(),
+        BOOTSTRAP + constants::fun_rounding_reserve_mist!() + constants::blast_rounding_reserve_mist!(),
         runner.ctx(),
     );
     vault::create(

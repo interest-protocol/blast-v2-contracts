@@ -234,20 +234,34 @@ public(package) fun stake_idle(
     });
 }
 
-/// Converts every arrived receipt. Each conversion can cost up to the ceiling
-/// of SUI per pool token in MIST. Revalue on each conversion. The blast
-/// ledger absorbs these floors, so assets can fall below share supply.
+/// Resolves blast receipts after repricing. Budget each conversion against
+/// the current surplus plus unspent protocol capital. Draw only the actual
+/// shortfall, leaving any unused reserve outside the share price.
 public(package) fun activate_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
     rate: PoolRate,
+    supply: u64,
+    reserve: &mut Balance<SUI>,
     ctx: &mut TxContext,
 ) {
-    while (
-        self.oldest_pending_activation_epoch(pool_id).is_some_and!(|epoch| *epoch <= ctx.epoch())
-    ) {
-        self.activate_oldest_pending(system_state, pool_id, rate, ctx);
+    let epoch = ctx.epoch();
+    let loss_bound = math::conversion_loss_bound_up(rate.sui(), rate.pool_tokens());
+    loop {
+        let activation = self.oldest_pending_activation_epoch(pool_id);
+        if (activation.is_none() || *activation.borrow() > epoch) break;
+
+        // The conversion reserve must never repair an earlier redemption loss.
+        let assets = self.assets();
+        if (assets >= supply && assets - supply + reserve.value() >= loss_bound) {
+            self.activate_oldest_pending(system_state, pool_id, rate, ctx);
+            let shortfall = supply.saturating_sub(self.assets());
+            if (shortfall > 0) self.deposit(reserve.split(shortfall));
+        } else if (*activation.borrow() < epoch) {
+            // Recover principal and rewards without converting after a full epoch.
+            self.realize_oldest_pending(system_state, pool_id, ctx);
+        } else break;
     }
 }
 
@@ -255,7 +269,7 @@ public(package) fun activate_pending(
 ///
 /// The oldest receipt must have reached activation. Revalue immediately after joining.
 /// Each conversion can cost up to ceil(rate_sui / rate_pool_tokens) MIST.
-/// Fun custody checks its buffer first. Blast holders absorb the loss in their share price.
+/// Both callers must budget the loss against available backing before conversion.
 public(package) fun activate_oldest_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -274,7 +288,7 @@ public(package) fun activate_oldest_pending(
 
 /// Withdraws a pool's oldest pending receipt to liquid SUI, realizing its rewards.
 ///
-/// This recovery path avoids conversion to pool tokens when fun conversion rounding would
+/// This recovery path avoids conversion to pool tokens when conversion rounding would
 /// consume its buffer. Callers guard on a present receipt.
 public(package) fun realize_oldest_pending(
     self: &mut Custody,

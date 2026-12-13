@@ -9,9 +9,9 @@
 /// All inputs are atomic MIST, atomic share units, or native pool tokens held
 /// in `u64`. Products use the framework `u128` intermediates of `mul_div` and
 /// `mul_div_ceil`; every result is a real MIST, share, or pool-token amount,
-/// with checked narrowing. Each pending activation can lower blast backing
-/// by one conversion floor loss, up to ceil(rate_sui / rate_pool_tokens)
-/// MIST. Never assume that assets always cover one MIST per atomic share.
+/// with checked narrowing. Both ledgers budget native conversion floors
+/// before activation. Share quotes use observed assets because native
+/// redemption and changes in pool value can still affect backing.
 module blast_sui::math;
 
 // === Package Functions ===
@@ -112,7 +112,7 @@ public(package) fun sweepable_tokens(held: u64, surplus: u64, sui: u64, tokens: 
 ///
 /// Native conversion floors pool tokens, so valuing those tokens back loses
 /// less than one SUI-per-token unit. The ceiling is conservative.
-public(package) fun fun_conversion_loss_bound_up(
+public(package) fun conversion_loss_bound_up(
     rate_sui: u64,
     rate_pool_tokens: u64,
 ): u64 {

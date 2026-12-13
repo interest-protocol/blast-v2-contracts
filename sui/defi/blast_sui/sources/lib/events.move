@@ -38,10 +38,11 @@ public struct PoolSnapshot has copy, drop {
 /// can change either ledger. In particular, a yield sweep precedes settlement.
 ///
 /// A ledger's conservative backing is its liquid SUI plus, for every pool, its position's
-/// `pending_sui` and `active_sui`.
+/// `pending_sui` and `active_sui`. The unspent `blast_reserve_sui` is separate from both ledgers.
 public struct VaultCustody has copy, drop {
     fun_liquid: u64,
     blast_liquid: u64,
+    blast_reserve_sui: u64,
     pools: vector<PoolSnapshot>,
     fun_supply: u64,
     blast_supply: u64,
@@ -50,7 +51,7 @@ public struct VaultCustody has copy, drop {
 /// Emitted after the vault is created from the owner seed and admits its first validator.
 ///
 /// `fun_reserve_sui` is the protocol-funded fun safety reserve and
-/// `bootstrap_sui` the blast bootstrap; their sum is the owner seed.
+/// `bootstrap_sui` the blast bootstrap. Together with `custody.blast_reserve_sui` they sum to the seed.
 /// `locked_blast_sui` is the blastSUI minted one per bootstrap MIST and
 /// transferred to `@0x0` in the same transaction: those shares can never be
 /// redeemed, so their backing stays in blast custody permanently. No stored
@@ -64,6 +65,25 @@ public struct VaultCreated has copy, drop {
     locked_blast_sui: u64,
     redeem_fee_bps: u64,
     custody: VaultCustody,
+}
+
+/// Wallet fields written to one of the two protocol currencies.
+public struct CoinMetadataUpdated<phantom CoinType> has copy, drop {
+    vault_id: ID,
+    currency_id: ID,
+    name: String,
+    description: String,
+    icon_url: String,
+}
+
+/// Wallet fields written to the canonical receipt Display.
+public struct ReceiptDisplayUpdated has copy, drop {
+    vault_id: ID,
+    display_id: ID,
+    name: String,
+    description: String,
+    image_url: String,
+    link: String,
 }
 
 /// Emitted after SUI enters fun custody one-to-one for funSUI.
@@ -190,11 +210,12 @@ public(package) fun pool_snapshot(
 public(package) fun vault_custody(
     fun_liquid: u64,
     blast_liquid: u64,
+    blast_reserve_sui: u64,
     pools: vector<PoolSnapshot>,
     fun_supply: u64,
     blast_supply: u64,
 ): VaultCustody {
-    VaultCustody { fun_liquid, blast_liquid, pools, fun_supply, blast_supply }
+    VaultCustody { fun_liquid, blast_liquid, blast_reserve_sui, pools, fun_supply, blast_supply }
 }
 
 /// Emits vault creation, locked bootstrap supply, and initial custody state.
@@ -217,6 +238,42 @@ public(package) fun vault_created(
         locked_blast_sui,
         redeem_fee_bps,
         custody,
+    });
+}
+
+/// Records the complete corrected currency metadata.
+public(package) fun coin_metadata_updated<CoinType>(
+    vault_id: ID,
+    currency_id: ID,
+    name: String,
+    description: String,
+    icon_url: String,
+) {
+    blast_sui::blast_events::emit_event(CoinMetadataUpdated<CoinType> {
+        vault_id,
+        currency_id,
+        name,
+        description,
+        icon_url,
+    });
+}
+
+/// Records the complete corrected receipt Display.
+public(package) fun receipt_display_updated(
+    vault_id: ID,
+    display_id: ID,
+    name: String,
+    description: String,
+    image_url: String,
+    link: String,
+) {
+    blast_sui::blast_events::emit_event(ReceiptDisplayUpdated {
+        vault_id,
+        display_id,
+        name,
+        description,
+        image_url,
+        link,
     });
 }
 
@@ -416,6 +473,25 @@ public fun pool_assets(self: &LedgerTotals): u64 {
 }
 
 #[test_only]
+public fun coin_metadata_fields<CoinType>(
+    self: &CoinMetadataUpdated<CoinType>,
+): (ID, ID, String, String, String) {
+    (self.vault_id, self.currency_id, self.name, self.description, self.icon_url)
+}
+
+#[test_only]
+public fun receipt_display_fields(
+    self: &ReceiptDisplayUpdated,
+): (ID, ID, String, String, String, String) {
+    (self.vault_id, self.display_id, self.name, self.description, self.image_url, self.link)
+}
+
+#[test_only]
+public fun blast_reserve_sui(self: &VaultCustody): u64 {
+    self.blast_reserve_sui
+}
+
+#[test_only]
 /// Both ledgers summed across pools, the first pool's rate (zero with no pool), and supplies.
 public fun vault_custody_fields(
     self: &VaultCustody,
@@ -555,3 +631,7 @@ public fun vault_synced_custody(self: &VaultSynced): VaultCustody {
 public fun pool_unwound_fields(self: &PoolUnwound): (ID, VaultCustody) {
     (self.pool_id, self.custody)
 }
+
+// === Imports ===
+
+use std::string::String;
