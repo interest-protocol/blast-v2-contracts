@@ -765,7 +765,7 @@ fun old_version_blocks_fee_change() {
 fun unapproved_payment_type_is_rejected() {
     let mut fixture = start_unit();
     fixture.create(400, 400, option::none(), 2);
-    fixture.create_unsupported();
+    destroy(fixture.new_quote_offer<OFFERED>());
     fixture.end();
 }
 
@@ -798,7 +798,7 @@ fun native_usdc_payment_splits_proceeds_fee_and_change() {
 )]
 fun same_symbol_from_another_package_cannot_pay() {
     let mut fixture = start_unit();
-    fixture.settle_quote<OtherUSDC>();
+    destroy(fixture.new_quote_offer<OtherUSDC>());
     fixture.end();
 }
 
@@ -872,7 +872,7 @@ fun removed_quote_blocks_creation() {
     let mut f = start_unit();
     let admin = f.sign_in<ListingAdmin>(false);
     f.policy.set_quote_allowed<USDC>(&admin, false);
-    f.settle_quote<USDC>();
+    destroy(f.new_quote_offer<USDC>());
     f.end();
 }
 
@@ -964,13 +964,16 @@ fun settle_across_rotation(self: &mut UnitFixture) {
     assert_eq!(self.scenario.take_from_sender<Coin<SUI>>().burn_for_testing(), 1);
 }
 
-fun settle_quote<Quote>(self: &mut UnitFixture) {
+fun new_quote_offer<Quote>(self: &mut UnitFixture): Offer<SUI, Quote> {
     let offered = coin::mint_for_testing<SUI>(100, self.scenario.ctx());
-    let offer = otc::new<_, Quote>(
+    otc::new<_, Quote>(
         &self.policy, offered, 9_000_000, option::some(TAKER), 100, 100, 50,
         &self.clock, self.scenario.ctx(),
-    );
-    offer.share();
+    )
+}
+
+fun settle_quote<Quote>(self: &mut UnitFixture) {
+    self.new_quote_offer<Quote>().share();
     self.scenario.next_tx(TAKER);
     let mut shared = self.scenario.take_shared<Offer<SUI, Quote>>();
     let mut payment = coin::mint_for_testing<Quote>(10_000_000, self.scenario.ctx());
@@ -1019,13 +1022,6 @@ fun exercise_role(self: &mut UnitFixture, revoke: bool) {
     assert_eq!(bought.burn_for_testing(), 100);
     payment.destroy_zero();
     offer.cancel(self.scenario.ctx()).destroy_zero();
-}
-
-fun create_unsupported(self: &mut UnitFixture) {
-    let offered = coin::mint_for_testing<SUI>(100, self.scenario.ctx());
-    destroy(otc::new<_, OFFERED>(
-        &self.policy, offered, 100, option::none(), 2, 100, 50, &self.clock, self.scenario.ctx(),
-    ));
 }
 
 macro fun offer_next_tx(
