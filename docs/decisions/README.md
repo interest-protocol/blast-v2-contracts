@@ -158,3 +158,4 @@ passes.
 | [0052](0052-stepped-linear-vesting.md) | Stepped-linear vesting | accepted |
 | [0055](0055-global-vesting-package-and-checkpoints.md) | Global vesting package and checkpoints | accepted |
 | [0135](0135-utility-contracts-consolidation.md) | Utility contracts consolidation | accepted |
+| [0145](0145-otc-settlement.md) | OTC settlement and fee authority | accepted |

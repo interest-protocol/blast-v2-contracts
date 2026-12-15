@@ -5,7 +5,8 @@
 - Amended: 2026-11-03 — the timelock source is removed once `blast_partners`, its last
   consumer, moves to `blast_admin`'s delayed modules; its records and archival tag remain
 - Amended: 2026-11-07 — remove the embedded utility SDK and its CI steps;
-  OTC and vesting contracts, publication records, and imported Git history remain
+  preserve imported Git history and vesting provenance
+- Amended 2026-12-15 — [ADR 0145](0145-otc-settlement.md) governs OTC settlement
 
 ## Decision
 
@@ -27,7 +28,7 @@ pin a full commit in this repository. The existing `Published.toml` files,
 contract sources and tests, SDK package name, ABI fixtures, and deployment
 records are preserved. No publication, upgrade, or state migration occurs.
 
-The imported `sui/otc/`, `sui/vesting/`, `sui/timelock/`, `sdk/`, ADRs 0052 and
+The imported `sui/vesting/`, `sui/timelock/`, `sdk/`, ADRs 0052 and
 0055, `docs/move-module-layout.md`, `docs/research/vesting-contract-patterns-2026.md`,
 `docs/vectors/vesting.json`, and the three September 2026 utility deployment
 records retain their original MIT terms. Each package and the SDK include the
@@ -45,7 +46,7 @@ will stop resolving. Keep published-source commit IDs and update documentation
 links to those same commits here. Existing release records retain their original
 repository field as historical provenance.
 
-Published utility source is exempt from greenfield API and error-renumbering
+Published vesting source is exempt from greenfield API and error-renumbering
 rules. Future work must preserve its immutable ABI and abort identities.
 The [utility guide](../utilities.md) owns integration and source-verification
 instructions.
