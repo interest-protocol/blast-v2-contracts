@@ -15,8 +15,8 @@ use sui_types::{
 
 use crate::{Harness, Outcome, build, call, sui_dir};
 
-/// The vault's seed: its fun reserve plus a blast bootstrap above the native minimum.
-pub const SEED_MIST: u64 = 2 * MIST_PER_SUI;
+/// Exercise the minimum seed with 10 SUI for blast rounding, 0.1 for fun and 1 staked.
+pub const SEED_MIST: u64 = 11 * MIST_PER_SUI + MIST_PER_SUI / 10;
 
 /// A genesis validator and the staking pool it runs.
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +32,9 @@ pub struct BlastSui {
     pub version: ObjectID,
     pub package_admin: ObjectID,
     pub vault: ObjectID,
+    pub receipt_display: ObjectID,
+    pub pending_fun_currency: ObjectID,
+    pub pending_blast_currency: ObjectID,
     pub admin_cap: ObjectID,
     pub admin_publication: Outcome,
 }
@@ -56,7 +59,7 @@ pub fn advance_epoch(h: &mut Harness) {
 impl BlastSui {
     /// Publishes `blast_admin` and `blast_sui` from the checkout, wraps the publication, creates
     /// the vault with `pools[0]`, admits the rest at the zero notice, raises the validator delay and
-    /// releases every deposit bit: the runbook's bootstrap.
+    /// releases ordinary deposits. Instant issuance stays locked.
     pub fn deploy(h: &mut Harness, work: &std::path::Path, pools: &[Pool]) -> Result<Self> {
         let admin_source = sui_dir().join("governance/admin");
         let (admin, admin_publication) = h.publish(build(&admin_source, &[], work)?)?;
@@ -91,6 +94,8 @@ impl BlastSui {
         };
         use sui_types::effects::TransactionEffectsAPI;
         let (fun, blast) = ("fun_sui::FUN_SUI", "blast_sui::BLAST_SUI");
+        let pending_fun_currency = created_of(h, &format!("Currency<{package}::{fun}>"))?;
+        let pending_blast_currency = created_of(h, &format!("Currency<{package}::{blast}>"))?;
         let fun_cap = created_of(h, &format!("TreasuryCap<{package}::{fun}>"))?;
         let blast_cap = created_of(h, &format!("TreasuryCap<{package}::{blast}>"))?;
         let fun_metadata = created_of(h, &format!("MetadataCap<{package}::{fun}>"))?;
@@ -137,8 +142,11 @@ impl BlastSui {
         let vault = created.created(h, "vault", "Vault")[0];
         ensure!(h.object(vault).is_shared(), "the vault is shared");
 
-        let stack =
-            Self { admin, package, version, package_admin, vault, admin_cap, admin_publication };
+        let receipt_display = created.created(h, "display_registry", "Display")[0];
+        let stack = Self {
+            admin, package, version, package_admin, vault, admin_cap, admin_publication,
+            receipt_display, pending_fun_currency, pending_blast_currency,
+        };
         for pool in &pools[1..] {
             stack.admit(h, pool)?;
         }
@@ -166,7 +174,7 @@ impl BlastSui {
         Ok(())
     }
 
-    /// Raises the validator delay to one millisecond and releases every deposit bit.
+    /// Raises the validator delay to one millisecond and releases bits 1, 2 and 4.
     fn release(&self, h: &mut Harness, unpause: TypeTag) -> Result<()> {
         let mut b = ProgrammableTransactionBuilder::new();
         let validator_admin = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("ValidatorAdmin")?)?;
@@ -241,6 +249,14 @@ impl BlastSui {
         let mut b = ProgrammableTransactionBuilder::new();
         let (vault, version, system) = self.inputs(h, &mut b)?;
         call(&mut b, self.package, "vault", "sync", vec![], vec![vault, version, system]);
+        h.execute(b.finish())
+    }
+
+    pub fn retire_departed(&self, h: &mut Harness, pool: ObjectID) -> Result<Outcome> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let (vault, version, system) = self.inputs(h, &mut b)?;
+        let pool_id = b.pure(pool)?;
+        call(&mut b, self.package, "vault", "retire_departed_validator", vec![], vec![vault, version, system, pool_id]);
         h.execute(b.finish())
     }
 

@@ -25,11 +25,21 @@ macro public(package) fun blast_claim_pause_bit(): u8 {
     4
 }
 
-/// Every supported deposit pause flag. Exits have no flag: they never pause.
-macro public(package) fun valid_pause_bits(): u8 {
-    blast_sui::constants::fun_mint_pause_bit!()
+/// Dedicated stop for the optional instant route.
+macro public(package) fun instant_mint_pause_bit(): u8 {
+    8
+}
+
+/// The direct route combines request and issuance, so both existing stops apply too.
+macro public(package) fun instant_mint_pause_mask(): u8 {
+    blast_sui::constants::instant_mint_pause_bit!()
         | blast_sui::constants::blast_request_pause_bit!()
         | blast_sui::constants::blast_claim_pause_bit!()
+}
+
+/// Every supported deposit pause flag. Exits have no flag: they never pause.
+macro public(package) fun valid_pause_bits(): u8 {
+    blast_sui::constants::fun_mint_pause_bit!() | blast_sui::constants::instant_mint_pause_mask!()
 }
 
 /// Denominator for protocol rates expressed in basis points.
@@ -51,6 +61,15 @@ macro public(package) fun initial_redeem_fee_delay_ms(): u64 {
 macro public(package) fun max_redeem_fee_bps(): u64 {
     100
 }
+
+/// Initial instant fee in basis points. The route starts paused.
+macro public(package) fun default_instant_fee_bps(): u64 { 30 }
+
+/// Hard ceiling for the instant fee.
+macro public(package) fun max_instant_fee_bps(): u64 { 100 }
+
+/// Every instant fee change waits two days. The delay is fixed.
+macro public(package) fun instant_fee_delay_ms(): u64 { 172_800_000 }
 
 /// Smallest SUI amount the native validator set accepts as one new stake request.
 ///
@@ -90,7 +109,9 @@ macro public(package) fun max_pending_stakes(): u64 {
 /// The constant carries ten times that proven bound: the vault calls the
 /// live system package, and headroom keeps exact redemption alive if a
 /// system upgrade drifts native rounding by a few MIST. Over-requested
-/// residue stays liquid in custody. An unbounded rate decrease is not a
+/// residue stays liquid in custody. A full redemption can still lose a few
+/// MIST to native floors. Blast custody bears its own shortfall and fun
+/// custody uses its rounding reserve. An unbounded rate decrease is not a
 /// rounding drift and still fails closed.
 macro public(package) fun native_redemption_rounding_margin(): u64 {
     30
@@ -107,6 +128,12 @@ macro public(package) fun fun_rounding_reserve_mist(): u64 {
     100_000_000
 }
 
+/// Ten SUI of owner-funded rounding capital, separate from priced blast assets.
+/// Each conversion still checks the live rate and draws only its shortfall.
+macro public(package) fun blast_rounding_reserve_mist(): u64 {
+    10_000_000_000
+}
+
 /// Buffer at which active fun stake is unwound before another redemption can exhaust backing.
 ///
 /// One redemption touches at most `max_validators` positions and loses at most the native
@@ -115,3 +142,6 @@ macro public(package) fun fun_rounding_reserve_mist(): u64 {
 macro public(package) fun fun_exit_low_water_mist(): u64 {
     2 * max_validators!() * native_redemption_rounding_margin!()
 }
+
+/// Maximum epochs advanced per backfill when the current rate is unusable.
+macro public(package) fun rate_lookback_epochs(): u64 { 32 }

@@ -31,6 +31,16 @@ public struct Fixture {
 
 // === Tests ===
 
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun permissionless_retirement_cannot_remove_a_current_validator() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+
 // List
 
 #[test]
@@ -355,7 +365,7 @@ fun unpause_succeeds_once_the_validator_delay_is_guarded_and_nothing_is_pending(
 // Removal
 
 #[test]
-fun removal_unwinds_the_pool_in_the_same_call_and_splits_it_across_the_rest() {
+fun removal_leaves_proceeds_liquid_until_sync_splits_them_across_the_rest() {
     let mut fixture = start(4, 4);
     let pools = fixture.pools();
     fixture.advance_epoch();
@@ -363,9 +373,13 @@ fun removal_unwinds_the_pool_in_the_same_call_and_splits_it_across_the_rest() {
 
     let custody = fixture.remove(pools[0]);
     let unwound = events::collect_one<events::PoolUnwound>(0);
-    let (unwound_pool, _) = unwound.pool_unwound_fields();
+    let (unwound_pool, after_removal) = unwound.pool_unwound_fields();
     assert_eq!(unwound_pool, pools[0]);
+    assert_eq!(after_removal, custody);
+    let (_, liquid) = custody.vault_custody_liquid();
+    assert_eq!(liquid, BOOTSTRAP);
 
+    let custody = fixture.sync();
     let share = BOOTSTRAP / 3;
     assert_position(&custody.blast_position(pools[1]), share, 0, 0);
     assert_position(&custody.blast_position(pools[2]), share, 0, 0);
@@ -382,8 +396,10 @@ fun removal_of_a_pending_admission_touches_no_position() {
     let pending = fixture.pool_of(1);
 
     fixture.schedule(pending);
+    let before = fixture.snapshot();
+    fixture.advance_epoch();
     let custody = fixture.remove(pending);
-    assert_eq!(custody.vault_custody_pools().length(), 1);
+    assert_eq!(custody, before);
     assert_eq!(events::collect<events::PoolUnwound>().length(), 0);
 
     fixture.end();
@@ -401,14 +417,20 @@ fun removal_of_an_unlisted_pool_is_rejected() {
 }
 
 #[test]
-fun removal_of_a_member_the_refresh_finds_departed_succeeds() {
+fun removal_of_a_departed_member_leaves_other_positions_untouched() {
     let mut fixture = start(3, 3);
     let pools = fixture.pools();
+    fixture.mint(pools[1], 3 * MIST_PER_SUI);
+    let before = fixture.snapshot();
 
     fixture.depart(1);
     fixture.advance_epoch();
-    fixture.remove(pools[1]);
+    let after = fixture.remove(pools[1]);
     assert_eq!(fixture.pools(), vector[pools[0], pools[2]]);
+    assert_eq!(after.snapshot_of(pools[0]), before.snapshot_of(pools[0]));
+    assert_eq!(after.snapshot_of(pools[2]), before.snapshot_of(pools[2]));
+    let (liquid, _) = after.vault_custody_liquid();
+    assert_eq!(liquid, constants::fun_rounding_reserve_mist!() + 3 * MIST_PER_SUI);
 
     fixture.end();
 }
@@ -613,13 +635,16 @@ fun a_mint_picking_a_pool_in_its_departure_epoch_is_rejected() {
 }
 
 #[test]
-fun sync_processes_a_departure_that_a_mint_picking_it_could_not() {
+fun sync_keeps_an_empty_departed_pool_until_explicit_retirement() {
     let mut fixture = start(3, 3);
     let pools = fixture.pools();
 
     fixture.depart(1);
     fixture.advance_epoch();
     fixture.sync();
+    assert_eq!(fixture.pools(), pools);
+    assert!(events::collect<events::PoolUnwound>().is_empty());
+    fixture.retire_departed(pools[1]);
     assert_eq!(fixture.pools(), vector[pools[0], pools[2]]);
 
     fixture.end();
@@ -687,6 +712,261 @@ fun smallest_first_breaks_ties_by_list_order() {
 // Refresh
 
 #[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun mint_rejects_a_departed_pool_still_holding_active_tokens() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.mint(pool, 2 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun request_rejects_a_departed_pool_still_holding_active_tokens() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.request(pool, 2 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun safe_mode_gap_alone_cannot_authorize_retirement() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch_safe_mode();
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+#[test]
+fun safe_mode_finds_the_latest_rate_across_skipped_syncs() {
+    let mut fixture = start(1, 1);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch_with_rewards(1_000);
+    let last_normal;
+    fixture.next_tx!(USER, |f| last_normal = f.ctx!().epoch());
+    fixture.advance_epoch_safe_mode();
+    fixture.advance_epoch_safe_mode();
+    let (observed, _, _) = fixture.sync().rate_of(pool).exchange_rate_fields();
+    assert_eq!(observed, last_normal);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_rejects_an_unobserved_reward_beyond_the_rate_window() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.mint_blast(pool, 50 * MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(1_000);
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+fun sync_closes_a_long_rate_gap_without_activating_a_stale_pool() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.mint_blast(pool, 50 * MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(1_000);
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.sync();
+    let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(net > 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInsufficientNativeRedemption, location = blast_sui::custody)]
+fun ordinary_withdrawal_cannot_redeem_a_departed_position() {
+    let mut fixture = start_with_active_fun(3);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.redeem_fun(14 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInsufficientNativeRedemption, location = blast_sui::custody)]
+fun address_reuse_followed_by_safe_mode_keeps_departed_stake_out_of_withdrawals() {
+    let mut fixture = start_with_active_fun(3);
+    fixture.rejoin_at_same_address(1);
+    fixture.sync();
+    fixture.advance_epoch_safe_mode();
+    fixture.redeem_fun(14 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+fun departure_prices_the_final_reward_without_activating_or_delegating_stake() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.mint(pool, 2 * MIST_PER_SUI);
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(1_000);
+
+    let custody = fixture.donate(2 * MIST_PER_SUI);
+    let (epoch, sui, tokens) = custody.rate_of(pool).exchange_rate_fields();
+    fixture.next_tx!(USER, |f| {
+        let now = f.ctx!().epoch();
+        let final_rate = &f.system!().pool_exchange_rates(&pool)[now];
+        assert_eq!(epoch, now);
+        assert_eq!(sui, final_rate.sui_amount());
+        assert_eq!(tokens, final_rate.pool_token_amount());
+    });
+    let (pending, _, active) = custody.blast_position(pool).position_custody_fields();
+    assert_eq!(pending, 0);
+    assert!(active > BOOTSTRAP);
+    assert_position(&custody.fun_position(pool), 2 * MIST_PER_SUI, 0, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_waits_for_pending_fun_rewards_even_after_repeated_sync() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.mint(pools[0], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+    fixture.sync();
+    fixture.sync();
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_waits_for_pending_blast_rewards_at_a_departed_pool() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.donate(2 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_checks_a_rate_gap_with_only_active_fun_stake() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    let (_, custody) = fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
+    assert_position(&custody.fun_position(pools[1]), 0, 4 * MIST_PER_SUI, 4 * MIST_PER_SUI);
+    assert_position(&custody.blast_position(pools[1]), 0, 0, 0);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch());
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_checks_a_rate_gap_even_with_only_pending_stake() {
+    let mut fixture = start_with_pending_rate_gap();
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_waits_for_pending_rewards_found_during_safe_mode() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.advance_epoch_with_rewards(240);
+    fixture.advance_epoch_safe_mode();
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+fun redemption_allows_pending_principal_activated_at_the_final_rate() {
+    let mut fixture = start_with_pending_rate_gap();
+    let pool = fixture.pools()[1];
+    // The sync and redemption together cover the gap. No rate followed activation.
+    fixture.sync();
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
+    assert_eq!(net, 999_800_000);
+    assert_position(&custody.fun_position(pool), 4 * MIST_PER_SUI, 0, 0);
+    fixture.end();
+}
+
+#[test]
+fun redemption_after_retirement_pays_the_holder_their_share_of_settled_rewards_once() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    let (shares, _) = fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.mint(pools[0], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+    fixture.sync();
+    fixture.retire_departed(pools[0]);
+
+    // Value the two equal share positions from the actual retirement balances.
+    let (_, settled) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+    let retained = 4 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!();
+    let surplus = settled.fun_totals().pool_assets() - retained;
+    assert!(surplus > 0);
+    let backing = settled.blast_totals().pool_assets() + surplus;
+    let expected_gross = backing / 2;
+    let expected_fee = (expected_gross + 4_999) / 5_000;
+    assert_eq!(shares, BOOTSTRAP);
+    let (net, custody) = fixture.redeem_blast(shares);
+    let swept = events::collect_one<events::FunYieldSwept>(0);
+    let (_, _, yield_sui, _) = swept.fun_yield_swept_fields();
+    assert_eq!(yield_sui, surplus);
+    let redeemed = events::collect_one<events::BlastSuiRedeemed>(0);
+    let (burned, gross, fee, paid, _) = redeemed.blast_sui_redeemed_fields();
+    assert_eq!(burned, 10 * MIST_PER_SUI);
+    assert_eq!(gross, expected_gross);
+    assert_eq!(fee, expected_fee);
+    assert_eq!(net, expected_gross - expected_fee);
+    assert_eq!(paid, net);
+    let (fun_custody, blast_custody, _, fun_supply, blast_supply) = custody.vault_custody_fields();
+    assert_eq!(fun_supply, 4 * MIST_PER_SUI);
+    assert_eq!(fun_custody.pool_assets(), fun_supply + constants::fun_rounding_reserve_mist!());
+    assert_eq!(blast_supply, BOOTSTRAP);
+    assert_eq!(blast_custody.pool_assets() + net, backing);
+    let again = fixture.sync();
+    assert!(events::collect<events::FunYieldSwept>().is_empty());
+    assert_eq!(again, custody);
+    fixture.end();
+}
+
+#[test]
+fun an_idle_pool_beyond_the_rate_window_does_not_block_liquid_redemption() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    let (shares, _) = fixture.mint_blast(pool, 4 * MIST_PER_SUI);
+    fixture.remove(pool);
+    fixture.admit(pool);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch_safe_mode());
+    let (net, _) = fixture.redeem_blast(shares);
+    assert!(net > 0);
+    fixture.end();
+}
+
+#[test]
 fun safe_mode_keeps_every_pool_at_its_cached_rate() {
     let mut fixture = start(3, 3);
     let pools = fixture.pools();
@@ -709,7 +989,7 @@ fun one_departure_of_many_leaves_the_others_current() {
     fixture.advance_epoch();
 
     let custody = fixture.sync();
-    assert_eq!(fixture.pools(), vector[pools[0], pools[2]]);
+    assert_eq!(fixture.pools(), pools);
     let (rate_epoch, _, _) = custody.rate_of(pools[0]).exchange_rate_fields();
     let current_epoch;
     fixture.next_tx!(USER, |f| current_epoch = f.ctx!().epoch());
@@ -730,17 +1010,18 @@ fun every_listed_pool_departing_at_once_leaves_an_empty_solvent_vault() {
     fixture.depart(1);
     fixture.depart(2);
     fixture.advance_epoch();
+    pools.do_ref!(|id| fixture.retire_departed(*id));
     let custody = fixture.sync();
 
     assert!(custody.vault_custody_pools().is_empty());
-    assert_eq!(events::collect<events::PoolUnwound>().length(), 3);
+    assert_eq!(events::collect<events::PoolUnwound>().length(), 0);
     fixture.redeem_fun(2 * MIST_PER_SUI);
 
     fixture.end();
 }
 
 #[test]
-fun address_reuse_retires_the_old_pool_when_another_pool_has_an_entry() {
+fun address_reuse_allows_isolated_retirement_when_another_pool_has_an_entry() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.advance_epoch();
@@ -748,6 +1029,10 @@ fun address_reuse_retires_the_old_pool_when_another_pool_has_an_entry() {
     fixture.rejoin_at_same_address(1);
 
     fixture.sync();
+    assert_eq!(fixture.pools(), pools);
+    fixture.advance_epoch_safe_mode();
+    fixture.sync();
+    fixture.retire_departed(pools[1]);
     assert_eq!(fixture.pools(), vector[pools[0]]);
 
     fixture.end();
@@ -765,6 +1050,7 @@ fun address_reuse_retires_the_old_pool_when_the_new_pool_is_itself_listed() {
     assert!(new_pool != pools[0]);
 
     fixture.admit(new_pool);
+    fixture.retire_departed(pools[0]);
     fixture.sync();
     assert_eq!(fixture.pools(), vector[new_pool]);
 
@@ -806,6 +1092,105 @@ fun a_zero_entry_is_not_a_departure() {
 }
 
 // Claim
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_claim_waits_for_unsettled_fun_yield_at_a_departed_pool() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint(pools[1], 2 * MIST_PER_SUI);
+    fixture.request(pools[0], 2 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(1_000);
+    fixture.claim(0);
+    fixture.end();
+}
+
+#[test]
+fun retirement_settles_pending_rewards_before_a_healthy_claim() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.request(pools[1], 2 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(1_000);
+    fixture.sync();
+    fixture.retire_departed(pools[0]);
+    let (_, after) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+    let (_, recovered) = after.vault_custody_liquid();
+    assert!(recovered > BOOTSTRAP);
+    let (shares, _) = fixture.claim(0);
+    let claimed = events::collect_one<events::BlastSuiDepositClaimed>(0);
+    let (_, _, _, contributed, _, _, _) = claimed.blast_sui_deposit_claimed_fields();
+    assert_eq!(shares, math::blast_shares_out_down(contributed, recovered, BOOTSTRAP));
+    fixture.end();
+}
+
+#[test]
+fun healthy_claim_uses_departed_final_value_and_leaves_its_pending_stake_alone() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.mint(pools[0], 2 * MIST_PER_SUI);
+    fixture.request(pools[1], 3 * MIST_PER_SUI);
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(1_000);
+    let synced = fixture.sync();
+    let (_, _, value) = synced.blast_position(pools[0]).position_custody_fields();
+    assert!(value > BOOTSTRAP);
+    fixture.advance_epoch();
+
+    let (shares, custody) = fixture.claim(0);
+    let claimed = events::collect_one<events::BlastSuiDepositClaimed>(0);
+    let (_, _, _, contributed, _, _, _) = claimed.blast_sui_deposit_claimed_fields();
+    assert_eq!(shares, math::blast_shares_out_down(contributed, value, BOOTSTRAP));
+    assert_eq!(custody.snapshot_of(pools[0]), synced.snapshot_of(pools[0]));
+    assert_position(&custody.fun_position(pools[0]), 2 * MIST_PER_SUI, 0, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun a_departed_pools_final_rate_cannot_activate_its_own_receipt() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[1];
+    fixture.request(pool, 2 * MIST_PER_SUI);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.claim(0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_claim_waits_for_unsettled_pending_rewards_at_a_departed_pool() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.request(pools[1], 2 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(1_000);
+    fixture.claim(0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_claim_waits_for_a_departed_pools_unchecked_rate_gap() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.request(pools[1], 2 * MIST_PER_SUI);
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(1_000);
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch();
+    fixture.claim(0);
+    fixture.end();
+}
 
 #[test]
 #[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
@@ -892,6 +1277,18 @@ fun a_receipt_from_a_removed_pool_can_still_be_cancelled() {
 }
 
 // Exit Order
+
+#[test]
+#[expected_failure(abort_code = errors::EInsufficientNativeRedemption, location = blast_sui::custody)]
+fun ordinary_withdrawal_cannot_take_pending_stake_from_a_departed_pool() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[1];
+    fixture.mint(pool, 2 * MIST_PER_SUI);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    fixture.redeem_fun(2 * MIST_PER_SUI);
+    fixture.end();
+}
 
 #[test]
 fun exits_draw_pending_stake_from_the_largest_position_first() {
@@ -1037,7 +1434,7 @@ fun a_redemption_across_every_position_at_the_cap_keeps_backing() {
 }
 
 #[test]
-fun every_position_at_the_cap_departing_in_one_refresh_keeps_exits_whole() {
+fun isolated_retirement_at_the_validator_cap_keeps_exits_whole() {
     let max = constants::max_validators!();
     let mut fixture = start(max + 1, max);
     let pools = fixture.pools();
@@ -1054,10 +1451,11 @@ fun every_position_at_the_cap_departing_in_one_refresh_keeps_exits_whole() {
 
     max.do!(|index| fixture.depart(index));
     fixture.advance_epoch();
+    pools.do_ref!(|id| fixture.retire_departed(*id));
     let custody = fixture.sync();
 
     assert!(custody.vault_custody_pools().is_empty());
-    assert_eq!(events::collect<events::PoolUnwound>().length(), max);
+    assert_eq!(events::collect<events::PoolUnwound>().length(), 0);
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     assert!(fun_custody.pool_assets() >= fun_supply);
     fixture.redeem_fun(max * 5 * MIST_PER_SUI);
@@ -1090,7 +1488,7 @@ fun a_redemption_at_the_low_water_mark_never_breaks_backing_across_positions() {
 }
 
 #[test]
-fun a_departure_a_multi_position_redemption_and_an_unwind_fit_one_transaction() {
+fun healthy_positions_fund_a_redemption_before_isolated_retirement() {
     let mut fixture = start_with_active_fun(3);
     let pools = fixture.pools();
     let reserve = constants::fun_rounding_reserve_mist!();
@@ -1103,6 +1501,8 @@ fun a_departure_a_multi_position_redemption_and_an_unwind_fit_one_transaction() 
     fixture.advance_epoch();
 
     let custody = fixture.redeem_fun(10 * MIST_PER_SUI);
+    assert_eq!(fixture.pools(), pools);
+    fixture.retire_departed(pools[1]);
     assert_eq!(fixture.pools(), vector[pools[0], pools[2]]);
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     assert!(fun_custody.pool_assets() >= fun_supply);
@@ -1131,7 +1531,7 @@ fun sweeping_across_pools_keeps_the_supply_plus_reserve_and_moves_only_yield() {
     let mut residual_bound = 0;
     pools.do!(|pool_id| {
         let (_, rate_sui, rate_tokens) = custody.rate_of(pool_id).exchange_rate_fields();
-        residual_bound = residual_bound + math::fun_conversion_loss_bound_up(rate_sui, rate_tokens);
+        residual_bound = residual_bound + math::conversion_loss_bound_up(rate_sui, rate_tokens);
     });
     assert!(fun_custody.pool_assets() - retained <= residual_bound);
 
@@ -1196,9 +1596,11 @@ fun random_sequences_across_pools_reconcile_every_ledger_and_supply() {
             },
             6 => {
                 if (next_departure < 5) {
+                    let departed = fixture.pool_of(next_departure);
                     fixture.depart(next_departure);
                     next_departure = next_departure + 1;
                     fixture.advance_epoch();
+                    fixture.retire_departed(departed);
                     fixture.sync();
                 };
             },
@@ -1209,7 +1611,9 @@ fun random_sequences_across_pools_reconcile_every_ledger_and_supply() {
             },
             8 => {
                 if (!reused && next_departure < 5) {
+                    let old = fixture.pool_of(next_departure);
                     fixture.rejoin_at_same_address(next_departure);
+                    fixture.retire_departed(old);
                     next_departure = next_departure + 1;
                     reused = true;
                     fixture.sync();
@@ -1356,11 +1760,16 @@ fun snapshots_replay_admission_departure_and_removal() {
     fixture.depart(1);
     fixture.advance_epoch();
     let synced = fixture.sync();
+    assert_eq!(synced, fixture.snapshot());
+    assert_position(&synced.fun_position(pools[1]), 3 * MIST_PER_SUI, 0, 0);
+    assert!(events::collect<events::PoolUnwound>().is_empty());
+
+    fixture.retire_departed(pools[1]);
     let unwound = events::collect_one<events::PoolUnwound>(0);
     let (departed, after_departure) = unwound.pool_unwound_fields();
     assert_eq!(departed, pools[1]);
     assert_eq!(after_departure.vault_custody_pools().length(), 2);
-    assert_eq!(synced, fixture.snapshot());
+    assert_eq!(after_departure, fixture.snapshot());
 
     let removed = fixture.remove(third);
     let (removed_pool, after_removal) =
@@ -1458,6 +1867,21 @@ fun stale_package_version_rejects_validator_removal_before_its_membership_check(
     abort_code = blast_admin::errors::EVersionMismatch,
     location = blast_admin::package_version,
 )]
+fun stale_package_version_rejects_retirement_before_its_membership_check() {
+    let mut fixture = start(2, 1);
+    let unlisted = fixture.pool_of(1);
+
+    fixture.version.set_version_for_testing(2);
+    fixture.retire_departed(unlisted);
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
 fun stale_package_version_rejects_validator_delay_scheduling() {
     let mut fixture = start(1, 1);
 
@@ -1546,6 +1970,19 @@ fun start(validators: u64, members: u64): Fixture {
     start_from(builders, members)
 }
 
+/// The second pool has only pending stake. Its final rate is the activation rate,
+/// but the first search stops one epoch short of proving that no later rate exists.
+fun start_with_pending_rate_gap(): Fixture {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch());
+    fixture
+}
+
 /// Every validator listed, each charging its given commission in basis points.
 fun start_with_commission(commissions: vector<u64>): Fixture {
     let members = commissions.length();
@@ -1585,7 +2022,7 @@ fun start_from(builders: vector<ValidatorBuilder>, members: u64): Fixture {
     let mut display_registry = runner.scenario_mut().take_shared<DisplayRegistry>();
     let clock = clock::create_for_testing(runner.ctx());
     let seed = coin::mint_for_testing(
-        BOOTSTRAP + constants::fun_rounding_reserve_mist!(),
+        BOOTSTRAP + constants::fun_rounding_reserve_mist!() + constants::blast_rounding_reserve_mist!(),
         runner.ctx(),
     );
     vault::create(
@@ -1693,6 +2130,12 @@ fun remove(self: &mut Fixture, pool_id: ID): events::VaultCustody {
     });
 
     events::collect_one<events::VaultSynced>(0).vault_synced_custody()
+}
+
+fun retire_departed(self: &mut Fixture, id: ID) {
+    self.next_tx!(USER, |f| {
+        f.vault!().retire_departed_validator(&f.version, f.system!(), id, f.ctx!());
+    });
 }
 
 /// The genesis validator at `index` requests removal, effective at the next epoch change.

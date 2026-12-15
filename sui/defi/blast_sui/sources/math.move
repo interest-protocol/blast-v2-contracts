@@ -9,9 +9,9 @@
 /// All inputs are atomic MIST, atomic share units, or native pool tokens held
 /// in `u64`. Products use the framework `u128` intermediates of `mul_div` and
 /// `mul_div_ceil`; every result is a real MIST, share, or pool-token amount,
-/// bounded by total network SUI under the vault invariants (blast assets are
-/// always at least the supply, pool rates start one-to-one), so the `u64`
-/// narrowing cannot overflow on any reachable input.
+/// with checked narrowing. Both ledgers budget native conversion floors
+/// before activation. Share quotes use observed assets because native
+/// redemption and changes in pool value can still affect backing.
 module blast_sui::math;
 
 // === Package Functions ===
@@ -36,6 +36,21 @@ public(package) fun blast_shares_out_down(
     assert!(shares > 0, blast_sui::errors::zero_blast_shares!());
 
     shares
+}
+
+/// Returns the instant fee in MIST and the new atomic shares. The vault checks the
+/// one-SUI minimum and enforces 1 to 100 bps. Price the net against old assets plus
+/// the entire fee so the new shares receive none of their own fee.
+public(package) fun instant_mint_quote(
+    amount: u64,
+    assets: u64,
+    supply: u64,
+    fee_bps: u64,
+): (u64, u64) {
+    assert!(assets > 0, blast_sui::errors::blast_assets_depleted!());
+    let fee = amount.mul_div_ceil(fee_bps, constants::basis_points_denominator!());
+    let shares = blast_shares_out_down(amount - fee, assets + fee, supply);
+    (fee, shares)
 }
 
 /// Returns the gross SUI claim of blastSUI shares on blast custody, rounding down.
@@ -98,20 +113,21 @@ public(package) fun sui_at_rate_down(pool_tokens: u64, rate_sui: u64, rate_pool_
     pool_tokens.mul_div(rate_sui, rate_pool_tokens)
 }
 
-/// Mirrors native `get_token_amount` at a usable rate: pool tokens worth at most `sui_amount`.
-public(package) fun pool_tokens_at_rate_down(
-    sui_amount: u64,
-    rate_sui: u64,
-    rate_pool_tokens: u64,
-): u64 {
-    sui_amount.mul_div(rate_pool_tokens, rate_sui)
+/// Keep exactly enough tokens to back the retained value. Using the
+/// ceiling on the retained side makes this sweep idempotent and ensures
+/// the conversion always fits within the held tokens.
+public(package) fun sweepable_tokens(held: u64, surplus: u64, sui: u64, tokens: u64): u64 {
+    let value = sui_at_rate_down(held, sui, tokens);
+    let keep = value.saturating_sub(surplus).mul_div_ceil(tokens, sui);
+
+    held - keep
 }
 
 /// Maximum MIST that one StakedSui-to-pool-token conversion can lose at a usable rate.
 ///
 /// Native conversion floors pool tokens, so valuing those tokens back loses
 /// less than one SUI-per-token unit. The ceiling is conservative.
-public(package) fun fun_conversion_loss_bound_up(
+public(package) fun conversion_loss_bound_up(
     rate_sui: u64,
     rate_pool_tokens: u64,
 ): u64 {

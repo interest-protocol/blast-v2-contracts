@@ -45,12 +45,13 @@ fun wrapping_the_publication_shares_a_fully_paused_version() {
 }
 
 #[test]
-/// The three deposit paths each own one distinct bit, and the mask is exactly their union.
+/// The four deposit paths each own one distinct bit, and the mask is exactly their union.
 fun deposit_pause_bits_are_distinct_and_the_mask_is_their_union() {
     assert_eq!(constants::fun_mint_pause_bit!(), 1);
     assert_eq!(constants::blast_request_pause_bit!(), 2);
     assert_eq!(constants::blast_claim_pause_bit!(), 4);
-    assert_eq!(constants::valid_pause_bits!(), 7);
+    assert_eq!(constants::instant_mint_pause_bit!(), 8);
+    assert_eq!(constants::valid_pause_bits!(), 15);
 }
 
 // === Test Helpers ===

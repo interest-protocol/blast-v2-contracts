@@ -5,10 +5,10 @@ module blast_sui::events;
 
 // === Public Types ===
 
-/// One ledger's native stake in one pool after a completed transition.
+/// One ledger's native stake in one pool at emission.
 ///
 /// `active_sui` is the floor valuation of `active_pool_tokens` at the pool's last applied
-/// exchange rate less exact native output since.
+/// exchange rate. A partial exit revalues the remaining tokens at that rate.
 public struct PositionCustody has copy, drop {
     pending_sui: u64,
     active_pool_tokens: u64,
@@ -18,8 +18,8 @@ public struct PositionCustody has copy, drop {
 /// A pool's exchange-rate entry the vault last observed and applies to both ledgers.
 ///
 /// `epoch` is the entry's table key; `sui_amount` and `pool_token_amount` are
-/// the native primitives. A refresh in an epoch without a usable entry (safe mode)
-/// keeps the previous entry, so `epoch` may trail the transaction epoch.
+/// the native primitives. A search through earlier epochs can apply an older
+/// rate. Its epoch can also trail the transaction epoch on an unrefreshed snapshot.
 public struct ExchangeRate has copy, drop {
     epoch: u64,
     sui_amount: u64,
@@ -34,13 +34,15 @@ public struct PoolSnapshot has copy, drop {
     blast_position: PositionCustody,
 }
 
-/// Final custody and supply snapshot after a completed transition.
+/// Custody and supply at emission. A later operation in the same transaction
+/// can change either ledger. In particular, a yield sweep precedes settlement.
 ///
 /// A ledger's conservative backing is its liquid SUI plus, for every pool, its position's
-/// `pending_sui` and `active_sui`.
+/// `pending_sui` and `active_sui`. The unspent `blast_reserve_sui` is separate from both ledgers.
 public struct VaultCustody has copy, drop {
     fun_liquid: u64,
     blast_liquid: u64,
+    blast_reserve_sui: u64,
     pools: vector<PoolSnapshot>,
     fun_supply: u64,
     blast_supply: u64,
@@ -49,7 +51,7 @@ public struct VaultCustody has copy, drop {
 /// Emitted after the vault is created from the owner seed and admits its first validator.
 ///
 /// `fun_reserve_sui` is the protocol-funded fun safety reserve and
-/// `bootstrap_sui` the blast bootstrap; their sum is the owner seed.
+/// `bootstrap_sui` the blast bootstrap. Together with `custody.blast_reserve_sui` they sum to the seed.
 /// `locked_blast_sui` is the blastSUI minted one per bootstrap MIST and
 /// transferred to `@0x0` in the same transaction: those shares can never be
 /// redeemed, so their backing stays in blast custody permanently. No stored
@@ -63,6 +65,25 @@ public struct VaultCreated has copy, drop {
     locked_blast_sui: u64,
     redeem_fee_bps: u64,
     custody: VaultCustody,
+}
+
+/// Wallet fields written to one of the two protocol currencies.
+public struct CoinMetadataUpdated<phantom CoinType> has copy, drop {
+    vault_id: ID,
+    currency_id: ID,
+    name: String,
+    description: String,
+    icon_url: String,
+}
+
+/// Wallet fields written to the canonical receipt Display.
+public struct ReceiptDisplayUpdated has copy, drop {
+    vault_id: ID,
+    display_id: ID,
+    name: String,
+    description: String,
+    image_url: String,
+    link: String,
 }
 
 /// Emitted after SUI enters fun custody one-to-one for funSUI.
@@ -106,6 +127,17 @@ public struct BlastSuiDepositClaimed has copy, drop {
     custody: VaultCustody,
 }
 
+/// Instant issuance. The fee is included in gross input and retained in blast custody.
+public struct BlastSuiInstantMinted has copy, drop {
+    pool_id: ID,
+    sui_in: u64,
+    fee_bps: u64,
+    fee_sui: u64,
+    blast_out: u64,
+    delegated_sui: u64,
+    custody: VaultCustody,
+}
+
 /// Emitted after a receipt is cancelled directly back to native SUI.
 public struct BlastSuiDepositCancelled has copy, drop {
     receipt_id: ID,
@@ -137,8 +169,8 @@ public struct BlastSuiRedeemed has copy, drop {
 
 /// Emitted after fun yield above the funSUI claim and reserve moved into blast custody.
 ///
-/// `swept_liquid_sui` and `swept_active_sui` are the amounts moved, not balances, the latter
-/// valuing each pool's moved tokens at its applied rate; `swept_sui` is their total.
+/// The active amount measures the fun debit. Independent flooring can make the
+/// blast credit differ by one MIST per pool. Custody precedes later delegation.
 public struct FunYieldSwept has copy, drop {
     swept_liquid_sui: u64,
     swept_active_sui: u64,
@@ -146,15 +178,14 @@ public struct FunYieldSwept has copy, drop {
     custody: VaultCustody,
 }
 
-/// The vault's full custody snapshot. `sync` and `remove_validator` emit it after refreshing
-/// every pool; `apply_validator` emits it without a refresh, so other pools' rates may predate
-/// the current epoch.
+/// Full custody after a sync, admission or removal. Only `sync` refreshes all pools.
+/// Admission and removal leave the other pools at their cached rates.
 public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }
 
-/// Emitted after a pool left the vault and both ledgers withdrew its native positions, on
-/// departure from the active set or on removal.
+/// Emitted after isolated retirement or admin removal. Both ledgers hold the
+/// proceeds as liquid SUI. Other pools retain their cached valuations.
 public struct PoolUnwound has copy, drop {
     pool_id: ID,
     custody: VaultCustody,
@@ -190,11 +221,12 @@ public(package) fun pool_snapshot(
 public(package) fun vault_custody(
     fun_liquid: u64,
     blast_liquid: u64,
+    blast_reserve_sui: u64,
     pools: vector<PoolSnapshot>,
     fun_supply: u64,
     blast_supply: u64,
 ): VaultCustody {
-    VaultCustody { fun_liquid, blast_liquid, pools, fun_supply, blast_supply }
+    VaultCustody { fun_liquid, blast_liquid, blast_reserve_sui, pools, fun_supply, blast_supply }
 }
 
 /// Emits vault creation, locked bootstrap supply, and initial custody state.
@@ -217,6 +249,42 @@ public(package) fun vault_created(
         locked_blast_sui,
         redeem_fee_bps,
         custody,
+    });
+}
+
+/// Records the complete corrected currency metadata.
+public(package) fun coin_metadata_updated<CoinType>(
+    vault_id: ID,
+    currency_id: ID,
+    name: String,
+    description: String,
+    icon_url: String,
+) {
+    blast_sui::blast_events::emit_event(CoinMetadataUpdated<CoinType> {
+        vault_id,
+        currency_id,
+        name,
+        description,
+        icon_url,
+    });
+}
+
+/// Records the complete corrected receipt Display.
+public(package) fun receipt_display_updated(
+    vault_id: ID,
+    display_id: ID,
+    name: String,
+    description: String,
+    image_url: String,
+    link: String,
+) {
+    blast_sui::blast_events::emit_event(ReceiptDisplayUpdated {
+        vault_id,
+        display_id,
+        name,
+        description,
+        image_url,
+        link,
     });
 }
 
@@ -272,6 +340,21 @@ public(package) fun blast_sui_deposit_claimed(
         claimed_pool_tokens,
         blast_out,
         custody,
+    });
+}
+
+/// Records the direct deposit separately from receipt claims and native earnings.
+public(package) fun blast_sui_instant_minted(
+    pool_id: ID,
+    sui_in: u64,
+    fee_bps: u64,
+    fee_sui: u64,
+    blast_out: u64,
+    delegated_sui: u64,
+    custody: VaultCustody,
+) {
+    blast_sui::blast_events::emit_event(BlastSuiInstantMinted {
+        pool_id, sui_in, fee_bps, fee_sui, blast_out, delegated_sui, custody,
     });
 }
 
@@ -332,7 +415,7 @@ public(package) fun fun_yield_swept(
     });
 }
 
-/// Emits the canonical custody snapshot after a permissionless sync.
+/// Emits custody after sync, admission or removal. Only sync refreshes all pools.
 public(package) fun vault_synced(custody: VaultCustody) {
     blast_sui::blast_events::emit_event(VaultSynced { custody });
 }
@@ -413,6 +496,25 @@ public fun ledger_totals_fields(self: &LedgerTotals): (u64, u64, u64, u64) {
 /// Conservative backing of one ledger: liquid, pending principal, and active valuation.
 public fun pool_assets(self: &LedgerTotals): u64 {
     self.liquid_sui + self.pending_sui + self.active_sui
+}
+
+#[test_only]
+public fun coin_metadata_fields<CoinType>(
+    self: &CoinMetadataUpdated<CoinType>,
+): (ID, ID, String, String, String) {
+    (self.vault_id, self.currency_id, self.name, self.description, self.icon_url)
+}
+
+#[test_only]
+public fun receipt_display_fields(
+    self: &ReceiptDisplayUpdated,
+): (ID, ID, String, String, String, String) {
+    (self.vault_id, self.display_id, self.name, self.description, self.image_url, self.link)
+}
+
+#[test_only]
+public fun blast_reserve_sui(self: &VaultCustody): u64 {
+    self.blast_reserve_sui
 }
 
 #[test_only]
@@ -518,6 +620,16 @@ public fun blast_sui_deposit_claimed_fields(
 }
 
 #[test_only]
+public fun instant_minted_fields(
+    self: &BlastSuiInstantMinted,
+): (ID, u64, u64, u64, u64, u64, VaultCustody) {
+    (
+        self.pool_id, self.sui_in, self.fee_bps, self.fee_sui,
+        self.blast_out, self.delegated_sui, self.custody,
+    )
+}
+
+#[test_only]
 public fun blast_sui_deposit_cancelled_fields(
     self: &BlastSuiDepositCancelled,
 ): (ID, ID, u64, u64) {
@@ -555,3 +667,7 @@ public fun vault_synced_custody(self: &VaultSynced): VaultCustody {
 public fun pool_unwound_fields(self: &PoolUnwound): (ID, VaultCustody) {
     (self.pool_id, self.custody)
 }
+
+// === Imports ===
+
+use std::string::String;
