@@ -9,7 +9,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 
 # The body of top-level function $2 in file $1, signature included.
 function_text() {
-  sed -En "/^(public |public\\(package\\) )?fun $2[<(]/,/^}/p" "$1"
+  sed -n "/^\(public \|public(package) \)\?fun $2[<(]/,/^}/p" "$1"
 }
 
 # 1. The manifest declares exactly two dependencies: the workspace administration package
@@ -42,11 +42,10 @@ fi
 [ "$(rg '^public struct ' "$sources/blast_sui_domain.move" | sort)" == "$(printf '%s\n' \
   'public struct CancelAdmin()' \
   'public struct FeeAdmin()' \
-  'public struct MetadataAdmin()' \
   'public struct ValidatorAdmin()' | sort)" ] \
   || fail "blast_sui_domain must declare exactly the reviewed ability-free roles."
 if rg -n '^[^/]*AdminWitness<' "$sources" \
-  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|MetadataAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
+  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
   fail "Every administrator witness must name one concrete blast_sui role."
 fi
 
@@ -67,21 +66,12 @@ rg -q '^public\(package\) fun create_display\(' "$sources/deposit_receipt.move" 
   && function_text "$vault" create | grep -q 'create_display(' \
   || fail "Only vault::create may create the receipt Display."
 
-for setter in update_coin_metadata update_receipt_display; do
-  setter_body="$(function_text "$vault" "$setter")"
-  grep -Fq 'package_version: &PackageVersion<BLAST_SUI_PACKAGE>' <<<"$setter_body" \
-    && grep -Fq '_: &AdminWitness<MetadataAdmin>' <<<"$setter_body" \
-    || fail "$setter must require the current package and MetadataAdmin."
-done
-[ "$(rg -c 'AdminWitness<MetadataAdmin>' "$vault")" -eq 2 ] \
-  || fail "MetadataAdmin may correct only currency metadata and the receipt Display."
-
-# 6. Pause covers the four deposit paths, including the combined instant mask, after the
+# 6. Pause covers exactly the three deposit paths, each with its own bit, directly after the
 #    version check. Every exit stays live.
-[ "$(rg -c 'assert_not_paused\(' "$vault")" -eq 4 ] || fail "Exactly four paths may check pause."
+[ "$(rg -c 'assert_not_paused\(' "$vault")" -eq 3 ] || fail "Exactly three paths may check pause."
 [ "$(rg -l 'assert_not_paused\(' "$sources")" == "$vault" ] || fail "Only the vault may check pause."
 for pair in mint_fun_sui:fun_mint_pause_bit request_blast_sui:blast_request_pause_bit \
-  claim_blast_sui:blast_claim_pause_bit mint_blast_sui_instant:instant_mint_pause_mask; do
+  claim_blast_sui:blast_claim_pause_bit; do
   function_text "$vault" "${pair%%:*}" | grep -A1 'package_version.assert_current(constants::version!());' \
     | grep -Fq "package_version.assert_not_paused(constants::${pair##*:}!());" \
     || fail "${pair%%:*} must check ${pair##*:} directly after its version check."
@@ -91,8 +81,6 @@ done
 [ "$(rg -l 'clear_pause_bits\(' "$sources")" == "$vault" ] || fail "Only the vault may clear pause bits."
 [ "$(rg -c 'clear_pause_bits\(' "$vault")" -eq 1 ] || fail "The vault must clear pause bits once."
 unpause_body="$(function_text "$vault" unpause)"
-grep -Fq '(bits & constants::instant_mint_pause_bit!()) == 0' <<<"$unpause_body" \
-  || fail "unpause must keep the instant route locked."
 grep -Fq 'self.redeem_fee.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded fee delay."
 grep -Fq 'self.validators.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded validator delay."
 grep -Fq 'clear_pause_bits(' <<<"$unpause_body" || fail "unpause must clear through the package admin."

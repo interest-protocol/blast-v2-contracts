@@ -14,11 +14,10 @@ module blast_sui::vault;
 ///
 /// `fun_custody` backs only funSUI plus the protocol-funded rounding reserve, and
 /// `blast_custody` backs only blastSUI, including the seed shares locked at `@0x0` by `create`;
-/// blastSUI supply is therefore never zero after creation. `blast_reserve` is unpriced
-/// SUI used only to cover conversion shortfalls. `validators` lists the staking pools
+/// blastSUI supply is therefore never zero after creation. `validators` lists the staking pools
 /// users may pick: admission waits its delay and removal is immediate. `pool_rates` caches each
 /// admitted pool's last usable exchange-rate entry; its keys always equal the admitted members,
-/// and refresh can backfill a missing rate without treating it as current.
+/// and a refresh in an epoch without a usable entry keeps the conservative cached rate.
 /// `redeem_fee` is the blastSUI redemption fee; every change waits its applied delay.
 public struct Vault has key {
     id: UID,
@@ -26,8 +25,6 @@ public struct Vault has key {
     pool_rates: VecMap<ID, PoolRate>,
     fun_custody: Custody,
     blast_custody: Custody,
-    blast_reserve: Balance<SUI>,
-    instant_fee: Delayed<BlastSuiInstantFeeKey, u64>,
     redeem_fee: Delayed<RedeemFeeKey, u64>,
 }
 
@@ -36,9 +33,6 @@ public struct ValidatorKey() has copy, drop, store;
 
 /// Keys the redemption fee's delayed lifecycle.
 public struct RedeemFeeKey() has copy, drop, store;
-
-/// Identifies instant fee changes in the shared delayed-value events.
-public struct BlastSuiInstantFeeKey() has copy, drop, store;
 
 /// Type-derived key for a treasury cap owned as a discoverable child object.
 public struct TreasuryKey<phantom CoinType>() has copy, drop, store;
@@ -53,20 +47,20 @@ public struct CapabilityKey<phantom Capability>() has copy, drop, store;
 /// Both treasury caps must be empty. The first validator is admitted here, at the zero
 /// notice: its pool's validator must be active and the pool must have a usable exchange-rate
 /// entry for the current epoch.
-/// The seed funds both rounding reserves without minting shares. The fun reserve
-/// enters fun custody. The blast reserve stays separate from share pricing until
-/// drawn. The remainder must cover the native minimum stake and enters blast
-/// custody, mints one blastSUI share per MIST and is delegated here.
+/// The seed must cover the fun rounding reserve plus a blast bootstrap of at
+/// least the native minimum stake: the reserve enters fun custody as liquid
+/// protocol capital that mints nothing, and the remainder enters blast custody,
+/// mints one blastSUI share per MIST, and is delegated in this transaction.
 /// The complete minted `Coin<BLAST_SUI>` is transferred to `@0x0` here, so
 /// blastSUI supply stays permanently positive and the bootstrap backing can
 /// never be redeemed. Nothing is returned; the treasury total supply and the
 /// `VaultCreated` fact record the locked amount.
 ///
 /// Both metadata caps and the deposit-receipt display cap are sealed as children of
-/// the vault. Only MetadataAdmin may correct wallet fields. The default redemption fee
-/// applies immediately. Changes to the fee or its delay initially wait 48 hours. The
-/// validator delay starts at zero so the bootstrap can list validators. Deposits stay
-/// paused until `unpause`, which refuses while the delay is zero.
+/// the vault with no accessor. The default redemption fee applies immediately, and changes
+/// to the fee or its delay initially wait 48 hours. The validator delay starts at zero so the
+/// bootstrap can list validators; deposits stay paused until `unpause`, which refuses while
+/// it is zero.
 public fun create(
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
     system_state: &mut SuiSystemState,
@@ -88,23 +82,15 @@ public fun create(
     );
 
     let fun_reserve_sui = constants::fun_rounding_reserve_mist!();
-    let blast_reserve_sui = constants::blast_rounding_reserve_mist!();
     assert!(
-        owner_seed.value() >= constants::native_min_stake_mist!() + fun_reserve_sui + blast_reserve_sui,
+        owner_seed.value() >= constants::native_min_stake_mist!() + fun_reserve_sui,
         blast_sui::errors::bootstrap_below_native_minimum!(),
     );
 
     let mut seed = owner_seed.into_balance();
     let fun_reserve = seed.split(fun_reserve_sui);
-    let blast_reserve = seed.split(blast_reserve_sui);
     let bootstrap_sui = seed.value();
     let id = object::new(ctx);
-    let instant_fee = delayed::new(
-        BlastSuiInstantFeeKey(),
-        &id,
-        constants::default_instant_fee_bps!(),
-        constants::instant_fee_delay_ms!(),
-    );
     let redeem_fee = delayed::new(
         RedeemFeeKey(),
         &id,
@@ -118,8 +104,6 @@ public fun create(
         pool_rates: vec_map::empty(),
         fun_custody: custody::new(),
         blast_custody: custody::new(),
-        blast_reserve,
-        instant_fee,
         redeem_fee,
     };
 
@@ -150,59 +134,6 @@ public fun create(
     transfer::share_object(self);
 }
 
-/// Corrects the name, description and icon of funSUI or blastSUI. Only these
-/// two currencies have a matching sealed cap. Symbols remain fixed.
-public fun update_coin_metadata<CoinType>(
-    self: &Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<MetadataAdmin>,
-    currency: &mut Currency<CoinType>,
-    name: String,
-    description: String,
-    icon_url: String,
-) {
-    package_version.assert_current(constants::version!());
-
-    let cap = self.id.dynamic_object_field(CapabilityKey<MetadataCap<CoinType>>());
-    currency.set_name(cap, name);
-    currency.set_description(cap, description);
-    currency.set_icon_url(cap, icon_url);
-
-    events::coin_metadata_updated<CoinType>(
-        self.id.to_inner(),
-        object::id(currency),
-        name,
-        description,
-        icon_url,
-    );
-}
-
-/// Corrects the shared receipt Display without changing any outstanding receipt.
-public fun update_receipt_display(
-    self: &Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<MetadataAdmin>,
-    display: &mut Display<BlastSuiDepositReceipt>,
-    name: String,
-    description: String,
-    image_url: String,
-    link: String,
-) {
-    package_version.assert_current(constants::version!());
-
-    let cap = self.id.dynamic_object_field(CapabilityKey<DisplayCap<BlastSuiDepositReceipt>>());
-    deposit_receipt::configure_display(display, cap, vector[name, description, image_url, link]);
-
-    events::receipt_display_updated(
-        self.id.to_inner(),
-        object::id(display),
-        name,
-        description,
-        image_url,
-        link,
-    );
-}
-
 /// Mints funSUI one-to-one for SUI held in fun custody, delegating it to the picked pool.
 ///
 /// The pick directs only this deposit: up to `sui_in`, keeping the reserve liquid, is staked
@@ -222,7 +153,7 @@ public fun mint_fun_sui(
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
-    self.assert_deposit_pool(&pool_id);
+    self.assert_accepted(&pool_id);
 
     self.fun_custody.deposit(sui_in.into_balance());
     let fun_coin = self.treasury_cap_mut<FUN_SUI>().mint(amount, ctx);
@@ -293,7 +224,7 @@ public fun request_blast_sui(
         blast_sui::errors::blast_deposit_below_native_minimum!(),
     );
     self.refresh(system_state, ctx);
-    self.assert_deposit_pool(&pool_id);
+    self.assert_accepted(&pool_id);
 
     let validator = system_state.validator_address_by_pool_id(&pool_id);
     let staked_sui = system_state.request_add_stake_non_entry(sui_in, validator, ctx);
@@ -317,9 +248,9 @@ public fun request_blast_sui(
 /// Consumes an activated receipt and mints blastSUI at the current fair rate.
 ///
 /// The receipt's native stake is external to blast custody until this call.
-/// Live pools need current rates. A departed pool can contribute its final valuation
-/// once all rewards are accounted for. A receipt from a departed or removed pool
-/// can still be cancelled through `deposit_receipt::cancel`.
+/// Existing holders therefore keep every reward earned before its activation. Every admitted
+/// pool must have a current rate: a stale one understates blast assets and would over-mint.
+/// A removed pool's receipt cannot be claimed; `deposit_receipt::cancel` stays open.
 public fun claim_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -339,8 +270,8 @@ public fun claim_blast_sui(
 
     self.refresh(system_state, ctx);
     let pool_id = receipt.pool_id();
-    self.assert_deposit_pool(&pool_id);
-    assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
+    self.assert_accepted(&pool_id);
+    assert!(self.has_every_rate_at(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
     let (receipt_id, principal_sui) = (receipt.id(), receipt.principal_sui());
     let active_stake = system_state.convert_to_fungible_staked_sui(
@@ -375,65 +306,12 @@ public fun claim_blast_sui(
     blast_coin
 }
 
-/// Mints immediately for a fee retained by pre-existing shares, including locked seed.
-/// The caller sets `min_blast_out` on shares after the applied fee and rounding.
-/// This package keeps the dedicated pause bit set. Only test fixtures start unpaused.
-/// Current rates settle posted rewards. They cannot bound the next epoch's rewards.
-public fun mint_blast_sui_instant(
-    self: &mut Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    system_state: &mut SuiSystemState,
-    pool_id: ID,
-    sui_in: Coin<SUI>,
-    min_blast_out: u64,
-    ctx: &mut TxContext,
-): Coin<BLAST_SUI> {
-    package_version.assert_current(constants::version!());
-    package_version.assert_not_paused(constants::instant_mint_pause_mask!());
-
-    let amount = sui_in.value();
-    assert!(
-        amount >= constants::native_min_stake_mist!(),
-        blast_sui::errors::blast_deposit_below_native_minimum!(),
-    );
-    let fee_bps = self.instant_fee.value();
-    self.refresh(system_state, ctx);
-    self.assert_deposit_pool(&pool_id);
-    assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
-
-    let (fee, blast_out) = math::instant_mint_quote(
-        amount,
-        self.blast_custody.assets(),
-        self.treasury_cap<BLAST_SUI>().total_supply(),
-        fee_bps,
-    );
-    assert!(blast_out >= min_blast_out, blast_sui::errors::slippage_exceeded!());
-
-    // The price already includes the fee. Book the gross input exactly once.
-    self.blast_custody.deposit(sui_in.into_balance());
-    let coin = self.treasury_cap_mut<BLAST_SUI>().mint(blast_out, ctx);
-    let delegated = self.blast_custody.stake_pick(
-        system_state,
-        &pool_id,
-        self.pool_rates[&pool_id],
-        amount,
-        0,
-        ctx,
-    );
-    self.stake_idle(system_state, ctx);
-
-    events::blast_sui_instant_minted(
-        pool_id, amount, fee_bps, fee, blast_out, delegated, self.custody(),
-    );
-    coin
-}
-
 /// Adds external SUI rewards to blast custody without minting blastSUI.
 ///
 /// The donation increases assets per existing share, including the permanently
 /// locked bootstrap shares. Anyone may donate; the caller receives no receipt,
-/// shares, or withdrawal authority. Idle donations are delegated to live pools
-/// with a current rate and remain liquid otherwise.
+/// shares, or withdrawal authority. Idle donations are delegated to pools with a
+/// current rate and remain liquid otherwise.
 public fun donate_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -455,7 +333,9 @@ public fun donate_sui(
 
 /// Adds SUI to fun custody without refreshing, minting, or delegating.
 ///
-/// A top-up can restore 1:1 backing even while a refresh would abort. While fun
+/// This is the recovery path for `fun_backing_below_supply`: every other entry point
+/// refreshes first and aborts while fun custody is below the funSUI supply, so a top-up
+/// that must not depend on that check restores 1:1 backing for every later call. While fun
 /// custody holds active stake, the top-up must exceed the gap by more than
 /// `fun_exit_low_water_mist`, so the next refresh skips the protective
 /// unwind, whose rounding could drop custody below the supply again. A smaller top-up loses
@@ -481,9 +361,9 @@ public fun top_up_fun_reserve(
 ///
 /// Every redemption is partial against the total supply because the locked
 /// seed shares can never be presented, so every redemption pays the applied
-/// redemption fee, which stays in blast custody. The deposit pause does not
-/// affect redemption. Pricing waits for active rates to be checked and for
-/// pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
+/// redemption fee, which stays in blast custody. Redemptions never pause. The
+/// quote uses the cached conservative valuation, so the caller's `min_sui_out`
+/// is its protection during a safe-mode epoch.
 public fun redeem_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -497,8 +377,6 @@ public fun redeem_blast_sui(
     let shares = blast_in.value();
     assert!(shares > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
-
-    assert!(self.has_redemption_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
     let (gross_sui, fee_sui, net_sui) = math::blast_redemption_quote(
         shares,
@@ -518,45 +396,6 @@ public fun redeem_blast_sui(
     events::blast_sui_redeemed(shares, gross_sui, fee_sui, net_sui, self.custody());
 
     sui_out.into_coin(ctx)
-}
-
-/// Schedules an instant fee of 1 to 100 basis points. Replacement restarts the fixed wait.
-public fun schedule_instant_fee(
-    self: &mut Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<FeeAdmin>,
-    fee_bps: u64,
-    clock: &Clock,
-) {
-    package_version.assert_current(constants::version!());
-
-    assert!(
-        fee_bps > 0 && fee_bps <= constants::max_instant_fee_bps!(),
-        blast_sui::errors::invalid_instant_fee!(),
-    );
-    self.instant_fee.schedule_value(fee_bps, clock);
-}
-
-/// Anyone may apply a ready instant fee. This leaves every pause bit unchanged.
-public fun apply_instant_fee(
-    self: &mut Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    clock: &Clock,
-) {
-    package_version.assert_current(constants::version!());
-
-    self.instant_fee.apply(clock);
-}
-
-/// Cancels an instant fee proposal at any time before application.
-public fun cancel_instant_fee(
-    self: &mut Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<CancelAdmin>,
-) {
-    package_version.assert_current(constants::version!());
-
-    self.instant_fee.cancel();
 }
 
 /// Schedules a redemption fee of at most `max_redeem_fee_bps` and the delay in force once it
@@ -654,9 +493,9 @@ public fun cancel_validator(
 
 /// Removes a validator immediately, because reducing risk is never delayed.
 ///
-/// Discards a pending admission or unwinds only this member into liquid SUI.
-/// Other pools keep their cached rates. A later sync can delegate the proceeds.
-/// Removal during safe mode can forfeit deferred rewards.
+/// A member's positions unwind in this call and its SUI re-delegates to the remaining members;
+/// a pending admission is discarded. Removal during safe mode can forfeit deferred rewards.
+/// A member that the refresh itself finds departed is already gone, and the call succeeds.
 public fun remove_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -667,12 +506,21 @@ public fun remove_validator(
 ) {
     package_version.assert_current(constants::version!());
 
-    if (self.validators.is_pending(&pool_id)) {
+    let is_pending = self.validators.is_pending(&pool_id);
+    assert!(
+        is_pending || self.validators.contains(&pool_id),
+        blast_sui::errors::validator_not_accepted!(),
+    );
+    self.refresh(system_state, ctx);
+
+    if (is_pending) {
         self.validators.remove(pool_id);
-    } else {
-        self.assert_accepted(&pool_id);
+    } else if (self.validators.contains(&pool_id)) {
         self.retire_pool(system_state, pool_id, ctx);
+        self.protect_fun_exit_liquidity(system_state, ctx);
+        self.assert_fun_backed();
     };
+    self.stake_idle(system_state, ctx);
 
     events::vault_synced(self.custody());
 }
@@ -712,8 +560,8 @@ public fun cancel_validator_delay(
     self.validators.cancel_delay();
 }
 
-/// Releases ordinary deposits once every delay is guarded. This version cannot
-/// open instant issuance, even as part of a larger mask. Exits have no pause bit.
+/// Releases deposit pause `bits` once every delay is guarded. Exits have no pause bit, so
+/// this never gates them.
 public fun unpause(
     self: &Vault,
     package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>,
@@ -724,50 +572,15 @@ public fun unpause(
     package_version.assert_current(constants::version!());
 
     assert!(
-        (bits & constants::instant_mint_pause_bit!()) == 0,
-        blast_sui::errors::instant_mint_locked!(),
-    );
-    assert!(
         self.redeem_fee.is_guarded() && self.validators.is_guarded(),
         blast_sui::errors::unguarded_delay!(),
-    );
-
-    let policy = package_admin.upgrade_policy();
-    assert!(
-        policy.is_none() || *policy.borrow() == sui::package::compatible_policy(),
-        blast_sui::errors::incompatible_upgrade_policy!(),
     );
 
     package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits);
 }
 
-/// Anyone may retry one departed pool in isolation. Keep its membership
-/// and both ledgers intact if the framework cannot pay its rewards.
-public fun retire_departed_validator(
-    self: &mut Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    system_state: &mut SuiSystemState,
-    pool_id: ID,
-    ctx: &mut TxContext,
-) {
-    package_version.assert_current(constants::version!());
-
-    self.assert_accepted(&pool_id);
-    let validator = system_state.validator_address_by_pool_id(&pool_id);
-    let epoch = ctx.epoch();
-    assert!(
-        self.pool_rates[&pool_id].is_departed()
-            || !system_state.active_validator_addresses_ref().contains(&validator)
-            || (system_state.exchange_rate_at(&pool_id, epoch).is_none()
-                && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some())),
-        blast_sui::errors::validator_still_active!(),
-    );
-
-    self.retire_pool(system_state, pool_id, ctx);
-}
-
-/// Marks departures without redeeming those positions, refreshes both ledgers, sweeps fun yield
-/// and delegates idle SUI to eligible pools. Anyone can call this function.
+/// Permissionless refresh: retires departed pools, converts activated stake,
+/// revalues both ledgers, sweeps fun yield, and delegates idle SUI.
 public fun sync(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -791,7 +604,7 @@ fun add_treasury_cap<CoinType>(
     self.id.add_dynamic_object_field(TreasuryKey<CoinType>(), treasury_cap);
 }
 
-/// Keeps the capability in the vault for read-only borrowing during corrections.
+/// Seals one package capability; nothing reads it on chain, so it has no accessor.
 fun add_capability<Capability: key + store>(self: &mut Vault, capability: Capability) {
     self.id.add_dynamic_object_field(CapabilityKey<Capability>(), capability);
 }
@@ -841,7 +654,6 @@ fun retire_pool(
     self.blast_custody.retire_position(system_state, &pool_id, ctx);
     self.validators.remove(pool_id);
     self.pool_rates.remove(&pool_id);
-    self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
 }
@@ -849,18 +661,20 @@ fun retire_pool(
 /// Brings both ledgers to the current epoch, then settles fun yield and exit liquidity.
 fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.refresh_pools(system_state, ctx);
-    self.resolve_receipts(system_state, ctx);
+    self.resolve_all_fun_receipts(system_state, ctx);
 
     self.sweep_fun_yield(ctx);
     self.protect_fun_exit_liquidity(system_state, ctx);
     self.assert_fun_backed();
 }
 
-/// Record departures without attempting a native withdrawal. A validator can rejoin
-/// at the same address with a new pool. A missing entry for the old pool identifies
-/// that case when another pool has an entry. Safe mode alone proves no departure.
-/// A zero entry counts as present for this check, even though it cannot price stake.
-fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &TxContext) {
+/// Retires every departed pool and applies each remaining pool's current rate.
+///
+/// A pool has departed when its validator address left the active set, or when it has no raw
+/// entry this epoch while some tracked pool has one: only safe mode leaves every pool without
+/// an entry, so a lone gap means the address now belongs to a different pool. A zero entry is
+/// present but unusable, so it is not departure.
+fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     let epoch = ctx.epoch();
     let active = system_state.active_validator_addresses_ref();
     let pools = self.pool_rates.keys();
@@ -870,67 +684,43 @@ fun refresh_pools(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &TxC
     pools.do!(|pool_id| {
         let entry = entries.remove(0);
         let validator = system_state.validator_address_by_pool_id(&pool_id);
-        let departed = self.pool_rates[&pool_id].is_departed()
-            || !active.contains(&validator)
-            || (entry.is_none() && has_some_entry);
-        self.refresh_pool(system_state, pool_id, entry, departed, epoch);
+        if (!active.contains(&validator) || (entry.is_none() && has_some_entry)) {
+            self.retire_pool(system_state, pool_id, ctx);
+        } else {
+            self.refresh_pool(system_state, pool_id, entry, ctx);
+        };
     });
 }
 
-/// Use a departed pool's final rate for accounting only. Sui can record that rate
-/// in the same epoch that it deactivates the pool.
+/// Applies a usable entry, activates arrived blast receipts, and revalues both positions.
+///
+/// A missing or empty entry keeps the cached rate, which never exceeds the live rate because
+/// pool rates only grow.
 fun refresh_pool(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     pool_id: ID,
     entry: Option<PoolRate>,
-    departed: bool,
-    now: u64,
+    ctx: &mut TxContext,
 ) {
-    let mut rate = self.pool_rates[&pool_id];
-    let through = if (is_usable_entry(&entry)) {
-        rate = entry.destroy_some();
-        now
-    } else {
-        let start = rate.checked_through_epoch();
-        let end = start + now.saturating_sub(start).min(constants::rate_lookback_epochs!());
-        let mut cursor = end;
-        while (cursor > start) {
-            if (cursor < now) {
-                let previous = system_state.exchange_rate_at(&pool_id, cursor);
-                if (is_usable_entry(&previous)) {
-                    rate = previous.destroy_some();
-                    break
-                };
-            };
-            cursor = cursor - 1;
-        };
-        end
+    if (is_usable_entry(&entry)) {
+        *&mut self.pool_rates[&pool_id] = entry.destroy_some();
+        self.blast_custody.activate_pending(system_state, &pool_id, ctx);
     };
-    rate.record_refresh(through, departed);
-    *&mut self.pool_rates[&pool_id] = rate;
+
+    let rate = self.pool_rates[&pool_id];
     self.fun_custody.revalue(&pool_id, rate);
     self.blast_custody.revalue(&pool_id, rate);
 }
 
-/// Budget conversions only after all existing positions have been revalued.
-fun resolve_receipts(
+/// Resolves arrived fun receipts of every pool with a current rate.
+fun resolve_all_fun_receipts(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     ctx: &mut TxContext,
 ) {
-    let blast_supply = self.treasury_cap<BLAST_SUI>().total_supply();
     self.pool_rates.keys().do!(|pool_id| {
-        let rate = self.pool_rates[&pool_id];
-        if (rate.is_live_at(ctx.epoch())) {
-            self.blast_custody.activate_pending(
-                system_state,
-                &pool_id,
-                rate,
-                blast_supply,
-                &mut self.blast_reserve,
-                ctx,
-            );
+        if (self.pool_rates[&pool_id].epoch() == ctx.epoch()) {
             self.resolve_fun_receipts(system_state, pool_id, ctx);
         };
     });
@@ -948,7 +738,7 @@ fun resolve_fun_receipts(
 ) {
     let epoch = ctx.epoch();
     let rate = self.pool_rates[&pool_id];
-    let loss_bound = math::conversion_loss_bound_up(rate.sui(), rate.pool_tokens());
+    let loss_bound = math::fun_conversion_loss_bound_up(rate.sui(), rate.pool_tokens());
 
     loop {
         let fun_activation_epoch = self.fun_custody.oldest_pending_activation_epoch(&pool_id);
@@ -961,7 +751,8 @@ fun resolve_fun_receipts(
             buffer >= loss_bound
                 && buffer - loss_bound > constants::fun_exit_low_water_mist!()
         ) {
-            self.fun_custody.activate_oldest_pending(system_state, &pool_id, rate, ctx);
+            self.fun_custody.activate_oldest_pending(system_state, &pool_id, ctx);
+            self.fun_custody.revalue(&pool_id, rate);
         } else if (activation_epoch < epoch) {
             // Withdrawing during the activation epoch forfeits that epoch's
             // reward. Withdrawing during safe mode can also forfeit deferred
@@ -1026,21 +817,21 @@ fun sweep_fun_yield(self: &mut Vault, ctx: &mut TxContext) {
 /// Moves one pool's active tokens worth at most the live surplus; returns their value.
 fun sweep_pool_yield(self: &mut Vault, pool_id: ID, retained: u64, ctx: &mut TxContext): u64 {
     let rate = self.pool_rates[&pool_id];
-    let held = self.fun_custody.active_pool_tokens(&pool_id);
-    let pool_tokens = math::sweepable_tokens(
-        held, self.fun_custody.assets().saturating_sub(retained), rate.sui(), rate.pool_tokens(),
-    );
+    let pool_tokens = math::pool_tokens_at_rate_down(
+        self.fun_custody.assets().saturating_sub(retained),
+        rate.sui(),
+        rate.pool_tokens(),
+    ).min(self.fun_custody.active_pool_tokens(&pool_id));
     if (pool_tokens == 0) return 0;
 
-    let before = self.fun_custody.assets();
     self
         .fun_custody
         .transfer_active_tokens(&mut self.blast_custody, &pool_id, pool_tokens, rate, ctx);
 
-    before - self.fun_custody.assets()
+    math::sui_at_rate_down(pool_tokens, rate.sui(), rate.pool_tokens())
 }
 
-/// Delegates both ledgers' idle SUI across live pools with a current rate.
+/// Delegates both ledgers' idle SUI across the pools with a current rate.
 ///
 /// Fun custody keeps the rounding reserve liquid; blast custody stakes
 /// everything. Safe mode can temporarily leave new SUI liquid; the next normal
@@ -1067,55 +858,16 @@ fun protect_fun_exit_liquidity(
     if (fun_supply == 0 || !self.fun_custody.has_active_stake()) return;
     if (self.fun_backing_buffer() > constants::fun_exit_low_water_mist!()) return;
 
-    // A departed pool can require an isolated native redemption. Never
-    // invoke that redemption from a global low-water refresh.
-    self.fun_custody.unwind_current(system_state, &self.pool_rates, ctx);
+    self.fun_custody.unwind(system_state, ctx);
 }
 
 fun assert_accepted(self: &Vault, pool_id: &ID) {
     assert!(self.validators.contains(pool_id), blast_sui::errors::validator_not_accepted!());
 }
 
-/// Membership persists until retirement, but deposits stop at confirmed departure.
-fun assert_deposit_pool(self: &Vault, pool_id: &ID) {
-    self.assert_accepted(pool_id);
-    assert!(!self.pool_rates[pool_id].is_departed(), blast_sui::errors::validator_not_accepted!());
-}
-
-/// Pending principal can hide rewards earned after activation on either ledger.
-fun has_pending_before(self: &Vault, pool_id: &ID, epoch: u64): bool {
-    self.blast_custody.has_pending_before(pool_id, epoch)
-        || self.fun_custody.has_pending_before(pool_id, epoch)
-}
-
-/// A completed search bounds rewards by the latest usable rate, even in safe mode.
-/// Until then, only pools without active stake or potentially earned rewards are safe.
-fun has_redemption_rates(self: &Vault, epoch: u64): bool {
-    self.pool_rates.keys().all!(|id| {
-        let rate = self.pool_rates[id];
-        if (rate.checked_through_epoch() == epoch) {
-            !self.has_pending_before(id, rate.epoch())
-        } else {
-            self.blast_custody.active_pool_tokens(id) == 0
-                && self.fun_custody.active_pool_tokens(id) == 0
-                && !self.has_pending_before(id, epoch)
-        }
-    })
-}
-
-/// A departed pool earns no more rewards. Its final rate prices active tokens once
-/// the search is complete. Pending stake is booked at principal, so an earlier
-/// activation could hide rewards and over-mint shares until retirement.
-fun has_claim_rates(self: &Vault, epoch: u64): bool {
-    self.pool_rates.keys().all!(|id| {
-        let rate = self.pool_rates[id];
-        if (rate.is_departed()) {
-            rate.checked_through_epoch() == epoch
-                && !self.has_pending_before(id, rate.epoch())
-        } else {
-            rate.epoch() == epoch
-        }
-    })
+/// Whether every admitted pool's rate was read at `epoch`.
+fun has_every_rate_at(self: &Vault, epoch: u64): bool {
+    self.pool_rates.keys().all!(|pool_id| self.pool_rates[pool_id].epoch() == epoch)
 }
 
 /// Fun custody's conservative assets must cover the exact 1:1 funSUI claim.
@@ -1147,7 +899,6 @@ fun custody(self: &Vault): events::VaultCustody {
     events::vault_custody(
         self.fun_custody.liquid_sui(),
         self.blast_custody.liquid_sui(),
-        self.blast_reserve.value(),
         pools,
         self.treasury_cap<FUN_SUI>().total_supply(),
         self.treasury_cap<BLAST_SUI>().total_supply(),
@@ -1270,7 +1021,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::BLAST_SUI,
-    blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorAdmin},
+    blast_sui_domain::{CancelAdmin, FeeAdmin, ValidatorAdmin},
     blast_sui_package::{BLAST_SUI_PACKAGE, package_witness},
     constants,
     custody::{Self, Custody, PoolRate},
@@ -1280,14 +1031,11 @@ use blast_sui::{
     math,
 };
 
-use std::string::String;
-
 use sui::{
-    balance::Balance,
     clock::Clock,
     coin::{Coin, TreasuryCap},
-    coin_registry::{Currency, MetadataCap},
-    display_registry::{Display, DisplayCap, DisplayRegistry},
+    coin_registry::MetadataCap,
+    display_registry::DisplayRegistry,
     dynamic_object_field,
     sui::SUI,
     vec_map::{Self, VecMap},

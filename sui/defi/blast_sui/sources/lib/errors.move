@@ -23,7 +23,7 @@ const EZeroBlastShares: u64 = 2;
 const EZeroSuiRedemption: u64 = 3;
 
 #[test_only]
-/// The pool is unlisted or a deposit targets a confirmed departure.
+/// The picked validator pool is not admitted by the vault.
 const EValidatorNotAccepted: u64 = 4;
 
 #[test_only]
@@ -39,7 +39,7 @@ const ENonzeroInitialSupply: u64 = 6;
 const ESlippageExceeded: u64 = 7;
 
 #[test_only]
-/// Eligible positions and liquid SUI cannot cover the requested amount.
+/// Native redemption returned less SUI than the custody ledger's conservative valuation.
 const EInsufficientNativeRedemption: u64 = 8;
 
 #[test_only]
@@ -59,7 +59,7 @@ const ERedeemFeeAboveMaximum: u64 = 11;
 const EFunBackingBelowSupply: u64 = 12;
 
 #[test_only]
-/// A required rate or pending reward remains unsettled.
+/// A staking pool has no usable exchange-rate entry for the current epoch.
 const EStaleExchangeRate: u64 = 13;
 
 #[test_only]
@@ -89,21 +89,6 @@ const EUnguardedDelay: u64 = 19;
 #[test_only]
 /// Admitted and pending validators already fill the hard cap.
 const EMaxValidatorsReached: u64 = 20;
-
-#[test_only]
-/// Permissionless retirement requires a departed validator.
-const EValidatorStillActive: u64 = 21;
-
-#[test_only]
-const EIncompatibleUpgradePolicy: u64 = 22;
-
-#[test_only]
-/// The instant fee must be between 1 and 100 basis points.
-const EInvalidInstantFee: u64 = 23;
-
-#[test_only]
-/// This package keeps the instant route closed pending review of reward ownership.
-const EInstantMintLocked: u64 = 24;
 
 macro public(package) fun zero_amount(): u64 { 0 }
 
@@ -146,11 +131,3 @@ macro public(package) fun wrong_delegation_pool(): u64 { 18 }
 macro public(package) fun unguarded_delay(): u64 { 19 }
 
 macro public(package) fun max_validators_reached(): u64 { 20 }
-
-macro public(package) fun validator_still_active(): u64 { 21 }
-
-macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
-
-macro public(package) fun invalid_instant_fee(): u64 { 23 }
-
-macro public(package) fun instant_mint_locked(): u64 { 24 }

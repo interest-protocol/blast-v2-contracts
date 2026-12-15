@@ -2,11 +2,9 @@
 //! each changed entry point's result feeds a later command, and each misuse rolls back.
 
 use anyhow::Result;
-use blast_launchpad_ptb_tests::{Expected, Harness, Outcome, blast_sui::*, call, test_work_dir};
+use blast_launchpad_ptb_tests::{Harness, Outcome, blast_sui::*, call, test_work_dir};
 use sui_types::{
-    SUI_COIN_REGISTRY_OBJECT_ID, SUI_FRAMEWORK_PACKAGE_ID, TypeTag,
-    base_types::ObjectID, effects::TransactionEffectsAPI, gas_coin::MIST_PER_SUI,
-    parse_sui_type_tag, transaction::{ObjectArg, ProgrammableTransaction},
+    TypeTag, effects::TransactionEffectsAPI, gas_coin::MIST_PER_SUI,
     programmable_transaction_builder::ProgrammableTransactionBuilder,
 };
 
@@ -45,74 +43,6 @@ fn emitted(outcome: &Outcome, name: &str) -> usize {
 fn assert_failed_with(outcome: &Outcome, expected: &str) {
     let status = format!("{:?}", outcome.effects.status());
     assert!(status.contains(expected), "expected {expected}, got {status}");
-}
-
-fn register_coin(h: &mut Harness, pending: ObjectID, coin: &TypeTag) -> Result<ObjectID> {
-    let mut b = ProgrammableTransactionBuilder::new();
-    let registry = b.obj(h.shared(SUI_COIN_REGISTRY_OBJECT_ID, true))?;
-    let receiving = b.obj(ObjectArg::Receiving(h.object(pending).compute_object_reference()))?;
-    call(
-        &mut b, SUI_FRAMEWORK_PACKAGE_ID, "coin_registry", "finalize_registration",
-        vec![coin.clone()], vec![registry, receiving],
-    );
-    let outcome = h.execute(b.finish())?;
-    outcome.assert_success();
-    Ok(outcome.created(h, "coin_registry", "Currency")[0])
-}
-
-#[test]
-fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display() -> Result<()> {
-    let (mut h, stack, _) = deploy("blast_sui_metadata")?;
-    let package_type = |name: &str| parse_sui_type_tag(&format!("{}::{name}", stack.package));
-    let fun = package_type("fun_sui::FUN_SUI")?;
-    let blast = package_type("blast_sui::BLAST_SUI")?;
-    let currencies = [
-        (register_coin(&mut h, stack.pending_fun_currency, &fun)?, fun),
-        (register_coin(&mut h, stack.pending_blast_currency, &blast)?, blast),
-    ];
-    let role = package_type("blast_sui_domain::MetadataAdmin")?;
-    let correct = |h: &Harness, cap: ObjectID| -> Result<ProgrammableTransaction> {
-        let mut b = ProgrammableTransactionBuilder::new();
-        let witness = h.sign_in_as(&mut b, stack.admin, &stack.admin_publication, cap, role.clone())?;
-        let vault = b.obj(h.shared(stack.vault, false))?;
-        let version = b.obj(h.shared(stack.version, false))?;
-        let description = b.pure(b"Corrected description".to_vec())?;
-        let image = b.pure(b"https://www.blast.fun/icon.png".to_vec())?;
-        for (id, ty) in &currencies {
-            let currency = b.obj(h.shared(*id, true))?;
-            let name = b.pure(b"Updated coin".to_vec())?;
-            call(
-                &mut b, stack.package, "vault", "update_coin_metadata", vec![ty.clone()],
-                vec![vault, version, witness, currency, name, description, image],
-            );
-        }
-        let display = b.obj(h.shared(stack.receipt_display, true))?;
-        let receipt_name = b.pure(b"Receipt".to_vec())?;
-        let link = b.pure(b"https://www.blast.fun/deposits".to_vec())?;
-        call(
-            &mut b, stack.package, "vault", "update_receipt_display", vec![],
-            vec![vault, version, witness, display, receipt_name, description, image, link],
-        );
-        Ok(b.finish())
-    };
-
-    let before = h.contents(stack.vault);
-    let denied = correct(&h, stack.admin_cap)?;
-    h.assert_rolled_back(
-        denied,
-        Expected::Abort { package: stack.admin, module: "blast_acl", code: 5 }, // EAdminRoleNotGranted
-        &[stack.admin_cap, stack.vault, stack.receipt_display, currencies[0].0, currencies[1].0],
-        &[h.sender],
-    )?;
-
-    let cap = h.grant_roles(stack.admin, &stack.admin_publication, std::slice::from_ref(&role))?;
-    let authorized = correct(&h, cap)?;
-    let updated = h.execute(authorized)?;
-    updated.assert_success();
-    assert_eq!(emitted(&updated, "CoinMetadataUpdated"), 2);
-    assert_eq!(emitted(&updated, "ReceiptDisplayUpdated"), 1);
-    assert_eq!(h.contents(stack.vault), before);
-    Ok(())
 }
 
 #[test]
@@ -184,31 +114,6 @@ fn a_minted_coin_feeds_a_redemption_in_one_ptb() -> Result<()> {
 }
 
 #[test]
-fn instant_mint_stays_paused_after_bootstrap_and_rolls_back_the_whole_transaction() -> Result<()> {
-    let (mut h, stack, pools) = deploy("blast_sui_instant_locked")?;
-    let mut b = ProgrammableTransactionBuilder::new();
-    let (vault, version, system) = stack.inputs(&h, &mut b)?;
-    // Include a preceding accounting change to check transaction-wide rollback.
-    let top_up = split_gas(&mut b, 1)?;
-    call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
-    let pool = b.pure(pools[0].pool_id)?;
-    let deposit = split_gas(&mut b, MIST_PER_SUI)?;
-    let minimum = b.pure(1u64)?;
-    let shares = call(
-        &mut b, stack.package, "vault", "mint_blast_sui_instant", vec![],
-        vec![vault, version, system, pool, deposit, minimum],
-    );
-    b.transfer_arg(h.sender, shares);
-    h.assert_rolled_back(
-        b.finish(),
-        Expected::Abort { package: stack.admin, module: "package_version", code: 21 }, // EPaused
-        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
-        &[h.sender],
-    )?;
-    Ok(())
-}
-
-#[test]
 fn misuse_rolls_back_and_leaves_the_vault_unchanged() -> Result<()> {
     let (mut h, stack, pools) = deploy("blast_sui_negatives")?;
     let before = h.contents(stack.vault);
@@ -254,18 +159,11 @@ fn a_departed_validator_leaves_the_list_and_the_rest_keep_running() -> Result<()
 
     let synced = stack.sync(&mut h)?;
     synced.assert_success();
-    assert_eq!(emitted(&synced, "PoolUnwound"), 0);
+    assert_eq!(emitted(&synced, "PoolUnwound"), 1);
 
     let departed = stack.mint_and_keep(&mut h, pools[1].pool_id, 2 * MIST_PER_SUI)?;
     assert_failed_with(&departed, "MoveAbort");
     stack.mint_and_keep(&mut h, pools[2].pool_id, 2 * MIST_PER_SUI)?.assert_success();
-
-    let retired = stack.retire_departed(&mut h, pools[1].pool_id)?;
-    retired.assert_success();
-    assert_eq!(emitted(&retired, "PoolUnwound"), 1);
-    let retry = stack.retire_departed(&mut h, pools[1].pool_id)?;
-    assert_failed_with(&retry, "MoveAbort");
-    stack.sync(&mut h)?.assert_success();
 
     Ok(())
 }

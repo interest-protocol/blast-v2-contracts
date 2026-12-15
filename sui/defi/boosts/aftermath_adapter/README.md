@@ -120,7 +120,7 @@ stays segregated in the vault with no holder or admin withdrawal path, including
 after the last holder exits. The adapter remains upgradeable; upgrade
 governance is a trust assumption.
 See [ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md)
-and [proposed ADR 0144](../../../../docs/decisions/0144-boosts-closure-and-venue-recovery.md).
+and [proposed ADR 0148](../../../../docs/decisions/0148-boosts-closure-and-venue-recovery.md).
 
 `vault::redeem_shutdown` burns native eligible shares and returns local
 `Coin<Collateral>` without venue access or fees. Locked seed is excluded from

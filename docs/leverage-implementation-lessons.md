@@ -327,7 +327,7 @@ A terminal payout denominator that excludes inaccessible seed shares is safe
 only under its intended shutdown authority. Reusing it for permissionless entry
 can let a caller mint, redeem nearly everything and claim the seed plus reserves
 with one remaining share. Prove the exact largest accessible burn is blocked,
-then segregate the seed fraction of all recovered cash. Under proposed ADR 0144,
+then segregate the seed fraction of all recovered cash. Under proposed ADR 0148,
 the reserve is priced into each mint and participates in the split.
 Rounding must favor the protected allocation, including the final claimant.
 The protected allocation stays locked after all claims; legacy administrator

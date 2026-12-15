@@ -291,25 +291,13 @@ blast_sui_current = 'package_version.assert_current(constants::version!());'
 for name, bit in [('mint_fun_sui', 'fun_mint'), ('request_blast_sui', 'blast_request'), ('claim_blast_sui', 'blast_claim')]:
     assert blast_sui_vault[name][1].startswith(
         f'{blast_sui_current} package_version.assert_not_paused(constants::{bit}_pause_bit!());'), name
-assert blast_sui_vault['mint_blast_sui_instant'][1].startswith(
-    f'{blast_sui_current} package_version.assert_not_paused(constants::instant_mint_pause_mask!());')
-for phase, role, action in [('schedule', 'FeeAdmin', 'schedule_value(fee_bps, clock)'),
-                            ('apply', None, 'apply(clock)'), ('cancel', 'CancelAdmin', 'cancel()')]:
-    signature, body = blast_sui_vault[f'{phase}_instant_fee']
-    assert body.startswith(blast_sui_current) and 'delay_ms' not in signature, signature
-    if role:
-        require(signature, f'&AdminWitness<{role}>')
-    else:
-        assert 'AdminWitness' not in signature, signature
-    require(body, f'self.instant_fee.{action}')
 for name, (_, body) in blast_sui_vault.items():
-    if name not in ('mint_fun_sui', 'request_blast_sui', 'claim_blast_sui', 'mint_blast_sui_instant'):
+    if name not in ('mint_fun_sui', 'request_blast_sui', 'claim_blast_sui'):
         assert 'assert_not_paused' not in body, name
 signature, body = blast_sui_vault['unpause']
 require(signature, '&AdminWitness<UnpauseAdmin<BLAST_SUI_PACKAGE>>', '&PackageAdmin<BLAST_SUI_PACKAGE>',
         'package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>')
 assert body.startswith(blast_sui_current), body
-assert body.index('(bits & constants::instant_mint_pause_bit!()) == 0') < body.index('clear_pause_bits('), body
 assert body.index('self.redeem_fee.is_guarded()') < body.index('clear_pause_bits('), body
 assert body.index('self.validators.is_guarded()') < body.index('clear_pause_bits('), body
 require(body, 'package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits)')

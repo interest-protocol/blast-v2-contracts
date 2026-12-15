@@ -1048,7 +1048,7 @@ protected_seed = actual_recovered_cash - terminal_cash
 Only the seed fraction stays in the adapter's `protected_cash`, including
 after all holder claims. There is no holder or admin withdrawal path.
 Losses can exhaust the recovery. Upgrade governance remains a trust assumption.
-See proposed ADR 0144.
+See proposed ADR 0148.
 
 A closed-market direct close books funding at the enabled settlement
 collateral price before finalization. Attributable earlier funding and the
