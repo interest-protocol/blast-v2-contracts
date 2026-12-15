@@ -5,9 +5,10 @@ a zero-supply [ERC-20](src/RobinhoodCoin.sol), a Wormhole NTT manager and one
 Wormhole transceiver in a single transaction. The market address is also the
 [permanent receiver](src/PermanentPosition.sol) for the Uniswap V3 position.
 
-**Release status** — Source only. No live market is authorized. A Sui metadata
-edit can still prevent redemption. Prove a safe return path before accepting
-donations, buying inventory, deploying a route or moving tokens.
+**Release status** — Source only. No live market is authorized. Use the
+[Currency-native Sui route](../../sui/bridge/robinhood/README.md) to avoid the
+legacy icon conversion. Prove the authenticated return path before accepting
+donations, buying inventory, deploying a live route or moving tokens.
 
 ## Authority and custody
 

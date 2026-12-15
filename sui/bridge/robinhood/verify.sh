@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Build the Currency-native Sui NTT route in a new directory. Never publish.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+revision=5e56c0a0bfce0b3705cc2c1beaffca83dfec5341
+[[ $(sui --version) == "sui 1.77.2-"* ]] || { echo "Use Sui mainnet-v1.77.2" >&2; exit 1; }
+
+# An explicit output directory lets reviewers inspect the exact tested source.
+if [[ $# == 1 ]]; then
+    mkdir -- "$1"
+    work=$(cd "$1" && pwd)
+elif [[ $# == 0 ]]; then
+    work=$(mktemp -d)
+    trap 'rm -r -- "$work"' EXIT
+else
+    echo "Usage: bash verify.sh [new-directory]" >&2
+    exit 1
+fi
+
+git -C "$work" init -q
+git -C "$work" fetch -q --depth=1 https://github.com/wormhole-foundation/native-token-transfers.git "$revision"
+[[ $(git -C "$work" rev-parse FETCH_HEAD) == "$revision" ]]
+cd "$work"
+git checkout -q FETCH_HEAD -- LICENSE sui/packages/{ntt,ntt_common,wormhole_transceiver}
+git apply --index --whitespace=error "$here/currency.patch"
+cp "$here/tests/currency_tests.move" sui/packages/ntt/tests/
+
+for package in ntt wormhole_transceiver; do
+    path=sui/packages/$package
+    cp "$here/locks/$package.lock" "$path/Move.lock"
+    sui move build -e mainnet -p "$path"
+    cmp "$here/locks/$package.lock" "$path/Move.lock"
+done
+sui move test -e mainnet -p sui/packages/ntt
+cmp "$here/locks/ntt.lock" sui/packages/ntt/Move.lock

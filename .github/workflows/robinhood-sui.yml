@@ -1,0 +1,30 @@
+name: Robinhood Sui
+
+on:
+  push:
+    paths: ['sui/bridge/robinhood/**', '.github/workflows/robinhood-sui.yml']
+  pull_request:
+    paths: ['sui/bridge/robinhood/**', '.github/workflows/robinhood-sui.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  currency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUI_RELEASE: mainnet-v1.77.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install pinned Sui CLI
+        run: |
+          curl -fsSL -o sui.tgz \
+            "https://github.com/MystenLabs/sui/releases/download/${SUI_RELEASE}/sui-${SUI_RELEASE}-ubuntu-x86_64.tgz"
+          mkdir -p "$RUNNER_TEMP/sui-bin"
+          tar -xzf sui.tgz -C "$RUNNER_TEMP/sui-bin" ./sui
+          echo "$RUNNER_TEMP/sui-bin" >> "$GITHUB_PATH"
+      - name: Build both packages and exercise Sui custody
+        run: bash sui/bridge/robinhood/verify.sh
