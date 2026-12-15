@@ -3,27 +3,20 @@ name: blast_sui
 on:
   push:
     branches: [main]
-    paths: ['sui/defi/blast_sui/**', 'sui/governance/admin/**', '.github/workflows/blast-sui.yml']
+    paths: ['sui/defi/blast_sui/**', 'sui/governance/admin/**', '.github/scripts/install-sui.sh', '.github/workflows/blast-sui.yml']
   pull_request:
-    paths: ['sui/defi/blast_sui/**', 'sui/governance/admin/**', '.github/workflows/blast-sui.yml']
+    paths: ['sui/defi/blast_sui/**', 'sui/governance/admin/**', '.github/scripts/install-sui.sh', '.github/workflows/blast-sui.yml']
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      SUI_RELEASE: mainnet-v1.77.2
     steps:
       - uses: actions/checkout@v7
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep
       - name: Install pinned Sui CLI
-        run: |
-          curl -fsSL -o sui.tgz \
-            "https://github.com/MystenLabs/sui/releases/download/${SUI_RELEASE}/sui-${SUI_RELEASE}-ubuntu-x86_64.tgz"
-          mkdir -p "$HOME/.local/bin"
-          tar -xzf sui.tgz -C "$HOME/.local/bin" ./sui
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-sui.sh"
       - name: Verify
         run: bash sui/defi/blast_sui/scripts/verify.sh all
       - name: Coverage gate
