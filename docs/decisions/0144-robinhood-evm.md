@@ -58,10 +58,15 @@ EVM source only. It authorizes no release, deployment or campaign.
   the pinned configuration. Check chain IDs, Core implementation and message
   receipts, position manager runtime, NFT custody and failed withdrawal on a
   fresh fork and again at release.
-- P3 assumes a Sui return can always release the underlying coin. The pinned
-  NTT implementation uses legacy metadata. A Unicode icon update can break
-  legacy borrowing. Block activation until a reviewed fix and a real round trip
-  including that edit demonstrate redemption, independent of the EVM tests.
+- P3 requires returning the original Sui coin even after metadata changes.
+  The upstream manager reads legacy metadata. A Unicode icon can break its
+  ASCII conversion. For new Blast routes use the [Currency-native NTT patch](../../sui/bridge/robinhood/README.md).
+  Read precision directly from the typed registry object. Use that object's ID
+  for both outbound transfers and the transceiver announcement. Both identify
+  the manager by its state object ID, distinct from its package ID. This changes
+  the Sui ABI and token identifier. Never mix a legacy route with this one.
+  Block activation until the clients, relayers and accountant accept those
+  identities and an authenticated round trip including the edit proves release.
 
 ## Sources
 
