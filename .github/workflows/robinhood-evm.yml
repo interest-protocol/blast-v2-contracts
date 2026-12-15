@@ -21,6 +21,6 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.7.1
-      - run: forge install OpenZeppelin/openzeppelin-contracts@c64a1edb67b6e3f4a15cca8909c9482ad33a02b0 --no-git
+      - run: bash install-test-dependencies.sh
       - run: forge fmt --check
       - run: forge test

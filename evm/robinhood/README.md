@@ -7,15 +7,18 @@ if fees must compound.
 
 ## Local checks
 
-From this directory, install the pinned OpenZeppelin v5.4.0 sources and run Foundry.
+From this directory, install the pinned OpenZeppelin and Wormhole sources and run Foundry.
 
 ```sh
-forge install OpenZeppelin/openzeppelin-contracts@c64a1edb67b6e3f4a15cca8909c9482ad33a02b0 --no-git
+bash install-test-dependencies.sh
 forge test
 ```
 
-The mock exercises the token boundary only. It can fabricate an inbound message.
-Never grant it authority outside tests.
+The unit fixture exercises the token boundary. The integration suite runs
+Wormhole's NttManager behind the pinned proxy with a simulated transceiver.
+It checks manager ownership, duplicate execution and the outbound burn.
+Neither fixture authenticates a real inbound message. Never grant fixture
+contracts authority outside tests.
 
 ## Authority checks before any pilot
 

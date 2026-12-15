@@ -4,4 +4,13 @@ test = "test"
 solc_version = "0.8.28"
 optimizer = true
 optimizer_runs = 200
-remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
+auto_detect_remappings = false
+remappings = [
+  "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+  "ntt/=lib/ntt/evm/",
+  "forge-std/=lib/ntt/evm/lib/forge-std/src/",
+  "ds-test/=lib/ntt/evm/lib/forge-std/lib/ds-test/src/",
+  "openzeppelin-contracts/=lib/ntt/evm/lib/openzeppelin-contracts/",
+  "wormhole-solidity-sdk/=lib/ntt/evm/lib/wormhole-solidity-sdk/src/",
+  "solidity-bytes-utils/=lib/ntt/evm/lib/solidity-bytes-utils/",
+]
