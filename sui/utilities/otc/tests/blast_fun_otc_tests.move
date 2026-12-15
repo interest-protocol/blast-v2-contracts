@@ -23,6 +23,8 @@ const WANTED_AMOUNT: u64 = 333;
 
 public struct OFFERED() has drop;
 
+public struct Quote<phantom A, phantom B> has drop {}
+
 /// Single-transaction fixture holding any number of unshared offers.
 public struct UnitFixture {
     scenario: Scenario,
@@ -586,10 +588,11 @@ fun rate_changes_only_affect_future_offers_and_fractional_fees_carry() {
     fixture.take(0, 199, 199);
     let events = event::events_by_type<OfferTaken>();
     let (_, _, _, first) = events[0].offer_taken_fields();
-    let (_, _, _, second) = events[1].offer_taken_fields();
+    let (_, _, paid, second) = events[1].offer_taken_fields();
     let (_, _, _, third) = events[2].offer_taken_fields();
     assert_eq!(first, 0);
     assert_eq!(second, 1);
+    assert_eq!(paid - second, 1);
     assert_eq!(third, 1);
     fixture.policy.set_fee_bps(&blast_acl::witness_for_testing(), 0);
     fixture.end();
@@ -856,7 +859,7 @@ fun outstanding_offer_pays_only_the_applied_treasury() {
 fun removal_frees_a_slot_at_capacity() {
     let mut f = start_unit();
     let admin = f.sign_in<ListingAdmin>(false);
-    f.policy.fill_allowlist_for_testing();
+    f.fill_allowlist(&admin);
     f.policy.set_quote_allowed<SUI>(&admin, false);
     f.policy.set_quote_allowed<OtherUSDC>(&admin, true);
     f.settle_quote<OtherUSDC>();
@@ -923,7 +926,7 @@ fun old_version_blocks_listing() {
 fun allowlist_capacity_is_enforced() {
     let mut f = start_unit();
     let admin = f.sign_in<ListingAdmin>(false);
-    f.policy.fill_allowlist_for_testing();
+    f.fill_allowlist(&admin);
     f.policy.set_quote_allowed<OtherUSDC>(&admin, true);
     f.end();
 }
@@ -941,6 +944,31 @@ fun oversized_quote_is_rejected() {
 }
 
 // === Test Helpers ===
+
+// Two default quotes plus 62 distinct types reach the policy limit.
+fun fill_allowlist(self: &mut UnitFixture, admin: &AdminWitness<ListingAdmin>) {
+    self.policy.set_quote_allowed<Quote<bool, u8>>(admin, true);
+    self.policy.set_quote_allowed<Quote<bool, u16>>(admin, true);
+    self.list_ten_quotes<u8>(admin);
+    self.list_ten_quotes<u16>(admin);
+    self.list_ten_quotes<u32>(admin);
+    self.list_ten_quotes<u64>(admin);
+    self.list_ten_quotes<u128>(admin);
+    self.list_ten_quotes<u256>(admin);
+}
+
+fun list_ten_quotes<T>(self: &mut UnitFixture, admin: &AdminWitness<ListingAdmin>) {
+    self.policy.set_quote_allowed<Quote<T, u8>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u16>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u32>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u64>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u128>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u256>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, bool>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, address>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, SUI>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, USDC>>(admin, true);
+}
 
 fun settle_across_rotation(self: &mut UnitFixture) {
     let delay = self.treasury.delay_ms();

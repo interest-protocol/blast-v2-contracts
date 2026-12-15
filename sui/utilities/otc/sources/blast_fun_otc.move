@@ -11,7 +11,7 @@ public struct Policy has key {
     id: UID,
     version: u64,
     fee_bps: u64,
-    allowed_quotes: VecSet<String>,
+    allowed_quotes: VecSet<TypeName>,
 }
 
 /// Maker and taker terms are fixed for the lifetime of the escrow.
@@ -31,9 +31,10 @@ public struct Offer<phantom Offered, phantom Wanted> has key {
 // === Private Initialization ===
 
 fun init(ctx: &mut TxContext) {
-    let mut allowed_quotes = vec_set::empty();
-    allowed_quotes.insert(type_name::with_original_ids<SUI>().into_string());
-    allowed_quotes.insert(ascii::string(NATIVE_USDC));
+    let allowed_quotes = vec_set::from_keys(vector[
+        type_name::with_original_ids<SUI>(),
+        type_name::with_original_ids<USDC>(),
+    ]);
 
     transfer::share_object(Policy {
         id: object::new(ctx),
@@ -71,7 +72,7 @@ public fun new<Offered, Wanted>(
     assert!(offered_type != wanted_type, ESameCoin);
     policy.assert_quote_allowed(wanted_type);
 
-    // Even when a carried fraction rounds up, every fill must pay the seller.
+    // A carried fee can consume a one-unit payment. Leave at least one unit for the seller.
     assert!(min_fill.mul_div_ceil(wanted_amount, offered_amount) >= 2, EDust);
 
     let offer = Offer {
@@ -169,15 +170,14 @@ public fun set_quote_allowed<Quote>(
     self.assert_current();
 
     let quote = type_name::with_original_ids<Quote>();
-    let name = quote.into_string();
-    assert!(self.allowed_quotes.contains(&name) != allowed, EQuoteUnchanged);
+    assert!(self.allowed_quotes.contains(&quote) != allowed, EQuoteUnchanged);
 
     if (allowed) {
         assert!(self.allowed_quotes.length() < MAX_QUOTES, EQuoteLimit);
-        assert!(name.length() <= MAX_QUOTE_BYTES, EQuoteTooLong);
-        self.allowed_quotes.insert(name);
+        assert!(quote.as_string().length() <= MAX_QUOTE_BYTES, EQuoteTooLong);
+        self.allowed_quotes.insert(quote);
     } else {
-        self.allowed_quotes.remove(&name);
+        self.allowed_quotes.remove(&quote);
     };
 
     event::emit(QuoteAllowed { quote, allowed });
@@ -206,7 +206,7 @@ fun assert_current(self: &Policy) {
 
 
 fun assert_quote_allowed(self: &Policy, quote: TypeName) {
-    assert!(self.allowed_quotes.contains(&quote.into_string()), EUnsupportedPayment);
+    assert!(self.allowed_quotes.contains(&quote), EUnsupportedPayment);
 }
 
 
@@ -263,15 +263,6 @@ fun accrue_fee<Offered, Wanted>(self: &mut Offer<Offered, Wanted>, paid: u64): u
 
 
 // === Test-Only Functions ===
-
-#[test_only]
-public fun fill_allowlist_for_testing(self: &mut Policy) {
-    while (self.allowed_quotes.length() < MAX_QUOTES) {
-        let index = self.allowed_quotes.length() as u8;
-        self.allowed_quotes.insert(ascii::string(vector[index]));
-    }
-}
-
 
 #[test_only]
 public fun quote_allowed_fields(self: &QuoteAllowed): (TypeName, bool) {
@@ -383,8 +374,6 @@ const MAX_QUOTES: u64 = 64;
 
 const MAX_QUOTE_BYTES: u64 = 512;
 
-const NATIVE_USDC: vector<u8> = b"dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC";
-
 // === Errors ===
 
 #[error(code = 0)]
@@ -459,8 +448,8 @@ use blast_admin::blast_acl::AdminWitness;
 
 use blast_core::{blast_domain::{FeeAdmin, ListingAdmin}, blast_treasury::Treasury};
 
-use std::ascii::{Self, String};
-
 use std::type_name::{Self, TypeName};
 
 use sui::{balance::Balance, clock::Clock, coin::Coin, event, sui::SUI, vec_set::{Self, VecSet}};
+
+use usdc::usdc::USDC;
