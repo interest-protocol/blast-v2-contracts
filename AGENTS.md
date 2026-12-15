@@ -22,8 +22,8 @@ a live package even while its products remain paused. Unpublished per-coin
 templates and vendors remain greenfield.
 
 Still-published packages outside that stack keep their source, type origins,
-abort identities, upgrade rules, and publication metadata: the immutable OTC
-and vesting utilities ([utility integration](docs/utilities.md); `blast_core`
+abort identities, upgrade rules, and publication metadata: OTC settlement and the immutable
+vesting utility ([utility integration](docs/utilities.md); `blast_core`
 depends on the published vesting package), and Boosts. External venue
 interfaces follow their upstream ABI.
 

@@ -1,4 +1,4 @@
-name: Immutable utilities
+name: Sui utilities
 
 on:
   push:
@@ -26,7 +26,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Lint upgrade custody
         run: sui move build --path sui/governance/upgrade_cap_manager --lint --warnings-are-errors
-      - name: Test immutable packages
+      - name: Test utility packages
         run: |
           for package in utilities/otc utilities/vesting governance/upgrade_cap_manager; do
             sui move test --path "sui/$package" --threads 1

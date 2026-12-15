@@ -16,32 +16,6 @@
   },
   "deployer": "0x52ecee5e58e2f3a7461cc604f4efcc3b68031e4715456d821e3a2719b0593600",
   "packages": {
-    "otc": {
-      "name": "blast_fun_otc",
-      "path": "sui/otc",
-      "packageId": "0x40e0c95f73af329e7a6a8eafee9d152a1f3090736d35052842288232f7eb5968",
-      "version": 1,
-      "immutable": true,
-      "publication": {
-        "digest": "B2K4fgF5ABbYiTytg6Q8iTGxyfvTZuvL9WXWK3DBehoE",
-        "checkpoint": 326312982,
-        "timestampUtc": "2026-09-24T09:57:47.829Z",
-        "status": "success",
-        "gasUsed": {
-          "computationCost": 100000,
-          "storageCost": 21591600,
-          "storageRebate": 978120,
-          "nonRefundableStorageFee": 9880
-        },
-        "netGasMist": 20713480,
-        "commands": [
-          "Publish",
-          "0x2::package::make_immutable(Result(0))"
-        ],
-        "madeImmutableInSameTransaction": true
-      },
-      "sourceVerified": "sui client verify-source sui/otc: Source verification succeeded"
-    },
     "vesting": {
       "name": "blast_fun_vesting",
       "path": "sui/vesting",

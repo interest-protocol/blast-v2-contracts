@@ -34,6 +34,7 @@ REPO_URL = "https://github.com/interest-protocol/blast-v2-contracts/blob/main"
 
 # Reference order: what an integrator reaches for first.
 PACKAGES = [
+    ("sui/utilities/otc", "OTC"),
     ("sui/launch/presale", "Presale"),
     ("sui/launch/launchpad", "Launchpad"),
     ("sui/launch/migrators", "Cetus and Bluefin venues"),
@@ -53,6 +54,7 @@ FROZEN: dict[str, str] = {}
 # Each guide with the packages whose deployment status it opens with.
 GUIDES = [
     ("basics.md", []),
+    ("otc.md", ["sui/utilities/otc"]),
     ("presale.md", ["sui/launch/presale", "sui/launch/vendors/aftermath_dao_presale"]),
     ("launchpad.md", ["sui/launch/launchpad"]),
     ("migrators.md", ["sui/launch/migrators"]),
@@ -79,6 +81,13 @@ class Product:
 
 # One file per product under llms/. Every file opens with basics.md.
 PRODUCTS = [
+    Product(
+        "otc",
+        "OTC",
+        "fixed-price escrow with optional named buyers and a seller fee",
+        ["otc.md"],
+        ["sui/utilities/otc"],
+    ),
     Product(
         "upgrade-cap-manager",
         "Delayed UpgradeCap manager",
@@ -727,7 +736,7 @@ def committed_sections(text: str) -> dict[str, list[str]]:
 
 
 def relocate_frozen_paths(text: str) -> str:
-    paths = [path for path, _ in PACKAGES] + ["sui/utilities/otc", "sui/utilities/vesting"]
+    paths = [path for path, _ in PACKAGES] + ["sui/utilities/vesting"]
     for path in paths:
         if path.count("/") >= 2:
             old = legacy_package_path(path)

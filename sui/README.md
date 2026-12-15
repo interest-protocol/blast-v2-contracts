@@ -8,7 +8,7 @@
 | [`governance/`](governance/) | [Access control and package administration](governance/admin/) and the [delayed UpgradeCap manager](governance/upgrade_cap_manager/) |
 | [`defi/`](defi/) | [Blast SUI liquid staking](defi/blast_sui/) and [Boosts leveraged coins](defi/boosts/) |
 | [`templates/`](templates/) | Templates for [standalone coins](templates/coin_template/), [launch tickets](templates/launch_ticket_template/), and [presale coins](templates/presale_coin_template/) |
-| [`utilities/`](utilities/) | Immutable [OTC](utilities/otc/) and [vesting](utilities/vesting/) packages. See the [utility integration guide](../docs/utilities.md). |
+| [`utilities/`](utilities/) | [OTC settlement](utilities/otc/) and immutable [vesting](utilities/vesting/). See the [utility integration guide](../docs/utilities.md). |
 | [`testing/`](testing/) | The [presale testkit](testing/presale_testkit/) for disposable Quote balances |
 
 ## Find source, tests, and deployment records

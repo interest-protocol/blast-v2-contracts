@@ -1,7 +1,6 @@
 # Immutable utility module layout
 
-The preserved modules under `sui/utilities/otc` and `sui/utilities/vesting` order its sections top to bottom as follows, and skips any section it
-does not need:
+The vesting modules under `sui/utilities/vesting` use the following order and skip unused sections.
 
 1. `// === Constants ===`
 2. `// === Public Types ===`

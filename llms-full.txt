@@ -2,7 +2,7 @@
 
 > Everything an integrator needs to understand and call Blast's Sui Move contracts: a bonding-curve launchpad whose graduated coins migrate into Cetus or Bluefin pools, standalone overflow presales, partner fee codes, Boost leverage coins on Aftermath perpetuals, and the funSUI/blastSUI staking vault. Sui mainnet only.
 
-This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
+This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [OTC](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt), [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
 
 How it is organized:
 
@@ -20,6 +20,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 
 | Package | Product | Status | Package ID (`published-at`) | Type origin (`original-id`) |
 | --- | --- | --- | --- | --- |
+| `blast_fun_otc` | OTC | not yet published | — | — |
 | `blast_presale` | Presale | live | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` |
 | `blast_fun` | Launchpad | live; source has changed since | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` |
 | `blast_migrators` | Cetus and Bluefin venues | live | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` |
@@ -76,8 +77,7 @@ stored venue's `migrate`, which locks the liquidity in a
 Use the presale guide for presale calls.
 
 `blast_fun_vesting` (used by `blast_core` for vesting payouts) lives in this repository at
-`sui/utilities/vesting` and is immutable on mainnet. The standalone
-OTC package lives at `sui/utilities/otc`. See the [utility integration guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/docs/utilities.md).
+`sui/utilities/vesting` and is immutable on mainnet. The [OTC guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt) covers escrow, settlement and the Blast ACL fee role. See the [utility integration guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/docs/utilities.md).
 
 ### Time values
 
@@ -182,6 +182,85 @@ spending gas.
 Blast deploys only to Sui mainnet. There is no testnet deployment, faucet, or
 test address. Try a transaction with a mainnet simulation (dev-inspect or dry
 run) before signing it.
+
+## Blast OTC
+
+> **Deployment status:** `blast_fun_otc` is not yet published on mainnet; its interface may change before publication.
+
+Trade a fixed quantity of one coin for SUI or native USDC. A maker escrows the
+offered coin. Any buyer can fill an open offer. A restricted offer accepts
+only its named transaction sender. All on-chain terms are public.
+
+### Objects and authority
+
+The shared `blast_fun_otc::Policy` holds the active generation and fee for new
+offers. A Blast admin signs in through `blast_acl::sign_in` with the shared
+ACL and an owned AdminCap granted `blast_domain::FeeAdmin`. Pass that witness
+to `blast_fun_otc::set_fee_bps` with the mutable policy. The role can set
+0 through 100 basis points. It cannot change existing prices, collect escrow
+or redirect fees. The Blast multisig receives fees and controls upgrades.
+
+### Create an offer
+
+1. Anyone can split an owned coin to the exact size to sell. Read the current
+   policy and show both parties the asset types, gross price, fee, seller net,
+   minimum fill, buyer restriction and deadline. Wait for both confirmations
+   when arranging a negotiated trade.
+2. Call `blast_fun_otc::new` with offered and payment types, read-only policy,
+   offered coin, total gross payment, optional buyer, minimum in offered units,
+   expiry in Unix milliseconds, approved fee in basis points and Clock at
+   `0x6`. The minimum must cost at least two atomic payment units. The sender
+   becomes the maker. The call emits `blast_fun_otc::OfferCreated`.
+3. Pass the returned key-only offer to `blast_fun_otc::share` in the same PTB.
+   Read the shared object ID from effects. A larger minimum reduces small fills.
+   Set it to the full size for one buyer taking everything.
+
+### Buy and settle
+
+1. Check the exact offer ID and types, available balance, buyer, price and
+   expiry. Split a payment coin capped at the approved spend.
+2. Anyone eligible can call `blast_fun_otc::take` with the mutable offer,
+   read-only policy, quantity, mutable payment and Clock. A nonzero remainder
+   must meet the minimum. The contract pays the seller and Blast immediately
+   and emits `blast_fun_otc::OfferTaken`.
+3. Transfer or use the purchased coin. Return or merge any payment coin
+   created in this PTB, even when its balance is zero.
+
+### Recover escrow
+
+Only the maker can call `blast_fun_otc::cancel` on the offer by value. It
+deletes the object and emits `blast_fun_otc::OfferCanceled`. Transfer, merge
+or otherwise consume the refund coin. Cancellation works before and after
+expiry and after a generation change.
+
+### Economics and replay
+
+Work in atomic units. Gross payment is the ceiling of fill size times total
+price divided by original size. Every fill rounds independently in the
+seller's favor. For each offer, cumulative fees equal the floor of cumulative
+gross payments times the locked basis points divided by 10,000. The fractional
+remainder carries to the next fill. The seller keeps any final fraction.
+A 9,000 SUI fill at the initial 50 basis points pays 8,955 SUI to the seller
+and 45 SUI to Blast. Network gas is separate.
+
+Read the offer balance for remaining size. Replay events by offer ID in chain
+order. Creation records the terms and its transaction sender is the maker.
+Subtract each fill quantity from escrow and each fee from gross to calculate
+seller proceeds. The fill sender is the buyer. Cancellation records the refund.
+Track `blast_fun_otc::FeeChanged` for policy changes.
+
+### Common questions
+
+- **Can I negotiate privately?** Negotiate off chain. Creating an offer makes its terms public.
+- **Who can take it?** Omit the buyer for open execution. Specify the paying wallet to restrict it.
+- **What can I sell?** The offered type must differ from the payment type. Verify its issuer and transfer restrictions.
+- **Which USDC?** Only the exact native Sui USDC type is accepted. A ticker match is insufficient.
+- **Can the price move?** The ratio is fixed. A discount must be converted to exact amounts before creation.
+- **Why did the fee change abort creation?** The approved and current rates differ. Refresh terms and request approval again.
+- **Can I split a purchase?** Each fill must meet the minimum. Buy the full balance if a smaller fill would leave dust.
+- **When does the offer expire?** Creation and fills require Clock time strictly below the deadline. Expiry leaves the refund for the maker to claim.
+- **What if execution fails?** Check the deadline, remaining balance, payment budget and any issuer restrictions. A failed fill transfers neither side of the swap.
+- **Can I always recover the coin?** The maker retains cancellation rights. An issuer pause or deny list can prevent transfers and delay recovery.
 
 ## Presale
 
@@ -5922,6 +6001,155 @@ actions, malformed digests, overflow, early execution, excess enrollment and
 enrollment of the manager package's own cap abort. Native digest, policy and receipt checks remain enforced. There is no
 raw-cap withdrawal, loan, delay setter, policy setter or emergency bypass. The
 package charges no protocol fee; ordinary Sui costs apply.
+
+## API reference: `blast_fun_otc` (OTC)
+
+Not yet published on mainnet. Its interface may change before publication.
+
+Events: payload structs are emitted directly, each under its own type.
+
+### `blast_fun_otc::blast_fun_otc`
+
+Fixed-rate escrow with a seller fee in the payment coin.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/otc/sources/blast_fun_otc.move
+
+#### Types
+
+```move
+/// Singleton shared at publication. The generation gates risk-taking across upgrades.
+public struct Policy has key {
+    id: UID,
+    version: u64,
+    fee_bps: u64,
+}
+
+/// Maker and taker terms are fixed for the lifetime of the escrow.
+public struct Offer<phantom Offered, phantom Wanted> has key {
+    id: UID,
+    balance: Balance<Offered>,
+    maker: address,
+    taker: Option<address>,
+    offered_amount: u64,
+    wanted_amount: u64,
+    min_fill: u64,
+    expires_at_ms: u64,
+    fee_bps: u64,
+    fee_remainder: u64,
+}
+```
+
+#### Functions
+
+```move
+/// Changes only future offers. Requires the shared Blast ACL's fee role.
+public fun set_fee_bps(
+    self: &mut Policy,
+    _: blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::FeeAdmin>,
+    fee_bps: u64,
+)
+
+/// Escrows the sender's coin for SUI or native USDC. Specify the full offered size
+/// as the minimum for all-or-nothing execution. Expiry is exclusive, in Unix milliseconds.
+public fun new<Offered, Wanted>(
+    policy: &Policy,
+    offered: Coin<Offered>,
+    wanted_amount: u64,
+    taker: Option<address>,
+    min_fill: u64,
+    expires_at_ms: u64,
+    expected_fee_bps: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Offer<Offered, Wanted>
+
+/// Publishes a new offer as top-level shared state.
+public fun share<Offered, Wanted>(self: Offer<Offered, Wanted>)
+
+/// Pays the maker and Blast, returning the purchased coin. The payment coin caps the
+/// buyer's spend. Each gross cost rounds up. Fees round down across the entire offer.
+public fun take<Offered, Wanted>(
+    self: &mut Offer<Offered, Wanted>,
+    policy: &Policy,
+    amount: u64,
+    payment: &mut Coin<Wanted>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Coin<Offered>
+
+/// Only the maker can delete the offer and recover its balance, including after
+/// expiry or a policy cutover. A completed offer returns a zero coin.
+public fun cancel<Offered, Wanted>(self: Offer<Offered, Wanted>, ctx: &mut TxContext): Coin<Offered>
+```
+
+#### Events
+
+```move
+/// Change in the fee applied to new offers.
+public struct FeeChanged has copy, drop {
+    previous_bps: u64,
+    fee_bps: u64,
+}
+
+/// The sender escrowed an offer with these terms.
+public struct OfferCreated has copy, drop {
+    offer_id: ID,
+    offered_type: TypeName,
+    wanted_type: TypeName,
+    taker: Option<address>,
+    offered_amount: u64,
+    wanted_amount: u64,
+    min_fill: u64,
+    expires_at_ms: u64,
+    fee_bps: u64,
+}
+
+/// Buyer paid the gross amount, of which Blast received the fee.
+public struct OfferTaken has copy, drop {
+    offer_id: ID,
+    amount: u64,
+    paid: u64,
+    fee: u64,
+}
+
+/// Maker deleted the offer and recovered the remaining escrow.
+public struct OfferCanceled has copy, drop {
+    offer_id: ID,
+    refund: u64,
+}
+```
+
+#### Errors
+
+| Constant | Code | Message |
+| --- | --- | --- |
+| `EInvalidTaker` | 0 | Taker must not be the zero address. |
+| `EExpired` | 1 | Offer must expire in the future. |
+| `EFeeChanged` | 2 | Fee differs from the rate approved by the maker. |
+| `EZeroOffered` | 3 | Offered amount must be positive. |
+| `EZeroWanted` | 4 | Wanted amount must be positive. |
+| `EInvalidMinimum` | 5 | Minimum fill must be positive and at most the offered amount. |
+| `ESameCoin` | 6 | Offered and wanted types must differ. |
+| `EUnsupportedPayment` | 7 | Payment must be SUI or native USDC. |
+| `EDust` | 8 | Minimum fill must cost at least two payment units. |
+| `ENotTaker` | 9 | Only the named taker may fill this offer. |
+| `EZeroAmount` | 10 | Fill amount must be positive. |
+| `EAmountExceedsBalance` | 11 | Fill exceeds remaining escrow. |
+| `EBelowMinimum` | 12 | Fill is below the maker's minimum. |
+| `ERemainderTooSmall` | 13 | Fill would leave less than the minimum. |
+| `EInsufficientPayment` | 14 | Payment cannot cover this fill. |
+| `ENotMaker` | 15 | Only the maker can cancel. |
+| `EFeeTooHigh` | 16 | Fee cannot exceed 100 basis points. |
+| `EFeeUnchanged` | 17 | Fee must change. |
+| `EWrongVersion` | 18 | Policy requires another package version. |
+
+#### Constants
+
+- `VERSION: u64 = 1`
+- `INITIAL_FEE_BPS: u64 = 50`
+- `MAX_FEE_BPS: u64 = 100`
+- `BPS: u128 = 10_000`
+- `USDC: vector<u8> = b"dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC"`
 
 ## API reference: `blast_presale` (Presale)
 
