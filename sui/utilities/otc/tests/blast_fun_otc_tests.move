@@ -780,7 +780,47 @@ fun revoked_role_cannot_change_fee() {
     fixture.end();
 }
 
+#[test]
+fun native_usdc_payment_splits_proceeds_fee_and_change() {
+    let mut fixture = start_unit();
+    fixture.settle_usdc<USDC>();
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EUnsupportedPayment,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun same_symbol_from_another_package_cannot_pay() {
+    let mut fixture = start_unit();
+    fixture.settle_usdc<OtherUSDC>();
+    fixture.end();
+}
+
 // === Test Helpers ===
+
+fun settle_usdc<Quote>(self: &mut UnitFixture) {
+    let offered = coin::mint_for_testing<SUI>(100, self.scenario.ctx());
+    let offer = otc::new<_, Quote>(
+        &self.policy, offered, 9_000_000, option::some(TAKER), 100, 100, 50,
+        &self.clock, self.scenario.ctx(),
+    );
+    offer.share();
+    self.scenario.next_tx(TAKER);
+    let mut shared = self.scenario.take_shared<Offer<SUI, Quote>>();
+    let mut payment = coin::mint_for_testing<Quote>(10_000_000, self.scenario.ctx());
+    let bought = shared.take(&self.policy, 100, &mut payment, &self.clock, self.scenario.ctx());
+    assert_eq!(bought.burn_for_testing(), 100);
+    assert_eq!(payment.burn_for_testing(), 1_000_000);
+    test_scenario::return_shared(shared);
+    self.scenario.next_tx(@otc_treasury);
+    assert_eq!(self.scenario.take_from_sender<Coin<Quote>>().burn_for_testing(), 45_000);
+    self.scenario.next_tx(MAKER);
+    assert_eq!(self.scenario.take_from_sender<Coin<Quote>>().burn_for_testing(), 8_955_000);
+    self.scenario.take_shared<Offer<SUI, Quote>>().cancel(self.scenario.ctx()).destroy_zero();
+}
+
 
 fun exercise_role(self: &mut UnitFixture, revoke: bool) {
     let (root, mut acl) = blast_acl::new_for_testing(self.scenario.ctx());
@@ -1016,6 +1056,10 @@ use blast_fun_otc::blast_fun_otc::{
 };
 
 use std::unit_test::{assert_eq, destroy};
+
+use 0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC;
+
+use 0x123::other_usdc::USDC as OtherUSDC;
 
 use blast_admin::blast_acl::{Self, AdminCap};
 

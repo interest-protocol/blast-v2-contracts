@@ -87,6 +87,7 @@ PRODUCTS = [
         "fixed-price escrow with optional named buyers and a seller fee",
         ["otc.md"],
         ["sui/utilities/otc"],
+        ["sui/governance/admin", "sui/launch/core"],
     ),
     Product(
         "upgrade-cap-manager",
