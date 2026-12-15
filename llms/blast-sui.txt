@@ -716,7 +716,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 1 | `EInvalidShareAmount` | redeem blastSUI | cannot exceed supply (unreachable in practice) |
 | 2 | `EZeroBlastShares` | claim, instant mint | the deposit rounded to zero shares |
 | 3 | `EZeroSuiRedemption` | redeem blastSUI | redeem more shares |
-| 4 | `EValidatorNotAccepted` | mint funSUI, request, claim, remove or retire validator | pick a live listed pool for deposits or cancel a receipt for a departed pool |
+| 4 | `EValidatorNotAccepted` | mint funSUI, request, claim, instant mint, remove or retire validator | pick a live listed pool for deposits or cancel a receipt for a departed pool |
 | 5 | `EValidatorNotActive` | create, apply validator | choose an active validator |
 | 6 | `ENonzeroInitialSupply` | create | treasury caps must have zero supply |
 | 7 | `ESlippageExceeded` | claim, instant mint, redeem blastSUI | refresh the quote and review the minimum |
@@ -725,8 +725,8 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | refresh, funSUI mint or redeem, pool retirement or removal | fun custody fell below supply; `blast_sui::vault::top_up_fun_reserve` restores it, and with active stake must exceed the gap by more than `fun_exit_low_water_mist` (901 MIST over the gap) |
-| 13 | `EStaleExchangeRate` | claim, create, apply validator, redeem blastSUI | sync to cover skipped epochs, wait for a current rate or retire the departed pool |
-| 14 | `EBlastDepositBelowNativeMinimum` | request | deposit at least 1 SUI |
+| 13 | `EStaleExchangeRate` | claim, instant mint, create, apply validator, redeem blastSUI | sync to cover skipped epochs, wait for a current rate or retire the departed pool |
+| 14 | `EBlastDepositBelowNativeMinimum` | request, instant mint | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |
 | 16 | `EWrongReceiptVault` | claim | the receipt belongs to another vault |
 | 17 | `EZeroSuiAfterFee` | redeem blastSUI | the fee consumed the payout; redeem more |
