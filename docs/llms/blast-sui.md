@@ -51,9 +51,12 @@ Roles in Blast's shared ACL (see the administration guide):
   `blast_admin::package_admin::CancelAdmin<BLAST_SUI_PACKAGE>`: schedule and
   cancel upgrades.
 
-Keep the validator and cancellation roles on separate AdminCaps controlled by
-independent keys. The shared ACL permits both on one cap. Verify the grants and
-signers at deployment and whenever they change.
+Use `blast_sui_domain::grant_validator_admin` and
+`blast_sui_domain::grant_cancel_admin` with the ACL, root and separate AdminCap
+IDs. Each rejects the opposite role on that cap. Verify independent signing
+keys at deployment and whenever assignments change. Generic ACL grants can
+still record both roles. In that case the veto remains usable and validator
+sign-in aborts until the conflict is resolved. Upgrade cancellation is unrelated.
 
 Pausing covers deposits only. There is no administrative withdrawal and no claim
 on either reserve or on fees in the current source. At most 15 validators can be
@@ -341,6 +344,11 @@ The fee's lifecycle events come from `blast_admin::delayed`, typed by
 
 #### List and remove validators (Blast admin, `ValidatorAdmin`)
 
+Call `blast_sui_domain::sign_in_validator(&acl, &admin_cap)` for a
+`ValidatorWitness` in the same transaction. Pass it by reference to
+`schedule_validator`, `remove_validator` or `schedule_validator_delay`.
+A generic ACL witness cannot authorize these calls.
+
 1. `blast_sui::vault::schedule_validator` with the witness, the `pool_id`, and the
    `Clock`. Admitted and pending pools together cannot exceed 15. Rescheduling a
    pending pool restarts its wait and takes no new slot.
@@ -561,6 +569,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
 | 23 | `EInvalidInstantFee` | schedule instant fee | choose 1 to 100 BPS |
 | 24 | `EInstantMintLocked` | unpause | omit bit 8 and use the standard deposit |
+| 25 | `EConflictingValidatorRoles` | Blast SUI role grant or validator sign-in | separate the validator and veto roles onto independently controlled caps |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared

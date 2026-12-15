@@ -606,7 +606,7 @@ public fun cancel_redeem_fee(
 public fun schedule_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<ValidatorAdmin>,
+    _: &ValidatorWitness,
     pool_id: ID,
     clock: &Clock,
 ) {
@@ -660,7 +660,7 @@ public fun cancel_validator(
 public fun remove_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<ValidatorAdmin>,
+    _: &ValidatorWitness,
     system_state: &mut SuiSystemState,
     pool_id: ID,
     ctx: &mut TxContext,
@@ -681,7 +681,7 @@ public fun remove_validator(
 public fun schedule_validator_delay(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<ValidatorAdmin>,
+    _: &ValidatorWitness,
     delay_ms: u64,
     clock: &Clock,
 ) {
@@ -1270,7 +1270,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::BLAST_SUI,
-    blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorAdmin},
+    blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorWitness},
     blast_sui_package::{BLAST_SUI_PACKAGE, package_witness},
     constants,
     custody::{Self, Custody, PoolRate},

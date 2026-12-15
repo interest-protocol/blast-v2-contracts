@@ -6,6 +6,7 @@ use blast_launchpad_ptb_tests::{Expected, Harness, Outcome, blast_sui::*, call, 
 use sui_types::{
     SUI_COIN_REGISTRY_OBJECT_ID, SUI_FRAMEWORK_PACKAGE_ID, TypeTag,
     base_types::ObjectID, effects::TransactionEffectsAPI, gas_coin::MIST_PER_SUI,
+    execution_status::{ExecutionFailureStatus, ExecutionStatus},
     parse_sui_type_tag, transaction::{ObjectArg, ProgrammableTransaction},
     programmable_transaction_builder::ProgrammableTransactionBuilder,
 };
@@ -58,6 +59,64 @@ fn register_coin(h: &mut Harness, pending: ObjectID, coin: &TypeTag) -> Result<O
     let outcome = h.execute(b.finish())?;
     outcome.assert_success();
     Ok(outcome.created(h, "coin_registry", "Currency")[0])
+}
+
+#[test]
+fn conflicting_validator_grants_roll_back_in_both_orders() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_roles")?;
+    let publication = &stack.admin_publication;
+    let acl = publication.created(&h, "blast_acl", "ACL")[0];
+    let root = publication.created(&h, "blast_acl", "SuperAdminCap")[0];
+    let role = |name: &str| parse_sui_type_tag(&format!("{}::blast_sui_domain::{name}", stack.package));
+    let cap = h.grant_roles(stack.admin, publication, &[role("MetadataAdmin")?])?;
+    for grants in [
+        ["grant_validator_admin", "grant_cancel_admin"],
+        ["grant_cancel_admin", "grant_validator_admin"],
+    ] {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let acl_arg = b.obj(h.shared(acl, true))?;
+        let root_arg = b.obj(h.owned(root))?;
+        let id = b.pure(cap)?;
+        for grant in grants {
+            call(&mut b, stack.package, "blast_sui_domain", grant, vec![], vec![acl_arg, root_arg, id]);
+        }
+        let rejected = h.impersonate_cap_owner(root, b.finish())?;
+        let ExecutionStatus::Failure(failure) = rejected.effects.status() else {
+            panic!("conflicting grants succeeded");
+        };
+        assert_eq!(failure.command, Some(1), "only the second grant should fail");
+        let ExecutionFailureStatus::MoveAbort(location, code) = &failure.error else {
+            panic!("unexpected failure {:?}", failure.error);
+        };
+        assert_eq!(location.module.name().as_str(), "blast_sui_domain");
+        assert_eq!(*code, 25); // EConflictingValidatorRoles
+        assert!(rejected.events.is_empty());
+        // Probe the ACL's dynamic fields directly. The shared object's bytes alone cannot prove rollback.
+        for name in ["ValidatorAdmin", "CancelAdmin"] {
+            let mut b = ProgrammableTransactionBuilder::new();
+            h.sign_in_as(&mut b, stack.admin, publication, cap, role(name)?)?;
+            h.assert_rolled_back(
+                b.finish(),
+                Expected::Abort { package: stack.admin, module: "blast_acl", code: 5 },
+                &[acl, cap],
+                &[h.sender],
+            )?;
+        }
+    }
+    let mut b = ProgrammableTransactionBuilder::new();
+    h.sign_in_as(&mut b, stack.admin, publication, cap, role("MetadataAdmin")?)?;
+    h.execute(b.finish())?.assert_success();
+
+    // Setup exercised admission and delay scheduling. Check the third privileged call too.
+    let mut b = ProgrammableTransactionBuilder::new();
+    let witness = stack.validator_witness(&h, &mut b)?;
+    let (vault, version, system) = stack.inputs(&h, &mut b)?;
+    let pool = b.pure(pools[1].pool_id)?;
+    call(&mut b, stack.package, "vault", "remove_validator", vec![], vec![vault, version, witness, system, pool]);
+    let removed = h.execute(b.finish())?;
+    removed.assert_success();
+    assert_eq!(emitted(&removed, "VaultSynced"), 1);
+    Ok(())
 }
 
 #[test]

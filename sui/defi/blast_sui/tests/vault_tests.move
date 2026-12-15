@@ -3508,7 +3508,7 @@ fun set_fee_delay(self: &mut VaultFixture, delay_ms: u64) {
 fun set_validator_delay(self: &mut VaultFixture, delay_ms: u64) {
     self.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        let admin = blast_acl::witness_for_testing<ValidatorAdmin>();
+        let admin = blast_sui_domain::validator_witness_for_testing();
         f.vault!().schedule_validator_delay(&f.version, &admin, delay_ms, &clock);
         f.vault!().apply_validator_delay(&f.version, &clock);
         clock.destroy_for_testing();
@@ -4016,7 +4016,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::{Self as blast_coin, BLAST_SUI},
-    blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorAdmin},
+    blast_sui_domain::{Self, CancelAdmin, FeeAdmin, MetadataAdmin},
     blast_sui_package::{Self, BLAST_SUI_PACKAGE},
     constants,
     deposit_receipt::{Self, BlastSuiDepositReceipt},

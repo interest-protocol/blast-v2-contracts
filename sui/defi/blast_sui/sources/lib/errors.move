@@ -105,6 +105,10 @@ const EInvalidInstantFee: u64 = 23;
 /// This package keeps the instant route closed pending review of reward ownership.
 const EInstantMintLocked: u64 = 24;
 
+#[test_only]
+/// One cap cannot both administer validators and veto Blast SUI changes.
+const EConflictingValidatorRoles: u64 = 25;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -154,3 +158,5 @@ macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
 macro public(package) fun invalid_instant_fee(): u64 { 23 }
 
 macro public(package) fun instant_mint_locked(): u64 { 24 }
+
+macro public(package) fun conflicting_validator_roles(): u64 { 25 }

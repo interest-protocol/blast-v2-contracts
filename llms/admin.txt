@@ -233,6 +233,11 @@ or with different type arguments, are different roles.
 | `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule shares and caps) | partners |
 | `blast_boosts_core` | `blast_boosts_core::blast_boosts_core::VaultIssuer`, `blast_boosts_core::blast_boosts_core::RiskAdmin`, `blast_boosts_core::blast_boosts_core::ShutdownAdmin` | Boosts |
 
+For Blast SUI, use `blast_sui_domain::grant_validator_admin` and
+`blast_sui_domain::grant_cancel_admin` on separate caps with independent keys.
+`blast_sui_domain::sign_in_validator` issues the required `ValidatorWitness`
+only if the cap has the validator role and lacks the Blast SUI veto.
+
 Three `CancelAdmin` roles exist by design: `blast_admin::package_admin::CancelAdmin<OTW>`
 cancels one package's upgrade actions; `blast_domain::CancelAdmin` cancels product
 proposals; `blast_sui_domain::CancelAdmin` cancels a scheduled change to the Blast SUI
