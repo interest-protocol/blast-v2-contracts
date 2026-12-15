@@ -62,7 +62,8 @@ EVM source only. It authorizes no release, deployment or campaign.
   The upstream manager reads legacy metadata. A Unicode icon can break its
   ASCII conversion. For new Blast routes use the [Currency-native NTT patch](../../sui/bridge/robinhood/README.md).
   Read precision directly from the typed registry object. Use that object's ID
-  for both outbound transfers and the transceiver announcement. This changes
+  for both outbound transfers and the transceiver announcement. Both identify
+  the manager by its state object ID, distinct from its package ID. This changes
   the Sui ABI and token identifier. Never mix a legacy route with this one.
   Block activation until the clients, relayers and accountant accept those
   identities and an authenticated round trip including the edit proves release.

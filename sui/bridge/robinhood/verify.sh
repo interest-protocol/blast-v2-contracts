@@ -34,3 +34,7 @@ for package in ntt wormhole_transceiver; do
 done
 sui move test -e mainnet -p sui/packages/ntt
 cmp "$here/locks/ntt.lock" sui/packages/ntt/Move.lock
+mkdir sui/packages/wormhole_transceiver/tests
+cp "$here/tests/identity_tests.move" sui/packages/wormhole_transceiver/tests/
+sui move test -e mainnet -p sui/packages/wormhole_transceiver
+cmp "$here/locks/wormhole_transceiver.lock" sui/packages/wormhole_transceiver/Move.lock

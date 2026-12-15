@@ -8,7 +8,7 @@ Run `bash sui/bridge/robinhood/verify.sh` with Sui mainnet-v1.77.2.
 Append a new directory name to keep the tested tree for inspection.
 The script fetches the exact upstream revision, applies [the changes](currency.patch)
 to the manager, transceiver and test fixture, builds both packages with pinned
-locks and runs the manager tests. Upstream code retains its
+locks and runs the manager and transceiver tests. Upstream code retains its
 [Apache 2.0 license](https://github.com/wormhole-foundation/native-token-transfers/blob/5e56c0a0bfce0b3705cc2c1beaffca83dfec5341/LICENSE).
 
 ## Transaction construction
@@ -20,6 +20,11 @@ the deployment announcement. Remove legacy borrow and return commands from
 transaction builders. Upstream clients that still build those commands are
 incompatible. Preserve each version witness, authenticated message, and the
 sender's dust balance. The NTT amount encoding and rate limits are unchanged.
+
+Call `broadcast_id<T>` with the transceiver state bound to
+`ntt::auth::ManagerAuth`. The [announcement test](tests/identity_tests.move)
+checks the encoded manager state object ID against the identity convention
+used for transfers. The code package ID cannot substitute for the state ID.
 
 Use the Currency object ID for both the announced token and the outbound
 token. Check it against the deployed registry and confirm that the accountant,

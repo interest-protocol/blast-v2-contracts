@@ -129,7 +129,8 @@ fun lock(self: &mut Route) {
     let outbound = manager.create_transceiver_message<TransceiverAuth, _>(
         id, &self.clock,
     );
-    let (_, _, peer) = outbound.unwrap_outbound_message(&test_transceiver_a::auth());
+    let (_, source, peer) = outbound.unwrap_outbound_message(&test_transceiver_a::auth());
+    assert!(source == external_address::from_id(object::id(&manager)));
     assert!(peer == external_address::from_address(PEER));
     test_scenario::return_shared(manager);
     test_scenario::return_shared(currency);

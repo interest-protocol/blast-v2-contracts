@@ -223,7 +223,7 @@ index 601a743bc586afab49c8945516dfaf19dd2b9fcc..9cff7dc15754ea2dd3e88152e35f83ca
      }
 
 diff --git a/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move b/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move
-index c8191088ffd10ef03ac443ef2301d8685791b72c..376cbc1c5066f6b6d098e1e5a9c34039b746634b 100644
+index c8191088ffd10ef03ac443ef2301d8685791b72c..24f12b4c533b286a9cb47f4e5f00889b04f3a8b8 100644
 --- a/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move
 +++ b/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move
 @@ -1,3 +1,4 @@
@@ -240,20 +240,47 @@ index c8191088ffd10ef03ac443ef2301d8685791b72c..376cbc1c5066f6b6d098e1e5a9c34039
 
      public struct TransceiverAuth has drop {}
 
-@@ -150,14 +151,14 @@ module wormhole_transceiver::wormhole_transceiver {
+@@ -150,21 +151,30 @@ module wormhole_transceiver::wormhole_transceiver {
      the NTT accountant to begin with but does want it in the future.
      If wanted in the future, an admin would call this function to allow the NTT accountant to work.
      */
 -    public fun broadcast_id<CoinType, ManagerAuth>(_: &AdminCap, coin_meta: &CoinMetadata<CoinType>, state: &mut State<ManagerAuth>, manager_state: &ManagerState<CoinType>): MessageTicket {
-+    public fun broadcast_id<CoinType, ManagerAuth>(_: &AdminCap, currency: &Currency<CoinType>, state: &mut State<ManagerAuth>, manager_state: &ManagerState<CoinType>): MessageTicket {
-
-         let mut manager_address_opt: Option<address> = ntt_common::contract_auth::get_auth_address<ManagerAuth>(b"ManagerAuth");
-         let manager_address = option::extract(&mut manager_address_opt);
-
-         let external_address_manager_address = wormhole::external_address::from_address(manager_address);
-
+-
+-        let mut manager_address_opt: Option<address> = ntt_common::contract_auth::get_auth_address<ManagerAuth>(b"ManagerAuth");
+-        let manager_address = option::extract(&mut manager_address_opt);
+-
+-        let external_address_manager_address = wormhole::external_address::from_address(manager_address);
+-
 -        let transceiver_info_struct = wormhole_transceiver::wormhole_transceiver_info::new(external_address_manager_address, *manager_state.borrow_mode(),  wormhole::external_address::from_id(object::id(coin_meta)), coin_meta.get_decimals());
-+        let transceiver_info_struct = wormhole_transceiver::wormhole_transceiver_info::new(external_address_manager_address, *manager_state.borrow_mode(),  wormhole::external_address::from_id(object::id(currency)), currency.decimals());
-
-         let message_ticket = wormhole::publish_message::prepare_message(
+-
+-        let message_ticket = wormhole::publish_message::prepare_message(
++    public fun broadcast_id<CoinType>(
++        _: &AdminCap,
++        currency: &Currency<CoinType>,
++        state: &mut State<ntt::auth::ManagerAuth>,
++        manager_state: &ManagerState<CoinType>,
++    ): MessageTicket {
++        wormhole::publish_message::prepare_message(
              &mut state.emitter_cap,
+             0,
+-            transceiver_info_struct.to_bytes(),
+-        );
+-        message_ticket
++            deployment_payload(currency, manager_state),
++        )
++    }
++
++    // Match contract_auth::auth_as on outbound and inbound messages.
++    public(package) fun deployment_payload<CoinType>(
++        currency: &Currency<CoinType>,
++        manager_state: &ManagerState<CoinType>,
++    ): vector<u8> {
++        wormhole_transceiver::wormhole_transceiver_info::new(
++            wormhole::external_address::from_id(object::id(manager_state)),
++            *manager_state.borrow_mode(),
++            wormhole::external_address::from_id(object::id(currency)),
++            currency.decimals(),
++        ).to_bytes()
+     }
+
+     #[test]
