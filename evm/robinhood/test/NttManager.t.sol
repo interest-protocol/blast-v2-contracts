@@ -18,7 +18,7 @@ contract NttManagerTest is Test {
     NttManager manager;
     DummyTransceiver transport;
 
-    function setUp() public {
+    function setUp() public virtual {
         vm.chainId(4663);
         // This contract deploys the coin, implementation and then manager proxy.
         address proxy = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 2);

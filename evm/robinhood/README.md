@@ -20,6 +20,23 @@ It checks manager ownership, duplicate execution and the outbound burn.
 Neither fixture authenticates a real inbound message. Never grant fixture
 contracts authority outside tests.
 
+### Optional local fork test
+
+Use an archive RPC for Robinhood Chain. This test reads historical state.
+It uses no signing key. Run after installing dependencies.
+
+```sh
+FOUNDRY_TEST=fork forge test --match-test testForkBuyAndInitiateReturn \
+  --fork-url https://rpc.mainnet.chain.robinhood.com \
+  --fork-block-number 138495937 --no-storage-caching -vv
+```
+
+The test seeds a full-range position using the [deployed Uniswap V3 contracts](https://developers.uniswap.org/deployments)
+and buys the coin with WETH. NTT burns the transferable amount. Seven units
+of the smallest denomination stay with the buyer. An inbound replay cannot
+restore the burned balance. Transport is simulated. This test ends before
+Guardian delivery and release on Sui.
+
 ## Authority checks before any pilot
 
 The expected interface follows [Wormhole NTT](https://github.com/wormhole-foundation/native-token-transfers/tree/5e56c0a0bfce0b3705cc2c1beaffca83dfec5341/evm/src).
@@ -41,6 +58,6 @@ of the UTF-8 fully qualified original Sui type with a padded lower-case package 
 4. Rehearse a complete lock, mint, return burn and unlock with the real NTT stack.
    Reconcile shared decimals, dust, replay, timeout and message recovery. The mock
    tests do not establish conservation across chains.
-4. Verify the canonical position manager, token pair, pool fee, range, deposited
+5. Verify the canonical position manager, token pair, pool fee, range, deposited
    amounts and final NFT ownership. A receipt event alone proves none of the economics.
    Never send assets to the locker before this design has been reviewed.
