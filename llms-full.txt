@@ -4460,8 +4460,8 @@ Minting, requesting or claiming a deposit, donating, redeeming and calling
    A departed pool's final rate can value active stake. Only live pools with
    current rates convert arrived blast receipts or receive new stake. When
    the current rate is missing or unusable, each sync checks up to 32 further
-   epochs for the newest usable rate. Repeat sync until the gap closes before
-   redeeming blastSUI against active stake. A backfill preserves the rate epoch.
+   epochs for the newest usable rate. A backfill preserves the rate epoch.
+   A completed search can still leave pending rewards to settle.
 3. The vault revalues both ledgers at each pool's cached rate. Live pools with
    a current rate process arrived receipts oldest first. Each conversion needs
    a budget of `L = ceil(rate_sui / rate_pool_tokens)` MIST.
@@ -4527,9 +4527,10 @@ the blastSUI share price below one SUI.
    releases ordinary deposits with bits 1, 2 and 4.
 3. **Normal.** Users can mint funSUI and request or claim blastSUI receipts.
    Instant issuance stays locked even when all ordinary deposits are open.
-4. **Safe-mode epoch** (no usable current rate entry). funSUI mints, both redemptions,
-   deposit requests, donations, cancellations, and `sync` work on the cached
-   rate once active reward gaps are checked. Claims wait. New SUI stays liquid.
+4. **Safe-mode epoch** (no usable current rate entry). funSUI mints and redemptions,
+   deposit requests, donations, cancellations, and `sync` remain available.
+   blastSUI redemption uses cached rates once the vault has checked for newer
+   rewards and settled any earned pending rewards. Claims wait. New SUI stays liquid.
 5. **A validator leaves.** The vault keeps the pool listed until a separate
    retirement succeeds. Picking the departed pool or claiming its receipt
    aborts with `EValidatorNotAccepted`. The receipt owner can still cancel.
@@ -4617,10 +4618,14 @@ There is no receipt to cancel.
    payout.
 2. `blast_sui::vault::redeem_blast_sui` with a `Coin<BLAST_SUI>` and
    `min_sui_out`. Returns `Coin<SUI>`; emits `BlastSuiRedeemed` with
-   `gross_sui`, `fee_sui`, and `net_sui`. An empty list is fine. During safe mode,
-   an unchecked reward gap on active stake aborts redemption with code 13.
-   Call `sync` separately to advance the rate search and retry. A fully checked
-   gap permits redemption using the last verified rate.
+   `gross_sui`, `fee_sui`, and `net_sui`. An empty list is fine. Code 13 preserves
+   the shares if either ledger has active stake or stake activated before the
+   current epoch in a pool with an incomplete rate search. Call `sync` in
+   separate transactions to advance the search. Once complete, code 13 still
+   applies if pending stake activated before the latest usable rate. Wait for
+   a live rate or call `blast_sui::vault::retire_departed_validator` for a
+   confirmed departure. The next redemption refreshes and sweeps settled yield
+   before pricing the shares.
 
 #### Donate SUI to blastSUI holders (anyone)
 
@@ -4794,8 +4799,8 @@ blastSUI). BPS are out of 10,000.
 - Claims require a current rate for every live pool. In safe mode retry after
   a normal epoch. A departed pool can use its final rate once the vault has
   checked through the current epoch. If either ledger has pending stake that
-  activated before that final rate, it may have unbooked rewards. Claims then
-  wait for that pool's retirement. Stake activating at the final rate has
+  activated before that final rate, it may have unbooked rewards. Claims and
+  blastSUI redemptions wait for retirement. Stake activating at the final rate has
   earned no later rewards and is already counted at principal.
 - `blast_sui::vault::create` requires the pool to have a usable current-epoch
   rate entry.
@@ -4967,8 +4972,9 @@ Each deposit picks one of them, and all holders share the yield.
 
 **What happens if a validator leaves the active set?** The vault keeps that
 pool in backing and skips it during ordinary withdrawals. Anyone can retire
-a confirmed departure separately. Exits need enough liquidity elsewhere and
-claims need all rewards accounted for. Receipt owners can always cancel.
+a confirmed departure separately. Exits need enough liquidity elsewhere.
+Even with that liquidity, blastSUI claims and redemptions may have to wait
+for retirement to settle pending rewards. Receipt owners can still cancel.
 
 **Can Blast pause the vault or take user funds?** Blast can pause deposits only:
 funSUI mints, blastSUI requests, claims and direct issuance. Redemptions, donations, and receipt
@@ -11752,9 +11758,9 @@ public fun top_up_fun_reserve(
 ///
 /// Every redemption is partial against the total supply because the locked
 /// seed shares can never be presented, so every redemption pays the applied
-/// redemption fee, which stays in blast custody. Redemptions never pause. The
-/// quote requires a verified valuation for active stake, including any
-/// fun yield due to blast holders. Use `min_sui_out` to bound the payout.
+/// redemption fee, which stays in blast custody. The deposit pause does not
+/// affect redemption. Pricing waits for active rates to be checked and for
+/// pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
 public fun redeem_blast_sui(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,

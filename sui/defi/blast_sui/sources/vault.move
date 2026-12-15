@@ -482,9 +482,9 @@ public fun top_up_fun_reserve(
 ///
 /// Every redemption is partial against the total supply because the locked
 /// seed shares can never be presented, so every redemption pays the applied
-/// redemption fee, which stays in blast custody. Redemptions never pause. The
-/// quote requires a verified valuation for active stake, including any
-/// fun yield due to blast holders. Use `min_sui_out` to bound the payout.
+/// redemption fee, which stays in blast custody. The deposit pause does not
+/// affect redemption. Pricing waits for active rates to be checked and for
+/// pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
 public fun redeem_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -499,15 +499,7 @@ public fun redeem_blast_sui(
     assert!(shares > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
 
-    // A long gap can require several permissionless syncs before pricing active stake.
-    assert!(
-        self.pool_rates.keys().all!(|id|
-            self.pool_rates[id].checked_through_epoch() == ctx.epoch()
-                || (self.blast_custody.active_pool_tokens(id) == 0
-                    && self.fun_custody.active_pool_tokens(id) == 0)
-        ),
-        blast_sui::errors::stale_exchange_rate!(),
-    );
+    assert!(self.has_redemption_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
     let (gross_sui, fee_sui, net_sui) = math::blast_redemption_quote(
         shares,
@@ -1091,6 +1083,27 @@ fun assert_deposit_pool(self: &Vault, pool_id: &ID) {
     assert!(!self.pool_rates[pool_id].is_departed(), blast_sui::errors::validator_not_accepted!());
 }
 
+/// Pending principal can hide rewards earned after activation on either ledger.
+fun has_pending_before(self: &Vault, pool_id: &ID, epoch: u64): bool {
+    self.blast_custody.has_pending_before(pool_id, epoch)
+        || self.fun_custody.has_pending_before(pool_id, epoch)
+}
+
+/// A completed search bounds rewards by the latest usable rate, even in safe mode.
+/// Until then, only pools without active stake or potentially earned rewards are safe.
+fun has_redemption_rates(self: &Vault, epoch: u64): bool {
+    self.pool_rates.keys().all!(|id| {
+        let rate = self.pool_rates[id];
+        if (rate.checked_through_epoch() == epoch) {
+            !self.has_pending_before(id, rate.epoch())
+        } else {
+            self.blast_custody.active_pool_tokens(id) == 0
+                && self.fun_custody.active_pool_tokens(id) == 0
+                && !self.has_pending_before(id, epoch)
+        }
+    })
+}
+
 /// A departed pool earns no more rewards. Its final rate prices active tokens once
 /// the search is complete. Pending stake is booked at principal, so an earlier
 /// activation could hide rewards and over-mint shares until retirement.
@@ -1099,8 +1112,7 @@ fun has_claim_rates(self: &Vault, epoch: u64): bool {
         let rate = self.pool_rates[id];
         if (rate.is_departed()) {
             rate.checked_through_epoch() == epoch
-                && !self.blast_custody.has_pending_before(id, rate.epoch())
-                && !self.fun_custody.has_pending_before(id, rate.epoch())
+                && !self.has_pending_before(id, rate.epoch())
         } else {
             rate.epoch() == epoch
         }

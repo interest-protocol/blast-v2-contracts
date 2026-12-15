@@ -831,6 +831,129 @@ fun departure_prices_the_final_reward_without_activating_or_delegating_stake() {
 }
 
 #[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_waits_for_pending_fun_rewards_even_after_repeated_sync() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.mint(pools[0], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+    fixture.sync();
+    fixture.sync();
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_waits_for_pending_blast_rewards_at_a_departed_pool() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.donate(2 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_checks_a_rate_gap_with_only_active_fun_stake() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    let (_, custody) = fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
+    assert_position(&custody.fun_position(pools[1]), 0, 4 * MIST_PER_SUI, 4 * MIST_PER_SUI);
+    assert_position(&custody.blast_position(pools[1]), 0, 0, 0);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch());
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_checks_a_rate_gap_even_with_only_pending_stake() {
+    let mut fixture = start_with_pending_rate_gap();
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_waits_for_pending_rewards_found_during_safe_mode() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.advance_epoch_with_rewards(240);
+    fixture.advance_epoch_safe_mode();
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+fun redemption_allows_pending_principal_activated_at_the_final_rate() {
+    let mut fixture = start_with_pending_rate_gap();
+    let pool = fixture.pools()[1];
+    // The sync and redemption together cover the gap. No rate followed activation.
+    fixture.sync();
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
+    assert_eq!(net, 999_800_000);
+    assert_position(&custody.fun_position(pool), 4 * MIST_PER_SUI, 0, 0);
+    fixture.end();
+}
+
+#[test]
+fun redemption_after_retirement_pays_the_holder_their_share_of_settled_rewards_once() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    let (shares, _) = fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.mint(pools[0], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+    fixture.sync();
+    fixture.retire_departed(pools[0]);
+
+    // Value the two equal share positions from the actual retirement balances.
+    let (_, settled) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+    let retained = 4 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!();
+    let surplus = settled.fun_totals().pool_assets() - retained;
+    assert!(surplus > 0);
+    let backing = settled.blast_totals().pool_assets() + surplus;
+    let expected_gross = backing / 2;
+    let expected_fee = (expected_gross + 4_999) / 5_000;
+    assert_eq!(shares, BOOTSTRAP);
+    let (net, custody) = fixture.redeem_blast(shares);
+    let swept = events::collect_one<events::FunYieldSwept>(0);
+    let (_, _, yield_sui, _) = swept.fun_yield_swept_fields();
+    assert_eq!(yield_sui, surplus);
+    let redeemed = events::collect_one<events::BlastSuiRedeemed>(0);
+    let (burned, gross, fee, paid, _) = redeemed.blast_sui_redeemed_fields();
+    assert_eq!(burned, 10 * MIST_PER_SUI);
+    assert_eq!(gross, expected_gross);
+    assert_eq!(fee, expected_fee);
+    assert_eq!(net, expected_gross - expected_fee);
+    assert_eq!(paid, net);
+    let (fun_custody, blast_custody, _, fun_supply, blast_supply) = custody.vault_custody_fields();
+    assert_eq!(fun_supply, 4 * MIST_PER_SUI);
+    assert_eq!(fun_custody.pool_assets(), fun_supply + constants::fun_rounding_reserve_mist!());
+    assert_eq!(blast_supply, BOOTSTRAP);
+    assert_eq!(blast_custody.pool_assets() + net, backing);
+    let again = fixture.sync();
+    assert!(events::collect<events::FunYieldSwept>().is_empty());
+    assert_eq!(again, custody);
+    fixture.end();
+}
+
+#[test]
 fun an_idle_pool_beyond_the_rate_window_does_not_block_liquid_redemption() {
     let mut fixture = start(2, 1);
     let pool = fixture.pools()[0];
@@ -1845,6 +1968,19 @@ fun start(validators: u64, members: u64): Fixture {
     });
 
     start_from(builders, members)
+}
+
+/// The second pool has only pending stake. Its final rate is the activation rate,
+/// but the first search stops one epoch short of proving that no later rate exists.
+fun start_with_pending_rate_gap(): Fixture {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    fixture.depart(1);
+    fixture.advance_epoch();
+    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch());
+    fixture
 }
 
 /// Every validator listed, each charging its given commission in basis points.

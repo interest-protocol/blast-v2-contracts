@@ -26,14 +26,19 @@ When the current entry is unusable, check up to 32 epochs after the last
 checked epoch. Preserve the rate epoch separately from search progress.
 A final rate recorded at departure still values active stake. Claims require
 current rates for live pools and complete rate searches for departed pools.
-Pending stake booked at principal that activated before the final rate can
-hide rewards, so claims wait for that pool's retirement. Round the retained pool
-tokens up to cover fun backing and measure yield by the actual fun debit.
+Pending stake booked at principal can hide rewards on either ledger. If it
+activated before a departed pool's final rate, claims and blastSUI redemptions
+wait for retirement. During safe mode a completed search can also reveal a
+rate later than a pending activation. Delay blastSUI redemption until those
+rewards settle. Stake activating at the latest verified rate has earned no
+later rewards. Round the retained pool tokens up to cover fun backing and
+measure yield by the actual fun debit.
 
 ## Consequences
 
-A stale pool can still delay claims until retirement. A redemption needing
-its tokens still depends on native payment. Reject blastSUI redemption when
-an active rate has an unchecked gap. Anyone can advance the search with sync,
-even during a prolonged safe mode. Operators should monitor pool membership and
-rates, retry retirements separately and keep the cancellation route visible.
+An unchecked rate gap blocks blastSUI redemption if the pool holds active
+stake or pending stake activated before the current epoch. Anyone can advance
+the search with sync, even during a prolonged safe mode. A failed retirement
+can delay blastSUI exits even when other pools have enough liquidity.
+Operators should monitor pool membership and rates, retry retirements
+separately and keep the cancellation route visible.
