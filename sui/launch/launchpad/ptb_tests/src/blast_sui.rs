@@ -59,7 +59,7 @@ pub fn advance_epoch(h: &mut Harness) {
 impl BlastSui {
     /// Publishes `blast_admin` and `blast_sui` from the checkout, wraps the publication, creates
     /// the vault with `pools[0]`, admits the rest at the zero notice, raises the validator delay and
-    /// releases every deposit bit: the runbook's bootstrap.
+    /// releases ordinary deposits. Instant issuance stays locked.
     pub fn deploy(h: &mut Harness, work: &std::path::Path, pools: &[Pool]) -> Result<Self> {
         let admin_source = sui_dir().join("governance/admin");
         let (admin, admin_publication) = h.publish(build(&admin_source, &[], work)?)?;
@@ -174,7 +174,7 @@ impl BlastSui {
         Ok(())
     }
 
-    /// Raises the validator delay to one millisecond and releases every deposit bit.
+    /// Raises the validator delay to one millisecond and releases bits 1, 2 and 4.
     fn release(&self, h: &mut Harness, unpause: TypeTag) -> Result<()> {
         let mut b = ProgrammableTransactionBuilder::new();
         let validator_admin = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("ValidatorAdmin")?)?;

@@ -38,6 +38,21 @@ public(package) fun blast_shares_out_down(
     shares
 }
 
+/// Returns the instant fee in MIST and the new atomic shares. The vault checks the
+/// one-SUI minimum and enforces 1 to 100 bps. Price the net against old assets plus
+/// the entire fee so the new shares receive none of their own fee.
+public(package) fun instant_mint_quote(
+    amount: u64,
+    assets: u64,
+    supply: u64,
+    fee_bps: u64,
+): (u64, u64) {
+    assert!(assets > 0, blast_sui::errors::blast_assets_depleted!());
+    let fee = amount.mul_div_ceil(fee_bps, constants::basis_points_denominator!());
+    let shares = blast_shares_out_down(amount - fee, assets + fee, supply);
+    (fee, shares)
+}
+
 /// Returns the gross SUI claim of blastSUI shares on blast custody, rounding down.
 ///
 /// `shares` never reaches `blast_supply` in production because the locked seed

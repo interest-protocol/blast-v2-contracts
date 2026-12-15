@@ -127,6 +127,17 @@ public struct BlastSuiDepositClaimed has copy, drop {
     custody: VaultCustody,
 }
 
+/// Instant issuance. The fee is included in gross input and retained in blast custody.
+public struct BlastSuiInstantMinted has copy, drop {
+    pool_id: ID,
+    sui_in: u64,
+    fee_bps: u64,
+    fee_sui: u64,
+    blast_out: u64,
+    delegated_sui: u64,
+    custody: VaultCustody,
+}
+
 /// Emitted after a receipt is cancelled directly back to native SUI.
 public struct BlastSuiDepositCancelled has copy, drop {
     receipt_id: ID,
@@ -329,6 +340,21 @@ public(package) fun blast_sui_deposit_claimed(
         claimed_pool_tokens,
         blast_out,
         custody,
+    });
+}
+
+/// Records the direct deposit separately from receipt claims and native earnings.
+public(package) fun blast_sui_instant_minted(
+    pool_id: ID,
+    sui_in: u64,
+    fee_bps: u64,
+    fee_sui: u64,
+    blast_out: u64,
+    delegated_sui: u64,
+    custody: VaultCustody,
+) {
+    blast_sui::blast_events::emit_event(BlastSuiInstantMinted {
+        pool_id, sui_in, fee_bps, fee_sui, blast_out, delegated_sui, custody,
     });
 }
 
@@ -590,6 +616,16 @@ public fun blast_sui_deposit_claimed_fields(
         self.claimed_pool_tokens,
         self.blast_out,
         self.custody,
+    )
+}
+
+#[test_only]
+public fun instant_minted_fields(
+    self: &BlastSuiInstantMinted,
+): (ID, u64, u64, u64, u64, u64, VaultCustody) {
+    (
+        self.pool_id, self.sui_in, self.fee_bps, self.fee_sui,
+        self.blast_out, self.delegated_sui, self.custody,
     )
 }
 

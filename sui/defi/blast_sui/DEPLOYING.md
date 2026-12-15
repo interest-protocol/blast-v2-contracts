@@ -37,7 +37,11 @@ result in the format required by [`deployments/README.md`](../../../deployments/
 7. Raise the validator delay to 48 hours: `vault::schedule_validator_delay`, then
    `vault::apply_validator_delay`. Apply or cancel every scheduled admission first.
 8. Recheck policy 0 and independent validator and cancellation authority.
-   Release deposits with `vault::unpause` and the bits to open. It refuses while
+   Verify the separate instant fee starts at 30 basis points with a fixed
+   48-hour delay. Release ordinary deposits with `vault::unpause` using mask 7
+   or a subset. Confirm bit 8 stays set. Any mask containing it must abort
+   under [proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md).
+   Ordinary release also refuses while
    either delay is zero, a pending change would make one zero, or an admission
    scheduled at the zero delay is still pending.
 9. Run the complete `scripts/verify.sh` gate and record publication, source

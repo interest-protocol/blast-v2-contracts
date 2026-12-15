@@ -76,12 +76,12 @@ done
 [ "$(rg -c 'AdminWitness<MetadataAdmin>' "$vault")" -eq 2 ] \
   || fail "MetadataAdmin may correct only currency metadata and the receipt Display."
 
-# 6. Pause covers exactly the three deposit paths, each with its own bit, directly after the
+# 6. Pause covers the four deposit paths, including the combined instant mask, after the
 #    version check. Every exit stays live.
-[ "$(rg -c 'assert_not_paused\(' "$vault")" -eq 3 ] || fail "Exactly three paths may check pause."
+[ "$(rg -c 'assert_not_paused\(' "$vault")" -eq 4 ] || fail "Exactly four paths may check pause."
 [ "$(rg -l 'assert_not_paused\(' "$sources")" == "$vault" ] || fail "Only the vault may check pause."
 for pair in mint_fun_sui:fun_mint_pause_bit request_blast_sui:blast_request_pause_bit \
-  claim_blast_sui:blast_claim_pause_bit; do
+  claim_blast_sui:blast_claim_pause_bit mint_blast_sui_instant:instant_mint_pause_mask; do
   function_text "$vault" "${pair%%:*}" | grep -A1 'package_version.assert_current(constants::version!());' \
     | grep -Fq "package_version.assert_not_paused(constants::${pair##*:}!());" \
     || fail "${pair%%:*} must check ${pair##*:} directly after its version check."
@@ -91,6 +91,8 @@ done
 [ "$(rg -l 'clear_pause_bits\(' "$sources")" == "$vault" ] || fail "Only the vault may clear pause bits."
 [ "$(rg -c 'clear_pause_bits\(' "$vault")" -eq 1 ] || fail "The vault must clear pause bits once."
 unpause_body="$(function_text "$vault" unpause)"
+grep -Fq '(bits & constants::instant_mint_pause_bit!()) == 0' <<<"$unpause_body" \
+  || fail "unpause must keep the instant route locked."
 grep -Fq 'self.redeem_fee.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded fee delay."
 grep -Fq 'self.validators.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded validator delay."
 grep -Fq 'clear_pause_bits(' <<<"$unpause_body" || fail "unpause must clear through the package admin."

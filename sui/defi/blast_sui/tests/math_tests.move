@@ -188,6 +188,27 @@ fun zero_gross_fee_is_rejected() {
     math::blast_redeem_fee_up(0, 2);
 }
 
+#[test]
+fun instant_quote_handles_wide_products_and_full_scale_amounts() {
+    let (fee, shares) = math::instant_mint_quote(
+        10_000_000_000_000_000_000, 8_000_000_000_000_000_000, 8_000_000_000_000_000_000, 100,
+    );
+    assert_eq!(fee, 100_000_000_000_000_000);
+    assert_eq!(shares, 9_777_777_777_777_777_777);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EBlastAssetsDepleted, location = blast_sui::math)]
+fun instant_fee_cannot_mask_depleted_assets() {
+    math::instant_mint_quote(1_000_000_000, 0, 1, 30);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EZeroBlastShares, location = blast_sui::math)]
+fun instant_quote_rejects_dust() {
+    math::instant_mint_quote(1_000_000_000, 2_000_000_000_000_000_000, 1_000_000_000, 30);
+}
+
 // === Imports ===
 
 use blast_sui::{constants, errors, math};

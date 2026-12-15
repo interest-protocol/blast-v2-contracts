@@ -97,6 +97,18 @@ const EValidatorStillActive: u64 = 21;
 #[test_only]
 const EIncompatibleUpgradePolicy: u64 = 22;
 
+#[test_only]
+/// The instant fee must be between 1 and 100 basis points.
+const EInvalidInstantFee: u64 = 23;
+
+#[test_only]
+/// The applied fee exceeds the limit chosen by the depositor.
+const EInstantFeeExceeded: u64 = 24;
+
+#[test_only]
+/// This package keeps the instant route closed pending review of reward ownership.
+const EInstantMintLocked: u64 = 25;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -142,3 +154,9 @@ macro public(package) fun max_validators_reached(): u64 { 20 }
 macro public(package) fun validator_still_active(): u64 { 21 }
 
 macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
+
+macro public(package) fun invalid_instant_fee(): u64 { 23 }
+
+macro public(package) fun instant_fee_exceeded(): u64 { 24 }
+
+macro public(package) fun instant_mint_locked(): u64 { 25 }

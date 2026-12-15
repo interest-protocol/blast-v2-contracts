@@ -142,6 +142,7 @@ records below it decide what 0137 does not restate.
 | [0144](0144-boosts-closure-and-venue-recovery.md) | Boosts closure, recovery and release identity | proposed |
 | [0145](0145-blast-sui-isolated-retirement.md) | Isolated retirement of departed staking pools | proposed |
 | [0146](0146-blast-sui-conversion-budget-and-metadata.md) | Blast SUI conversion budget and wallet metadata | proposed |
+| [0147](0147-blast-sui-instant-mint.md) | Optional instant blastSUI minting | proposed |
 
 ## Open premises
 

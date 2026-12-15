@@ -184,6 +184,32 @@ fn a_minted_coin_feeds_a_redemption_in_one_ptb() -> Result<()> {
 }
 
 #[test]
+fn instant_mint_stays_paused_after_bootstrap_and_rolls_back_the_whole_transaction() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_instant_locked")?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let (vault, version, system) = stack.inputs(&h, &mut b)?;
+    // Include a preceding accounting change to check transaction-wide rollback.
+    let top_up = split_gas(&mut b, 1)?;
+    call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
+    let pool = b.pure(pools[0].pool_id)?;
+    let deposit = split_gas(&mut b, MIST_PER_SUI)?;
+    let max_fee = b.pure(30u64)?;
+    let minimum = b.pure(1u64)?;
+    let shares = call(
+        &mut b, stack.package, "vault", "mint_blast_sui_instant", vec![],
+        vec![vault, version, system, pool, deposit, max_fee, minimum],
+    );
+    b.transfer_arg(h.sender, shares);
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.admin, module: "package_version", code: 21 }, // EPaused
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
+    Ok(())
+}
+
+#[test]
 fn misuse_rolls_back_and_leaves_the_vault_unchanged() -> Result<()> {
     let (mut h, stack, pools) = deploy("blast_sui_negatives")?;
     let before = h.contents(stack.vault);

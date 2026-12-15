@@ -27,6 +27,7 @@ public struct Vault has key {
     fun_custody: Custody,
     blast_custody: Custody,
     blast_reserve: Balance<SUI>,
+    instant_fee: Delayed<BlastSuiInstantFeeKey, u64>,
     redeem_fee: Delayed<RedeemFeeKey, u64>,
 }
 
@@ -35,6 +36,9 @@ public struct ValidatorKey() has copy, drop, store;
 
 /// Keys the redemption fee's delayed lifecycle.
 public struct RedeemFeeKey() has copy, drop, store;
+
+/// Identifies instant fee changes in the shared delayed-value events.
+public struct BlastSuiInstantFeeKey() has copy, drop, store;
 
 /// Type-derived key for a treasury cap owned as a discoverable child object.
 public struct TreasuryKey<phantom CoinType>() has copy, drop, store;
@@ -95,6 +99,12 @@ public fun create(
     let blast_reserve = seed.split(blast_reserve_sui);
     let bootstrap_sui = seed.value();
     let id = object::new(ctx);
+    let instant_fee = delayed::new(
+        BlastSuiInstantFeeKey(),
+        &id,
+        constants::default_instant_fee_bps!(),
+        constants::instant_fee_delay_ms!(),
+    );
     let redeem_fee = delayed::new(
         RedeemFeeKey(),
         &id,
@@ -109,6 +119,7 @@ public fun create(
         fun_custody: custody::new(),
         blast_custody: custody::new(),
         blast_reserve,
+        instant_fee,
         redeem_fee,
     };
 
@@ -364,6 +375,60 @@ public fun claim_blast_sui(
     blast_coin
 }
 
+/// Mints immediately for a fee retained by pre-existing shares, including locked seed.
+/// This package keeps the dedicated pause bit set. Only test fixtures start unpaused.
+/// Current rates settle posted rewards. They cannot bound the next epoch's rewards.
+public fun mint_blast_sui_instant(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    system_state: &mut SuiSystemState,
+    pool_id: ID,
+    sui_in: Coin<SUI>,
+    max_fee_bps: u64,
+    min_blast_out: u64,
+    ctx: &mut TxContext,
+): Coin<BLAST_SUI> {
+    package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::instant_mint_pause_mask!());
+
+    let amount = sui_in.value();
+    assert!(
+        amount >= constants::native_min_stake_mist!(),
+        blast_sui::errors::blast_deposit_below_native_minimum!(),
+    );
+    let fee_bps = self.instant_fee.value();
+    assert!(fee_bps <= max_fee_bps, blast_sui::errors::instant_fee_exceeded!());
+    self.refresh(system_state, ctx);
+    self.assert_deposit_pool(&pool_id);
+    assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
+
+    let (fee, blast_out) = math::instant_mint_quote(
+        amount,
+        self.blast_custody.assets(),
+        self.treasury_cap<BLAST_SUI>().total_supply(),
+        fee_bps,
+    );
+    assert!(blast_out >= min_blast_out, blast_sui::errors::slippage_exceeded!());
+
+    // The price already includes the fee. Book the gross input exactly once.
+    self.blast_custody.deposit(sui_in.into_balance());
+    let coin = self.treasury_cap_mut<BLAST_SUI>().mint(blast_out, ctx);
+    let delegated = self.blast_custody.stake_pick(
+        system_state,
+        &pool_id,
+        self.pool_rates[&pool_id],
+        amount,
+        0,
+        ctx,
+    );
+    self.stake_idle(system_state, ctx);
+
+    events::blast_sui_instant_minted(
+        pool_id, amount, fee_bps, fee, blast_out, delegated, self.custody(),
+    );
+    coin
+}
+
 /// Adds external SUI rewards to blast custody without minting blastSUI.
 ///
 /// The donation increases assets per existing share, including the permanently
@@ -462,6 +527,45 @@ public fun redeem_blast_sui(
     events::blast_sui_redeemed(shares, gross_sui, fee_sui, net_sui, self.custody());
 
     sui_out.into_coin(ctx)
+}
+
+/// Schedules an instant fee of 1 to 100 basis points. Replacement restarts the fixed wait.
+public fun schedule_instant_fee(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    _: &AdminWitness<FeeAdmin>,
+    fee_bps: u64,
+    clock: &Clock,
+) {
+    package_version.assert_current(constants::version!());
+
+    assert!(
+        fee_bps > 0 && fee_bps <= constants::max_instant_fee_bps!(),
+        blast_sui::errors::invalid_instant_fee!(),
+    );
+    self.instant_fee.schedule_value(fee_bps, clock);
+}
+
+/// Anyone may apply a ready instant fee. This leaves every pause bit unchanged.
+public fun apply_instant_fee(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    clock: &Clock,
+) {
+    package_version.assert_current(constants::version!());
+
+    self.instant_fee.apply(clock);
+}
+
+/// Cancels an instant fee proposal at any time before application.
+public fun cancel_instant_fee(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    _: &AdminWitness<CancelAdmin>,
+) {
+    package_version.assert_current(constants::version!());
+
+    self.instant_fee.cancel();
 }
 
 /// Schedules a redemption fee of at most `max_redeem_fee_bps` and the delay in force once it
@@ -617,8 +721,8 @@ public fun cancel_validator_delay(
     self.validators.cancel_delay();
 }
 
-/// Releases deposit pause `bits` once every delay is guarded. Exits have no pause bit, so
-/// this never gates them.
+/// Releases ordinary deposits once every delay is guarded. This version cannot
+/// open instant issuance, even as part of a larger mask. Exits have no pause bit.
 public fun unpause(
     self: &Vault,
     package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>,
@@ -628,6 +732,10 @@ public fun unpause(
 ) {
     package_version.assert_current(constants::version!());
 
+    assert!(
+        (bits & constants::instant_mint_pause_bit!()) == 0,
+        blast_sui::errors::instant_mint_locked!(),
+    );
     assert!(
         self.redeem_fee.is_guarded() && self.validators.is_guarded(),
         blast_sui::errors::unguarded_delay!(),

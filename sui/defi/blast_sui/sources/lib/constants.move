@@ -25,11 +25,21 @@ macro public(package) fun blast_claim_pause_bit(): u8 {
     4
 }
 
-/// Every supported deposit pause flag. Exits have no flag: they never pause.
-macro public(package) fun valid_pause_bits(): u8 {
-    blast_sui::constants::fun_mint_pause_bit!()
+/// Dedicated stop for the optional instant route.
+macro public(package) fun instant_mint_pause_bit(): u8 {
+    8
+}
+
+/// The direct route combines request and issuance, so both existing stops apply too.
+macro public(package) fun instant_mint_pause_mask(): u8 {
+    blast_sui::constants::instant_mint_pause_bit!()
         | blast_sui::constants::blast_request_pause_bit!()
         | blast_sui::constants::blast_claim_pause_bit!()
+}
+
+/// Every supported deposit pause flag. Exits have no flag: they never pause.
+macro public(package) fun valid_pause_bits(): u8 {
+    blast_sui::constants::fun_mint_pause_bit!() | blast_sui::constants::instant_mint_pause_mask!()
 }
 
 /// Denominator for protocol rates expressed in basis points.
@@ -51,6 +61,15 @@ macro public(package) fun initial_redeem_fee_delay_ms(): u64 {
 macro public(package) fun max_redeem_fee_bps(): u64 {
     100
 }
+
+/// Initial instant fee in basis points. The route starts paused.
+macro public(package) fun default_instant_fee_bps(): u64 { 30 }
+
+/// Hard ceiling for the instant fee.
+macro public(package) fun max_instant_fee_bps(): u64 { 100 }
+
+/// Every instant fee change waits two days. The delay is fixed.
+macro public(package) fun instant_fee_delay_ms(): u64 { 172_800_000 }
 
 /// Smallest SUI amount the native validator set accepts as one new stake request.
 ///

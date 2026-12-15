@@ -2138,6 +2138,272 @@ fun stale_package_version_rejects_vault_mutation() {
     fixture.end();
 }
 
+// Instant issuance uses the test-only unpaused version. Real publication sets bit 8.
+
+#[test]
+fun instant_mint_retains_the_whole_fee_for_seed_and_existing_user() {
+    let mut fixture = start_vault_with_deposit();
+    let before = fixture.sync();
+    let pick = fixture.pool_id();
+    let minted = fixture.instant(DEPOSIT + 1, 30, 7_965_379_493);
+    let (pool, amount, bps, fee, shares, delegated, after) = minted.instant_minted_fields();
+
+    assert_eq!(pool, pick);
+    assert_eq!(amount, DEPOSIT + 1);
+    assert_eq!(bps, 30);
+    assert_eq!(fee, 24_000_001);
+    assert_eq!(delegated, amount);
+    assert_eq!(shares, 7_965_379_493);
+    assert_eq!(before.blast_reserve_sui(), after.blast_reserve_sui());
+    assert_eq!(before.fun_totals(), after.fun_totals());
+    let (_, blast, _, fun_supply, supply) = after.vault_custody_fields();
+    assert_eq!(fun_supply, 0);
+    assert_eq!(supply, 25_965_379_493);
+    let assets = blast.pool_assets();
+    assert_eq!(assets, 26_000_000_001);
+    // Independently floor each owner's marked value. The seed and USER split the fee.
+    assert_eq!(assets.mul_div(BOOTSTRAP, supply), 10_013_333_334);
+    assert_eq!(assets.mul_div(DEPOSIT, supply), 8_010_666_667);
+    assert_eq!(assets.mul_div(shares, supply), 7_975_999_999);
+    assert_eq!(fixture.sync(), after);
+    let (paid, _) = fixture.redeem_blast(DEPOSIT);
+    assert_eq!(paid, 8_009_064_533);
+    fixture.end();
+}
+
+#[test]
+fun instant_mint_refreshes_both_ledgers_before_pricing_and_sync_is_idempotent() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.mint_fun(5 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.advance_epoch_with_rewards(130);
+    fixture.advance_epoch_with_rewards(130);
+
+    let minted = fixture.instant(DEPOSIT, 30, 1);
+    let (_, _, _, fee, shares, _, after) = minted.instant_minted_fields();
+    let (fun_ledger, blast, _, fun_supply, supply) = after.vault_custody_fields();
+    assert_eq!(fun_supply, 5 * MIST_PER_SUI);
+    assert!(fun_ledger.pool_assets() >= fun_supply);
+    let old_assets = blast.pool_assets() - DEPOSIT;
+    let old_supply = BOOTSTRAP + DEPOSIT;
+    assert!(old_assets > old_supply);
+    assert_eq!(supply, old_supply + shares);
+    assert_eq!(fee, 24_000_000);
+    let num = ((DEPOSIT - fee) as u128) * (old_supply as u128);
+    let price = ((old_assets + fee) as u128);
+    assert!((shares as u128) * price <= num);
+    assert!(((shares + 1) as u128) * price > num);
+    assert_eq!(fixture.sync(), after);
+    assert_eq!(fixture.sync(), after);
+    fixture.end();
+}
+
+#[test]
+fun instant_repeat_depositor_earns_the_second_fee_only_on_earlier_shares() {
+    let mut fixture = start_vault();
+    let first = fixture.instant(MIST_PER_SUI, 30, 1);
+    let (_, _, _, _, first_out, _, _) = first.instant_minted_fields();
+    assert_eq!(first_out, 996_700_989);
+    let second = fixture.instant(MIST_PER_SUI, 30, 1);
+    let (_, _, _, _, second_out, _, after) = second.instant_minted_fields();
+    assert_eq!(second_out, 996_429_236);
+    let (_, blast, _, _, supply) = after.vault_custody_fields();
+    assert_eq!(supply, BOOTSTRAP + first_out + second_out);
+    assert_eq!(blast.pool_assets(), 12 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    let settled = fixture.sync();
+    assert_eq!(settled.blast_totals().pool_assets(), 12 * MIST_PER_SUI);
+    assert_eq!(fixture.sync(), settled);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun instant_mint_requires_an_admitted_pool() {
+    let mut fixture = start_unwound_vault(0);
+    fixture.instant(DEPOSIT, 30, 1);
+    fixture.end();
+}
+
+#[test]
+fun instant_fee_replacement_restarts_the_wait_and_does_not_change_other_fees() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let mut clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 1, &clock);
+        clock.set_for_testing(10);
+        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 100, &clock);
+        let proposals = event::events_by_type<DelayedScheduled<vault::BlastSuiInstantFeeKey, u64>>();
+        let (parent, _, value, delay, ready) = proposals[1].delayed_scheduled_fields();
+        assert_eq!(parent, object::id(f.vault!()));
+        assert_eq!(value, 100);
+        assert_eq!(delay, DELAY_MS);
+        assert_eq!(ready, DELAY_MS + 10);
+        clock.set_for_testing(ready);
+        f.vault!().apply_instant_fee(&f.version, &clock);
+        assert_eq!(f.vault!().redeem_fee_bps_for_testing(), 2);
+        clock.destroy_for_testing();
+    });
+    let minted = fixture.instant(MIST_PER_SUI, 100, 1);
+    let (_, _, bps, fee, shares, _, _) = minted.instant_minted_fields();
+    assert_eq!(bps, 100);
+    assert_eq!(fee, 10_000_000);
+    assert_eq!(shares, 989_010_989);
+    fixture.end();
+}
+
+#[test]
+fun instant_stop_keeps_ordinary_receipt_mint_free() {
+    let mut fixture = start_vault();
+    fixture.pause(constants::instant_mint_pause_bit!());
+    let (shares, _) = fixture.mint_blast(DEPOSIT);
+    assert_eq!(shares, DEPOSIT);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInstantMintLocked, location = blast_sui::vault)]
+fun instant_lock_rejects_mixed_release_masks() {
+    let mut fixture = start_vault();
+    fixture.set_validator_delay(DELAY_MS);
+    fixture.pause(constants::valid_pause_bits!());
+    fixture.unpause(constants::valid_pause_bits!());
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInstantMintLocked, location = blast_sui::vault)]
+fun instant_lock_rejects_individual_release() {
+    let mut fixture = start_vault();
+    fixture.set_validator_delay(DELAY_MS);
+    fixture.pause(8);
+    fixture.unpause(8);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun instant_mint_obeys_the_request_stop() {
+    let mut fixture = start_vault();
+    fixture.pause(2);
+    fixture.instant(0, 0, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun instant_mint_obeys_the_claim_stop() {
+    let mut fixture = start_vault();
+    fixture.pause(4);
+    fixture.instant(0, 0, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun instant_mint_obeys_the_instant_stop() {
+    let mut fixture = start_vault();
+    fixture.pause(8);
+    fixture.instant(0, 0, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
+fun instant_mint_checks_version_before_pauses() {
+    let mut fixture = start_vault();
+    fixture.pause(8);
+    fixture.version.set_version_for_testing(2);
+    fixture.instant(0, 0, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EBlastDepositBelowNativeMinimum, location = blast_sui::vault)]
+fun instant_mint_rejects_small_inputs() {
+    let mut fixture = start_vault();
+    fixture.instant(MIST_PER_SUI - 1, 30, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInstantFeeExceeded, location = blast_sui::vault)]
+fun instant_mint_enforces_fee_limit() {
+    let mut fixture = start_vault();
+    fixture.instant(DEPOSIT, 29, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
+fun instant_mint_enforces_output_limit() {
+    let mut fixture = start_vault();
+    fixture.instant(MIST_PER_SUI, 30, 996_700_990);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun instant_mint_requires_current_rates() {
+    let mut fixture = start_vault();
+    fixture.advance_epoch_safe_mode();
+    fixture.instant(DEPOSIT, 30, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantFee, location = blast_sui::vault)]
+fun instant_fee_rejects_zero() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 0, &clock);
+        clock.destroy_for_testing();
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantFee, location = blast_sui::vault)]
+fun instant_fee_rejects_above_cap() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 101, &clock);
+        clock.destroy_for_testing();
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::ENotReady, location = blast_admin::delayed)]
+fun instant_fee_waits_the_full_delay() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let mut clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 50, &clock);
+        clock.set_for_testing(DELAY_MS - 1);
+        f.vault!().apply_instant_fee(&f.version, &clock);
+        clock.destroy_for_testing();
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::ENoPending, location = blast_admin::delayed)]
+fun instant_fee_can_be_cancelled_when_ready() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let mut clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 50, &clock);
+        clock.set_for_testing(DELAY_MS);
+        f.vault!().cancel_instant_fee(&f.version, &cancel_admin());
+        f.vault!().apply_instant_fee(&f.version, &clock);
+        clock.destroy_for_testing();
+    });
+    fixture.end();
+}
+
 // Fee Tests
 
 /// A zero rate is the only fee-free user redemption; every other exit retains its fee.
@@ -2697,7 +2963,8 @@ fun a_paused_deployment_can_open_deposits_after_vault_creation() {
 
     let mut fixture = fixture.into_vault_fixture();
     fixture.set_validator_delay(DELAY_MS);
-    fixture.unpause(constants::valid_pause_bits!());
+    fixture.unpause(7);
+    assert_eq!(fixture.version.paused_for_testing(), constants::instant_mint_pause_bit!());
     fixture.mint_fun(MIST_PER_SUI);
 
     fixture.end();
@@ -2749,7 +3016,8 @@ fun unpause_releases_only_the_requested_bits() {
     fixture.next_tx!(OWNER, |f| {
         assert_eq!(
             f.version.paused_for_testing(),
-            constants::blast_request_pause_bit!() | constants::blast_claim_pause_bit!(),
+            constants::blast_request_pause_bit!() | constants::blast_claim_pause_bit!()
+                | constants::instant_mint_pause_bit!(),
         );
     });
     fixture.mint_fun(MIST_PER_SUI);
@@ -2789,7 +3057,7 @@ fun unpause_rejects_an_undefined_bit() {
     let mut fixture = start_vault();
     fixture.set_validator_delay(DELAY_MS);
 
-    fixture.unpause(8);
+    fixture.unpause(16);
 
     fixture.end();
 }
@@ -3509,6 +3777,29 @@ fun mint_fun(self: &mut VaultFixture, amount: u64): events::VaultCustody {
     let (_, sui_in, _, custody) = minted.fun_sui_minted_fields();
     assert_eq!(sui_in, amount);
     custody
+}
+
+/// OWNER deposits directly while USER keeps any earlier receipt shares.
+fun instant(
+    self: &mut VaultFixture,
+    amount: u64,
+    max_fee_bps: u64,
+    min_out: u64,
+): events::BlastSuiInstantMinted {
+    self.next_tx!(OWNER, |f| {
+        let pick = f.pick();
+        let coin = f.vault!().mint_blast_sui_instant(
+            &f.version, f.system!(), pick, coin::mint_for_testing(amount, f.ctx!()),
+            max_fee_bps, min_out, f.ctx!(),
+        );
+        let minted = events::collect_one<events::BlastSuiInstantMinted>(0);
+        let (_, _, _, _, shares, _, custody) = minted.instant_minted_fields();
+        assert_eq!(shares, coin.value());
+        assert_custody_matches(&custody, f.vault!());
+        transfer::public_transfer(coin, OWNER);
+    });
+
+    events::collect_one<events::BlastSuiInstantMinted>(0)
 }
 
 /// USER delegates SUI and receives one key-only blastSUI deposit receipt.

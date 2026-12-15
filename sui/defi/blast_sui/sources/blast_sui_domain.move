@@ -12,7 +12,7 @@ module blast_sui::blast_sui_domain;
 
 // === Public Types ===
 
-/// Schedules the blastSUI redemption fee and its delay.
+/// Schedules the blastSUI redemption fee and its delay, and the separate instant fee.
 public struct FeeAdmin()
 
 /// Cancels a scheduled change to the vault's delayed values.
