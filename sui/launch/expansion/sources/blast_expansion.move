@@ -90,10 +90,11 @@ public fun set_route<Payment>(
     events::route_configured<Payment>(terms);
 }
 
-/// Anyone may open once against a migrated Blast vault and the current approved route.
+/// The admin admits each migrated coin separately after verifying destination support.
 /// Sharing and delivery are mandatory so the opener cannot keep the campaign or its caps.
 public fun open<Meme, Quote, Payment>(
     self: &mut Registry,
+    _: &AdminCap,
     vault: &Vault<Meme, Quote>,
     chain: u16,
     ctx: &mut TxContext,

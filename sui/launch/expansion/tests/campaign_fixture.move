@@ -56,7 +56,9 @@ public fun configure<Payment>(
 public fun open<Payment>(self: &mut CampaignFixture, chain: u16) {
     let mut registry = self.scenario.take_shared<Registry>();
     let vault = self.scenario.take_shared<Vault<VAULT_FIXTURE, QUOTE>>();
-    registry.open<_, _, Payment>(&vault, chain, self.scenario.ctx());
+    let admin = self.scenario.take_from_sender<AdminCap>();
+    registry.open<_, _, Payment>(&admin, &vault, chain, self.scenario.ctx());
+    self.scenario.return_to_sender(admin);
     test_scenario::return_shared(vault);
     test_scenario::return_shared(registry);
 }
@@ -101,7 +103,9 @@ public fun open_second_meme(self: &mut CampaignFixture) {
         source.terms_for(vault_fixture::owner_split(), 0, 0, false, false), vault_fixture::pool_id(), ctx,
     );
     let mut registry = self.scenario.take_shared<Registry>();
-    registry.open<_, _, Usdc>(&vault, 72, self.scenario.ctx());
+    let admin = self.scenario.take_from_sender<AdminCap>();
+    registry.open<_, _, Usdc>(&admin, &vault, 72, self.scenario.ctx());
+    self.scenario.return_to_sender(admin);
     test_scenario::return_shared(registry);
     vault.share_for_testing();
     std::unit_test::destroy(origin);

@@ -22,7 +22,8 @@ must match the object being operated on.
    Use native payment atoms. The target is the sum of both budgets and the
    fee. The quote token uses a 32-byte universal address. Left-pad EVM
    addresses with zeros. Replacing a route affects future openings only.
-2. **Anyone** calls `blast_expansion::open` with the registry, borrowed
+2. **AdminCap holder** verifies support for the specific coin, then calls
+   `blast_expansion::open` with the registry, borrowed cap, borrowed
    migrated Blast vault and domain. Supply the original meme, source vault
    quote and payment types in order. This shares one campaign per meme and
    domain and delivers its two capabilities. Verify the campaign, canonical

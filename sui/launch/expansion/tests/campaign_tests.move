@@ -14,7 +14,7 @@ const DIGEST: vector<u8> = x"010101010101010101010101010101010101010101010101010
 fun worker_receives_budget_once_and_fee_waits_for_verification() {
     let mut f = start_campaign();
     f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4);
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(324));
     f.next_tx!(@1, |f| f.configure<WrappedEth>(72, @12, 1, 4, 0, 0, @5, @6, @7));
     f.next_tx!(@9, |f| f.donate<Usdc>(1));
@@ -31,8 +31,8 @@ fun one_coin_can_expand_to_two_chains_with_different_payments() {
     let mut f = start_campaign();
     f.configure<Usdc>(72, @11, 1, 200, 0, 25, @2, @3, @4);
     f.next_tx!(@1, |f| f.configure<WrappedEth>(2, @12, 1, 10, 0, 0, @5, @6, @7));
-    f.next_tx!(@8, |f| f.open<Usdc>(72));
-    f.next_tx!(@9, |f| f.open<WrappedEth>(2));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<WrappedEth>(2));
     f.next_tx!(@8, |f| f.donate<Usdc>(225));
     f.next_tx!(@9, |f| f.donate<WrappedEth>(10));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
@@ -51,7 +51,7 @@ fun admin_can_replace_the_payment_type_and_use_maximum_target() {
     let mut f = start_campaign();
     f.configure<Usdc>(72, @11, 1, 2, 0, 1, @2, @3, @4);
     f.next_tx!(@1, |f| f.configure<WrappedEth>(72, @12, 1, std::u64::max_value!() - 1, 0, 1, @5, @6, @7));
-    f.next_tx!(@8, |f| f.open<WrappedEth>(72));
+    f.next_tx!(@1, |f| f.open<WrappedEth>(72));
     f.next_tx!(@9, |f| f.donate<WrappedEth>(std::u64::max_value!()));
     f.next_tx!(@5, |f| f.dispatch<WrappedEth>());
     f.next_tx!(@5, |f| assert!(f.payout<WrappedEth>() == std::u64::max_value!() - 1));
@@ -145,7 +145,7 @@ fun rejects_primitive() {
 #[expected_failure(abort_code = blast_expansion::errors::EMissingRoute, location = blast_expansion::blast_expansion)]
 fun requires_route() {
     let mut f = start_campaign();
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.end();
 }
 
@@ -154,7 +154,7 @@ fun requires_route() {
 fun rejects_wrong_payment_type() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<WrappedEth>(72));
+    f.next_tx!(@1, |f| f.open<WrappedEth>(72));
     f.end();
 }
 
@@ -163,9 +163,9 @@ fun rejects_wrong_payment_type() {
 fun payment_change_cannot_duplicate_campaign() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@1, |f| f.configure<WrappedEth>(72, @12, 1, 10, 0, 0, @5, @6, @7));
-    f.next_tx!(@7, |f| f.open<WrappedEth>(72));
+    f.next_tx!(@1, |f| f.open<WrappedEth>(72));
     f.end();
 }
 
@@ -174,7 +174,7 @@ fun payment_change_cannot_duplicate_campaign() {
 fun rejects_zero_donation() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(0));
     f.end();
 }
@@ -184,7 +184,7 @@ fun rejects_zero_donation() {
 fun rejects_below_minimum() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(9));
     f.end();
 }
@@ -194,7 +194,7 @@ fun rejects_below_minimum() {
 fun rejects_stale_last_donation() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(324));
     f.next_tx!(@9, |f| f.donate<Usdc>(10));
     f.end();
@@ -205,7 +205,7 @@ fun rejects_stale_last_donation() {
 fun full_campaign_rejects_even_zero() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@8, |f| f.donate<Usdc>(0));
     f.end();
@@ -216,7 +216,7 @@ fun full_campaign_rejects_even_zero() {
 fun cannot_reopen_after_dispatch() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.next_tx!(@8, |f| f.donate<Usdc>(300));
@@ -228,7 +228,7 @@ fun cannot_reopen_after_dispatch() {
 fun rejects_early_dispatch() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(324));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.end();
@@ -239,7 +239,7 @@ fun rejects_early_dispatch() {
 fun requires_dispatch_before_proof() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@3, |f| f.settle<Usdc>(@0, @0, vector[]));
     f.end();
@@ -250,9 +250,9 @@ fun requires_dispatch_before_proof() {
 fun rejects_foreign_worker_before_balance() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@1, |f| f.configure<WrappedEth>(2, @12, 1, 10, 0, 0, @5, @6, @7));
-    f.next_tx!(@7, |f| f.open<WrappedEth>(2));
+    f.next_tx!(@1, |f| f.open<WrappedEth>(2));
     f.next_tx!(@5, |f| f.dispatch<Usdc>());
     f.end();
 }
@@ -262,11 +262,11 @@ fun rejects_foreign_worker_before_balance() {
 fun rejects_foreign_verifier_before_proof() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.next_tx!(@1, |f| f.configure<WrappedEth>(2, @12, 1, 10, 0, 0, @5, @6, @7));
-    f.next_tx!(@7, |f| f.open<WrappedEth>(2));
+    f.next_tx!(@1, |f| f.open<WrappedEth>(2));
     f.next_tx!(@6, |f| f.settle<Usdc>(@0, @0, vector[]));
     f.end();
 }
@@ -276,7 +276,7 @@ fun rejects_foreign_verifier_before_proof() {
 fun rejects_empty_digest() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.next_tx!(@3, |f| f.settle<Usdc>(@21, @22, vector[]));
@@ -288,7 +288,7 @@ fun rejects_empty_digest() {
 fun rejects_zero_digest() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.next_tx!(@3, |f| f.settle<Usdc>(@21, @22, x"0000000000000000000000000000000000000000000000000000000000000000"));
@@ -300,7 +300,7 @@ fun rejects_zero_digest() {
 fun rejects_identical_destinations() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.next_tx!(@3, |f| f.settle<Usdc>(@21, @21, DIGEST));
@@ -312,7 +312,7 @@ fun rejects_identical_destinations() {
 fun rejects_quote_as_meme() {
     let mut f = start_campaign();
     f.next_tx!(@1, |f| f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4));
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.next_tx!(@3, |f| f.settle<Usdc>(@11, @22, DIGEST));
@@ -324,11 +324,11 @@ fun rejects_quote_as_meme() {
 fun cannot_reuse_a_token_on_the_same_chain() {
     let mut f = start_campaign();
     f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4);
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     f.next_tx!(@8, |f| f.donate<Usdc>(325));
     f.next_tx!(@2, |f| f.dispatch<Usdc>());
     f.next_tx!(@3, |f| f.settle<Usdc>(@21, @22, DIGEST));
-    f.next_tx!(@7, |f| f.open_second_meme());
+    f.next_tx!(@1, |f| f.open_second_meme());
     f.next_tx!(@2, |f| f.dispatch_second());
     f.next_tx!(@3, |f| f.settle_second(DIGEST));
     f.end();
@@ -341,7 +341,7 @@ fun events_reconstruct_budget_and_completion() {
     f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4);
     assert!(events_by_type() == vector[events::route_for_testing<Usdc>(terms)]);
     let vault = most_recent_id_shared<Vault<VAULT_FIXTURE, QUOTE>>().destroy_some();
-    f.next_tx!(@7, |f| f.open<Usdc>(72));
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
     let opened = events_by_type<Opened<VAULT_FIXTURE, Usdc>>();
     let campaign = opened[0].opened_campaign();
     assert!(opened == vector[
@@ -356,6 +356,16 @@ fun events_reconstruct_budget_and_completion() {
     f.next_tx!(@4, |f| f.assert_no_payout<Usdc>());
     f.next_tx!(@3, |f| f.settle<Usdc>(@21, @22, DIGEST));
     assert!(events_by_type() == vector[events::settlement_for_testing(campaign, @21, @22, DIGEST, 25)]);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = sui::test_scenario::EEmptyInventory, location = sui::test_scenario)]
+fun worker_cannot_open_an_unapproved_second_coin() {
+    let mut f = start_campaign();
+    f.configure<Usdc>(72, @11, 10, 200, 100, 25, @2, @3, @4);
+    f.next_tx!(@1, |f| f.open<Usdc>(72));
+    f.next_tx!(@2, |f| f.open_second_meme());
     f.end();
 }
 

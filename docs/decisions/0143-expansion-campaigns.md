@@ -15,9 +15,10 @@ and bridge inventory.
 Use one independently deployed package. Publish from a secured admin
 multisig. The key-only AdminCap changes future routes by Wormhole domain.
 Keep upgrade authority unusable before accepting funds. Route administration
-must remain available without package upgrades. Opening is public, so treat
-every configured route as immediately usable. An opening before an update
-retains its terms, even at zero contributions.
+must remain available without package upgrades. Require the AdminCap again to
+admit each coin at opening. Check its precision, supply, metadata, canonical
+vault and peer support first. Route configuration alone cannot authorize an
+incompatible coin. An opening retains its terms even at zero contributions.
 
 Each original coin can expand once per domain. An opening binds the migrated
 source vault, a single Sui payment type, quote token, operating amounts,
