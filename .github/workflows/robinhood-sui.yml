@@ -1,0 +1,25 @@
+name: Robinhood Sui
+
+on:
+  push:
+    paths: ['sui/bridge/robinhood/**', '.github/scripts/install-sui.sh', '.github/scripts/test-install-sui.sh', '.github/workflows/robinhood-sui.yml']
+  pull_request:
+    paths: ['sui/bridge/robinhood/**', '.github/scripts/install-sui.sh', '.github/scripts/test-install-sui.sh', '.github/workflows/robinhood-sui.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  currency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Reject a modified Sui archive before extraction
+        run: bash .github/scripts/test-install-sui.sh
+      - name: Install pinned Sui CLI
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-sui.sh"
+      - name: Build both packages and exercise Sui custody
+        run: bash sui/bridge/robinhood/verify.sh

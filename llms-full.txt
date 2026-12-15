@@ -2,7 +2,7 @@
 
 > Everything an integrator needs to understand and call Blast's Sui Move contracts: a bonding-curve launchpad whose graduated coins migrate into Cetus or Bluefin pools, standalone overflow presales, partner fee codes, Boost leverage coins on Aftermath perpetuals, and the funSUI/blastSUI staking vault. Sui mainnet only.
 
-This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Robinhood campaigns](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/robinhood.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
+This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [OTC](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt), [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Cross-chain market campaigns](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/expansion.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
 
 How it is organized:
 
@@ -20,6 +20,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 
 | Package | Product | Status | Package ID (`published-at`) | Type origin (`original-id`) |
 | --- | --- | --- | --- | --- |
+| `blast_fun_otc` | OTC | not yet published | — | — |
 | `blast_presale` | Presale | live | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` |
 | `blast_fun` | Launchpad | live; source has changed since | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` |
 | `blast_migrators` | Cetus and Bluefin venues | live | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` |
@@ -30,7 +31,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 | `blast_sui` | blastSUI and funSUI | not yet published | — | — |
 | `blast_core` | Shared core | live | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` |
 | `blast_vault` | LP vault | live | `0xe99278bb86aa754d9a0496b2842d0fb9ac14a7ddec075d472baa069671efdecd` | `0xe99278bb86aa754d9a0496b2842d0fb9ac14a7ddec075d472baa069671efdecd` |
-| `blast_robinhood` | Robinhood campaigns | not yet published | — | — |
+| `blast_expansion` | Cross-chain market campaigns | not yet published | — | — |
 | `blast_admin` | Administration | live | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` |
 | `blast_upgrade_cap_manager` | Delayed UpgradeCap manager | live | `0x6a00f462d690add7632ab159280474c3e2176c05e42f3494e37ce451de472958` | `0x6a00f462d690add7632ab159280474c3e2176c05e42f3494e37ce451de472958` |
 | `blast_aftermath_dao_presale` | Aftermath DAO-pool presale migrator | live | `0x58f45e1b3057be882ebd991e67cb81e9543acf123f0013c5011b918413525d1f` | `0x58f45e1b3057be882ebd991e67cb81e9543acf123f0013c5011b918413525d1f` |
@@ -77,8 +78,7 @@ stored venue's `migrate`, which locks the liquidity in a
 Use the presale guide for presale calls.
 
 `blast_fun_vesting` (used by `blast_core` for vesting payouts) lives in this repository at
-`sui/utilities/vesting` and is immutable on mainnet. The standalone
-OTC package lives at `sui/utilities/otc`. See the [utility integration guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/docs/utilities.md).
+`sui/utilities/vesting` and is immutable on mainnet. The [OTC guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt) covers escrow, settlement and the Blast ACL fee role. See the [utility integration guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/docs/utilities.md).
 
 ### Time values
 
@@ -183,6 +183,85 @@ spending gas.
 Blast deploys only to Sui mainnet. There is no testnet deployment, faucet, or
 test address. Try a transaction with a mainnet simulation (dev-inspect or dry
 run) before signing it.
+
+## Blast OTC
+
+> **Deployment status:** `blast_fun_otc` is not yet published on mainnet; its interface may change before publication.
+
+Trade a fixed quantity of one coin for SUI or native USDC. A maker escrows the
+offered coin. Any buyer can fill an open offer. A restricted offer accepts
+only its named transaction sender. All on-chain terms are public.
+
+### Objects and authority
+
+The shared `blast_fun_otc::Policy` holds the active generation and fee for new
+offers. A Blast admin signs in through `blast_acl::sign_in` with the shared
+ACL and an owned AdminCap granted `blast_domain::FeeAdmin`. Pass that witness
+to `blast_fun_otc::set_fee_bps` with the mutable policy. The role can set
+0 through 100 basis points. It cannot change existing prices, collect escrow
+or redirect fees. The Blast multisig receives fees and controls upgrades.
+
+### Create an offer
+
+1. Anyone can split an owned coin to the exact size to sell. Read the current
+   policy and show both parties the asset types, gross price, fee, seller net,
+   minimum fill, buyer restriction and deadline. Wait for both confirmations
+   when arranging a negotiated trade.
+2. Call `blast_fun_otc::new` with offered and payment types, read-only policy,
+   offered coin, total gross payment, optional buyer, minimum in offered units,
+   expiry in Unix milliseconds, approved fee in basis points and Clock at
+   `0x6`. The minimum must cost at least two atomic payment units. The sender
+   becomes the maker. The call emits `blast_fun_otc::OfferCreated`.
+3. Pass the returned key-only offer to `blast_fun_otc::share` in the same PTB.
+   Read the shared object ID from effects. A larger minimum reduces small fills.
+   Set it to the full size for one buyer taking everything.
+
+### Buy and settle
+
+1. Check the exact offer ID and types, available balance, buyer, price and
+   expiry. Split a payment coin capped at the approved spend.
+2. Anyone eligible can call `blast_fun_otc::take` with the mutable offer,
+   read-only policy, quantity, mutable payment and Clock. A nonzero remainder
+   must meet the minimum. The contract pays the seller and Blast immediately
+   and emits `blast_fun_otc::OfferTaken`.
+3. Transfer or use the purchased coin. Return or merge any payment coin
+   created in this PTB, even when its balance is zero.
+
+### Recover escrow
+
+Only the maker can call `blast_fun_otc::cancel` on the offer by value. It
+deletes the object and emits `blast_fun_otc::OfferCanceled`. Transfer, merge
+or otherwise consume the refund coin. Cancellation works before and after
+expiry and after a generation change.
+
+### Economics and replay
+
+Work in atomic units. Gross payment is the ceiling of fill size times total
+price divided by original size. Every fill rounds independently in the
+seller's favor. For each offer, cumulative fees equal the floor of cumulative
+gross payments times the locked basis points divided by 10,000. The fractional
+remainder carries to the next fill. The seller keeps any final fraction.
+A 9,000 SUI fill at the initial 50 basis points pays 8,955 SUI to the seller
+and 45 SUI to Blast. Network gas is separate.
+
+Read the offer balance for remaining size. Replay events by offer ID in chain
+order. Creation records the terms and its transaction sender is the maker.
+Subtract each fill quantity from escrow and each fee from gross to calculate
+seller proceeds. The fill sender is the buyer. Cancellation records the refund.
+Track `blast_fun_otc::FeeChanged` for policy changes.
+
+### Common questions
+
+- **Can I negotiate privately?** Negotiate off chain. Creating an offer makes its terms public.
+- **Who can take it?** Omit the buyer for open execution. Specify the paying wallet to restrict it.
+- **What can I sell?** The offered type must differ from the payment type. Verify its issuer and transfer restrictions.
+- **Which USDC?** Only the exact native Sui USDC type is accepted. A ticker match is insufficient.
+- **Can the price move?** The ratio is fixed. A discount must be converted to exact amounts before creation.
+- **Why did the fee change abort creation?** The approved and current rates differ. Refresh terms and request approval again.
+- **Can I split a purchase?** Each fill must meet the minimum. Buy the full balance if a smaller fill would leave dust.
+- **When does the offer expire?** Creation and fills require Clock time strictly below the deadline. Expiry leaves the refund for the maker to claim.
+- **What if execution fails?** Check the deadline, remaining balance, payment budget and any issuer restrictions. A failed fill transfers neither side of the swap.
+- **Can I always recover the coin?** The maker retains cancellation rights. An issuer pause or deny list can prevent transfers and delay recovery.
 
 ## Presale
 
@@ -5227,32 +5306,62 @@ the vault's holder rewards for later rounds.
 **Can Blast change its share?** Yes, up to 3,000 basis points per asset, after a fixed 48-hour
 notice and only for fees collected afterwards.
 
-## Robinhood Chain market donations
+## Community funding for a second market
 
-> **Deployment status:** `blast_robinhood` is not yet published on mainnet; its interface may change before publication.
+> **Deployment status:** `blast_expansion` is not yet published on mainnet; its interface may change before publication.
 
-Unpublished pilot. Deposits are gifts. No cancellation, refund, deadline, share,
-LP claim or return exists. Funds can remain locked forever, including after the
-target if settlement fails. The original Sui liquidity stays in its vault.
+An expansion campaign collects irreversible gifts in one Sui coin. The source
+LP remains in its Blast vault. Donors receive no shares, trading profits or
+refunds. Funding can stall forever. The worker takes custody before it trades
+and can lose or divert the entire operating budget.
 
-1. The holder of `BootstrapCap` calls `blast_robinhood::configure` once with four
-   distinct nonzero addresses. Verify the frozen policy and verifier custody
-   independently before participating.
-2. Anyone can call `blast_robinhood::open` with the shared registry and a borrowed
-   Blast LP vault. Supply its meme and quote types and native Sui USDC in that
-   order. Index `blast_robinhood::Opened` by meme type and check the source vault.
-   A second campaign for the same meme aborts.
-3. Anyone can call `blast_robinhood::donate` with that shared campaign and a USDC
-   coin of the exact donation size. Use meme and USDC type arguments. Read the
-   balance again before signing. Minimum 1 USDC or the remaining amount if
-   smaller. Overfills abort. `blast_robinhood::Donated` gives cumulative atoms.
-4. Only the holder of `VerifierCap` can call `blast_robinhood::settle`. At exactly
-   325 USDC the verifier attests the destination token and pool (20 bytes each)
-   and evidence digest (32 bytes). This is trusted certification. Move checks
-   identifiers and one-time settlement, with no cross-chain proof verification.
-   The provider receives 200 USDC, the inventory address 100 and treasury 25.
-   Check `blast_robinhood::Settled` or the settlement field after payout.
-   A zero balance alone cannot distinguish settlement from an empty campaign.
+### Objects and authority
+
+Publication shares one `blast_expansion::Registry` and gives the publisher the
+only `blast_expansion::AdminCap`. Each shared `blast_expansion::Campaign` holds
+one snapshot of `blast_routes::Terms`. The two single-use capabilities belong
+to different addresses. Check their owners in Sui effects. Their campaign IDs
+must match the object being operated on.
+
+### Transactions
+
+1. **AdminCap holder** calls `blast_expansion::set_route` with the registry
+   and borrowed cap. Pass the approved Sui payment coin type, destination
+   Wormhole domain, destination quote token, minimum donation, liquidity
+   budget, trading budget, service fee, worker, verifier and treasury.
+   Use native payment atoms. The target is the sum of both budgets and the
+   fee. The quote token uses a 32-byte universal address. Left-pad EVM
+   addresses with zeros. Replacing a route affects future openings only.
+2. **Anyone** calls `blast_expansion::open` with the registry, borrowed
+   migrated Blast vault and domain. Supply the original meme, source vault
+   quote and payment types in order. This shares one campaign per meme and
+   domain and delivers its two capabilities. Verify the campaign, canonical
+   vault, destination, payment type, budgets and all recipients before signing.
+3. **Anyone** calls `blast_expansion::donate` with the shared campaign and
+   an exact payment coin, for example from a split. Use the meme and payment
+   types for this and both following calls. Refresh the balance before signing.
+   Only the exact remainder may be smaller than the minimum. Overfills abort.
+4. **WorkerCap holder** calls `blast_expansion::dispatch` with the campaign
+   and owned `blast_expansion::WorkerCap` at the exact target. The cap is
+   consumed. Both budgets go to the agreed worker in one payment. The fee
+   stays in the campaign. The worker must separately buy tokens, bridge them
+   and create liquidity. A Sui payment alone proves none of these steps.
+5. **VerifierCap holder** calls `blast_expansion::settle` with the campaign,
+   owned `blast_expansion::VerifierCap`, registry, destination token and pool
+   universal addresses and a nonzero 32-byte evidence digest. This consumes
+   the cap, records the verifier's attestation and pays any fee to treasury.
+   Each destination token is unique within its chain. A verifier can lie or
+   withhold settlement. Move does not check foreign chain proofs.
+
+### Accounting and replay
+
+Read `blast_expansion_events::RouteConfigured` in native order. On
+`blast_expansion_events::Opened` copy the latest terms for that domain.
+Reconcile `blast_expansion_events::Donated` deltas against cumulative totals.
+`blast_expansion_events::Dispatched` records the worker payment and
+`blast_expansion_events::Settled` records the evidence and fee.
+Use the campaign state as well as the balance. A zero balance is possible
+before funding, after a zero-fee dispatch and after settlement.
 
 ## Administration
 
@@ -5950,6 +6059,155 @@ actions, malformed digests, overflow, early execution, excess enrollment and
 enrollment of the manager package's own cap abort. Native digest, policy and receipt checks remain enforced. There is no
 raw-cap withdrawal, loan, delay setter, policy setter or emergency bypass. The
 package charges no protocol fee; ordinary Sui costs apply.
+
+## API reference: `blast_fun_otc` (OTC)
+
+Not yet published on mainnet. Its interface may change before publication.
+
+Events: payload structs are emitted directly, each under its own type.
+
+### `blast_fun_otc::blast_fun_otc`
+
+Fixed-rate escrow with a seller fee in the payment coin.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/otc/sources/blast_fun_otc.move
+
+#### Types
+
+```move
+/// Singleton shared at publication. The generation gates risk-taking across upgrades.
+public struct Policy has key {
+    id: UID,
+    version: u64,
+    fee_bps: u64,
+}
+
+/// Maker and taker terms are fixed for the lifetime of the escrow.
+public struct Offer<phantom Offered, phantom Wanted> has key {
+    id: UID,
+    balance: Balance<Offered>,
+    maker: address,
+    taker: Option<address>,
+    offered_amount: u64,
+    wanted_amount: u64,
+    min_fill: u64,
+    expires_at_ms: u64,
+    fee_bps: u64,
+    fee_remainder: u64,
+}
+```
+
+#### Functions
+
+```move
+/// Changes only future offers. Requires the shared Blast ACL's fee role.
+public fun set_fee_bps(
+    self: &mut Policy,
+    _: blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::FeeAdmin>,
+    fee_bps: u64,
+)
+
+/// Escrows the sender's coin for SUI or native USDC. Specify the full offered size
+/// as the minimum for all-or-nothing execution. Expiry is exclusive, in Unix milliseconds.
+public fun new<Offered, Wanted>(
+    policy: &Policy,
+    offered: Coin<Offered>,
+    wanted_amount: u64,
+    taker: Option<address>,
+    min_fill: u64,
+    expires_at_ms: u64,
+    expected_fee_bps: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Offer<Offered, Wanted>
+
+/// Publishes a new offer as top-level shared state.
+public fun share<Offered, Wanted>(self: Offer<Offered, Wanted>)
+
+/// Pays the maker and Blast, returning the purchased coin. The payment coin caps the
+/// buyer's spend. Each gross cost rounds up. Fees round down across the entire offer.
+public fun take<Offered, Wanted>(
+    self: &mut Offer<Offered, Wanted>,
+    policy: &Policy,
+    amount: u64,
+    payment: &mut Coin<Wanted>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Coin<Offered>
+
+/// Only the maker can delete the offer and recover its balance, including after
+/// expiry or a policy cutover. A completed offer returns a zero coin.
+public fun cancel<Offered, Wanted>(self: Offer<Offered, Wanted>, ctx: &mut TxContext): Coin<Offered>
+```
+
+#### Events
+
+```move
+/// Change in the fee applied to new offers.
+public struct FeeChanged has copy, drop {
+    previous_bps: u64,
+    fee_bps: u64,
+}
+
+/// The sender escrowed an offer with these terms.
+public struct OfferCreated has copy, drop {
+    offer_id: ID,
+    offered_type: TypeName,
+    wanted_type: TypeName,
+    taker: Option<address>,
+    offered_amount: u64,
+    wanted_amount: u64,
+    min_fill: u64,
+    expires_at_ms: u64,
+    fee_bps: u64,
+}
+
+/// Buyer paid the gross amount, of which Blast received the fee.
+public struct OfferTaken has copy, drop {
+    offer_id: ID,
+    amount: u64,
+    paid: u64,
+    fee: u64,
+}
+
+/// Maker deleted the offer and recovered the remaining escrow.
+public struct OfferCanceled has copy, drop {
+    offer_id: ID,
+    refund: u64,
+}
+```
+
+#### Errors
+
+| Constant | Code | Message |
+| --- | --- | --- |
+| `EInvalidTaker` | 0 | Taker must not be the zero address. |
+| `EExpired` | 1 | Offer must expire in the future. |
+| `EFeeChanged` | 2 | Fee differs from the rate approved by the maker. |
+| `EZeroOffered` | 3 | Offered amount must be positive. |
+| `EZeroWanted` | 4 | Wanted amount must be positive. |
+| `EInvalidMinimum` | 5 | Minimum fill must be positive and at most the offered amount. |
+| `ESameCoin` | 6 | Offered and wanted types must differ. |
+| `EUnsupportedPayment` | 7 | Payment must be SUI or native USDC. |
+| `EDust` | 8 | Minimum fill must cost at least two payment units. |
+| `ENotTaker` | 9 | Only the named taker may fill this offer. |
+| `EZeroAmount` | 10 | Fill amount must be positive. |
+| `EAmountExceedsBalance` | 11 | Fill exceeds remaining escrow. |
+| `EBelowMinimum` | 12 | Fill is below the maker's minimum. |
+| `ERemainderTooSmall` | 13 | Fill would leave less than the minimum. |
+| `EInsufficientPayment` | 14 | Payment cannot cover this fill. |
+| `ENotMaker` | 15 | Only the maker can cancel. |
+| `EFeeTooHigh` | 16 | Fee cannot exceed 100 basis points. |
+| `EFeeUnchanged` | 17 | Fee must change. |
+| `EWrongVersion` | 18 | Policy requires another package version. |
+
+#### Constants
+
+- `VERSION: u64 = 1`
+- `INITIAL_FEE_BPS: u64 = 50`
+- `MAX_FEE_BPS: u64 = 100`
+- `BPS: u128 = 10_000`
+- `USDC: vector<u8> = b"dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC"`
 
 ## API reference: `blast_presale` (Presale)
 
@@ -13068,103 +13326,165 @@ public fun pay_protocol_fees_with_partner<Meme, Quote>(
 public fun pool_id<Meme, Quote>(self: &Vault<Meme, Quote>): ID
 ```
 
-## API reference: `blast_robinhood` (Robinhood campaigns)
+## API reference: `blast_expansion` (Cross-chain market campaigns)
 
 Not yet published on mainnet. Its interface may change before publication.
 
 Events: payload structs are emitted directly, each under its own type.
 
-### `blast_robinhood::blast_robinhood`
+Abort codes: this package aborts with the numeric codes below from whichever module detects the failure; the abort location names that module.
 
-Irreversible community donations. The executor fronts the launch and has no access to the vault. A separate verifier certifies the locked position and matching inventory before reimbursement.
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| 0 | `EInvalidDestination` | Use a foreign Wormhole domain and a nonzero quote token. |
+| 1 | `EInvalidRecipients` | Choose distinct nonzero worker, verifier and treasury addresses. |
+| 2 | `EInvalidBudget` | Liquidity must be positive and the target must fit in u64. |
+| 3 | `EInvalidMinimum` | The minimum must be between one atom and the target. |
+| 4 | `EUnchangedRoute` | The route already has these terms and payment type. |
+| 5 | `EMissingRoute` | The destination has no approved route. |
+| 6 | `EWrongPayment` | Use the configured payment coin type. |
+| 7 | `EAlreadyOpened` | This coin already has a campaign on this destination. |
+| 8 | `EClosed` | The campaign no longer accepts this operation. |
+| 9 | `EBadAmount` | Give at least the minimum or the exact remainder without overfilling. |
+| 10 | `EWrongCampaign` | The capability belongs to a different campaign. |
+| 11 | `ENotFunded` | The worker can only collect a fully funded budget. |
+| 12 | `ENotDispatched` | Settlement requires a dispatched campaign. |
+| 13 | `EBadSettlement` | Supply distinct nonzero destination identifiers and a nonzero 32-byte evidence digest. |
+| 14 | `ETokenUsed` | This token already identifies a campaign on the destination. |
 
-Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/robinhood/sources/blast_robinhood.move
+### `blast_expansion::blast_expansion`
+
+Irreversible community funding for a second market. The original LP never moves. The worker takes custody of the operating budget and performs the bridge off chain.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/expansion/sources/blast_expansion.move
 
 #### Types
 
 ```move
+/// One deployment-wide authority to set terms for future campaigns.
+public struct AdminCap has key {
+    id: UID,
+}
+
+/// Single-use authority delivered to the campaign's worker at opening.
+public struct WorkerCap has key {
+    id: UID,
+    campaign: ID,
+}
+
+/// Independent single-use authority to certify completion and pay the service fee.
+public struct VerifierCap has key {
+    id: UID,
+    campaign: ID,
+}
+
+/// The singleton owns active routes and permanent campaign and destination claims.
 public struct Registry has key {
     id: UID,
 }
 
-/// Consumed once when setting the independent verification wallet and fixed recipients.
-public struct BootstrapCap has key {
-    id: UID,
+public struct RouteKey(u16) has copy, drop, store;
+
+public struct Route has copy, drop, store {
+    payment: TypeName,
+    terms: blast_routes::Terms,
 }
 
-public struct Policy has key {
-    id: UID,
-    provider: address,
-    inventory: address,
-    treasury: address,
-}
+/// One campaign per original coin and destination, even when payment terms change.
+public struct CampaignKey<phantom Meme>(u16) has copy, drop, store;
 
-public struct VerifierCap has key {
-    id: UID,
-}
+public struct TokenKey(u16, address) has copy, drop, store;
 
-public struct CampaignKey<phantom Meme>() has copy, drop, store;
-
-public struct Campaign<phantom Meme, phantom Usdc> has key {
+/// The payment type is fixed at opening. Only the unpaid fee remains after dispatch.
+public struct Campaign<phantom Meme, phantom Payment> has key {
     id: UID,
     vault: ID,
-    funds: Balance<Usdc>,
-    settlement: Option<Settlement>,
+    terms: blast_routes::Terms,
+    funds: Balance<Payment>,
+    state: State,
 }
 
-/// The verifier signs a transaction binding all outputs to this specific campaign.
-/// The digest commits to the off-chain finality, bridge, LP and inventory evidence.
-public struct Settlement has copy, drop, store {
-    token: vector<u8>,
-    pool: vector<u8>,
-    evidence: vector<u8>,
+public enum State has drop, store {
+    Funding,
+    Dispatched,
+    Settled {
+        token: address,
+        pool: address,
+        evidence: vector<u8>,
+    },
 }
-
-public struct TokenKey(vector<u8>) has copy, drop, store;
 ```
 
 #### Functions
 
 ```move
-/// Freeze the pilot's terms before any campaign can open.
-public fun configure(
-    cap: BootstrapCap,
+/// Create or replace one destination's terms. Payment is the exact Sui coin type.
+/// Trading capital and the service fee can each be zero. All amounts use payment atoms.
+public fun set_route<Payment>(
+    self: &mut Registry,
+    _: &AdminCap,
+    chain: u16,
+    quote_token: address,
+    minimum: u64,
+    liquidity: u64,
+    trading: u64,
+    service_fee: u64,
+    worker: address,
     verifier: address,
-    provider: address,
-    inventory: address,
     treasury: address,
+)
+
+/// Anyone may open once against a migrated Blast vault and the current approved route.
+/// Sharing and delivery are mandatory so the opener cannot keep the campaign or its caps.
+public fun open<Meme, Quote, Payment>(
+    self: &mut Registry,
+    vault: &blast_vault::vault::Vault<Meme, Quote>,
+    chain: u16,
     ctx: &mut TxContext,
 )
 
-/// Only a real migrated Blast vault can witness the source market. Never borrow its LP.
-public fun open<Meme, Quote, Usdc>(
-    registry: &mut Registry,
-    vault: &blast_vault::vault::Vault<Meme, Quote>,
+/// Donate exactly this coin. Only a final contribution may be below the minimum.
+public fun donate<Meme, Payment>(self: &mut Campaign<Meme, Payment>, payment: Coin<Payment>)
+
+/// Pay the fixed worker once. The worker must arrange swaps, NTT delivery and liquidity.
+/// Neither the caller nor the admin can supply a replacement recipient here.
+public fun dispatch<Meme, Payment>(
+    self: &mut Campaign<Meme, Payment>,
+    cap: WorkerCap,
+    ctx: &mut TxContext,
 )
 
-/// The final donor may fill a remainder below the usual minimum. Reject stale overfills.
-public fun donate<Meme, Usdc>(campaign: &mut Campaign<Meme, Usdc>, payment: Coin<Usdc>)
-
-/// One trusted attestation. This does not independently verify a foreign chain proof.
-public fun settle<Meme, Usdc>(
-    _: &VerifierCap,
+/// Record a trusted attestation of the destination token, pool and evidence digest.
+/// This pays only the retained fee. Move does not authenticate the foreign position.
+public fun settle<Meme, Payment>(
+    self: &mut Campaign<Meme, Payment>,
+    cap: VerifierCap,
     registry: &mut Registry,
-    policy: &Policy,
-    campaign: &mut Campaign<Meme, Usdc>,
-    token: vector<u8>,
-    pool: vector<u8>,
+    token: address,
+    pool: address,
     evidence: vector<u8>,
     ctx: &mut TxContext,
 )
 ```
 
+### `blast_expansion::blast_expansion_events`
+
+Replay route changes and campaign payments in native transaction order.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/expansion/sources/blast_expansion_events.move
+
 #### Events
 
 ```move
-public struct Opened<phantom Meme> has copy, drop {
+public struct RouteConfigured<phantom Payment> has copy, drop {
+    terms: blast_routes::Terms,
+}
+
+public struct Opened<phantom Meme, phantom Payment> has copy, drop {
     campaign: ID,
     vault: ID,
     pool: ID,
+    chain: u16,
 }
 
 public struct Donated has copy, drop {
@@ -13173,33 +13493,42 @@ public struct Donated has copy, drop {
     raised: u64,
 }
 
+public struct Dispatched has copy, drop {
+    campaign: ID,
+    amount: u64,
+}
+
 public struct Settled has copy, drop {
     campaign: ID,
-    result: Settlement,
+    token: address,
+    pool: address,
+    evidence: vector<u8>,
+    service_fee: u64,
 }
 ```
 
-#### Errors
+### `blast_expansion::blast_routes`
 
-| Constant | Code | Message |
-| --- | --- | --- |
-| `EInvalidPolicy` | 0 | All four destinations must be different and nonzero. |
-| `EWrongAsset` | 1 | Only native Sui USDC is supported. |
-| `EClosed` | 2 | Campaign already funded or settled. |
-| `EBadAmount` | 3 | Donation outside remaining bounds. |
-| `ENotFunded` | 4 | Funding is incomplete. |
-| `EBadSettlement` | 5 | Invalid destination identifiers or evidence. |
-| `ETokenUsed` | 6 | Robinhood token already registered. |
-| `EAlreadyOpened` | 7 | A campaign for this coin already exists. |
+Terms are denominated in atoms of the selected Sui payment coin. The destination uses a Wormhole chain ID and a left-padded universal quote address.
 
-#### Constants
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/expansion/sources/blast_routes.move
 
-- `USDC_TYPE: vector<u8> = b"dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC"`
-- `MINIMUM: u64 = 1_000_000`
-- `LIQUIDITY: u64 = 200_000_000`
-- `INVENTORY: u64 = 100_000_000`
-- `SERVICE: u64 = 25_000_000`
-- `TARGET: u64 = LIQUIDITY + INVENTORY + SERVICE`
+#### Types
+
+```move
+/// Validated commercial terms copied into each newly opened campaign.
+public struct Terms has copy, drop, store {
+    chain: u16,
+    quote_token: address,
+    minimum: u64,
+    liquidity: u64,
+    trading: u64,
+    service_fee: u64,
+    worker: address,
+    verifier: address,
+    treasury: address,
+}
+```
 
 ## API reference: `blast_admin` (Administration)
 

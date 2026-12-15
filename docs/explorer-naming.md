@@ -153,3 +153,9 @@ Presale activation (ADR 0137) types the generic `Publication`, `PackageVersion`
 and `PackageAdmin` by `blast_presale_package::BLAST_PRESALE_PACKAGE`. The
 separate provenance module avoids cycles between the economic module and policy
 modules that must borrow PackageVersion.
+
+## Cross-chain market campaigns
+
+The `blast_expansion` module identifies the registry, campaign and single-use
+worker and verifier capabilities. Route terms use `blast_routes`. The
+`blast_expansion_events` module identifies campaign events on every destination.

@@ -28,6 +28,12 @@ use_environment = "mainnet"
 manifest_digest = "54CB30832867631BB9143E071CF7A1D6D18017C70ECDCF43D1B9D37B9E945053"
 deps = { blast_admin = "blast_admin", blast_fun_vesting = "blast_fun_vesting", blast_partners = "blast_partners", std = "MoveStdlib", sui = "Sui" }
 
+[pinned.mainnet.blast_expansion]
+source = { root = true }
+use_environment = "mainnet"
+manifest_digest = "EB612D483C314F0AFEF68752A05B6FBC95D8857EDF490C8F070A8C6F31D00736"
+deps = { blast_vault = "blast_vault", std = "MoveStdlib", sui = "Sui" }
+
 [pinned.mainnet.blast_fun_vesting]
 source = { local = "../../utilities/vesting" }
 use_environment = "mainnet"
@@ -39,12 +45,6 @@ source = { local = "../partners" }
 use_environment = "mainnet"
 manifest_digest = "6314E4C05FDEA489F3DBA810029C66D1C6561E5DE4962FE77001F481127140E7"
 deps = { blast_admin = "blast_admin", std = "MoveStdlib", sui = "Sui" }
-
-[pinned.mainnet.blast_robinhood]
-source = { root = true }
-use_environment = "mainnet"
-manifest_digest = "EB612D483C314F0AFEF68752A05B6FBC95D8857EDF490C8F070A8C6F31D00736"
-deps = { blast_vault = "blast_vault", std = "MoveStdlib", sui = "Sui" }
 
 [pinned.mainnet.blast_vault]
 source = { local = "../vault" }

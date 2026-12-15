@@ -63,8 +63,8 @@ in Git history.
 The kept records are for still-published packages the fresh stack does not
 replace:
 
-- [`2026-09-24-otc-and-vesting.json`](sui/mainnet/2026-09-24-otc-and-vesting.json):
-  the immutable OTC and vesting utilities. `blast_core` links the published
+- [`2026-09-24-vesting.json`](sui/mainnet/2026-09-24-vesting.json):
+  the immutable vesting utility. `blast_core` links the published
   vesting package.
 - `2026-09-22-nvda-alpha-boosts*.json` and `assets/`: the Boosts alpha
   deployment, its rehearsal and its metadata updates.
@@ -214,7 +214,7 @@ that exact vault. Nothing can be repaired afterwards.
 
 ## Imported utility records
 
-The September 2026 OTC and vesting record retains its original repository URL
+The September 2026 vesting record retains its original repository URL
 and commit IDs as provenance. Their full Git history is imported here; see
 [utility verification](../docs/utilities.md). Consolidation does not publish,
 upgrade, or replace an on-chain package.

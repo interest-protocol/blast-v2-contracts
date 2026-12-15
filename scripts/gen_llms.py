@@ -34,6 +34,7 @@ REPO_URL = "https://github.com/interest-protocol/blast-v2-contracts/blob/main"
 
 # Reference order: what an integrator reaches for first.
 PACKAGES = [
+    ("sui/utilities/otc", "OTC"),
     ("sui/launch/presale", "Presale"),
     ("sui/launch/launchpad", "Launchpad"),
     ("sui/launch/migrators", "Cetus and Bluefin venues"),
@@ -44,7 +45,7 @@ PACKAGES = [
     ("sui/defi/blast_sui", "blastSUI and funSUI"),
     ("sui/launch/core", "Shared core"),
     ("sui/launch/vault", "LP vault"),
-    ("sui/launch/robinhood", "Robinhood campaigns"),
+    ("sui/launch/expansion", "Cross-chain market campaigns"),
     ("sui/governance/admin", "Administration"),
     ("sui/governance/upgrade_cap_manager", "Delayed UpgradeCap manager"),
     ("sui/launch/vendors/aftermath_dao_presale", "Aftermath DAO-pool presale migrator"),
@@ -54,6 +55,7 @@ FROZEN: dict[str, str] = {}
 # Each guide with the packages whose deployment status it opens with.
 GUIDES = [
     ("basics.md", []),
+    ("otc.md", ["sui/utilities/otc"]),
     ("presale.md", ["sui/launch/presale", "sui/launch/vendors/aftermath_dao_presale"]),
     ("launchpad.md", ["sui/launch/launchpad"]),
     ("migrators.md", ["sui/launch/migrators"]),
@@ -62,7 +64,7 @@ GUIDES = [
     ("blast-sui.md", ["sui/defi/blast_sui"]),
     ("core.md", ["sui/launch/core"]),
     ("vault.md", ["sui/launch/vault"]),
-    ("robinhood.md", ["sui/launch/robinhood"]),
+    ("expansion.md", ["sui/launch/expansion"]),
     ("admin.md", ["sui/governance/admin"]),
     ("upgrade-cap-manager.md", ["sui/governance/upgrade_cap_manager"]),
 ]
@@ -81,6 +83,14 @@ class Product:
 
 # One file per product under llms/. Every file opens with basics.md.
 PRODUCTS = [
+    Product(
+        "otc",
+        "OTC",
+        "fixed-price escrow with optional named buyers and a seller fee",
+        ["otc.md"],
+        ["sui/utilities/otc"],
+        ["sui/governance/admin", "sui/launch/core"],
+    ),
     Product(
         "upgrade-cap-manager",
         "Delayed UpgradeCap manager",
@@ -155,11 +165,11 @@ PRODUCTS = [
         ["sui/launch/core", "sui/launch/partners", "sui/governance/admin"],
     ),
     Product(
-        "robinhood",
-        "Robinhood campaigns",
-        "Irreversible USDC donations for a Robinhood Chain market",
-        ["robinhood.md"],
-        ["sui/launch/robinhood"],
+        "expansion",
+        "Cross-chain market campaigns",
+        "Irreversible donations for a second market",
+        ["expansion.md"],
+        ["sui/launch/expansion"],
         ["sui/launch/vault"],
     ),
     Product(
@@ -737,7 +747,7 @@ def committed_sections(text: str) -> dict[str, list[str]]:
 
 
 def relocate_frozen_paths(text: str) -> str:
-    paths = [path for path, _ in PACKAGES] + ["sui/utilities/otc", "sui/utilities/vesting"]
+    paths = [path for path, _ in PACKAGES] + ["sui/utilities/vesting"]
     for path in paths:
         if path.count("/") >= 2:
             old = legacy_package_path(path)
