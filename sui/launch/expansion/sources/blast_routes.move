@@ -15,7 +15,6 @@ public struct Terms has copy, drop, store {
     quote_token: address,
     minimum: u64,
     liquidity: u64,
-    trading: u64,
     service_fee: u64,
     worker: address,
     verifier: address,
@@ -29,7 +28,6 @@ public(package) fun new(
     quote_token: address,
     minimum: u64,
     liquidity: u64,
-    trading: u64,
     service_fee: u64,
     worker: address,
     verifier: address,
@@ -42,15 +40,15 @@ public(package) fun new(
         && worker != verifier && worker != treasury && verifier != treasury,
         blast_expansion::errors::invalid_recipients!(),
     );
-    let total = (liquidity as u128) + (trading as u128) + (service_fee as u128);
+    let total = (liquidity as u128) + (service_fee as u128);
     assert!(liquidity > 0 && total <= (std::u64::max_value!() as u128), blast_expansion::errors::invalid_budget!());
     assert!(minimum > 0 && (minimum as u128) <= total, blast_expansion::errors::invalid_minimum!());
 
-    Terms { chain, quote_token, minimum, liquidity, trading, service_fee, worker, verifier, treasury }
+    Terms { chain, quote_token, minimum, liquidity, service_fee, worker, verifier, treasury }
 }
 
-public(package) fun target(self: &Terms): u64 { self.worker_budget() + self.service_fee }
-public(package) fun worker_budget(self: &Terms): u64 { self.liquidity + self.trading }
+public(package) fun target(self: &Terms): u64 { self.liquidity() + self.service_fee }
+public(package) fun liquidity(self: &Terms): u64 { self.liquidity }
 public(package) fun chain(self: &Terms): u16 { self.chain }
 public(package) fun quote_token(self: &Terms): address { self.quote_token }
 public(package) fun minimum(self: &Terms): u64 { self.minimum }

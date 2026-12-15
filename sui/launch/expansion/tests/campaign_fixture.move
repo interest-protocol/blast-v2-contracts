@@ -44,11 +44,11 @@ public fun advance(self: &mut CampaignFixture, sender: address) {
 
 public fun configure<Payment>(
     self: &CampaignFixture, chain: u16, quote: address, minimum: u64, liquidity: u64,
-    trading: u64, fee: u64, worker: address, verifier: address, treasury: address,
+    fee: u64, worker: address, verifier: address, treasury: address,
 ) {
     let mut registry = self.scenario.take_shared<Registry>();
     let admin = self.scenario.take_from_sender<AdminCap>();
-    registry.set_route<Payment>(&admin, chain, quote, minimum, liquidity, trading, fee, worker, verifier, treasury);
+    registry.set_route<Payment>(&admin, chain, quote, minimum, liquidity, fee, worker, verifier, treasury);
     self.scenario.return_to_sender(admin);
     test_scenario::return_shared(registry);
 }
@@ -114,7 +114,7 @@ public fun open_second_meme(self: &mut CampaignFixture) {
 
 public fun dispatch_second(self: &mut CampaignFixture) {
     let mut campaign = self.scenario.take_shared<Campaign<SecondMeme, Usdc>>();
-    campaign.donate(coin::mint_for_testing(325, self.scenario.ctx()));
+    campaign.donate(coin::mint_for_testing(225, self.scenario.ctx()));
     campaign.dispatch(self.scenario.take_from_sender<WorkerCap>(), self.scenario.ctx());
     test_scenario::return_shared(campaign);
 }

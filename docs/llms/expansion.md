@@ -1,9 +1,9 @@
 ## Community funding for a second market
 
 An expansion campaign collects irreversible gifts in one Sui coin. The source
-LP remains in its Blast vault. Donors receive no shares, trading profits or
-refunds. Funding can stall forever. The worker takes custody before it trades
-and can lose or divert the entire operating budget.
+LP remains in its Blast vault. Donors receive no shares or refunds.
+Funding can stall forever. The worker takes custody before it trades
+and can lose or divert the entire liquidity budget.
 
 ### Objects and authority
 
@@ -18,8 +18,8 @@ must match the object being operated on.
 1. **AdminCap holder** calls `blast_expansion::set_route` with the registry
    and borrowed cap. Pass the approved Sui payment coin type, destination
    Wormhole domain, destination quote token, minimum donation, liquidity
-   budget, trading budget, service fee, worker, verifier and treasury.
-   Use native payment atoms. The target is the sum of both budgets and the
+   budget, service fee, worker, verifier and treasury.
+   Use native payment atoms. The target is the liquidity budget plus the
    fee. The quote token uses a 32-byte universal address. Left-pad EVM
    addresses with zeros. Replacing a route affects future openings only.
 2. **AdminCap holder** verifies support for the specific coin, then calls
@@ -27,14 +27,14 @@ must match the object being operated on.
    migrated Blast vault and domain. Supply the original meme, source vault
    quote and payment types in order. This shares one campaign per meme and
    domain and delivers its two capabilities. Verify the campaign, canonical
-   vault, destination, payment type, budgets and all recipients before signing.
+   vault, destination, payment type, amounts and all recipients before signing.
 3. **Anyone** calls `blast_expansion::donate` with the shared campaign and
    an exact payment coin, for example from a split. Use the meme and payment
    types for this and both following calls. Refresh the balance before signing.
    Only the exact remainder may be smaller than the minimum. Overfills abort.
 4. **WorkerCap holder** calls `blast_expansion::dispatch` with the campaign
    and owned `blast_expansion::WorkerCap` at the exact target. The cap is
-   consumed. Both budgets go to the agreed worker in one payment. The fee
+   consumed. Only the liquidity budget goes to the agreed worker. The fee
    stays in the campaign. The worker must separately buy tokens, bridge them
    and create liquidity. A Sui payment alone proves none of these steps.
 5. **VerifierCap holder** calls `blast_expansion::settle` with the campaign,

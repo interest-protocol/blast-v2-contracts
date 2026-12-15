@@ -21,13 +21,13 @@ vault and peer support first. Route configuration alone cannot authorize an
 incompatible coin. An opening retains its terms even at zero contributions.
 
 Each original coin can expand once per domain. An opening binds the migrated
-source vault, a single Sui payment type, quote token, operating amounts,
+source vault, a single Sui payment type, quote token, liquidity budget,
 service fee and three distinct recipients. Each amount uses the chosen
 payment coin's smallest unit. Domain and destination token together identify
 a settled market. Use universal 32-byte addresses across chain families.
 
 At full funding a campaign-specific single-use worker capability pays the
-liquidity and optional trading budgets to the worker. A separate single-use
+liquidity budget to the worker. A separate single-use
 verifier capability certifies the destination and releases the fee. The
 worker must perform the swaps, NTT transfer and liquidity placement separately.
 Neither role can redirect the other payment or change terms. The contract
@@ -36,9 +36,9 @@ has no refund, clawback or discretionary withdrawal.
 ## Alternatives and consequences
 
 Reimbursement after launch requires a provider to front all costs. Paying the
-worker first removes that requirement and exposes the entire operating budget
-to worker compromise. The trading allocation is an off-chain spending
-commitment. The verifier can lie or withhold the fee. Separate addresses
+worker first removes that requirement and exposes the entire liquidity budget
+to worker compromise. There is no trading allocation. The operator must
+advance deployment costs until settlement. The verifier can lie or withhold the fee. Separate addresses
 cannot establish operational independence. A failed campaign, lost capability,
 blocked asset or inaccessible signer can strand donations or the fee forever.
 

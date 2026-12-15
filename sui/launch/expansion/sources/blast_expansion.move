@@ -4,7 +4,7 @@
 // Package error macros expand to numeric literals.
 #[allow(lint(abort_without_constant))]
 /// Irreversible community funding for a second market. The original LP never moves.
-/// The worker takes custody of the operating budget and performs the bridge off chain.
+/// The worker takes custody of the liquidity budget and performs the bridge off chain.
 module blast_expansion::blast_expansion;
 
 // === Public Types ===
@@ -58,7 +58,7 @@ fun init(ctx: &mut TxContext) {
 // === Public Functions ===
 
 /// Create or replace one destination's terms. Payment is the exact Sui coin type.
-/// Trading capital and the service fee can each be zero. All amounts use payment atoms.
+/// The service fee can be zero. All amounts use payment atoms.
 public fun set_route<Payment>(
     self: &mut Registry,
     _: &AdminCap,
@@ -66,7 +66,6 @@ public fun set_route<Payment>(
     quote_token: address,
     minimum: u64,
     liquidity: u64,
-    trading: u64,
     service_fee: u64,
     worker: address,
     verifier: address,
@@ -75,7 +74,7 @@ public fun set_route<Payment>(
     let payment = type_name::with_original_ids<Payment>();
     assert!(!payment.is_primitive(), blast_expansion::errors::wrong_payment!());
     let terms = blast_routes::new(
-        chain, quote_token, minimum, liquidity, trading, service_fee, worker, verifier, treasury,
+        chain, quote_token, minimum, liquidity, service_fee, worker, verifier, treasury,
     );
     let route = Route { payment, terms };
     let key = RouteKey(chain);
@@ -148,7 +147,7 @@ public fun dispatch<Meme, Payment>(self: &mut Campaign<Meme, Payment>, cap: Work
     let WorkerCap { id, campaign } = cap;
     id.delete();
     self.state = State::Dispatched;
-    let budget = self.terms.worker_budget();
+    let budget = self.terms.liquidity();
     transfer::public_transfer(coin::take(&mut self.funds, budget, ctx), self.terms.worker());
 
     events::dispatched(campaign, budget);
