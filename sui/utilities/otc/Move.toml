@@ -10,4 +10,3 @@ blast_core = { local = "../../launch/core" }
 
 [addresses]
 blast_fun_otc = "0x0"
-otc_treasury = "0x818d6d7026632f82367a9ca2413a5bb28aeec2a1b8dedca919ef812577b4d0a2"
