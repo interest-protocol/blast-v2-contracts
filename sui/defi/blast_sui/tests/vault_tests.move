@@ -2138,36 +2138,36 @@ fun stale_package_version_rejects_vault_mutation() {
     fixture.end();
 }
 
-// Instant issuance uses the test-only unpaused version. Real publication sets bit 8.
+// Instant issuance
 
 #[test]
 fun instant_mint_retains_the_whole_fee_for_seed_and_existing_user() {
     let mut fixture = start_vault_with_deposit();
     let before = fixture.sync();
     let pick = fixture.pool_id();
-    let minted = fixture.instant(DEPOSIT + 1, 7_965_379_493);
+    let minted = fixture.instant(DEPOSIT + 1, 7_994_223_505);
     let (pool, amount, bps, fee, shares, delegated, after) = minted.instant_minted_fields();
 
     assert_eq!(pool, pick);
     assert_eq!(amount, DEPOSIT + 1);
-    assert_eq!(bps, 30);
-    assert_eq!(fee, 24_000_001);
+    assert_eq!(bps, 5);
+    assert_eq!(fee, 4_000_001);
     assert_eq!(delegated, amount);
-    assert_eq!(shares, 7_965_379_493);
+    assert_eq!(shares, 7_994_223_505);
     assert_eq!(before.blast_reserve_sui(), after.blast_reserve_sui());
     assert_eq!(before.fun_totals(), after.fun_totals());
     let (_, blast, _, fun_supply, supply) = after.vault_custody_fields();
     assert_eq!(fun_supply, 0);
-    assert_eq!(supply, 25_965_379_493);
+    assert_eq!(supply, 25_994_223_505);
     let assets = blast.pool_assets();
     assert_eq!(assets, 26_000_000_001);
     // Independently floor each owner's marked value. The seed and USER split the fee.
-    assert_eq!(assets.mul_div(BOOTSTRAP, supply), 10_013_333_334);
-    assert_eq!(assets.mul_div(DEPOSIT, supply), 8_010_666_667);
-    assert_eq!(assets.mul_div(shares, supply), 7_975_999_999);
+    assert_eq!(assets.mul_div(BOOTSTRAP, supply), 10_002_222_222);
+    assert_eq!(assets.mul_div(DEPOSIT, supply), 8_001_777_778);
+    assert_eq!(assets.mul_div(shares, supply), 7_995_999_999);
     assert_eq!(fixture.sync(), after);
     let (paid, _) = fixture.redeem_blast(DEPOSIT);
-    assert_eq!(paid, 8_009_064_533);
+    assert_eq!(paid, 8_000_177_422);
     fixture.end();
 }
 
@@ -2188,7 +2188,7 @@ fun instant_mint_refreshes_both_ledgers_before_pricing_and_sync_is_idempotent() 
     let old_supply = BOOTSTRAP + DEPOSIT;
     assert!(old_assets > old_supply);
     assert_eq!(supply, old_supply + shares);
-    assert_eq!(fee, 24_000_000);
+    assert_eq!(fee, 4_000_000);
     let num = ((DEPOSIT - fee) as u128) * (old_supply as u128);
     let price = ((old_assets + fee) as u128);
     assert!((shares as u128) * price <= num);
@@ -2203,10 +2203,10 @@ fun instant_repeat_depositor_earns_the_second_fee_only_on_earlier_shares() {
     let mut fixture = start_vault();
     let first = fixture.instant(MIST_PER_SUI, 1);
     let (_, _, _, _, first_out, _, _) = first.instant_minted_fields();
-    assert_eq!(first_out, 996_700_989);
+    assert_eq!(first_out, 999_450_027);
     let second = fixture.instant(MIST_PER_SUI, 1);
     let (_, _, _, _, second_out, _, after) = second.instant_minted_fields();
-    assert_eq!(second_out, 996_429_236);
+    assert_eq!(second_out, 999_404_599);
     let (_, blast, _, _, supply) = after.vault_custody_fields();
     assert_eq!(supply, BOOTSTRAP + first_out + second_out);
     assert_eq!(blast.pool_assets(), 12 * MIST_PER_SUI);
@@ -2262,22 +2262,36 @@ fun instant_stop_keeps_ordinary_receipt_mint_free() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInstantMintLocked, location = blast_sui::vault)]
-fun instant_lock_rejects_mixed_release_masks() {
+fun instant_mint_can_reopen_independently_after_an_emergency_stop() {
     let mut fixture = start_vault();
     fixture.set_validator_delay(DELAY_MS);
-    fixture.pause(constants::valid_pause_bits!());
-    fixture.unpause(constants::valid_pause_bits!());
+    fixture.pause(constants::instant_mint_pause_bit!());
+    fixture.unpause(constants::instant_mint_pause_bit!());
+    let minted = fixture.instant(MIST_PER_SUI, 999_450_027);
+    let (_, _, bps, fee, shares, _, _) = minted.instant_minted_fields();
+    assert_eq!(bps, 5);
+    assert_eq!(fee, 500_000);
+    assert_eq!(shares, 999_450_027);
     fixture.end();
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInstantMintLocked, location = blast_sui::vault)]
-fun instant_lock_rejects_individual_release() {
+#[expected_failure(abort_code = errors::EUnguardedDelay, location = blast_sui::vault)]
+fun instant_release_requires_a_guarded_validator_delay() {
+    let mut fixture = start_vault();
+    fixture.pause(constants::instant_mint_pause_bit!());
+    fixture.unpause(constants::instant_mint_pause_bit!());
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun releasing_only_the_instant_bit_respects_a_pending_claim_stop() {
     let mut fixture = start_vault();
     fixture.set_validator_delay(DELAY_MS);
-    fixture.pause(8);
-    fixture.unpause(8);
+    fixture.pause(constants::instant_mint_pause_bit!() | constants::blast_claim_pause_bit!());
+    fixture.unpause(constants::instant_mint_pause_bit!());
+    fixture.instant(MIST_PER_SUI, 1);
     fixture.end();
 }
 
@@ -2337,8 +2351,8 @@ fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
         f.vault!().apply_instant_fee(&f.version, &clock);
         clock.destroy_for_testing();
     });
-    // The original 30 bps quote exceeds the new 100 bps output of 989,010,989.
-    fixture.instant(MIST_PER_SUI, 996_700_989);
+    // The original 5 bps quote exceeds the new 100 bps output of 989,010,989.
+    fixture.instant(MIST_PER_SUI, 999_450_027);
     fixture.end();
 }
 
@@ -2346,7 +2360,7 @@ fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
 #[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
 fun instant_mint_enforces_output_limit() {
     let mut fixture = start_vault();
-    fixture.instant(MIST_PER_SUI, 996_700_990);
+    fixture.instant(MIST_PER_SUI, 999_450_028);
     fixture.end();
 }
 
@@ -2971,9 +2985,10 @@ fun a_paused_deployment_can_open_deposits_after_vault_creation() {
 
     let mut fixture = fixture.into_vault_fixture();
     fixture.set_validator_delay(DELAY_MS);
-    fixture.unpause(7);
-    assert_eq!(fixture.version.paused_for_testing(), constants::instant_mint_pause_bit!());
+    fixture.unpause(constants::valid_pause_bits!());
+    assert_eq!(fixture.version.paused_for_testing(), 0);
     fixture.mint_fun(MIST_PER_SUI);
+    fixture.instant(MIST_PER_SUI, 999_450_027);
 
     fixture.end();
 }

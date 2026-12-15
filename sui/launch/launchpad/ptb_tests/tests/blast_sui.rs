@@ -184,8 +184,32 @@ fn a_minted_coin_feeds_a_redemption_in_one_ptb() -> Result<()> {
 }
 
 #[test]
-fn instant_mint_stays_paused_after_bootstrap_and_rolls_back_the_whole_transaction() -> Result<()> {
-    let (mut h, stack, pools) = deploy("blast_sui_instant_locked")?;
+fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_instant")?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let (vault, version, system) = stack.inputs(&h, &mut b)?;
+    let pool = b.pure(pools[0].pool_id)?;
+    let deposit = split_gas(&mut b, MIST_PER_SUI)?;
+    // One SUI backing one blastSUI. The 500,000 MIST fee goes to existing shares.
+    let minimum = b.pure(999_000_499u64)?;
+    let shares = call(
+        &mut b, stack.package, "vault", "mint_blast_sui_instant", vec![],
+        vec![vault, version, system, pool, deposit, minimum],
+    );
+    b.transfer_arg(h.sender, shares);
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
+    let coins = stack.coins_of(&h, "blast_sui::BLAST_SUI");
+    assert_eq!(coins.len(), 1);
+    assert_eq!(h.object(coins[0]).get_coin_value_unsafe(), 999_000_499);
+    assert!(receipts(&h).is_empty());
+    Ok(())
+}
+
+#[test]
+fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_instant_minimum")?;
     let mut b = ProgrammableTransactionBuilder::new();
     let (vault, version, system) = stack.inputs(&h, &mut b)?;
     // Include a preceding accounting change to check transaction-wide rollback.
@@ -193,7 +217,7 @@ fn instant_mint_stays_paused_after_bootstrap_and_rolls_back_the_whole_transactio
     call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
     let pool = b.pure(pools[0].pool_id)?;
     let deposit = split_gas(&mut b, MIST_PER_SUI)?;
-    let minimum = b.pure(1u64)?;
+    let minimum = b.pure(999_000_500u64)?;
     let shares = call(
         &mut b, stack.package, "vault", "mint_blast_sui_instant", vec![],
         vec![vault, version, system, pool, deposit, minimum],
@@ -201,7 +225,7 @@ fn instant_mint_stays_paused_after_bootstrap_and_rolls_back_the_whole_transactio
     b.transfer_arg(h.sender, shares);
     h.assert_rolled_back(
         b.finish(),
-        Expected::Abort { package: stack.admin, module: "package_version", code: 21 }, // EPaused
+        Expected::Abort { package: stack.package, module: "vault", code: 7 }, // ESlippageExceeded
         &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
         &[h.sender],
     )?;

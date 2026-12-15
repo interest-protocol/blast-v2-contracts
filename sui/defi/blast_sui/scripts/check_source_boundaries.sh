@@ -91,8 +91,7 @@ done
 [ "$(rg -l 'clear_pause_bits\(' "$sources")" == "$vault" ] || fail "Only the vault may clear pause bits."
 [ "$(rg -c 'clear_pause_bits\(' "$vault")" -eq 1 ] || fail "The vault must clear pause bits once."
 unpause_body="$(function_text "$vault" unpause)"
-grep -Fq '(bits & constants::instant_mint_pause_bit!()) == 0' <<<"$unpause_body" \
-  || fail "unpause must keep the instant route locked."
+grep -Fq 'package_admin.upgrade_policy()' <<<"$unpause_body" || fail "unpause must check upgrade policy."
 grep -Fq 'self.redeem_fee.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded fee delay."
 grep -Fq 'self.validators.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded validator delay."
 grep -Fq 'clear_pause_bits(' <<<"$unpause_body" || fail "unpause must clear through the package admin."

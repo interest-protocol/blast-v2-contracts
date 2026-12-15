@@ -188,6 +188,30 @@ fun zero_gross_fee_is_rejected() {
     math::blast_redeem_fee_up(0, 2);
 }
 
+/// Synthetic one-epoch posting on both ledgers. The instant fee is fixed at mint,
+/// while the next credit depends on how much stake backs both coins.
+#[test]
+fun earlier_rewards_can_exceed_both_fees_when_fun_backing_is_large() {
+    let backing = 10_000_000_000_000;
+    let deposit = 1_000_000_000_000;
+    let (fee, shares) = math::instant_mint_quote(
+        deposit, backing, backing, constants::default_instant_fee_bps!(),
+    );
+    assert_eq!(fee, 500_000_000);
+    assert_eq!(shares, 999_450_027_498);
+
+    // At a hypothetical 2% simple APR, 365,000 SUI of prior stake earns 20 SUI in a day.
+    let credit = 20_000_000_000;
+    let assets = backing + deposit + credit;
+    let (gross, exit_fee, net) = math::blast_redemption_quote(
+        shares, assets, backing + shares, constants::default_redeem_fee_bps!(),
+    );
+    assert_eq!(gross, 1_001_317_272_726);
+    assert_eq!(exit_fee, 200_263_455);
+    assert_eq!(net, 1_001_117_009_271);
+    assert_eq!(backing + credit - (assets - net), net - deposit);
+}
+
 #[test]
 fun instant_quote_handles_wide_products_and_full_scale_amounts() {
     let (fee, shares) = math::instant_mint_quote(

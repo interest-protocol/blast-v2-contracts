@@ -63,7 +63,7 @@ macro public(package) fun max_redeem_fee_bps(): u64 {
 }
 
 /// Initial instant fee in basis points. The route starts paused.
-macro public(package) fun default_instant_fee_bps(): u64 { 30 }
+macro public(package) fun default_instant_fee_bps(): u64 { 5 }
 
 /// Hard ceiling for the instant fee.
 macro public(package) fun max_instant_fee_bps(): u64 { 100 }

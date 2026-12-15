@@ -377,7 +377,7 @@ public fun claim_blast_sui(
 
 /// Mints immediately for a fee retained by pre-existing shares, including locked seed.
 /// The caller sets `min_blast_out` on shares after the applied fee and rounding.
-/// This package keeps the dedicated pause bit set. Only test fixtures start unpaused.
+/// The request, claim and instant pause bits must all be clear.
 /// Current rates settle posted rewards. They cannot bound the next epoch's rewards.
 public fun mint_blast_sui_instant(
     self: &mut Vault,
@@ -712,8 +712,7 @@ public fun cancel_validator_delay(
     self.validators.cancel_delay();
 }
 
-/// Releases ordinary deposits once every delay is guarded. This version cannot
-/// open instant issuance, even as part of a larger mask. Exits have no pause bit.
+/// Releases selected deposit paths once every delay is guarded. Exits have no pause bit.
 public fun unpause(
     self: &Vault,
     package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>,
@@ -723,10 +722,6 @@ public fun unpause(
 ) {
     package_version.assert_current(constants::version!());
 
-    assert!(
-        (bits & constants::instant_mint_pause_bit!()) == 0,
-        blast_sui::errors::instant_mint_locked!(),
-    );
     assert!(
         self.redeem_fee.is_guarded() && self.validators.is_guarded(),
         blast_sui::errors::unguarded_delay!(),

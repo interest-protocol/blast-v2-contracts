@@ -17,7 +17,7 @@ def vectors():
     rng = Random(299)
     balances = [10 * SUI, 8 * SUI, 0, 0]
     assets = sum(balances)
-    edges = [(8 * SUI + 1, 30), (SUI, 1), (SUI + 1, 100)]
+    edges = [(8 * SUI + 1, 5), (SUI, 1), (SUI + 1, 100)]
     for i in range(240):
         if i < len(edges):
             deposit, bps = edges[i]

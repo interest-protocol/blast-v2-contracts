@@ -309,7 +309,7 @@ signature, body = blast_sui_vault['unpause']
 require(signature, '&AdminWitness<UnpauseAdmin<BLAST_SUI_PACKAGE>>', '&PackageAdmin<BLAST_SUI_PACKAGE>',
         'package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>')
 assert body.startswith(blast_sui_current), body
-assert body.index('(bits & constants::instant_mint_pause_bit!()) == 0') < body.index('clear_pause_bits('), body
+assert body.index('package_admin.upgrade_policy()') < body.index('clear_pause_bits('), body
 assert body.index('self.redeem_fee.is_guarded()') < body.index('clear_pause_bits('), body
 assert body.index('self.validators.is_guarded()') < body.index('clear_pause_bits('), body
 require(body, 'package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits)')

@@ -59,7 +59,7 @@ pub fn advance_epoch(h: &mut Harness) {
 impl BlastSui {
     /// Publishes `blast_admin` and `blast_sui` from the checkout, wraps the publication, creates
     /// the vault with `pools[0]`, admits the rest at the zero notice, raises the validator delay and
-    /// releases ordinary deposits. Instant issuance stays locked.
+    /// opens all four deposit paths, including instant issuance.
     pub fn deploy(h: &mut Harness, work: &std::path::Path, pools: &[Pool]) -> Result<Self> {
         let admin_source = sui_dir().join("governance/admin");
         let (admin, admin_publication) = h.publish(build(&admin_source, &[], work)?)?;
@@ -195,7 +195,7 @@ impl BlastSui {
         Ok(())
     }
 
-    /// Raises the validator delay to one millisecond and releases bits 1, 2 and 4.
+    /// Raises the validator delay to one millisecond and releases all four deposit bits.
     fn release(&self, h: &mut Harness, unpause: TypeTag) -> Result<()> {
         let mut b = ProgrammableTransactionBuilder::new();
         let validator_admin = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("ValidatorAdmin")?)?;
@@ -205,7 +205,7 @@ impl BlastSui {
         let package_admin = b.obj(h.shared(self.package_admin, false))?;
         let clock = b.obj(h.shared(SUI_CLOCK_OBJECT_ID, false))?;
         let delay = b.pure(1u64)?;
-        let bits = b.pure(7u8)?;
+        let bits = b.pure(15u8)?;
         call(&mut b, self.package, "vault", "schedule_validator_delay", vec![], vec![vault, version, validator_admin, delay, clock]);
         call(&mut b, self.package, "vault", "apply_validator_delay", vec![], vec![vault, version, clock]);
         call(&mut b, self.package, "vault", "unpause", vec![], vec![vault, version, unpause_admin, package_admin, bits]);
