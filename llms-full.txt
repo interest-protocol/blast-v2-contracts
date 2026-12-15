@@ -2,7 +2,7 @@
 
 > Everything an integrator needs to understand and call Blast's Sui Move contracts: a bonding-curve launchpad whose graduated coins migrate into Cetus or Bluefin pools, standalone overflow presales, partner fee codes, Boost leverage coins on Aftermath perpetuals, and the funSUI/blastSUI staking vault. Sui mainnet only.
 
-This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
+This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Robinhood campaigns](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/robinhood.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
 
 How it is organized:
 
@@ -30,6 +30,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 | `blast_sui` | blastSUI and funSUI | not yet published | — | — |
 | `blast_core` | Shared core | live | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` |
 | `blast_vault` | LP vault | live | `0xe99278bb86aa754d9a0496b2842d0fb9ac14a7ddec075d472baa069671efdecd` | `0xe99278bb86aa754d9a0496b2842d0fb9ac14a7ddec075d472baa069671efdecd` |
+| `blast_robinhood` | Robinhood campaigns | not yet published | — | — |
 | `blast_admin` | Administration | live | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` |
 | `blast_upgrade_cap_manager` | Delayed UpgradeCap manager | live | `0x6a00f462d690add7632ab159280474c3e2176c05e42f3494e37ce451de472958` | `0x6a00f462d690add7632ab159280474c3e2176c05e42f3494e37ce451de472958` |
 | `blast_aftermath_dao_presale` | Aftermath DAO-pool presale migrator | live | `0x58f45e1b3057be882ebd991e67cb81e9543acf123f0013c5011b918413525d1f` | `0x58f45e1b3057be882ebd991e67cb81e9543acf123f0013c5011b918413525d1f` |
@@ -5225,6 +5226,33 @@ the vault's holder rewards for later rounds.
 
 **Can Blast change its share?** Yes, up to 3,000 basis points per asset, after a fixed 48-hour
 notice and only for fees collected afterwards.
+
+## Robinhood Chain market donations
+
+> **Deployment status:** `blast_robinhood` is not yet published on mainnet; its interface may change before publication.
+
+Unpublished pilot. Deposits are gifts. No cancellation, refund, deadline, share,
+LP claim or return exists. Funds can remain locked forever, including after the
+target if settlement fails. The original Sui liquidity stays in its vault.
+
+1. The holder of `BootstrapCap` calls `blast_robinhood::configure` once with four
+   distinct nonzero addresses. Verify the frozen policy and verifier custody
+   independently before participating.
+2. Anyone can call `blast_robinhood::open` with the shared registry and a borrowed
+   Blast LP vault. Supply its meme and quote types and native Sui USDC in that
+   order. Index `blast_robinhood::Opened` by meme type and check the source vault.
+   A second campaign for the same meme aborts.
+3. Anyone can call `blast_robinhood::donate` with that shared campaign and a USDC
+   coin of the exact donation size. Use meme and USDC type arguments. Read the
+   balance again before signing. Minimum 1 USDC or the remaining amount if
+   smaller. Overfills abort. `blast_robinhood::Donated` gives cumulative atoms.
+4. Only the holder of `VerifierCap` can call `blast_robinhood::settle`. At exactly
+   325 USDC the verifier attests the destination token and pool (20 bytes each)
+   and evidence digest (32 bytes). This is trusted certification. Move checks
+   identifiers and one-time settlement, with no cross-chain proof verification.
+   The provider receives 200 USDC, the inventory address 100 and treasury 25.
+   Check `blast_robinhood::Settled` or the settlement field after payout.
+   A zero balance alone cannot distinguish settlement from an empty campaign.
 
 ## Administration
 
@@ -13039,6 +13067,139 @@ public fun pay_protocol_fees_with_partner<Meme, Quote>(
 /// The pool the vault's position belongs to; venues check collections come from it.
 public fun pool_id<Meme, Quote>(self: &Vault<Meme, Quote>): ID
 ```
+
+## API reference: `blast_robinhood` (Robinhood campaigns)
+
+Not yet published on mainnet. Its interface may change before publication.
+
+Events: payload structs are emitted directly, each under its own type.
+
+### `blast_robinhood::blast_robinhood`
+
+Irreversible community donations. The executor fronts the launch and has no access to the vault. A separate verifier certifies the locked position and matching inventory before reimbursement.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/robinhood/sources/blast_robinhood.move
+
+#### Types
+
+```move
+public struct Registry has key {
+    id: UID,
+}
+
+/// Consumed once when setting the independent verification wallet and fixed recipients.
+public struct BootstrapCap has key {
+    id: UID,
+}
+
+public struct Policy has key {
+    id: UID,
+    provider: address,
+    inventory: address,
+    treasury: address,
+}
+
+public struct VerifierCap has key {
+    id: UID,
+}
+
+public struct CampaignKey<phantom Meme>() has copy, drop, store;
+
+public struct Campaign<phantom Meme, phantom Usdc> has key {
+    id: UID,
+    vault: ID,
+    funds: Balance<Usdc>,
+    settlement: Option<Settlement>,
+}
+
+/// The verifier signs a transaction binding all outputs to this specific campaign.
+/// The digest commits to the off-chain finality, bridge, LP and inventory evidence.
+public struct Settlement has copy, drop, store {
+    token: vector<u8>,
+    pool: vector<u8>,
+    evidence: vector<u8>,
+}
+
+public struct TokenKey(vector<u8>) has copy, drop, store;
+```
+
+#### Functions
+
+```move
+/// Freeze the pilot's terms before any campaign can open.
+public fun configure(
+    cap: BootstrapCap,
+    verifier: address,
+    provider: address,
+    inventory: address,
+    treasury: address,
+    ctx: &mut TxContext,
+)
+
+/// Only a real migrated Blast vault can witness the source market. Never borrow its LP.
+public fun open<Meme, Quote, Usdc>(
+    registry: &mut Registry,
+    vault: &blast_vault::vault::Vault<Meme, Quote>,
+)
+
+/// The final donor may fill a remainder below the usual minimum. Reject stale overfills.
+public fun donate<Meme, Usdc>(campaign: &mut Campaign<Meme, Usdc>, payment: Coin<Usdc>)
+
+/// One trusted attestation. This does not independently verify a foreign chain proof.
+public fun settle<Meme, Usdc>(
+    _: &VerifierCap,
+    registry: &mut Registry,
+    policy: &Policy,
+    campaign: &mut Campaign<Meme, Usdc>,
+    token: vector<u8>,
+    pool: vector<u8>,
+    evidence: vector<u8>,
+    ctx: &mut TxContext,
+)
+```
+
+#### Events
+
+```move
+public struct Opened<phantom Meme> has copy, drop {
+    campaign: ID,
+    vault: ID,
+    pool: ID,
+}
+
+public struct Donated has copy, drop {
+    campaign: ID,
+    amount: u64,
+    raised: u64,
+}
+
+public struct Settled has copy, drop {
+    campaign: ID,
+    result: Settlement,
+}
+```
+
+#### Errors
+
+| Constant | Code | Message |
+| --- | --- | --- |
+| `EInvalidPolicy` | 0 | All four destinations must be different and nonzero. |
+| `EWrongAsset` | 1 | Only native Sui USDC is supported. |
+| `EClosed` | 2 | Campaign already funded or settled. |
+| `EBadAmount` | 3 | Donation outside remaining bounds. |
+| `ENotFunded` | 4 | Funding is incomplete. |
+| `EBadSettlement` | 5 | Invalid destination identifiers or evidence. |
+| `ETokenUsed` | 6 | Robinhood token already registered. |
+| `EAlreadyOpened` | 7 | A campaign for this coin already exists. |
+
+#### Constants
+
+- `USDC_TYPE: vector<u8> = b"dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC"`
+- `MINIMUM: u64 = 1_000_000`
+- `LIQUIDITY: u64 = 200_000_000`
+- `INVENTORY: u64 = 100_000_000`
+- `SERVICE: u64 = 25_000_000`
+- `TARGET: u64 = LIQUIDITY + INVENTORY + SERVICE`
 
 ## API reference: `blast_admin` (Administration)
 

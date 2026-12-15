@@ -1,0 +1,26 @@
+name: Robinhood EVM
+
+on:
+  push:
+    paths: ['evm/robinhood/**', '.github/workflows/robinhood-evm.yml']
+  pull_request:
+    paths: ['evm/robinhood/**', '.github/workflows/robinhood-evm.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: evm/robinhood
+    steps:
+      - uses: actions/checkout@v7
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - run: forge install OpenZeppelin/openzeppelin-contracts@c64a1edb67b6e3f4a15cca8909c9482ad33a02b0 --no-git
+      - run: forge fmt --check
+      - run: forge test
