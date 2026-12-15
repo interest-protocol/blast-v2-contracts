@@ -193,11 +193,10 @@ fn instant_mint_stays_paused_after_bootstrap_and_rolls_back_the_whole_transactio
     call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
     let pool = b.pure(pools[0].pool_id)?;
     let deposit = split_gas(&mut b, MIST_PER_SUI)?;
-    let max_fee = b.pure(30u64)?;
     let minimum = b.pure(1u64)?;
     let shares = call(
         &mut b, stack.package, "vault", "mint_blast_sui_instant", vec![],
-        vec![vault, version, system, pool, deposit, max_fee, minimum],
+        vec![vault, version, system, pool, deposit, minimum],
     );
     b.transfer_arg(h.sender, shares);
     h.assert_rolled_back(

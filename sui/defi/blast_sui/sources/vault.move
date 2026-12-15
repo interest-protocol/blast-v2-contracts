@@ -376,6 +376,7 @@ public fun claim_blast_sui(
 }
 
 /// Mints immediately for a fee retained by pre-existing shares, including locked seed.
+/// The caller sets `min_blast_out` on shares after the applied fee and rounding.
 /// This package keeps the dedicated pause bit set. Only test fixtures start unpaused.
 /// Current rates settle posted rewards. They cannot bound the next epoch's rewards.
 public fun mint_blast_sui_instant(
@@ -384,7 +385,6 @@ public fun mint_blast_sui_instant(
     system_state: &mut SuiSystemState,
     pool_id: ID,
     sui_in: Coin<SUI>,
-    max_fee_bps: u64,
     min_blast_out: u64,
     ctx: &mut TxContext,
 ): Coin<BLAST_SUI> {
@@ -397,7 +397,6 @@ public fun mint_blast_sui_instant(
         blast_sui::errors::blast_deposit_below_native_minimum!(),
     );
     let fee_bps = self.instant_fee.value();
-    assert!(fee_bps <= max_fee_bps, blast_sui::errors::instant_fee_exceeded!());
     self.refresh(system_state, ctx);
     self.assert_deposit_pool(&pool_id);
     assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());

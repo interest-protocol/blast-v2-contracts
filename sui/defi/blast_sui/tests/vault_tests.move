@@ -2145,7 +2145,7 @@ fun instant_mint_retains_the_whole_fee_for_seed_and_existing_user() {
     let mut fixture = start_vault_with_deposit();
     let before = fixture.sync();
     let pick = fixture.pool_id();
-    let minted = fixture.instant(DEPOSIT + 1, 30, 7_965_379_493);
+    let minted = fixture.instant(DEPOSIT + 1, 7_965_379_493);
     let (pool, amount, bps, fee, shares, delegated, after) = minted.instant_minted_fields();
 
     assert_eq!(pool, pick);
@@ -2179,7 +2179,7 @@ fun instant_mint_refreshes_both_ledgers_before_pricing_and_sync_is_idempotent() 
     fixture.advance_epoch_with_rewards(130);
     fixture.advance_epoch_with_rewards(130);
 
-    let minted = fixture.instant(DEPOSIT, 30, 1);
+    let minted = fixture.instant(DEPOSIT, 1);
     let (_, _, _, fee, shares, _, after) = minted.instant_minted_fields();
     let (fun_ledger, blast, _, fun_supply, supply) = after.vault_custody_fields();
     assert_eq!(fun_supply, 5 * MIST_PER_SUI);
@@ -2201,10 +2201,10 @@ fun instant_mint_refreshes_both_ledgers_before_pricing_and_sync_is_idempotent() 
 #[test]
 fun instant_repeat_depositor_earns_the_second_fee_only_on_earlier_shares() {
     let mut fixture = start_vault();
-    let first = fixture.instant(MIST_PER_SUI, 30, 1);
+    let first = fixture.instant(MIST_PER_SUI, 1);
     let (_, _, _, _, first_out, _, _) = first.instant_minted_fields();
     assert_eq!(first_out, 996_700_989);
-    let second = fixture.instant(MIST_PER_SUI, 30, 1);
+    let second = fixture.instant(MIST_PER_SUI, 1);
     let (_, _, _, _, second_out, _, after) = second.instant_minted_fields();
     assert_eq!(second_out, 996_429_236);
     let (_, blast, _, _, supply) = after.vault_custody_fields();
@@ -2221,7 +2221,7 @@ fun instant_repeat_depositor_earns_the_second_fee_only_on_earlier_shares() {
 #[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
 fun instant_mint_requires_an_admitted_pool() {
     let mut fixture = start_unwound_vault(0);
-    fixture.instant(DEPOSIT, 30, 1);
+    fixture.instant(DEPOSIT, 1);
     fixture.end();
 }
 
@@ -2244,7 +2244,7 @@ fun instant_fee_replacement_restarts_the_wait_and_does_not_change_other_fees() {
         assert_eq!(f.vault!().redeem_fee_bps_for_testing(), 2);
         clock.destroy_for_testing();
     });
-    let minted = fixture.instant(MIST_PER_SUI, 100, 1);
+    let minted = fixture.instant(MIST_PER_SUI, 989_010_989);
     let (_, _, bps, fee, shares, _, _) = minted.instant_minted_fields();
     assert_eq!(bps, 100);
     assert_eq!(fee, 10_000_000);
@@ -2286,7 +2286,7 @@ fun instant_lock_rejects_individual_release() {
 fun instant_mint_obeys_the_request_stop() {
     let mut fixture = start_vault();
     fixture.pause(2);
-    fixture.instant(0, 0, 0);
+    fixture.instant(0, 0);
     fixture.end();
 }
 
@@ -2295,7 +2295,7 @@ fun instant_mint_obeys_the_request_stop() {
 fun instant_mint_obeys_the_claim_stop() {
     let mut fixture = start_vault();
     fixture.pause(4);
-    fixture.instant(0, 0, 0);
+    fixture.instant(0, 0);
     fixture.end();
 }
 
@@ -2304,7 +2304,7 @@ fun instant_mint_obeys_the_claim_stop() {
 fun instant_mint_obeys_the_instant_stop() {
     let mut fixture = start_vault();
     fixture.pause(8);
-    fixture.instant(0, 0, 0);
+    fixture.instant(0, 0);
     fixture.end();
 }
 
@@ -2314,7 +2314,7 @@ fun instant_mint_checks_version_before_pauses() {
     let mut fixture = start_vault();
     fixture.pause(8);
     fixture.version.set_version_for_testing(2);
-    fixture.instant(0, 0, 0);
+    fixture.instant(0, 0);
     fixture.end();
 }
 
@@ -2322,15 +2322,23 @@ fun instant_mint_checks_version_before_pauses() {
 #[expected_failure(abort_code = errors::EBlastDepositBelowNativeMinimum, location = blast_sui::vault)]
 fun instant_mint_rejects_small_inputs() {
     let mut fixture = start_vault();
-    fixture.instant(MIST_PER_SUI - 1, 30, 1);
+    fixture.instant(MIST_PER_SUI - 1, 1);
     fixture.end();
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInstantFeeExceeded, location = blast_sui::vault)]
-fun instant_mint_enforces_fee_limit() {
+#[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
+fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
     let mut fixture = start_vault();
-    fixture.instant(DEPOSIT, 29, 0);
+    fixture.next_tx!(OWNER, |f| {
+        let mut clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 100, &clock);
+        clock.set_for_testing(DELAY_MS);
+        f.vault!().apply_instant_fee(&f.version, &clock);
+        clock.destroy_for_testing();
+    });
+    // The original 30 bps quote exceeds the new 100 bps output of 989,010,989.
+    fixture.instant(MIST_PER_SUI, 996_700_989);
     fixture.end();
 }
 
@@ -2338,7 +2346,7 @@ fun instant_mint_enforces_fee_limit() {
 #[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
 fun instant_mint_enforces_output_limit() {
     let mut fixture = start_vault();
-    fixture.instant(MIST_PER_SUI, 30, 996_700_990);
+    fixture.instant(MIST_PER_SUI, 996_700_990);
     fixture.end();
 }
 
@@ -2347,7 +2355,7 @@ fun instant_mint_enforces_output_limit() {
 fun instant_mint_requires_current_rates() {
     let mut fixture = start_vault();
     fixture.advance_epoch_safe_mode();
-    fixture.instant(DEPOSIT, 30, 1);
+    fixture.instant(DEPOSIT, 1);
     fixture.end();
 }
 
@@ -3783,14 +3791,13 @@ fun mint_fun(self: &mut VaultFixture, amount: u64): events::VaultCustody {
 fun instant(
     self: &mut VaultFixture,
     amount: u64,
-    max_fee_bps: u64,
     min_out: u64,
 ): events::BlastSuiInstantMinted {
     self.next_tx!(OWNER, |f| {
         let pick = f.pick();
         let coin = f.vault!().mint_blast_sui_instant(
             &f.version, f.system!(), pick, coin::mint_for_testing(amount, f.ctx!()),
-            max_fee_bps, min_out, f.ctx!(),
+            min_out, f.ctx!(),
         );
         let minted = events::collect_one<events::BlastSuiInstantMinted>(0);
         let (_, _, _, _, shares, _, custody) = minted.instant_minted_fields();

@@ -238,10 +238,14 @@ Every production call stops before a fee or deposit. Use the ordinary flow
 above. Never submit a fallback transaction without the user's choice.
 
 The direct call takes the shared vault, version and system state, a listed
-pool ID, a SUI coin of at least 1 SUI, `max_fee_bps` and `min_blast_out`.
-With all three bits clear it would check the fee limit, refresh both ledgers,
-require the same rates as a receipt claim, deposit all SUI into blast custody,
-attempt delegation to the pick, run the idle rule and return a blastSUI coin.
+pool ID, a SUI coin of at least 1 SUI and `min_blast_out` in atomic shares.
+With all three bits clear it would refresh both ledgers and require the same
+rates as a receipt claim. The quote uses the fee in effect at execution.
+A quote that rounds down to zero shares aborts with `EZeroBlastShares`.
+A positive output after fees and rounding below `min_blast_out` aborts with
+`ESlippageExceeded`. An output equal to a positive minimum passes even if the
+fee changed. A successful call deposits all SUI into blast custody, attempts
+delegation to the pick, runs the idle rule and returns a blastSUI coin.
 There is no receipt to cancel.
 
 #### Cancel a deposit (receipt owner)
@@ -534,14 +538,14 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | --- | --- | --- | --- |
 | 0 | `EZeroAmount` | any mint, redeem, donation, top-up | pass a positive coin |
 | 1 | `EInvalidShareAmount` | redeem blastSUI | cannot exceed supply (unreachable in practice) |
-| 2 | `EZeroBlastShares` | claim | the deposit rounded to zero shares |
+| 2 | `EZeroBlastShares` | claim, instant mint | the deposit rounded to zero shares |
 | 3 | `EZeroSuiRedemption` | redeem blastSUI | redeem more shares |
 | 4 | `EValidatorNotAccepted` | mint funSUI, request, claim, remove or retire validator | pick a live listed pool for deposits or cancel a receipt for a departed pool |
 | 5 | `EValidatorNotActive` | create, apply validator | choose an active validator |
 | 6 | `ENonzeroInitialSupply` | create | treasury caps must have zero supply |
-| 7 | `ESlippageExceeded` | claim, redeem blastSUI | lower the minimum or retry |
+| 7 | `ESlippageExceeded` | claim, instant mint, redeem blastSUI | refresh the quote and review the minimum |
 | 8 | `EInsufficientNativeRedemption` | redemptions | liquid SUI and eligible positions cannot cover this amount. Retry after retirement or with a smaller amount |
-| 9 | `EBlastAssetsDepleted` | claim, redeem blastSUI | blast custody holds nothing to price shares |
+| 9 | `EBlastAssetsDepleted` | claim, instant mint, redeem blastSUI | blast custody holds nothing to price shares |
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | refresh, funSUI mint or redeem, pool retirement or removal | fun custody fell below supply; `blast_sui::vault::top_up_fun_reserve` restores it, and with active stake must exceed the gap by more than `fun_exit_low_water_mist` (901 MIST over the gap) |
@@ -556,8 +560,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 21 | `EValidatorStillActive` | retire departed validator | check membership and current pool entries |
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
 | 23 | `EInvalidInstantFee` | schedule instant fee | choose 1 to 100 BPS |
-| 24 | `EInstantFeeExceeded` | instant quote | applied rate exceeds the caller limit |
-| 25 | `EInstantMintLocked` | unpause | omit bit 8 and use the standard deposit |
+| 24 | `EInstantMintLocked` | unpause | omit bit 8 and use the standard deposit |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared

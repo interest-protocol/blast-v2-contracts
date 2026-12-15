@@ -32,8 +32,7 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::validator_still_active!(), 21);
     assert_eq!(errors::incompatible_upgrade_policy!(), 22);
     assert_eq!(errors::invalid_instant_fee!(), 23);
-    assert_eq!(errors::instant_fee_exceeded!(), 24);
-    assert_eq!(errors::instant_mint_locked!(), 25);
+    assert_eq!(errors::instant_mint_locked!(), 24);
 }
 
 // === Imports ===

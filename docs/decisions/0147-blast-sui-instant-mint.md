@@ -11,9 +11,12 @@ native stake outside the vault. The owner can cancel or can exchange that stake
 and its accrued value for shares after activation. Receipt holders have no
 claim on fees paid to outstanding shares before they join.
 
-Offer a separate direct deposit for review. The user chooses a validator, a
-maximum fee rate and a minimum number of shares. The user would receive a
-transferable coin in one transaction, with no NFT or cancellation right.
+Offer a separate direct deposit for review. The user chooses a validator and
+sets `min_blast_out`, the minimum number of atomic shares after fees and
+rounding. The fee in effect at execution may change after the quote. The
+transaction accepts any rate within the protocol cap that still delivers at
+least the chosen minimum. The user would receive a transferable coin in one
+transaction, with no NFT or cancellation right.
 A rejected call charges no protocol fee and creates no fallback deposit.
 The ordinary redemption fee still applies on exit.
 
