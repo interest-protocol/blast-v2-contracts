@@ -31,8 +31,8 @@ deps = { blast_admin = "blast_admin", blast_fun_vesting = "blast_fun_vesting", b
 [pinned.mainnet.blast_fun_otc]
 source = { root = true }
 use_environment = "mainnet"
-manifest_digest = "0983D3CBAE482BA6272BBC4870E532A18E8E670E0399FE854C58681CFF7BDE18"
-deps = { blast_admin = "blast_admin", blast_core = "blast_core", std = "MoveStdlib", sui = "Sui" }
+manifest_digest = "91FBF04677BF91A61C3E52001C1A846973CA1ED892EC6181FE1E771706454F00"
+deps = { blast_admin = "blast_admin", blast_core = "blast_core", std = "MoveStdlib", sui = "Sui", usdc = "usdc" }
 
 [pinned.mainnet.blast_fun_vesting]
 source = { local = "../../utilities/vesting" }
@@ -45,6 +45,12 @@ source = { local = "../../launch/partners" }
 use_environment = "mainnet"
 manifest_digest = "6314E4C05FDEA489F3DBA810029C66D1C6561E5DE4962FE77001F481127140E7"
 deps = { blast_admin = "blast_admin", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.mainnet.usdc]
+source = { local = "interfaces/usdc" }
+use_environment = "mainnet"
+manifest_digest = "E41BBD67BE8940D26C79D78B028477EF5B33BA217A1282C78ACB344CF8A5ECF6"
+deps = { std = "MoveStdlib", sui = "Sui" }
 
 [pinned.testnet.MoveStdlib]
 source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "06734f6ff0af45d8632a14a4dc4b100197f6b1a2" }
@@ -73,8 +79,8 @@ deps = { blast_admin = "blast_admin", blast_fun_vesting = "blast_fun_vesting", b
 [pinned.testnet.blast_fun_otc]
 source = { root = true }
 use_environment = "testnet"
-manifest_digest = "AB3F99DE54EEE020BCE8B49DFB63BCE60116DF799DC16C70209A96E1A1C86B20"
-deps = { blast_admin = "blast_admin", blast_core = "blast_core", std = "MoveStdlib", sui = "Sui" }
+manifest_digest = "78BA7BF1D702F60C5E9A1E9CC6748386D80B541FEB95A6A90B4A3535F5881C4D"
+deps = { blast_admin = "blast_admin", blast_core = "blast_core", std = "MoveStdlib", sui = "Sui", usdc = "usdc" }
 
 [pinned.testnet.blast_fun_vesting]
 source = { local = "../../utilities/vesting" }
@@ -87,3 +93,9 @@ source = { local = "../../launch/partners" }
 use_environment = "testnet"
 manifest_digest = "7142380008BEC3AFE57F06A3884016659AEADA604436A0C07DEE8B26D5D5BE6E"
 deps = { blast_admin = "blast_admin", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.usdc]
+source = { local = "interfaces/usdc" }
+use_environment = "testnet"
+manifest_digest = "5745706258F61D6CE210904B3E6AE87A73CE9D31A6F93BE4718C442529332A87"
+deps = { std = "MoveStdlib", sui = "Sui" }

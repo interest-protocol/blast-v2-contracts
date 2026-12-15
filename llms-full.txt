@@ -194,8 +194,8 @@ only its named transaction sender. All on-chain terms are public.
 ### Objects and authority
 
 The shared `blast_fun_otc::Policy` holds the generation, fee for new offers
-and allowed quote types. SUI and native USDC start enabled. Read
-`allowed_quotes` using full type names with original package IDs. The list
+and allowed quote types. SUI and native USDC start enabled. Decode
+`allowed_quotes` as a `VecSet<TypeName>` with original package IDs. The set
 holds up to 64 names of at most 512 bytes each.
 
 Blast admins call `blast_acl::sign_in` with the shared ACL and their owned
@@ -6038,7 +6038,7 @@ public struct Policy has key {
     id: UID,
     version: u64,
     fee_bps: u64,
-    allowed_quotes: VecSet<ascii::String>,
+    allowed_quotes: VecSet<TypeName>,
 }
 
 /// Maker and taker terms are fixed for the lifetime of the escrow.
@@ -6185,7 +6185,6 @@ public struct OfferCanceled has copy, drop {
 - `BPS: u128 = 10_000`
 - `MAX_QUOTES: u64 = 64`
 - `MAX_QUOTE_BYTES: u64 = 512`
-- `NATIVE_USDC: vector<u8> = b"dba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC"`
 
 ## API reference: `blast_presale` (Presale)
 

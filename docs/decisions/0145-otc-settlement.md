@@ -19,9 +19,10 @@ that strand a balance below the maker's minimum. Every minimum must pay at
 least two atomic units so a fee carry cannot consume all proceeds.
 
 Start with SUI and native USDC. ListingAdmin manages a bounded list of
-exact quote types on the policy. Removal suspends creation and existing
-fills. Restoring a quote resumes unexpired offers. Maker cancellation
-remains available in either state.
+original-ID type names on the policy. A type-only link to the native USDC
+package lets initialization use the same type identity as listing and settlement.
+Removal suspends creation and existing fills. Restoring a quote resumes
+unexpired offers. Maker cancellation remains available in either state.
 
 Read the shared Blast treasury at each fill. TreasuryAdmin can schedule a
 protocol-wide rotation under the existing delay and cancellation rules.

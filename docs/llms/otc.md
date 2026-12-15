@@ -7,8 +7,8 @@ only its named transaction sender. All on-chain terms are public.
 ### Objects and authority
 
 The shared `blast_fun_otc::Policy` holds the generation, fee for new offers
-and allowed quote types. SUI and native USDC start enabled. Read
-`allowed_quotes` using full type names with original package IDs. The list
+and allowed quote types. SUI and native USDC start enabled. Decode
+`allowed_quotes` as a `VecSet<TypeName>` with original package IDs. The set
 holds up to 64 names of at most 512 bytes each.
 
 Blast admins call `blast_acl::sign_in` with the shared ACL and their owned
