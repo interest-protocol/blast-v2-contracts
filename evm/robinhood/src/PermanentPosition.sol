@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: BUSL-1.1
-pragma solidity 0.8.28;
+pragma solidity 0.8.39;
 
-import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
+import {IERC721Receiver} from "openzeppelin-contracts/contracts/token/ERC721/IERC721Receiver.sol";
+import {IERC721} from "openzeppelin-contracts/contracts/token/ERC721/IERC721.sol";
 
-/// @notice Passive custody for Uniswap v3 position NFTs. No exit, delegation or fee collection.
-/// @dev Transfer with safeTransferFrom after minting. Verify position parameters, owner and
-/// actual deposit amounts separately before recognizing the position as campaign liquidity.
-contract PermanentPosition is IERC721Receiver {
-    error InvalidPositionManager();
+import {Robinhood} from "./libraries/Robinhood.sol";
 
-    address public immutable positionManager;
+/// @notice Permanent custody of Uniswap V3 positions, including uncollected fees.
+/// @dev A direct mint can skip the ERC-721 callback. Verify ownerOf and position data independently.
+abstract contract PermanentPosition is IERC721Receiver {
+    error UnexpectedPositionManager(address caller);
+    error UnexpectedPositionCode(bytes32 actual);
+    error PositionNotReceived(uint256 tokenId);
 
-    event Received(uint256 indexed positionId);
-
-    constructor(address manager) {
-        if (block.chainid != 4663 || manager.code.length == 0) revert InvalidPositionManager();
-        positionManager = manager;
+    constructor() {
+        Robinhood.checkChain();
+        bytes32 actual = Robinhood.POSITION_MANAGER.codehash;
+        if (actual != Robinhood.POSITION_MANAGER_HASH) revert UnexpectedPositionCode(actual);
     }
 
-    function onERC721Received(address, address, uint256 id, bytes calldata) external returns (bytes4) {
-        if (msg.sender != positionManager) revert InvalidPositionManager();
-        emit Received(id);
+    /// @inheritdoc IERC721Receiver
+    function onERC721Received(address, address, uint256 id, bytes calldata) external view returns (bytes4) {
+        if (msg.sender != Robinhood.POSITION_MANAGER) revert UnexpectedPositionManager(msg.sender);
+        if (IERC721(msg.sender).ownerOf(id) != address(this)) revert PositionNotReceived(id);
         return IERC721Receiver.onERC721Received.selector;
     }
 }

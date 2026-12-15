@@ -1,63 +1,80 @@
-# Robinhood Chain pilot
+# Blast on Robinhood Chain
 
-Unpublished experiment for direct deployment only. Do not initialize a bridge, accept
-deposits or transfer ownership with this draft. There is no recovery path in either
-contract. The position locker also freezes all fees. Replace that design before launch
-if fees must compound.
+Start with [RobinhoodMarket](src/RobinhoodMarket.sol). Its constructor creates
+a zero-supply [ERC-20](src/RobinhoodCoin.sol), a Wormhole NTT manager and one
+Wormhole transceiver in a single transaction. The market address is also the
+[permanent receiver](src/PermanentPosition.sol) for the Uniswap V3 position.
 
-## Local checks
+**Release status** — Source only. No live market is authorized. A Sui metadata
+edit can still prevent redemption. Prove a safe return path before accepting
+donations, buying inventory, deploying a route or moving tokens.
 
-From this directory, install the pinned OpenZeppelin and Wormhole sources and run Foundry.
+## Authority and custody
+
+- Anyone can deploy a copy. Accept only the independently verified deployment
+  for the original Sui coin. Neither the ticker nor a `MarketCreated` event
+  proves that a route is canonical.
+- The manager alone can mint and burn. It burns its own balance after pulling
+  approved tokens. A cancelled queued transfer can restore that amount once.
+  Solady's implicit Permit2 allowance is disabled. Normal ERC-20 approvals
+  and signed ERC-2612 permits remain available.
+- Both proxies end with the token as owner and pauser. The token has no
+  administrative forwarding path. A configuration mistake cannot be repaired
+  by the deployer. Wormhole Core has its own governance and trust assumptions.
+- Mint the V3 position directly to the market. That address cannot collect
+  fees, transfer the NFT, approve a spender or remove liquidity. Verify the
+  factory, pair, price, ticks, amounts, position ID, liquidity and owner before
+  recognizing a position. Direct NFT mints can skip the receiver callback.
+
+## Build and verification
+
+Run from this directory with Foundry v1.7.1. The installer checks out pinned
+Solady and Wormhole sources. NTT supplies its own OpenZeppelin dependencies.
 
 ```sh
-bash install-test-dependencies.sh
+bash install-dependencies.sh
+forge fmt --check src test fork
+forge lint src
+forge build --sizes --skip test
 forge test
+FOUNDRY_TEST=fork forge test --fork-url https://rpc.mainnet.chain.robinhood.com --no-storage-caching -vv
 ```
 
-The unit fixture exercises the token boundary. The integration suite runs
-Wormhole's NttManager behind the pinned proxy with a simulated transceiver.
-It checks manager ownership, duplicate execution and the outbound burn.
-Neither fixture authenticates a real inbound message. Never grant fixture
-contracts authority outside tests.
+The fork uses the current Robinhood Chain state and requires no key. For
+reproduction with an archive RPC, add `--fork-block-number` with the recorded
+block. The test mocks the inbound Guardian verification result. The actual
+transceiver, manager, Core publishing call, position manager and router run
+on the local fork. No test establishes Sui release or Guardian delivery.
 
-### Optional local fork test
+The [Solidity 0.9.0 migration guide](https://docs.soliditylang.org/en/v0.9.0/090-breaking-changes.html)
+describes the breaking release. NTT currently requires Solidity below 0.9.0.
+The pinned 0.8.39 build uses ABI coder v2, the IR pipeline, Shanghai and one
+optimizer run. Keep both deployed code and constructor arguments within EVM
+limits. Review [known compiler issues](https://docs.soliditylang.org/en/v0.9.0/bugs.html)
+and repeat the fork and size checks whenever a dependency or build setting changes.
 
-Use an archive RPC for Robinhood Chain. This test reads historical state.
-It uses no signing key. Run after installing dependencies.
+## Required deployment evidence
 
-```sh
-FOUNDRY_TEST=fork forge test --match-test testForkBuyAndInitiateReturn \
-  --fork-url https://rpc.mainnet.chain.robinhood.com \
-  --fork-block-number 138495937 --no-storage-caching -vv
-```
+1. Confirm the original type, supply, decimals and migrated vault. Hash the
+   UTF-8 fully qualified original Sui type with a lower-case, 64-digit package
+   address prefixed by `0x`. Preserve the case of the module and type.
+   Verify the Sui locking manager and Wormhole emitter separately.
+2. Check both peer identities against the Sui deployment, custody and upgrade
+   authorities. Test lock, delivery, mint, trade, return, release and recovery
+   with a metadata edit during transit. Reject unsafe receivers before locking.
+3. Rebuild and verify the linked NTT `TransceiverStructs` library, constructor
+   arguments, manager, transceiver, ERC-1967 slots, token and market. Independently
+   check Core's current implementation and Guardian configuration. The proxy
+   bytecode hash alone cannot verify the implementation behind it.
+4. Use the same nonzero atomic limit in both directions. It must fit the
+   original supply and round-trip exactly at eight shared decimals or fewer.
+   NTT replenishes capacity over one day and can credit opposite flows.
+   Queueing delays delivery and requires separate completion. Pay exactly two
+   current Core message fees for initialization and peer registration.
+5. Verify the resulting ownership, thresholds, peer, capacity, zero starting
+   supply and canonical addresses independently. Reconcile receipts and supply
+   on both chains before enabling a campaign. Never treat a transfer sent
+   to the manager directly as a bridge request.
 
-The test seeds a full-range position using the [deployed Uniswap V3 contracts](https://developers.uniswap.org/deployments)
-and buys the coin with WETH. NTT burns the transferable amount. Seven units
-of the smallest denomination stay with the buyer. An inbound replay cannot
-restore the burned balance. Transport is simulated. This test ends before
-Guardian delivery and release on Sui.
-
-## Authority checks before any pilot
-
-The expected interface follows [Wormhole NTT](https://github.com/wormhole-foundation/native-token-transfers/tree/5e56c0a0bfce0b3705cc2c1beaffca83dfec5341/evm/src).
-The manager address must be determined before deploying the token. Use a reviewed
-deployment sequence that cannot be front-run. The coin type hash should be keccak256
-of the UTF-8 fully qualified original Sui type with a padded lower-case package address.
-
-1. Verify the manager, proxy implementation, admin slots, transceivers, threshold, peer,
-   decimals, rate limits and initial state against a reviewed deployment manifest.
-   The owner getter and mode cannot establish these facts. Reject alternative upgrade,
-   mint, peer replacement or message injection paths. Review queued inbound messages
-   and ensure there was no untrusted configuration window.
-2. Prove the Sui side accepts only the intended coin type, locks against the intended
-   peer and cannot be reconfigured by Blast or a worker. Verify package upgrade and
-   capability custody on both chains. Resolve emergency pause and exit liveness
-   before making control irreversible. The proposed owner is inert and cannot unpause.
-3. Resolve the legacy metadata dependency in [ADR 0143](../../docs/decisions/0143-robinhood-campaigns.md).
-   A mutable Sui icon URL could otherwise strand a return transfer.
-4. Rehearse a complete lock, mint, return burn and unlock with the real NTT stack.
-   Reconcile shared decimals, dust, replay, timeout and message recovery. The mock
-   tests do not establish conservation across chains.
-5. Verify the canonical position manager, token pair, pool fee, range, deposited
-   amounts and final NFT ownership. A receipt event alone proves none of the economics.
-   Never send assets to the locker before this design has been reviewed.
+See [the authority decision](../../docs/decisions/0144-robinhood-evm.md)
+for assumptions and checks.
