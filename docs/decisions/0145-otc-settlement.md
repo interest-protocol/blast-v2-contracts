@@ -37,3 +37,20 @@ The multisig must protect its upgrade authority. The fee cap binds current
 code. A package upgrade could change it. Coin issuers can restrict transfers,
 including refunds. Clients must check asset identity and explain this risk.
 The package uses a new type origin and event stream. No offers migrate.
+
+## Verification
+
+Run the OTC suite against the pinned framework. Check rounding across split
+fills, issuer type identity, fee role revocation and maker recovery. Rehearse
+a restricted trade between two wallets. Before binding clients, verify the
+published bytecode, dependencies, shared policy and multisig ownership of
+the UpgradeCap against mainnet effects.
+
+## Sources
+
+| Reference | Revision and path |
+| --- | --- |
+| ACL sign-in | [Blast admin](https://github.com/interest-protocol/blast-v2-contracts/blob/af4bbecefc5754a46a57b738b5da8e493f6181b3/sui/governance/admin/sources/blast_acl.move) |
+| Fee role | [Blast core](https://github.com/interest-protocol/blast-v2-contracts/blob/af4bbecefc5754a46a57b738b5da8e493f6181b3/sui/launch/core/sources/blast_domain.move) |
+| Multisig and native USDC type | [Launch record](https://github.com/interest-protocol/blast-v2-contracts/blob/af4bbecefc5754a46a57b738b5da8e493f6181b3/deployments/sui/mainnet/2026-11-06-canonical-launch-stack.json) |
+| Native upgrade authority | [Sui framework](https://github.com/MystenLabs/sui/blob/06734f6ff0af45d8632a14a4dc4b100197f6b1a2/crates/sui-framework/packages/sui-framework/sources/package.move) |
