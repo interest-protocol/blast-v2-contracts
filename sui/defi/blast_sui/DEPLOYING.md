@@ -17,16 +17,10 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    `blast_sui_domain::CancelAdmin`, `blast_sui_domain::MetadataAdmin`, and the
    `UpgradeAdmin`, `CancelAdmin`, `PauseAdmin`, and `UnpauseAdmin` roles of
    `blast_admin::package_admin` typed by `BLAST_SUI_PACKAGE`. Record who holds each.
-   Use `blast_sui_domain::grant_validator_admin` and
-   `blast_sui_domain::grant_cancel_admin` with the ACL, root and **different**
-   AdminCap IDs controlled by independent keys. Both calls reject a conflicting
-   grant. Verify membership and absence of the opposite role with
-   `blast_acl::has_role`. Record cap IDs and controlling signers at deployment
-   and after each role or key change. A direct generic grant can still store
-   both roles. Such a cap retains its veto and fails validator sign-in. Revoke
-   the misplaced role and verify both signers before proceeding. Commit role
-   changes separately from validator operations. A witness records permissions
-   at sign-in for that transaction.
+   Grant `blast_sui_domain::ValidatorAdmin` and `blast_sui_domain::CancelAdmin`
+   to different AdminCaps controlled by independent keys. The shared ACL permits
+   both roles on one cap. Check every grant with `blast_acl::has_role` and record
+   the cap IDs and their controlling signers. Repeat after any role or key change.
 5. After the first validator has a current exchange-rate entry, call
    `vault::create` with both treasury caps, both metadata caps, the Display
    registry, the pool ID, the `Clock` and at least 11.1 SUI (11,100,000,000 MIST).
@@ -37,11 +31,9 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    the vault holds all three sealed capabilities. Record the shared Currency
    and receipt Display IDs. Monitor `CoinMetadataUpdated` and
    `ReceiptDisplayUpdated` for immediate changes to wallet fields.
-6. Obtain a `ValidatorWitness` from `blast_sui_domain::sign_in_validator`
-   with the ACL and the validator AdminCap in each transaction that schedules
-   an admission or delay change, or removes a validator. While the delay is
-   zero, call `vault::schedule_validator` then `vault::apply_validator` once
-   per remaining pool. Each pool must be active with a current exchange rate.
+6. List the remaining validators while the validator delay is still zero:
+   `vault::schedule_validator`, then `vault::apply_validator`, once each. Each pool
+   must be active with a current exchange-rate entry.
 7. Raise the validator delay to 48 hours: `vault::schedule_validator_delay`, then
    `vault::apply_validator_delay`. Apply or cancel every scheduled admission first.
 8. Recheck policy 0 and independent validator and cancellation authority.

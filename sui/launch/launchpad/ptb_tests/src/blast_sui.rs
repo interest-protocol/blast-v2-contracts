@@ -114,9 +114,13 @@ impl BlastSui {
 
         let domain = |role: &str| parse_sui_type_tag(&format!("{package}::blast_sui_domain::{role}"));
         let unpause = parse_sui_type_tag(&format!("{admin}::package_admin::UnpauseAdmin<{otw}>"))?;
-        let admin_cap = h.grant_roles(admin, &admin_publication, &[domain("FeeAdmin")?, unpause.clone()])?;
+        let admin_cap = h.grant_roles(
+            admin,
+            &admin_publication,
+            &[domain("FeeAdmin")?, domain("ValidatorAdmin")?, unpause.clone()],
+        )?;
 
-        // Give the veto to a separate signer, using the same two checked grants as deployment.
+        // Model the separate veto signer required by the deployment runbook.
         let acl = admin_publication.created(h, "blast_acl", "ACL")[0];
         let root = admin_publication.created(h, "blast_acl", "SuperAdminCap")[0];
         let mut b = ProgrammableTransactionBuilder::new();
@@ -133,10 +137,8 @@ impl BlastSui {
         let mut b = ProgrammableTransactionBuilder::new();
         let acl_arg = b.obj(h.shared(acl, true))?;
         let root_arg = b.obj(h.owned(root))?;
-        for (grant, cap) in [("grant_validator_admin", admin_cap), ("grant_cancel_admin", cancel_cap)] {
-            let id = b.pure(cap)?;
-            call(&mut b, package, "blast_sui_domain", grant, vec![], vec![acl_arg, root_arg, id]);
-        }
+        let id = b.pure(cancel_cap)?;
+        call(&mut b, admin, "blast_acl", "grant_role", vec![domain("CancelAdmin")?], vec![acl_arg, root_arg, id]);
         h.impersonate_cap_owner(root, b.finish())?.assert_success();
 
         let mut b = ProgrammableTransactionBuilder::new();
@@ -174,18 +176,14 @@ impl BlastSui {
         Ok(stack)
     }
 
-    /// Signs in with the deployment's validator cap for a single transaction.
-    pub fn validator_witness(&self, h: &Harness, b: &mut ProgrammableTransactionBuilder) -> Result<Argument> {
-        let acl = self.admin_publication.created(h, "blast_acl", "ACL")[0];
-        let acl = b.obj(h.shared(acl, false))?;
-        let cap = b.obj(h.owned(self.admin_cap))?;
-        Ok(call(b, self.package, "blast_sui_domain", "sign_in_validator", vec![], vec![acl, cap]))
+    fn role(&self, name: &str) -> Result<TypeTag> {
+        Ok(parse_sui_type_tag(&format!("{}::blast_sui_domain::{name}", self.package))?)
     }
 
     /// Schedules and applies one admission in one transaction; ready at once at the zero notice.
     pub fn admit(&self, h: &mut Harness, pool: &Pool) -> Result<()> {
         let mut b = ProgrammableTransactionBuilder::new();
-        let witness = self.validator_witness(h, &mut b)?;
+        let witness = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("ValidatorAdmin")?)?;
         let vault = b.obj(h.shared(self.vault, true))?;
         let version = b.obj(h.shared(self.version, false))?;
         let system = b.obj(h.shared(SUI_SYSTEM_STATE_OBJECT_ID, true))?;
@@ -200,7 +198,7 @@ impl BlastSui {
     /// Raises the validator delay to one millisecond and releases bits 1, 2 and 4.
     fn release(&self, h: &mut Harness, unpause: TypeTag) -> Result<()> {
         let mut b = ProgrammableTransactionBuilder::new();
-        let validator_admin = self.validator_witness(h, &mut b)?;
+        let validator_admin = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("ValidatorAdmin")?)?;
         let unpause_admin = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, unpause)?;
         let vault = b.obj(h.shared(self.vault, true))?;
         let version = b.obj(h.shared(self.version, true))?;

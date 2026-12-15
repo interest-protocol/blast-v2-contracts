@@ -26,15 +26,10 @@ or unwinds both positions into liquid SUI for a later sync, as specified in
 [ADR 0145](0145-blast-sui-isolated-retirement.md). `unpause` refuses
 while the validator delay is unguarded or an admission is pending.
 
-**Independent veto.** Blast SUI checks both grant orders for its own validator
-and cancellation roles. The published ACL also exposes generic grants, so
-`sign_in_validator` checks the same cap for validator membership and absence of
-the Blast SUI veto. Only its transaction-local `ValidatorWitness` authorizes
-scheduling an admission, scheduling a delay change or calling `remove_validator`.
-Applying a ready change and retiring a confirmed departure remain permissionless.
-A cap with both roles retains cancellation authority. Other cancellation domains
-are unaffected.
-Operators must verify that different keys control the two caps.
+**Independent veto.** The shared ACL permits one AdminCap to hold and use
+both `ValidatorAdmin` and `CancelAdmin`. Operators must assign the roles to
+different caps under independent keys and verify them at deployment and after
+each role or key change.
 
 **Picks.** `mint_fun_sui` and `request_blast_sui` take a listed `pool_id`. A pick directs that
 deposit's stake and nothing else: there is one pooled blastSUI and yield is shared. A pick can

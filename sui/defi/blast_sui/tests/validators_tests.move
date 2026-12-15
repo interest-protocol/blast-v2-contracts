@@ -2192,8 +2192,8 @@ fun unpause(self: &mut Fixture) {
     });
 }
 
-fun validator_admin(): ValidatorWitness {
-    blast_sui_domain::validator_witness_for_testing()
+fun validator_admin(): AdminWitness<ValidatorAdmin> {
+    blast_acl::witness_for_testing()
 }
 
 fun cancel_admin(): AdminWitness<CancelAdmin> {
@@ -2400,7 +2400,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::{Self as blast_coin, BLAST_SUI},
-    blast_sui_domain::{Self, CancelAdmin, ValidatorWitness},
+    blast_sui_domain::{CancelAdmin, ValidatorAdmin},
     blast_sui_package::{Self, BLAST_SUI_PACKAGE},
     constants,
     deposit_receipt::BlastSuiDepositReceipt,

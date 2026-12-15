@@ -27,7 +27,7 @@ if grep -rn "blast_fun" "$sources" "$package_dir/tests"; then
   fail "blast_sui must not reference blast_fun."
 fi
 
-# 3. Administration is the shared blast_admin package,
+# 3. Administration is the shared blast_admin package; this package only names its roles,
 #    and every administrator function takes one of them as its witness type.
 for local_copy in acl blast_acl package_admin; do
   [ ! -e "$sources/$local_copy.move" ] || fail "blast_sui must not define a local $local_copy."
@@ -43,11 +43,10 @@ fi
   'public struct CancelAdmin()' \
   'public struct FeeAdmin()' \
   'public struct MetadataAdmin()' \
-  'public struct ValidatorAdmin()' \
-  'public struct ValidatorWitness() has drop;' | sort)" ] \
-  || fail "blast_sui_domain must declare only the reviewed roles and validator proof."
+  'public struct ValidatorAdmin()' | sort)" ] \
+  || fail "blast_sui_domain must declare exactly the reviewed ability-free roles."
 if rg -n '^[^/]*AdminWitness<' "$sources" \
-  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|MetadataAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
+  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|MetadataAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
   fail "Every administrator witness must name one concrete blast_sui role."
 fi
 

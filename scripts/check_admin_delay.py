@@ -313,45 +313,31 @@ assert body.index('(bits & constants::instant_mint_pause_bit!()) == 0') < body.i
 assert body.index('self.redeem_fee.is_guarded()') < body.index('clear_pause_bits('), body
 assert body.index('self.validators.is_guarded()') < body.index('clear_pause_bits('), body
 require(body, 'package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits)')
-# Only Blast SUI's validator and veto roles are mutually exclusive.
-domain = functions('blast_sui', 'blast_sui_domain')
-require(domain['assert_no_cancel_role'][1], '!acl.has_role<CancelAdmin>(admin_cap_id)')
-for name, guard, grant in (
-    ('grant_validator_admin', 'assert_no_cancel_role(acl, admin_cap_id)', 'acl.grant_role<ValidatorAdmin>'),
-    ('grant_cancel_admin', '!acl.has_role<ValidatorAdmin>(admin_cap_id)', 'acl.grant_role<CancelAdmin>'),
-):
-    body = domain[name][1]
-    assert body.index(guard) < body.index(grant), name
-signature, body = domain['sign_in_validator']
-require(signature, ': ValidatorWitness')
-require(body, 'acl.sign_in<ValidatorAdmin>(admin_cap)', 'assert_no_cancel_role(acl, object::id(admin_cap))')
 # Validator admissions wait a shared delay; removal reduces risk, so it is immediate.
 blast_sui_source = module_path('blast_sui', 'vault').read_text()
 require(blast_sui_source, 'validators: DelayedSet<ValidatorKey, ID>,')
 signature, body = blast_sui_vault['schedule_validator']
-require(signature, '&ValidatorWitness', 'clock: &Clock')
+require(signature, '&AdminWitness<ValidatorAdmin>', 'clock: &Clock')
 assert 'delay_ms: u64' not in signature, signature
 assert body.startswith(blast_sui_current), body
 require(body, 'constants::max_validators!()', 'self.validators.schedule_add(pool_id, clock)')
 assert body.index('max_validators') < body.index('schedule_add'), body
 signature, body = blast_sui_vault['apply_validator']
-assert 'Witness' not in signature and body.startswith(blast_sui_current), signature
+assert 'AdminWitness' not in signature and body.startswith(blast_sui_current), signature
 require(signature, 'clock: &Clock')
 require(blast_sui_vault['admit_pool'][1], 'self.validators.apply_add(pool_id, clock)')
-for name, witness, call in (
-    ('cancel_validator', '&AdminWitness<CancelAdmin>', 'self.validators.cancel_add(pool_id)'),
-    ('schedule_validator_delay', '&ValidatorWitness', 'self.validators.schedule_delay(delay_ms, clock)'),
-    ('cancel_validator_delay', '&AdminWitness<CancelAdmin>', 'self.validators.cancel_delay()'),
-):
+for name, role, call in [('cancel_validator', 'CancelAdmin', 'self.validators.cancel_add(pool_id)'),
+                         ('schedule_validator_delay', 'ValidatorAdmin', 'self.validators.schedule_delay(delay_ms, clock)'),
+                         ('cancel_validator_delay', 'CancelAdmin', 'self.validators.cancel_delay()')]:
     signature, body = blast_sui_vault[name]
-    require(signature, witness)
+    require(signature, f'&AdminWitness<{role}>')
     assert body.startswith(blast_sui_current), name
     require(body, call)
 signature, body = blast_sui_vault['apply_validator_delay']
-assert 'Witness' not in signature and body.startswith(blast_sui_current), signature
+assert 'AdminWitness' not in signature and body.startswith(blast_sui_current), signature
 require(body, 'self.validators.apply_delay(clock)')
 signature, body = blast_sui_vault['remove_validator']
-require(signature, '&ValidatorWitness')
+require(signature, '&AdminWitness<ValidatorAdmin>')
 assert 'clock' not in signature and body.startswith(blast_sui_current), signature
 require(body, 'self.retire_pool(system_state, pool_id, ctx)', 'self.validators.remove(pool_id)')
 blast_sui_init = functions('blast_sui', 'blast_sui_package')['init']

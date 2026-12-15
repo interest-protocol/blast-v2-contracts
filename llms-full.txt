@@ -4374,12 +4374,9 @@ Roles in Blast's shared ACL (see the administration guide):
   `blast_admin::package_admin::CancelAdmin<BLAST_SUI_PACKAGE>`: schedule and
   cancel upgrades.
 
-Use `blast_sui_domain::grant_validator_admin` and
-`blast_sui_domain::grant_cancel_admin` with the ACL, root and separate AdminCap
-IDs. Each rejects the opposite role on that cap. Verify independent signing
-keys at deployment and whenever assignments change. Generic ACL grants can
-still record both roles. In that case the veto remains usable and validator
-sign-in aborts until the conflict is resolved. Upgrade cancellation is unrelated.
+Keep the validator and cancellation roles on separate AdminCaps controlled by
+independent keys. The shared ACL permits both on one cap. Verify the grants and
+signers at deployment and whenever they change.
 
 Pausing covers deposits only. There is no administrative withdrawal and no claim
 on either reserve or on fees in the current source. At most 15 validators can be
@@ -4667,11 +4664,6 @@ The fee's lifecycle events come from `blast_admin::delayed`, typed by
 
 #### List and remove validators (Blast admin, `ValidatorAdmin`)
 
-Call `blast_sui_domain::sign_in_validator(&acl, &admin_cap)` for a
-`ValidatorWitness` in the same transaction. Pass it by reference to
-`schedule_validator`, `remove_validator` or `schedule_validator_delay`.
-A generic ACL witness cannot authorize these calls.
-
 1. `blast_sui::vault::schedule_validator` with the witness, the `pool_id`, and the
    `Clock`. Admitted and pending pools together cannot exceed 15. Rescheduling a
    pending pool restarts its wait and takes no new slot.
@@ -4892,7 +4884,6 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
 | 23 | `EInvalidInstantFee` | schedule instant fee | choose 1 to 100 BPS |
 | 24 | `EInstantMintLocked` | unpause | omit bit 8 and use the standard deposit |
-| 25 | `EConflictingValidatorRoles` | Blast SUI role grant or validator sign-in | separate the validator and veto roles onto independently controlled caps |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared
@@ -5425,11 +5416,6 @@ or with different type arguments, are different roles.
 | `blast_sui::blast_sui_domain` | `blast_sui_domain::FeeAdmin` (schedule the redemption fee and its delay), `blast_sui_domain::CancelAdmin` (cancel a scheduled change to the vault's delayed values), `blast_sui_domain::ValidatorAdmin` (manage validators and the admission delay), `blast_sui_domain::MetadataAdmin` (correct currency metadata and receipt Display fields) | Blast SUI |
 | `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule shares and caps) | partners |
 | `blast_boosts_core` | `blast_boosts_core::blast_boosts_core::VaultIssuer`, `blast_boosts_core::blast_boosts_core::RiskAdmin`, `blast_boosts_core::blast_boosts_core::ShutdownAdmin` | Boosts |
-
-For Blast SUI, use `blast_sui_domain::grant_validator_admin` and
-`blast_sui_domain::grant_cancel_admin` on separate caps with independent keys.
-`blast_sui_domain::sign_in_validator` issues the required `ValidatorWitness`
-only if the cap has the validator role and lacks the Blast SUI veto.
 
 Three `CancelAdmin` roles exist by design: `blast_admin::package_admin::CancelAdmin<OTW>`
 cancels one package's upgrade actions; `blast_domain::CancelAdmin` cancels product
@@ -11104,7 +11090,6 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 22 | `EIncompatibleUpgradePolicy` |  |
 | 23 | `EInvalidInstantFee` | The instant fee must be between 1 and 100 basis points. |
 | 24 | `EInstantMintLocked` | This package keeps the instant route closed pending review of reward ownership. |
-| 25 | `EConflictingValidatorRoles` | One cap cannot both administer validators and veto Blast SUI changes. |
 
 ### `blast_sui::blast_events`
 
@@ -11132,7 +11117,7 @@ public struct BLAST_SUI() has drop;
 
 ### `blast_sui::blast_sui_domain`
 
-Blast SUI's administration roles in the shared Blast ACL.  Validator actions require a separate proof that the signing cap has no veto. The shared ACL remains the source of role membership across all packages. Upgrades and pausing use the generic `blast_admin::package_admin` roles typed by `BLAST_SUI_PACKAGE`.
+Blast SUI's administration roles in the shared Blast ACL.  A role is a type. An `AdminCap` holding `Role` signs in to `AdminWitness<Role>`, and a function's witness parameter names the one role it accepts, so a role from any other package is a different type and cannot reach these operations. Upgrades and pausing use the generic `blast_admin::package_admin` roles typed by `BLAST_SUI_PACKAGE`.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/defi/blast_sui/sources/blast_sui_domain.move
 
@@ -11150,34 +11135,6 @@ public struct MetadataAdmin {}
 
 /// Admits and removes the validators users may pick.
 public struct ValidatorAdmin {}
-
-/// Transaction-local proof of validator authority without the Blast SUI veto.
-public struct ValidatorWitness() has drop;
-```
-
-#### Functions
-
-```move
-/// Grants validator authority to a cap without the Blast SUI cancellation role.
-public fun grant_validator_admin(
-    acl: &mut blast_admin::blast_acl::ACL,
-    root: &blast_admin::blast_acl::SuperAdminCap,
-    admin_cap_id: ID,
-)
-
-/// Grants the Blast SUI veto to a cap without validator authority.
-public fun grant_cancel_admin(
-    acl: &mut blast_admin::blast_acl::ACL,
-    root: &blast_admin::blast_acl::SuperAdminCap,
-    admin_cap_id: ID,
-)
-
-/// Check both roles at sign-in because the shared ACL also accepts generic grants.
-/// A cap with both roles can still veto pending changes.
-public fun sign_in_validator(
-    acl: &blast_admin::blast_acl::ACL,
-    admin_cap: &blast_admin::blast_acl::AdminCap,
-): ValidatorWitness
 ```
 
 ### `blast_sui::blast_sui_package`
@@ -11782,7 +11739,7 @@ public fun cancel_redeem_fee(
 public fun schedule_validator(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
-    _: &blast_sui_domain::ValidatorWitness,
+    _: &blast_admin::blast_acl::AdminWitness<blast_sui_domain::ValidatorAdmin>,
     pool_id: ID,
     clock: &Clock,
 )
@@ -11814,7 +11771,7 @@ public fun cancel_validator(
 public fun remove_validator(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
-    _: &blast_sui_domain::ValidatorWitness,
+    _: &blast_admin::blast_acl::AdminWitness<blast_sui_domain::ValidatorAdmin>,
     system_state: &mut sui_system::SuiSystemState,
     pool_id: ID,
     ctx: &mut TxContext,
@@ -11824,7 +11781,7 @@ public fun remove_validator(
 public fun schedule_validator_delay(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
-    _: &blast_sui_domain::ValidatorWitness,
+    _: &blast_admin::blast_acl::AdminWitness<blast_sui_domain::ValidatorAdmin>,
     delay_ms: u64,
     clock: &Clock,
 )
