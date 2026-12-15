@@ -45,6 +45,7 @@ PACKAGES = [
     ("sui/defi/blast_sui", "blastSUI and funSUI"),
     ("sui/launch/core", "Shared core"),
     ("sui/launch/vault", "LP vault"),
+    ("sui/launch/expansion", "Cross-chain market campaigns"),
     ("sui/governance/admin", "Administration"),
     ("sui/governance/upgrade_cap_manager", "Delayed UpgradeCap manager"),
     ("sui/launch/vendors/aftermath_dao_presale", "Aftermath DAO-pool presale migrator"),
@@ -63,6 +64,7 @@ GUIDES = [
     ("blast-sui.md", ["sui/defi/blast_sui"]),
     ("core.md", ["sui/launch/core"]),
     ("vault.md", ["sui/launch/vault"]),
+    ("expansion.md", ["sui/launch/expansion"]),
     ("admin.md", ["sui/governance/admin"]),
     ("upgrade-cap-manager.md", ["sui/governance/upgrade_cap_manager"]),
 ]
@@ -161,6 +163,14 @@ PRODUCTS = [
         ["vault.md", "core.md"],
         ["sui/launch/vault"],
         ["sui/launch/core", "sui/launch/partners", "sui/governance/admin"],
+    ),
+    Product(
+        "expansion",
+        "Cross-chain market campaigns",
+        "Irreversible donations for a second market",
+        ["expansion.md"],
+        ["sui/launch/expansion"],
+        ["sui/launch/vault"],
     ),
     Product(
         "admin",

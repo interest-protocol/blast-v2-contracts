@@ -51,6 +51,8 @@ jobs:
               if present.returncode:
                   subprocess.run(["git", "fetch", "--no-tags", "origin", commit], check=True)
           PYCODE
+      - name: Test market expansion donations
+        run: sui move test -e mainnet --lint --warnings-are-errors --path sui/launch/expansion
       - name: Test summary identity handling
         run: python3 scripts/test_gen_llms.py
       - name: Check llms-full.txt and llms/ are current

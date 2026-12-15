@@ -1,0 +1,10 @@
+[package]
+name = "blast_expansion"
+edition = "2024"
+license = "BUSL-1.1"
+
+[dependencies]
+blast_vault = { local = "../vault" }
+
+[addresses]
+blast_expansion = "0x0"
