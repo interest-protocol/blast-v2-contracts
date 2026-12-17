@@ -206,7 +206,9 @@ def origin(path):
 def recorded_ids(original_id):
     """The PackageVersion and PackageAdmin IDs of the lineage's deployment record."""
     for path in sorted(RECORDS.glob("*.json")):
-        for package in json.loads(path.read_text()).get("packages", {}).values():
+        record = json.loads(path.read_text())
+        # A stack record lists its packages; a single-package record is the package itself.
+        for package in (record, *record.get("packages", {}).values()):
             if package.get("packageId") == original_id and "packageVersionId" in package:
                 return package["packageVersionId"], package["packageAdminId"]
     raise ValueError(f"no deployment record names the shared objects of {original_id}")
