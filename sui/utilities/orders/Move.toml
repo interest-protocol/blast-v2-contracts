@@ -1,0 +1,12 @@
+[package]
+name = "blast_orders"
+edition = "2024"
+license = "BUSL-1.1"
+authors = ["Jose Cerqueira (jose@interestprotocol.com)"]
+
+[dependencies]
+blast_admin = { local = "../../governance/admin" }
+blast_core = { local = "../../launch/core" }
+
+[addresses]
+blast_orders = "0x0"

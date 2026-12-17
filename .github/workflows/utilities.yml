@@ -3,9 +3,9 @@ name: Sui utilities
 on:
   push:
     branches: [main]
-    paths: ['sui/utilities/otc/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/scripts/install-sui.sh', '.github/workflows/utilities.yml']
+    paths: ['sui/utilities/otc/**', 'sui/utilities/orders/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/scripts/install-sui.sh', '.github/workflows/utilities.yml']
   pull_request:
-    paths: ['sui/utilities/otc/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/scripts/install-sui.sh', '.github/workflows/utilities.yml']
+    paths: ['sui/utilities/otc/**', 'sui/utilities/orders/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/scripts/install-sui.sh', '.github/workflows/utilities.yml']
 
 jobs:
   verify:
@@ -20,8 +20,10 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/install-sui.sh"
       - name: Lint upgrade custody
         run: sui move build --path sui/governance/upgrade_cap_manager --lint --warnings-are-errors
+      - name: Lint orders
+        run: sui move build --path sui/utilities/orders --lint --warnings-are-errors
       - name: Test utility packages
         run: |
-          for package in utilities/otc utilities/vesting governance/upgrade_cap_manager; do
+          for package in utilities/otc utilities/orders utilities/vesting governance/upgrade_cap_manager; do
             sui move test --path "sui/$package" --threads 1
           done

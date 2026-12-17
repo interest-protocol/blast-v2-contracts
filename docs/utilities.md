@@ -1,6 +1,7 @@
 # Utility contracts
 
 - [Blast OTC](../sui/utilities/otc/README.md) settles fixed-price sales with a maker-approved fee. See the [integration reference](../llms/otc.txt).
+- [Blast Orders](../sui/utilities/orders/README.md) escrows limit, take-profit, stop-loss, trailing-stop and DCA orders that a Blast keeper fills above an owner-signed floor. See the [integration reference](../llms/orders.txt).
 - [Vesting](../sui/utilities/vesting/README.md) supports stepped-linear and checkpoint schedules. Its [mainnet record](../deployments/sui/mainnet/2026-09-24-vesting.json) preserves publication and immutability evidence.
 
 ## Vesting dependency

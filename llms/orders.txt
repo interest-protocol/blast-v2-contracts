@@ -1,0 +1,2916 @@
+# Blast contracts: Orders integrator reference
+
+> Everything an integrator needs to understand and call keeper-filled limit, take-profit, stop-loss, trailing-stop and DCA orders with on-chain price floors. Sui mainnet only.
+
+This file is self-contained: give it to an AI agent and ask it anything about Orders. It also covers the packages its calls depend on: `blast_admin`, `blast_core`. Other products are in [llms-full.txt](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms-full.txt), which joins every product in one file.
+
+How it is organized:
+
+1. **Packages and deployment status**: each package, whether it is live on Sui mainnet, and its IDs.
+2. **Guides**: how each product works end to end, starting with the calling conventions every product shares. Each product guide opens with its deployment status. Use them for behavior, flows, economics, and pitfalls.
+3. **API reference**: generated from the Move source. Every public function and type with its doc comment, every event, every abort code, and the package constants. Use it for exact signatures and field layouts.
+
+When the guides and the reference disagree, the reference is right: it is generated from the source on every change. When this file does not say a behavior exists, treat it as unsupported. Source for every module is linked from the reference ([repository](https://github.com/interest-protocol/blast-v2-contracts)).
+
+Conventions: amounts are atomic units of the coin named; rates are basis points (BPS) out of 10,000; timestamps are Unix milliseconds from Sui's shared `Clock` at `0x6`, while durations and delays are elapsed milliseconds. Types are written as Move: `module::Type` names a type in another module of the same package, `package::module::Type` one in another Blast package, and well-known Sui framework types appear bare.
+
+## Packages and deployment status
+
+Call a live package at its package ID (`published-at`). Types and events are named by the package that first defined them (`original-id`), which stays the same across upgrades.
+
+| Package | Product | Status | Package ID (`published-at`) | Type origin (`original-id`) |
+| --- | --- | --- | --- | --- |
+| `blast_orders` | Orders | not yet published | — | — |
+| `blast_admin` | Administration | live; source has changed since | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` |
+| `blast_core` | Shared core | live; source has changed since | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` |
+
+## Calling Blast contracts
+
+Every Blast product is a set of Sui Move packages called from programmable
+transaction blocks (PTBs). This section covers what every product shares. Each
+product guide below assumes it.
+
+### Products and packages
+
+| Product | What users do | Packages |
+| --- | --- | --- |
+| Presale | commit Quote to a capped or overflow sale, claim tokens or refunds, earn LP fees and holder rewards after migration | `blast_presale`; the shared venues `blast_migrators`; one-off partner venues such as `blast_aftermath_dao_presale`; `blast_vault` (LP vault, holder rewards) |
+| Launchpad | launch a coin on a bonding curve, trade it, graduate it into a DEX pool | `blast_fun` (curve, lifecycle, fees), a generated coin package per launch, `blast_migrators` (Cetus and Bluefin venues for both products: venue start, migration, LP fees), `blast_vault` (LP vault, holder rewards) |
+| Partner codes | earn a share of Blast's fee on the flow an app brings | `blast_partners` |
+| Boosts | hold a leveraged long or short coin backed by Aftermath perpetuals | `blast_boosts_core`, `blast_boosts_products`, `blast_boosts_aftermath` |
+| blastSUI | stake SUI with one validator through funSUI and blastSUI | `blast_sui` |
+| Administration | Blast's operators manage roles, fees, and upgrades | `blast_admin` |
+
+Each package and what it depends on:
+
+```text
+blast_migrators              -> blast_core, blast_vault, blast_admin, Cetus, Bluefin
+blast_aftermath_dao_presale  -> blast_core, Aftermath AMM
+blast_fun                    -> blast_core, blast_partners, blast_admin
+blast_presale                -> blast_core, blast_partners, blast_admin
+blast_vault                  -> blast_core, blast_partners, blast_admin
+blast_core                   -> blast_partners, blast_admin, blast_fun_vesting
+blast_partners               -> blast_admin
+blast_boosts_aftermath       -> blast_boosts_core, blast_partners, blast_admin, Aftermath perpetuals
+blast_boosts_core            -> blast_admin
+blast_sui                    -> blast_admin, Sui system
+blast_admin                  -> Sui framework only
+```
+
+No product imports a venue or the vault, and no venue imports a product. They
+compose inside one PTB through `blast_core` values: a venue's `prepare` returns
+the `VenueTicket` the product's creation call redeems, and at migration the
+product's `migrate` returns the `Migration` that the next command passes to the
+stored venue's `migrate`, which locks the liquidity in a
+`blast_vault::vault::Vault`.
+Use the presale guide for presale calls.
+
+`blast_fun_vesting` (used by `blast_core` for vesting payouts) lives in this repository at
+`sui/utilities/vesting` and is immutable on mainnet. The [OTC guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt) covers escrow, settlement and the Blast ACL fee role. See the [utility integration guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/docs/utilities.md).
+
+### Time values
+
+Timestamp parameters ending in `_at_ms` are points in time measured in Unix
+milliseconds. Duration parameters ending in `_duration_ms` are lengths of time;
+`_delay_ms` parameters are offsets from the documented anchor. For example,
+`commitment_starts_at_ms + commitment_duration_ms` is the commitment window's
+end timestamp. Stored fields and event payloads retain their published names;
+read their documented meaning rather than assuming every `_ms` value is a
+timestamp. Framework calls such as `Clock::timestamp_ms` retain their native
+names.
+
+### Building a call
+
+- **Target.** A call is `moveCall` with target
+  `<package-id>::<module>::<function>`. Use the package ID (`published-at`) from
+  the deployment table.
+- **Type arguments.** Pass fully qualified type strings. A Blast type is named by
+  the package that first defined it (`original-id`), even after an upgrade.
+- **`TxContext`.** A trailing `ctx: &TxContext` or `&mut TxContext` parameter is
+  supplied by Sui. Leave it out of the arguments.
+- **Shared objects.** Pass a shared object by ID. A `&` parameter takes it
+  read-only, `&mut` or by value takes it mutably; mutable access orders the
+  transaction through consensus with every other writer of that object.
+- **System objects.** `Clock` is `0x6` (always `&Clock`), the Sui system state is
+  `0x5`, and the Coin Registry is `0xc`.
+- **Coins in.** A function that takes `Coin<T>` by value consumes it whole. Split
+  the exact amount first (`SplitCoins`; for SUI, split from the gas coin) and
+  merge several coins first when needed (`MergeCoins`).
+- **Values out.** Most Blast functions return coins and objects instead of
+  transferring them. Every returned value without the `drop` ability must be used
+  before the PTB ends: transfer it (`TransferObjects`), pass it to a later call,
+  or merge it. A value with no abilities at all (a "hot potato", such as a
+  launch initializer or a migration handoff) can only be consumed by the specific
+  later call that accepts it, so the whole sequence must sit in one PTB.
+- **Basis points.** The launch products and the vault share one validated
+  `Bps` type, `blast_core::bps::Bps`. Build one inside the PTB with
+  `blast_core::bps::new`, which aborts above 10,000.
+- **Options.** Pass `Option<T>` arguments with `0x1::option::some` or
+  `0x1::option::none` calls, or as pure BCS-encoded options.
+
+### Reading state
+
+- **Getters** are public functions that take `&` objects and return values. Run
+  them through a dev-inspect or simulated transaction to read without signing
+  or paying.
+- **Object fields** can be read directly from a full node and decoded with BCS.
+  The API reference prints every struct with its fields in declaration order,
+  which is the BCS order. Fields are readable on chain even though Move code
+  outside the module cannot access them.
+- **Per-user records** (commitments, claims) usually live in dynamic fields
+  keyed by a small key struct the reference lists; read them with the
+  dynamic-field RPC calls.
+- **Events** reconstruct history; contract state and completed events are the
+  source of truth, and any off-chain preview is an estimate.
+
+### Versions and upgrades
+
+Upgrade rules depend on the package lineage.
+
+| Posture | Packages | What callers do |
+| --- | --- | --- |
+| Shared UpgradeCap manager | `blast_admin`, `blast_partners`, `blast_core`, `blast_aftermath_dao_presale` | The manager holds the compatible UpgradeCaps. Each upgrade or immutability request waits 48 hours. The Blast multisig holds the controller. |
+| Immutable | `blast_boosts_core`, `blast_upgrade_cap_manager` | The code never changes. |
+| Dependency-only | Historical presale publications | These older lineages can relink venue packages and do not use a version object. |
+| Version-gated | `blast_presale`, `blast_fun`, `blast_vault`, `blast_migrators`, `blast_sui`, `blast_boosts_aftermath` | Mutating calls take the package's shared version object (for the launch packages, `blast_admin::package_version::PackageVersion<OTW>`). After an upgrade advances it, calls through an older package ID abort with a version mismatch, so always call the current ID. `blast_vault` is made immutable after its audit. |
+| Additive | `blast_boosts_products` | Upgrades only add product tags; it holds no state. |
+
+### Events
+
+- Query events by their Move type, named with the `original-id`.
+- `blast_sui` and `blast_boosts_aftermath` wrap every payload in the `Event<T>`
+  envelope of their own `blast_events` module (for example
+  `blast_sui::blast_events::Event`), so the event type is
+  `<original-id>::blast_events::Event<<original-id>::<module>::<Payload>>`.
+  Every other package, the launchpad included, emits payload structs directly.
+- Sui orders events by checkpoint, transaction, and event index within the
+  transaction; payloads carry no sequence numbers of their own.
+- The reference lists every event struct under its module with its fields.
+
+### Errors
+
+A failed call returns a Move abort naming the module and function that aborted
+and a `u64` code. Blast uses two styles:
+
+- **Named errors** (`#[error]` constants): `blast_aftermath_dao_presale`. Sui's RPC and SDKs
+  decode these into the constant's name and message; the reference lists each
+  module's constants with their messages.
+- **Numeric codes**: `blast_admin`, `blast_partners`, `blast_core`, `blast_vault`,
+  `blast_fun`, `blast_presale`, `blast_migrators`, `blast_sui`, `blast_boosts_core`,
+  and `blast_boosts_aftermath` abort with small integers. Look the
+  number up in that package's abort-code table in the reference.
+
+The abort names the module where it happened, which may be a package called
+underneath the one you called: a migrator call can abort inside `blast_core`,
+`blast_vault` or `blast_admin`, and an abort in a Cetus, Bluefin, or Aftermath
+module comes from the venue. Simulate a transaction before signing to see its abort without
+spending gas.
+
+### Network
+
+Blast deploys only to Sui mainnet. There is no testnet deployment, faucet, or
+test address. Try a transaction with a mainnet simulation (dev-inspect or dry
+run) before signing it.
+
+## Blast Orders
+
+> **Deployment status:** `blast_orders` is not yet published on mainnet; its interface may change before publication.
+
+Place limit, take-profit, stop-loss, trailing-stop and DCA orders that run
+without the owner signing each fill. The owner escrows the coin to spend in a
+shared order with a price floor. A Blast keeper fills it on any venue when the
+trigger is met, and every fill must pay at least the floor the owner signed.
+
+### Objects and authority
+
+- `order::Order` is the shared escrow, typed by the coin it spends and the coin
+  it buys. It records the owner, the recipient of every fill's output, the
+  trigger, the floor, the fee locked at creation, the fills left, the next fill
+  time and the expiry.
+- `price::Price` is an exact rate: `output` atomic units of the bought coin for
+  every `input` atomic units of the spent coin. Both sides are nonzero.
+- `trigger::Trigger` is what the owner asked for. Build it with
+  `trigger::limit`, `trigger::take_profit`, `trigger::stop_loss` (with the
+  stop level as a `Price`), `trigger::trailing_stop` (with the drop in basis
+  points, from 1 through 9,999) or `trigger::dca` (with 2 through 255 fills
+  and an interval of at most 30 days).
+- The shared `fee_rate::FeeRate` holds the fee for new orders. A Blast admin
+  with `blast_domain::FeeAdmin` changes it with `fee_rate::set_fee_bps`, from 0
+  through 100 basis points. Open orders keep their fee.
+- A keeper is a Blast admin whose `blast_acl::AdminCap` holds the
+  `blast_orders::OrderKeeper` role; it calls `blast_acl::sign_in` for each
+  fill. Only a keeper may fill.
+- Every fill reads the shared `blast_treasury::Treasury`; fees go to its
+  current destination.
+- The shared `PackageVersion` pauses creation and fills separately. Cancelling
+  and retiring never pause. A Blast admin with the package's unpause role calls
+  `blast_orders::unpause`, which waits until the treasury's delay is guarded.
+
+### Trust
+
+There is no on-chain oracle: the keeper watches the market and decides when a
+trigger is met. The keeper can fill an open order at any time and settles
+whatever its swap returned, never less than the floor. The floor is the owner's
+guarantee. Set it to the worst price the owner accepts, net of slippage, and
+never far below the market for a DCA.
+
+### Create an order (anyone)
+
+1. Split the owner's coin to the exact amount to spend.
+2. Call `price::new` with the floor's output and input amounts.
+3. Call the matching `trigger` constructor.
+4. Call `order::new` with the read-only fee rate, the read-only package
+   version, the coin, the trigger, the floor, the recipient, the expiry in
+   Unix milliseconds, the fee in basis points the owner approved and Clock at
+   `0x6`. The sender becomes the owner. It emits `blast_orders::events::OrderCreated`.
+5. Pass the returned key-only order to `order::share` in the same PTB.
+
+A stop-loss's stop must be at or above its floor. A DCA's whole schedule,
+`(fills - 1) * interval`, must end before the expiry.
+
+### Fill (keeper)
+
+1. Call `blast_acl::sign_in` for the `blast_orders::OrderKeeper` role.
+2. Call `order::take_slice` with the mutable order, the package version, the
+   keeper witness, the treasury and Clock. It returns a `Fill` and the slice
+   to sell, after transferring half the fee on the slice to the treasury.
+3. Swap the slice on any venue in the same PTB.
+4. Call `order::settle_fill` with the mutable order, the package version, the
+   treasury, the `Fill` and the bought coin. It emits `blast_orders::events::OrderFilled`.
+
+The `Fill` has no abilities: the PTB aborts unless it is settled against the
+same order.
+
+### Recover escrow
+
+The owner calls `order::cancel` with the order by value at any time, including
+while paused. It deletes the order and returns the unfilled coin. Anyone calls
+`order::retire` with the order and Clock once it has no fills left or has
+expired; the unfilled coin goes to the owner. Both emit `blast_orders::events::OrderClosed`.
+
+### Economics
+
+Fees are in basis points of 10,000, starting at 5 (0.05%). Each fill pays
+half the fee on the slice and half on the output, each rounded down, so a
+slice under 4,000 atomic units at 5 bps pays nothing. The floor is checked
+on the whole slice and its output before fees, so the recipient receives the
+output less its fee half. A 1 SUI slice that returns 2 units of output pays
+0.00025 SUI on the slice and 0.0005 units on the output.
+
+A DCA slice is the unfilled balance divided by the fills left, rounded down;
+the last slice takes the rest.
+
+### Time rules
+
+An order lives at most 366 days. Fills need Clock time strictly before the
+expiry. Each DCA fill makes the next one wait the interval from that fill, so
+a late fill pushes the rest of the schedule back, and slices still left at
+expiry go back to the owner through `order::retire` or `order::cancel`.
+
+### Reading state
+
+`order::trigger`, `order::fills_left`, `order::next_slice`,
+`order::next_fill_at_ms`, `order::expires_at_ms`, `order::balance_value`,
+`order::floor`, `order::filled_input` and `order::filled_output` answer
+progress questions. `fee_rate::fee` is the fee for new orders.
+
+### Events
+
+Every order event is typed by the spent and bought coins.
+
+- `blast_orders::events::OrderCreated`: the order's ID, recipient, trigger, escrowed
+  amount, floor, expiry and fee. The transaction sender is the owner.
+- `blast_orders::events::OrderFilled`: each fill's slice, gross output, both fee halves and
+  the fills left. The recipient received `output - output_fee`.
+- `blast_orders::events::OrderClosed`: the refund and whether the owner cancelled.
+- `blast_orders::events::FeeChanged`: the fee for new orders changed.
+
+### Aborts
+
+- Creation: `EFeeChanged` (read `fee_rate::fee` and approve again),
+  `EInvalidRecipient`, `ESameCoin`, `EInvalidStop`, `EInvalidExpiry`,
+  `EInvalidSchedule` (shorten the DCA or extend the expiry) and
+  `EInvalidAmount` (fewer atomic units than fills).
+- Triggers and prices: `EInvalidFills`, `EInvalidSchedule`, `EInvalidDrop`,
+  `EInvalidPrice`.
+- Fills: `EFinished`, `EExpired`, `ETooEarly`, `EWrongOrder`, `EBelowFloor`.
+- Exits: `ENotOwner` on `order::cancel`, `EStillOpen` on `order::retire`.
+- Paused or stale packages abort in `blast_admin` before any of these.
+
+### Pitfalls
+
+- Express the floor in atomic units of each coin, not display units.
+- A floor far below the market gives the keeper room to settle low.
+- The recipient is fixed at creation; to change it, cancel and create again.
+
+### Common questions
+
+- **Does the owner sign each fill?** No. The owner signs creation and
+  cancellation only.
+- **Can a keeper fill at a bad price?** Not below the floor.
+- **Can I change an order?** Cancel it and create a new one.
+- **Who receives the output?** The recipient named at creation, less the
+  output fee half.
+
+## API reference: `blast_orders` (Orders)
+
+Not yet published on mainnet. Its interface may change before publication.
+
+Events: payload structs are emitted directly, each under its own type.
+
+Abort codes: this package aborts with the numeric codes below from whichever module detects the failure; the abort location names that module.
+
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| 0 | `ESameCoin` | The order's input and output coins are the same type. |
+| 1 | `EInvalidRecipient` | The recipient is the zero address. |
+| 2 | `EInvalidPrice` | A price has a zero side. |
+| 3 | `EInvalidExpiry` | The expiry is not in the future, or is further than the longest order lifetime. |
+| 4 | `EInvalidFills` | A DCA has fewer than two fills or more than the maximum. |
+| 5 | `EInvalidSchedule` | A DCA interval is zero, too long, or its schedule cannot finish before expiry. |
+| 6 | `EInvalidAmount` | The escrow cannot give every fill at least one unit. |
+| 7 | `EFeeChanged` | The fee differs from the rate the owner approved. |
+| 8 | `EFeeTooHigh` | The fee is above its maximum. |
+| 9 | `EFeeUnchanged` | The fee is already that rate. |
+| 10 | `ENotOwner` | Only the order's owner may cancel it. |
+| 11 | `EFinished` | The order has no fills left. |
+| 12 | `EExpired` | The order has expired. |
+| 13 | `ETooEarly` | The next DCA fill is not due yet. |
+| 14 | `EWrongOrder` | A fill is settled against an order other than the one it was taken from. |
+| 15 | `EBelowFloor` | A fill pays less than the order's floor. |
+| 16 | `EStillOpen` | The order is neither finished nor expired. |
+| 17 | `EUnguardedDelay` | A Blast delay is unguarded, so the package cannot be unpaused. |
+| 18 | `EInvalidDrop` | A trailing stop's drop is zero or the whole price. |
+| 19 | `EInvalidStop` | A stop-loss's stop level is below its floor. |
+
+### `blast_orders::blast_orders`
+
+The orders package's publication, its package witness and its keeper role.  Publication hands the deployer an owned `Publication<BLAST_ORDERS>`, which `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_ORDERS>` and `PackageVersion<BLAST_ORDERS>`, fully paused. Pausing and upgrades go through `blast_admin::package_admin` under the package-scoped roles; `unpause` releases pause bits once the core treasury's delay is guarded.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/blast_orders.move
+
+#### Types
+
+```move
+/// The package's one-time witness (OTW), typing its version, publication, and roles.
+public struct BLAST_ORDERS() has drop;
+
+/// The package witness. Only this package constructs it and passes it straight into the generic
+/// administration's pause release.
+public struct PackageWitness() has drop;
+
+/// May take and settle fills of any order, never below the order's floor. An `AdminCap` holding
+/// this role in the shared Blast ACL signs in to `AdminWitness<OrderKeeper>`.
+public struct OrderKeeper {}
+```
+
+#### Functions
+
+```move
+/// Clears the requested pause bits once the core treasury's delay is guarded, so fees can never
+/// be redirected without notice while orders run; the generic administration then checks the
+/// upgrade delay and the pinned witness.
+public fun unpause(
+    package_version: &mut blast_admin::package_version::PackageVersion<BLAST_ORDERS>,
+    unpause_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UnpauseAdmin<BLAST_ORDERS>>,
+    package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_ORDERS>,
+    treasury: &blast_core::blast_treasury::Treasury,
+    bits: u8,
+)
+```
+
+### `blast_orders::constants`
+
+Package-wide order constants exposed as zero-cost macros.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/lib/constants.move
+
+#### Constants
+
+- `version: u64 = 1`: The package version this bytecode serves.
+- `create_pause_bit: u8 = 1`: Stops new orders. Cancelling and retiring never pause.
+- `fill_pause_bit: u8 = 2`: Stops keeper fills.
+- `valid_pause_bits: u8 = blast_orders::constants::create_pause_bit!() | blast_orders::constants::fill_pause_bit!()`: Every supported order pause flag.
+- `initial_fee_bps: u64 = 5`: The fee for new orders at publication, 0.05%, half charged on each side of a fill.
+- `max_fee_bps: u64 = 100`: Maximum order fee, 1%.
+- `basis_points_denominator: u64 = 10_000`: Basis points in a whole.
+- `max_fills: u64 = 255`: Maximum DCA fills.
+- `max_interval_duration_ms: u64 = 2_592_000_000`: Longest wait between DCA fills, 30 days.
+- `max_lifetime_duration_ms: u64 = 31_622_400_000`: Longest order lifetime, 366 days.
+
+### `blast_orders::events`
+
+Order event payloads and their package-only emitters, typed by the coin an order spends and the coin it buys. Pauses and versions emit from `blast_admin`.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/lib/events.move
+
+#### Events
+
+```move
+/// Change in the fee applied to new orders.
+public struct FeeChanged has copy, drop {
+    previous_bps: u64,
+    fee_bps: u64,
+}
+
+/// The transaction sender escrowed an order with these terms; it is the order's owner.
+public struct OrderCreated<phantom Input, phantom Output> has copy, drop {
+    order_id: ID,
+    recipient: address,
+    trigger: trigger::Trigger,
+    input_amount: u64,
+    floor: price::Price,
+    expires_at_ms: u64,
+    fee_bps: u64,
+}
+
+/// A keeper filled one slice. The fees went to the treasury and `output - output_fee` to the
+/// recipient.
+public struct OrderFilled<phantom Input, phantom Output> has copy, drop {
+    order_id: ID,
+    input: u64,
+    output: u64,
+    input_fee: u64,
+    output_fee: u64,
+    fills_left: u64,
+}
+
+/// The order was deleted and `refund` returned to its owner: by the owner when `cancelled`,
+/// otherwise retired once finished or expired.
+public struct OrderClosed<phantom Input, phantom Output> has copy, drop {
+    order_id: ID,
+    refund: u64,
+    cancelled: bool,
+}
+```
+
+### `blast_orders::fee_rate`
+
+The fee new orders are created with. Each order snapshots the rate its owner approved, so a change never reaches outstanding orders. Fees are paid to the core `Treasury`, half on the input a fill takes and half on the output it returns.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/fee_rate.move
+
+#### Types
+
+```move
+/// Shared singleton created at publication.
+public struct FeeRate has key {
+    id: UID,
+    fee: blast_core::bps::Bps,
+}
+```
+
+#### Functions
+
+```move
+/// Changes the fee for future orders, up to 100 basis points. Requires the shared Blast ACL's fee
+/// role.
+public fun set_fee_bps(
+    self: &mut FeeRate,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::FeeAdmin>,
+    fee_bps: u64,
+)
+
+/// The fee new orders are created with.
+public fun fee(self: &FeeRate): blast_core::bps::Bps
+```
+
+### `blast_orders::order`
+
+Managed orders held on chain: limit, take-profit, stop-loss, trailing stop and DCA.  The owner escrows the input coin in a shared `Order` and signs only its creation and cancellation. A keeper holding `OrderKeeper` in the Blast ACL signs every fill: `take_slice` takes the next slice, the keeper swaps it on any venue in the same transaction, and `settle_fill` pays out the output, which must meet the floor the owner signed.  There is no on-chain oracle. The keeper times every trigger off chain and is trusted with that timing: it can fill at any time the order is open, never below the floor, and the owner keeps only what the keeper hands to `settle_fill`. The floor is therefore the owner's guarantee, and should be the worst price the owner accepts. The fee snapshotted at creation is paid to the core `Treasury`, half on the slice and half on the output.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/order.move
+
+#### Types
+
+```move
+/// Shared escrow. Its terms are fixed for its lifetime; only fills and the owner change it.
+public struct Order<phantom Input, phantom Output> has key {
+    id: UID,
+    owner: address,
+    recipient: address,
+    trigger: trigger::Trigger,
+    balance: Balance<Input>,
+    /// Every fill pays at least this much output per input, before fees.
+    floor: price::Price,
+    fee: blast_core::bps::Bps,
+    /// The last fill takes whatever input is left.
+    fills_left: u64,
+    next_fill_at_ms: u64,
+    /// Exclusive, in Unix milliseconds.
+    expires_at_ms: u64,
+    filled_input: u64,
+    filled_output: u64,
+}
+
+/// A slice taken from one order. It has no abilities, so `settle_fill` must settle it against
+/// that same order in the same transaction.
+public struct Fill<phantom Input, phantom Output> {
+    order_id: ID,
+    input: u64,
+}
+```
+
+#### Functions
+
+```move
+/// Anyone escrows `input` for `trigger` (built by `blast_orders::trigger`) with `floor`, paying
+/// every fill's output to `recipient` until `expires_at_ms`. The sender becomes the owner. A
+/// stop-loss's stop must be at or above the floor, and a DCA's whole schedule must fit before the
+/// expiry. `expected_fee_bps` must equal the current fee, which the order keeps for its lifetime.
+public fun new<Input, Output>(
+    fee_rate: &fee_rate::FeeRate,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    input: Coin<Input>,
+    trigger: trigger::Trigger,
+    floor: price::Price,
+    recipient: address,
+    expires_at_ms: u64,
+    expected_fee_bps: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Order<Input, Output>
+
+/// Publishes a new order as top-level shared state.
+public fun share<Input, Output>(self: Order<Input, Output>)
+
+/// Only the owner can delete the order and recover the unfilled input, at any time, including
+/// while the package is paused or after an upgrade.
+public fun cancel<Input, Output>(self: Order<Input, Output>, ctx: &mut TxContext): Coin<Input>
+
+/// Anyone may delete a finished or expired order; any unfilled input is transferred to its owner.
+public fun retire<Input, Output>(self: Order<Input, Output>, clock: &Clock, ctx: &mut TxContext)
+
+/// A keeper takes the next slice to swap; half the fee on the slice is transferred to the
+/// treasury and the rest returned. The returned `Fill` must be settled by `settle_fill` on this
+/// order in the same transaction.
+public fun take_slice<Input, Output>(
+    self: &mut Order<Input, Output>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_orders::OrderKeeper>,
+    treasury: &blast_core::blast_treasury::Treasury,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): (Fill<Input, Output>, Coin<Input>)
+
+/// Settles a slice: `bought` must meet the floor against the whole slice, before fees. Half the
+/// fee on it is transferred to the treasury and the rest to the recipient.
+public fun settle_fill<Input, Output>(
+    self: &mut Order<Input, Output>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    treasury: &blast_core::blast_treasury::Treasury,
+    fill: Fill<Input, Output>,
+    bought: Coin<Output>,
+    ctx: &mut TxContext,
+)
+
+/// The account that escrowed the order and alone may cancel it.
+public fun owner<Input, Output>(self: &Order<Input, Output>): address
+
+/// The account every fill's output is paid to.
+public fun recipient<Input, Output>(self: &Order<Input, Output>): address
+
+/// What the owner asked for.
+public fun trigger<Input, Output>(self: &Order<Input, Output>): trigger::Trigger
+
+/// The unfilled input.
+public fun balance_value<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The worst rate any fill may pay.
+public fun floor<Input, Output>(self: &Order<Input, Output>): price::Price
+
+/// The fee snapshotted at creation.
+public fun fee<Input, Output>(self: &Order<Input, Output>): blast_core::bps::Bps
+
+/// Fills still to run.
+public fun fills_left<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The earliest time the next fill may run, in Unix milliseconds.
+public fun next_fill_at_ms<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The exclusive expiry, in Unix milliseconds.
+public fun expires_at_ms<Input, Output>(self: &Order<Input, Output>): u64
+
+/// Input taken by every fill so far, before fees.
+public fun filled_input<Input, Output>(self: &Order<Input, Output>): u64
+
+/// Output returned by every fill so far, before fees.
+public fun filled_output<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The input the next `take_slice` takes, before its fee.
+public fun next_slice<Input, Output>(self: &Order<Input, Output>): u64
+```
+
+### `blast_orders::price`
+
+An exact exchange rate: `output` atoms of one coin for every `input` atoms of another. Orders store their floor as a `Price`, so a fill is checked without rounding.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/price.move
+
+#### Types
+
+```move
+/// Both sides are nonzero.
+public struct Price has copy, drop, store {
+    output: u64,
+    input: u64,
+}
+```
+
+#### Functions
+
+```move
+/// A rate of `output` per `input`. Aborts when either side is zero.
+public fun new(output: u64, input: u64): Price
+
+/// Whether `output` for `input` pays at least this rate, compared exactly.
+public fun is_met_by(self: &Price, input: u64, output: u64): bool
+
+/// Whether this rate pays at least `other`, compared exactly.
+public fun is_at_least(self: &Price, other: &Price): bool
+
+/// The output side of the rate.
+public fun output(self: &Price): u64
+
+/// The input side of the rate.
+public fun input(self: &Price): u64
+```
+
+### `blast_orders::trigger`
+
+What an order's owner asked for. On chain every trigger fills against the order's floor; the keeper watches the market and times the fill off chain, so each trigger records the facts the owner signed for that timing to be audited against.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/trigger.move
+
+#### Types
+
+```move
+/// Built only through this module's constructors, which validate each variant.
+public enum Trigger has copy, drop, store {
+    /// Buy at or below a price.
+    Limit,
+    /// Sell at or above a price.
+    TakeProfit,
+    /// Sell once the price falls to `stop`; the order's floor is the worst price accepted below it.
+    StopLoss {
+        stop: price::Price,
+    },
+    /// Sell once the price falls `drop` below its highest point since creation.
+    TrailingStop {
+        drop: blast_core::bps::Bps,
+    },
+    /// Trade the escrow in `fills` equal slices, each at least `interval_duration_ms` after the
+    /// previous fill.
+    Dca {
+        fills: u64,
+        interval_duration_ms: u64,
+    },
+}
+```
+
+#### Functions
+
+```move
+/// Buys at or below the order's floor.
+public fun limit(): Trigger
+
+/// Sells at or above the order's floor.
+public fun take_profit(): Trigger
+
+/// Sells once the price falls to `stop`, which must be at or above the order's floor.
+public fun stop_loss(stop: price::Price): Trigger
+
+/// Sells once the price falls `drop_bps` below its peak; aborts unless 0 < `drop_bps` < 10,000.
+public fun trailing_stop(drop_bps: u64): Trigger
+
+/// Spends the escrow in 2 through 255 slices, at most 30 days apart.
+public fun dca(fills: u64, interval_duration_ms: u64): Trigger
+
+/// How many fills the trigger runs.
+public fun fills(self: &Trigger): u64
+
+/// The wait after a fill before the next one, in milliseconds.
+public fun interval_duration_ms(self: &Trigger): u64
+
+/// The stop level of a stop-loss.
+public fun stop(self: &Trigger): Option<price::Price>
+
+/// The drop of a trailing stop.
+public fun drop(self: &Trigger): Option<blast_core::bps::Bps>
+```
+
+## API reference: `blast_admin` (Administration)
+
+Live on mainnet, published from an earlier revision. The source documented here has changed since; until it is republished, confirm signatures against the live package.
+
+Events: payload structs are emitted directly, each under its own type.
+
+Abort codes: this package aborts with the numeric codes below from whichever module detects the failure; the abort location names that module.
+
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| 0 | `EInvalidSuperAdminCap` |  |
+| 1 | `EInvalidAdminCap` |  |
+| 2 | `EInvalidAdminRecipient` |  |
+| 3 | `EAdminRoleCapacityReached` |  |
+| 4 | `EAdminRoleAlreadyGranted` |  |
+| 5 | `EAdminRoleNotGranted` |  |
+| 6 | `EInvalidSuperAdminRecipient` |  |
+| 7 | `ENotPendingSuperAdminRecipient` |  |
+| 8 | `ESuperAdminCapStillActive` |  |
+| 9 | `EVersionMismatch` |  |
+| 10 | `EInvalidUpgradeCap` |  |
+| 11 | `EInvalidPackageDigest` |  |
+| 12 | `EUpgradeCapUnavailable` |  |
+| 13 | `ENotReady` |  |
+| 14 | `ENoPending` |  |
+| 15 | `EInvalidDelay` |  |
+| 16 | `EUnchanged` |  |
+| 17 | `EProposalPending` |  |
+| 18 | `EWrongChange` |  |
+| 19 | `EInvalidPauseBits` |  |
+| 20 | `EPauseUnchanged` |  |
+| 21 | `EPaused` |  |
+| 22 | `EWrongUpgradeAction` |  |
+| 23 | `EUnguardedUpgradeDelay` |  |
+| 24 | `EInvalidPackageWitness` |  |
+| 25 | `EWrongUnpauseWitness` |  |
+| 26 | `EWrongPackageWitness` |  |
+| 27 | `ENotNextVersion` |  |
+| 28 | `EDeprecatedFunction` |  |
+
+### `blast_admin::blast_acl`
+
+The one access-control list for every Blast package: one cold root and role-typed admins.  A role is a type that its consumer package declares. `AdminWitness<Role>` in a function signature is that function's role check, and a role from one package can never satisfy another package's signature.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/blast_acl.move
+
+#### Types
+
+```move
+/// The shared singleton that lists the active root and every live administrator's roles. It has
+/// no destructor: every consumer's sign-in reads it for the life of the protocol.
+public struct ACL has key {
+    id: UID,
+    super_admin_cap_id: ID,
+    admins: Table<ID, VecSet<TypeName>>,
+    /// The nominated next super admin, acceptable once the fixed transfer delay passes.
+    super_admin_transfer: delayed_action::DelayedAction<SuperAdminTransfer, address>,
+}
+
+/// Cold root authority for membership, roles, and delayed root replacement only.
+public struct SuperAdminCap has key {
+    id: UID,
+}
+
+/// Transferable, live-registry-checked administrator capability holding any granted roles.
+public struct AdminCap has key, store {
+    id: UID,
+}
+
+/// Keys the root transfer's delayed lifecycle events.
+public struct SuperAdminTransfer() has copy, drop, store;
+
+/// Transaction-local proof that a live `AdminCap` holding `Role` signed in.
+public struct AdminWitness<phantom Role>() has drop;
+```
+
+#### Functions
+
+```move
+/// Creates and delivers one live administrator that holds no role yet.
+public fun grant_admin(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+)
+
+/// Revokes one live administrator and all its roles without requiring possession of its cap.
+public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
+
+/// Adds `Role` to a live administrator.
+public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
+
+/// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
+public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
+
+/// Deletes an active or already-revoked administrator cap and reports what it still held.
+public fun destroy_admin_cap(self: &mut ACL, admin_cap: AdminCap)
+
+/// Nominates `recipient` as the next super admin; it may accept once the transfer delay
+/// passes. A new nomination cancels a pending one and restarts the delay.
+public fun begin_super_admin_transfer(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    recipient: address,
+    clock: &Clock,
+    ctx: &mut TxContext,
+)
+
+/// Cancels the pending root transfer at once, even after its delay has passed.
+public fun cancel_super_admin_transfer(self: &mut ACL, root: &SuperAdminCap)
+
+/// Accepts a ready root transfer as its nominated recipient and invalidates the old cap.
+public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
+
+/// Deletes a root capability only after an accepted replacement made it inert.
+public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap)
+
+/// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
+public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role>
+
+/// The ID of the one root cap that works; any other `SuperAdminCap` is inert.
+public fun super_admin_cap_id(self: &ACL): ID
+
+/// Whether `admin_cap_id` names a live administrator.
+public fun is_admin(self: &ACL, admin_cap_id: ID): bool
+
+/// Whether the live administrator `admin_cap_id` holds `Role`; false for an unknown cap.
+public fun has_role<Role>(self: &ACL, admin_cap_id: ID): bool
+
+/// The role type names, with defining IDs, a live administrator holds.
+public fun admin_roles(self: &ACL, admin_cap_id: ID): vector<TypeName>
+
+/// How many live administrators exist.
+public fun admin_count(self: &ACL): u64
+
+/// The root transfer's delayed slot: its fixed delay and any pending nominee.
+public fun super_admin_transfer(
+    self: &ACL,
+): &delayed_action::DelayedAction<SuperAdminTransfer, address>
+
+/// The most roles one administrator can hold.
+public fun max_roles_per_admin(): u64
+
+/// The fixed wait before a nominated super admin may accept the root, in milliseconds.
+public fun super_admin_transfer_delay_ms(): u64
+```
+
+#### Constants
+
+- `MAX_ROLES_PER_ADMIN: u64 = 32`
+- `SUPER_ADMIN_TRANSFER_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1_000`: The wait before a nominated super admin may accept the root.
+
+### `blast_admin::blast_admin_events`
+
+Replay-complete typed facts for shared administration transitions.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/lib/blast_admin_events.move
+
+#### Events
+
+```move
+public struct AdminGranted has copy, drop {
+    admin_cap_id: ID,
+    recipient: address,
+}
+
+public struct AdminRevoked has copy, drop {
+    admin_cap_id: ID,
+    roles: vector<TypeName>,
+}
+
+public struct AdminRoleGranted has copy, drop {
+    admin_cap_id: ID,
+    role: TypeName,
+}
+
+public struct AdminRoleRevoked has copy, drop {
+    admin_cap_id: ID,
+    role: TypeName,
+}
+
+public struct AdminDestroyed has copy, drop {
+    admin_cap_id: ID,
+    roles: vector<TypeName>,
+    was_active: bool,
+}
+
+public struct SuperAdminTransferred has copy, drop {
+    previous_super_admin_cap_id: ID,
+    new_super_admin_cap_id: ID,
+    recipient: address,
+}
+
+public struct SuperAdminCapDestroyed has copy, drop {
+    super_admin_cap_id: ID,
+}
+
+/// A package version moved to its next version; `container_id` is that `PackageVersion`.
+public struct VersionAdvanced<phantom OTW: drop> has copy, drop {
+    container_id: ID,
+    original_package_id: address,
+    previous_version: u64,
+    new_version: u64,
+}
+
+/// A package version was created at wrap, beside the administration `package_admin_id`, with its
+/// defined and paused bits, pinned package witness and first version.
+public struct PackageVersionCreated<phantom OTW: drop> has copy, drop {
+    package_version_id: ID,
+    package_admin_id: ID,
+    valid_pause_bits: u8,
+    paused: u8,
+    package_witness: TypeName,
+    version: u64,
+}
+
+public struct PackageAdminCreated<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    publisher_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: ID,
+    upgrade_cap_version: u64,
+    policy: u8,
+}
+
+public struct UpgradeAuthorized<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    current_package_id: ID,
+    upgrade_cap_version: u64,
+    policy: u8,
+    digest: vector<u8>,
+}
+
+public struct UpgradeCommitted<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    new_package_id: ID,
+    previous_upgrade_cap_version: u64,
+    new_upgrade_cap_version: u64,
+}
+
+public struct UpgradeCapDestroyed<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    final_upgrade_cap_version: u64,
+    final_policy: u8,
+}
+
+/// Pause bits were set on a package version; `paused` is the resulting mask.
+public struct Paused<phantom OTW: drop> has copy, drop {
+    package_version_id: ID,
+    bits: u8,
+    paused: u8,
+}
+
+/// Pause bits were cleared on a package version; `paused` is the resulting mask.
+public struct Unpaused<phantom OTW: drop> has copy, drop {
+    package_version_id: ID,
+    bits: u8,
+    paused: u8,
+}
+```
+
+### `blast_admin::delayed`
+
+Settings that change only after their applied delay, and the deadline rules every delayed type shares.  A timelock in the Compound/OpenZeppelin sense: schedule, wait the applied delay, then apply; cancellable until applied. Settings live here; one-shot actions in `delayed_action`, allowlists in `delayed_set` and keyed values in `delayed_map`.  Every value carries a module-defined key `K` and the ID of the object that stores it. Constructors take that object's `&UID`, which only the code creating or holding the object has, so no package can attribute a value or its events to another's object. Embedding modules use a struct without a public constructor as `K`, so only their module can pack it. Each delayed module emits every lifecycle fact of its type, generic in `K` and carrying `parent`; embedding modules emit only their own side effects.  Every change, a shorter delay included, waits the delay applied when it was scheduled. A delay can start at zero, so a schedule and its apply in one transaction then act as a setter; there is no other mutation path. No delay exceeds `max_delay_ms`, so a delay can always be changed again. Readers need no Clock.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/delayed/delayed.move
+
+#### Types
+
+```move
+/// An applied setting, its applied delay and at most one proposed replacement.
+public struct Delayed<K: copy + drop + store, T: copy + drop + store> has store {
+    parent: ID,
+    key: K,
+    value: T,
+    delay_ms: u64,
+    pending: Option<Proposal<T>>,
+}
+
+/// A proposed value and the delay in force once it applies, ready from `ready_at_ms`.
+public struct Proposal<T: copy + drop + store> has copy, drop, store {
+    value: T,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A proposed next delay, ready from `ready_at_ms`; the delay stays representable at apply.
+public struct PendingDelay has copy, drop, store {
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A fixed deadline and the applied delay a change was scheduled under; a later delay change
+/// never moves it.
+public struct Deadline has copy, drop, store {
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+```
+
+#### Functions
+
+```move
+/// A setting in force at once; every later change waits the applied delay.
+public fun new<K: copy + drop + store, T: copy + drop + store>(
+    key: K,
+    parent: &UID,
+    value: T,
+    delay_ms: u64,
+): Delayed<K, T>
+
+/// The longest delay any delayed type accepts, in milliseconds.
+public fun max_delay_ms(): u64
+
+/// The applied value.
+public fun value<K: copy + drop + store, T: copy + drop + store>(self: &Delayed<K, T>): T
+
+/// The applied delay in milliseconds.
+public fun delay_ms<K: copy + drop + store, T: copy + drop + store>(self: &Delayed<K, T>): u64
+
+/// True when every change still to come waits a nonzero delay: the applied delay is nonzero
+/// and no proposal would set it to zero.
+public fun is_guarded<K: copy + drop + store, T: copy + drop + store>(self: &Delayed<K, T>): bool
+
+/// The proposed replacement, if any.
+public fun pending<K: copy + drop + store, T: copy + drop + store>(
+    self: &Delayed<K, T>,
+): Option<Proposal<T>>
+
+/// Proposes `value` and the next delay `delay_ms`, ready after the applied delay, and
+/// returns when. A replaced proposal is cancelled and the full applied delay restarts.
+/// Aborts when the proposal would change neither the value nor the delay.
+public fun schedule<K: copy + drop + store, T: copy + drop + store>(
+    self: &mut Delayed<K, T>,
+    value: T,
+    delay_ms: u64,
+    clock: &Clock,
+): u64
+
+/// Proposes only a new value, keeping the applied delay.
+public fun schedule_value<K: copy + drop + store, T: copy + drop + store>(
+    self: &mut Delayed<K, T>,
+    value: T,
+    clock: &Clock,
+): u64
+
+/// Proposes only a new delay, keeping the applied value. A shorter delay, zero included,
+/// still waits the applied one.
+public fun schedule_delay<K: copy + drop + store, T: copy + drop + store>(
+    self: &mut Delayed<K, T>,
+    delay_ms: u64,
+    clock: &Clock,
+): u64
+
+/// Checks that `apply` would succeed now, changing nothing. Embedding modules call it before
+/// settling accrued economics under the applied value in the same transaction.
+public fun assert_ready<K: copy + drop + store, T: copy + drop + store>(
+    self: &Delayed<K, T>,
+    clock: &Clock,
+)
+
+/// Applies the ready proposal's value and delay together and returns the new value.
+public fun apply<K: copy + drop + store, T: copy + drop + store>(
+    self: &mut Delayed<K, T>,
+    clock: &Clock,
+): T
+
+/// Discards the proposal, even a ready one, leaving the applied value and delay.
+public fun cancel<K: copy + drop + store, T: copy + drop + store>(self: &mut Delayed<K, T>)
+
+/// Deletes a setting with no proposal and records its end; cancel a proposal first.
+public fun destroy<K: copy + drop + store, T: copy + drop + store>(self: Delayed<K, T>)
+
+/// The proposed value, or the proposed change for an action slot.
+public fun proposal_value<T: copy + drop + store>(self: &Proposal<T>): T
+
+/// The delay in force once the proposal applies.
+public fun proposal_delay_ms<T: copy + drop + store>(self: &Proposal<T>): u64
+
+/// The Unix millisecond time from which the proposal can apply.
+public fun proposal_ready_at_ms<T: copy + drop + store>(self: &Proposal<T>): u64
+
+/// The proposed next delay.
+public fun pending_delay_ms(self: &PendingDelay): u64
+
+/// The Unix millisecond time from which the proposed delay can apply.
+public fun pending_delay_ready_at_ms(self: &PendingDelay): u64
+
+/// The applied delay the change waits, as its Scheduled event reported.
+public fun deadline_delay_ms(self: &Deadline): u64
+
+/// The Unix millisecond time from which the change can apply.
+public fun deadline_ready_at_ms(self: &Deadline): u64
+
+/// The ID of the object that stores this setting.
+public fun parent<K: copy + drop + store, T: copy + drop + store>(self: &Delayed<K, T>): ID
+
+/// The module-defined key of this setting.
+public fun key<K: copy + drop + store, T: copy + drop + store>(self: &Delayed<K, T>): K
+
+/// Whether `apply` would succeed now: a proposal is pending, its `ready_at_ms` has passed, and
+/// its delay still fits in a Unix millisecond timestamp.
+public fun is_ready<K: copy + drop + store, T: copy + drop + store>(
+    self: &Delayed<K, T>,
+    clock: &Clock,
+): bool
+```
+
+#### Events
+
+```move
+/// A setting was created with its first applied value and delay.
+public struct DelayedCreated<K: copy + drop + store, T: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    value: T,
+    delay_ms: u64,
+}
+
+/// A replacement value and next delay were proposed, ready from `ready_at_ms`.
+public struct DelayedScheduled<K: copy + drop + store, T: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    value: T,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A proposal was discarded, by cancellation or by a replacing schedule.
+public struct DelayedCancelled<K: copy + drop + store, T: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    value: T,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A ready proposal became the applied value and delay.
+public struct DelayedApplied<K: copy + drop + store, T: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    previous_value: T,
+    value: T,
+    delay_ms: u64,
+}
+
+/// A setting was deleted with nothing pending.
+public struct DelayedDestroyed<K: copy + drop + store, phantom T: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+}
+```
+
+#### Constants
+
+- `MAX_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1_000`: The longest delay any delayed value, action, set or map accepts: 30 days.
+
+### `blast_admin::delayed_action`
+
+One-shot actions, such as an upgrade or a capability reassignment, that run only after their slot's applied delay. The slot also governs its own delay. See `delayed` for the rules every delayed type shares.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/delayed/delayed_action.move
+
+#### Types
+
+```move
+/// An applied delay and at most one proposed one-shot action or delay change.
+public struct DelayedAction<K: copy + drop + store, A: copy + drop + store> has store {
+    parent: ID,
+    key: K,
+    delay_ms: u64,
+    pending: Option<delayed::Proposal<Change<A>>>,
+}
+
+/// What a proposal does once applied.
+public enum Change<A: copy + drop + store> has copy, drop, store {
+    /// Hands the embedding module its action; the delay stays as applied.
+    Action(A),
+    /// Changes only the delay, to the proposal's `delay_ms`.
+    Delay,
+}
+```
+
+#### Functions
+
+```move
+/// An action slot with nothing proposed; every action waits the applied delay.
+public fun new<K: copy + drop + store, A: copy + drop + store>(
+    key: K,
+    parent: &UID,
+    delay_ms: u64,
+): DelayedAction<K, A>
+
+/// The applied delay in milliseconds.
+public fun delay_ms<K: copy + drop + store, A: copy + drop + store>(self: &DelayedAction<K, A>): u64
+
+/// True when every action still to come waits a nonzero delay: the applied delay is nonzero
+/// and no proposal would set it to zero.
+public fun is_guarded<K: copy + drop + store, A: copy + drop + store>(
+    self: &DelayedAction<K, A>,
+): bool
+
+/// The proposed action or delay change, if any.
+public fun pending<K: copy + drop + store, A: copy + drop + store>(
+    self: &DelayedAction<K, A>,
+): Option<delayed::Proposal<Change<A>>>
+
+/// Proposes `action`, ready after the applied delay, and returns when. A replaced
+/// proposal is cancelled and the full applied delay restarts.
+public fun schedule<K: copy + drop + store, A: copy + drop + store>(
+    self: &mut DelayedAction<K, A>,
+    action: A,
+    clock: &Clock,
+): u64
+
+/// Proposes only a new delay, ready after the applied one, replacing any proposed action.
+public fun schedule_delay<K: copy + drop + store, A: copy + drop + store>(
+    self: &mut DelayedAction<K, A>,
+    delay_ms: u64,
+    clock: &Clock,
+): u64
+
+/// Consumes the ready proposed action and returns it for the embedding module to perform.
+/// Aborts when the proposal is a delay change.
+public fun take_action<K: copy + drop + store, A: copy + drop + store>(
+    self: &mut DelayedAction<K, A>,
+    clock: &Clock,
+): A
+
+/// Applies the ready proposed delay. Aborts when the proposal is an action.
+public fun apply_delay<K: copy + drop + store, A: copy + drop + store>(
+    self: &mut DelayedAction<K, A>,
+    clock: &Clock,
+)
+
+/// Discards the proposal, even a ready one, leaving the applied delay.
+public fun cancel<K: copy + drop + store, A: copy + drop + store>(self: &mut DelayedAction<K, A>)
+
+/// Deletes an action slot with no proposal and records its end; cancel a proposal first.
+public fun destroy<K: copy + drop + store, A: copy + drop + store>(self: DelayedAction<K, A>)
+
+/// The proposed action, or none for a delay change.
+public fun action<A: copy + drop + store>(self: &Change<A>): Option<A>
+
+/// The proposed action, or none when nothing or a delay change is pending.
+public fun pending_action<K: copy + drop + store, A: copy + drop + store>(
+    self: &DelayedAction<K, A>,
+): Option<A>
+
+/// The proposed next delay and when it becomes ready, or none when nothing or an action is
+/// pending.
+public fun pending_delay<K: copy + drop + store, A: copy + drop + store>(
+    self: &DelayedAction<K, A>,
+): Option<delayed::PendingDelay>
+
+/// Whether the pending proposal, an action or a delay change, would apply now.
+public fun is_ready<K: copy + drop + store, A: copy + drop + store>(
+    self: &DelayedAction<K, A>,
+    clock: &Clock,
+): bool
+
+/// Whether a pending delay change would apply now.
+public fun is_delay_ready<K: copy + drop + store, A: copy + drop + store>(
+    self: &DelayedAction<K, A>,
+    clock: &Clock,
+): bool
+
+/// The ID of the object that stores this action slot.
+public fun parent<K: copy + drop + store, A: copy + drop + store>(self: &DelayedAction<K, A>): ID
+
+/// The module-defined key of this action slot.
+public fun key<K: copy + drop + store, A: copy + drop + store>(self: &DelayedAction<K, A>): K
+```
+
+#### Events
+
+```move
+/// An action slot was created with its first applied delay.
+public struct ActionCreated<K: copy + drop + store, phantom A: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    delay_ms: u64,
+}
+
+/// An action or delay change was proposed, ready from `ready_at_ms`; `delay_ms` is the
+/// delay in force once it applies.
+public struct ActionScheduled<K: copy + drop + store, A: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: Change<A>,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A proposed action or delay change was discarded, by cancellation or replacement.
+public struct ActionCancelled<K: copy + drop + store, A: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: Change<A>,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A ready action was handed to its embedding module, or a delay change applied.
+public struct ActionApplied<K: copy + drop + store, A: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: Change<A>,
+    delay_ms: u64,
+}
+
+/// An action slot was deleted with nothing pending.
+public struct ActionDestroyed<K: copy + drop + store, phantom A: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+}
+```
+
+### `blast_admin::delayed_map`
+
+Keyed values under one shared delay, such as per-coin overrides. Every entry change, setting or clearing, waits the delay applied when it was scheduled, and its deadline is fixed then; a later delay change never moves it. See `delayed` for the shared rules.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/delayed/delayed_map.move
+
+#### Types
+
+```move
+/// Applied values by entry, one applied delay, at most one pending change per entry, and at
+/// most one proposed delay. Values live in a Table, so reads cost one entry and the map
+/// grows without bound; pending changes are few and live inline.
+public struct DelayedMap<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store> has store {
+    parent: ID,
+    key: K,
+    entries: Table<E, V>,
+    delay_ms: u64,
+    pending: VecMap<E, EntryProposal<V>>,
+    pending_delay: Option<delayed::PendingDelay>,
+}
+
+/// A proposed entry value, or none to clear the entry, and its fixed deadline.
+public struct EntryProposal<V: copy + drop + store> has copy, drop, store {
+    value: Option<V>,
+    deadline: delayed::Deadline,
+}
+
+/// What a map proposal does once applied.
+public enum MapChange<E: copy + drop + store, V: copy + drop + store> has copy, drop, store {
+    /// Sets the entry to `value`, or clears it when `value` is none.
+    Entry {
+        entry: E,
+        value: Option<V>,
+    },
+    /// Changes the delay for later entry changes.
+    Delay,
+}
+```
+
+#### Functions
+
+```move
+/// An empty map; every entry change waits the applied delay.
+public fun new<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    key: K,
+    parent: &UID,
+    delay_ms: u64,
+    ctx: &mut TxContext,
+): DelayedMap<K, E, V>
+
+/// The applied value of `entry`, or none when it has none.
+public fun value<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+    entry: &E,
+): Option<V>
+
+/// The applied delay for entry changes, in milliseconds.
+public fun delay_ms<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+): u64
+
+/// The pending change of `entry`, if any.
+public fun pending<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+    entry: &E,
+): Option<EntryProposal<V>>
+
+/// The proposed next delay, if any.
+public fun pending_delay<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+): Option<delayed::PendingDelay>
+
+/// Proposes setting `entry` to `value` (none clears it) after the applied delay, and
+/// returns when. A replaced change is cancelled and the full delay restarts. Aborts when
+/// `value` is already the applied value.
+public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &mut DelayedMap<K, E, V>,
+    entry: E,
+    value: Option<V>,
+    clock: &Clock,
+): u64
+
+/// Applies `entry`'s ready change: sets its value or clears it.
+public fun apply<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &mut DelayedMap<K, E, V>,
+    entry: E,
+    clock: &Clock,
+)
+
+/// Discards `entry`'s pending change, even a ready one.
+public fun cancel<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &mut DelayedMap<K, E, V>,
+    entry: E,
+)
+
+/// Proposes only a new delay, ready after the applied one, and returns when. Pending
+/// entry changes keep their deadlines.
+public fun schedule_delay<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &mut DelayedMap<K, E, V>,
+    delay_ms: u64,
+    clock: &Clock,
+): u64
+
+/// Applies the ready proposed delay to later entry changes.
+public fun apply_delay<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &mut DelayedMap<K, E, V>,
+    clock: &Clock,
+)
+
+/// Discards the proposed delay, even a ready one.
+public fun cancel_delay<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &mut DelayedMap<K, E, V>,
+)
+
+/// Deletes a map with no pending entry or delay change and records its end, which also
+/// ends every remaining entry.
+public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: DelayedMap<K, E, V>,
+)
+
+/// The proposed value, or none when the change clears the entry.
+public fun entry_proposal_value<V: copy + drop + store>(self: &EntryProposal<V>): Option<V>
+
+/// The deadline the change waits.
+public fun entry_proposal_deadline<V: copy + drop + store>(
+    self: &EntryProposal<V>,
+): delayed::Deadline
+
+/// Whether `entry` has a pending change.
+public fun is_pending<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+    entry: &E,
+): bool
+
+/// When `entry`'s pending change becomes ready, if one is pending.
+public fun entry_ready_at_ms<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+    entry: &E,
+): Option<u64>
+
+/// Whether `entry`'s pending change would apply now.
+public fun is_ready<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+    entry: &E,
+    clock: &Clock,
+): bool
+
+/// Whether a pending delay change would apply now.
+public fun is_delay_ready<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+    clock: &Clock,
+): bool
+
+/// The ID of the object that stores this map.
+public fun parent<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+): ID
+
+/// The module-defined key of this map.
+public fun key<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+): K
+
+/// Whether `entry` has an applied value.
+public fun contains<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+    entry: &E,
+): bool
+
+/// How many entries have an applied value.
+public fun length<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+): u64
+
+/// How many entry changes are pending.
+public fun pending_count<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+): u64
+
+/// True when every change still to come waits a nonzero delay: the applied delay is nonzero,
+/// no proposal would set it to zero, and no entry change scheduled earlier is pending.
+public fun is_guarded<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
+    self: &DelayedMap<K, E, V>,
+): bool
+
+/// The entry a change touches, or none for a delay change.
+public fun changed_entry<E: copy + drop + store, V: copy + drop + store>(
+    self: &MapChange<E, V>,
+): Option<E>
+
+/// The value an entry change proposes, whose inner none clears the entry, or none for a delay
+/// change.
+public fun changed_value<E: copy + drop + store, V: copy + drop + store>(
+    self: &MapChange<E, V>,
+): Option<Option<V>>
+```
+
+#### Events
+
+```move
+/// A map was created empty with its first applied delay.
+public struct MapCreated<K: copy + drop + store, phantom E: copy + drop + store, phantom V: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    delay_ms: u64,
+}
+
+/// An entry change or delay change was proposed, ready from `ready_at_ms`. `delay_ms` is
+/// the delay an entry change waits, or the proposed next delay.
+public struct MapScheduled<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: MapChange<E, V>,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A proposed change was discarded, by cancellation or replacement; its fields match its
+/// `MapScheduled`.
+public struct MapCancelled<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: MapChange<E, V>,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// An entry was set or cleared, or a delay change applied; `delay_ms` matches its
+/// `MapScheduled`.
+public struct MapApplied<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: MapChange<E, V>,
+    delay_ms: u64,
+}
+
+/// A map was deleted with nothing pending, ending every remaining entry.
+public struct MapDestroyed<K: copy + drop + store, phantom E: copy + drop + store, phantom V: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+}
+```
+
+### `blast_admin::delayed_set`
+
+Allowlists whose members join only after the applied delay and leave at once. See `delayed` for the rules every delayed type shares.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/delayed/delayed_set.move
+
+#### Types
+
+```move
+/// Admitted members, one applied delay for new admissions, pending admissions with fixed
+/// deadlines, and at most one proposed delay. A delay change never moves a deadline.
+public struct DelayedSet<K: copy + drop + store, E: copy + drop + store> has store {
+    parent: ID,
+    key: K,
+    members: VecSet<E>,
+    delay_ms: u64,
+    admissions: VecMap<E, delayed::Deadline>,
+    pending_delay: Option<delayed::PendingDelay>,
+}
+
+/// What a set proposal does once applied.
+public enum SetChange<E: copy + drop + store> has copy, drop, store {
+    /// Admits the member.
+    Admission(E),
+    /// Changes the delay for later admissions.
+    Delay,
+}
+```
+
+#### Functions
+
+```move
+/// An empty set; every admission waits the applied delay.
+public fun new<K: copy + drop + store, E: copy + drop + store>(
+    key: K,
+    parent: &UID,
+    delay_ms: u64,
+): DelayedSet<K, E>
+
+/// Whether `member` has been admitted and not removed.
+public fun contains<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+    member: &E,
+): bool
+
+/// The admitted members.
+public fun members<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+): VecSet<E>
+
+/// The applied delay for new admissions, in milliseconds.
+public fun delay_ms<K: copy + drop + store, E: copy + drop + store>(self: &DelayedSet<K, E>): u64
+
+/// When `member`'s pending admission becomes ready, if one is pending.
+public fun admission_ready_at_ms<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+    member: &E,
+): Option<u64>
+
+/// How many admissions are pending.
+public fun pending_count<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+): u64
+
+/// True when every admission still to come waits a nonzero delay: the applied delay is
+/// nonzero, no proposal would set it to zero, and no admission scheduled earlier is pending.
+public fun is_guarded<K: copy + drop + store, E: copy + drop + store>(self: &DelayedSet<K, E>): bool
+
+/// The proposed next delay, if any.
+public fun pending_delay<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+): Option<delayed::PendingDelay>
+
+/// Proposes admitting `member` after the applied delay (never a proposed one) and returns
+/// when. Rescheduling a pending member cancels its admission and restarts the delay.
+/// Aborts when `member` is already admitted.
+public fun schedule_add<K: copy + drop + store, E: copy + drop + store>(
+    self: &mut DelayedSet<K, E>,
+    member: E,
+    clock: &Clock,
+): u64
+
+/// Admits `member` once its admission is ready.
+public fun apply_add<K: copy + drop + store, E: copy + drop + store>(
+    self: &mut DelayedSet<K, E>,
+    member: E,
+    clock: &Clock,
+)
+
+/// Discards `member`'s pending admission, even a ready one.
+public fun cancel_add<K: copy + drop + store, E: copy + drop + store>(
+    self: &mut DelayedSet<K, E>,
+    member: E,
+)
+
+/// Removes `member` at once and discards its pending admission, leaving the delay.
+/// Aborts when `member` is neither admitted nor pending.
+public fun remove<K: copy + drop + store, E: copy + drop + store>(
+    self: &mut DelayedSet<K, E>,
+    member: E,
+)
+
+/// Proposes only a new delay, ready after the applied one, and returns when. Pending
+/// admissions keep their deadlines.
+public fun schedule_delay<K: copy + drop + store, E: copy + drop + store>(
+    self: &mut DelayedSet<K, E>,
+    delay_ms: u64,
+    clock: &Clock,
+): u64
+
+/// Applies the ready proposed delay to later admissions.
+public fun apply_delay<K: copy + drop + store, E: copy + drop + store>(
+    self: &mut DelayedSet<K, E>,
+    clock: &Clock,
+)
+
+/// Discards the proposed delay, even a ready one.
+public fun cancel_delay<K: copy + drop + store, E: copy + drop + store>(self: &mut DelayedSet<K, E>)
+
+/// Deletes a set with no pending admission or delay change and records its end, which
+/// also ends every remaining membership.
+public fun destroy<K: copy + drop + store, E: copy + drop + store>(self: DelayedSet<K, E>)
+
+/// How many members are admitted.
+public fun length<K: copy + drop + store, E: copy + drop + store>(self: &DelayedSet<K, E>): u64
+
+/// Whether `member` has a pending admission.
+public fun is_pending<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+    member: &E,
+): bool
+
+/// Whether `member`'s pending admission would apply now.
+public fun is_ready<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+    member: &E,
+    clock: &Clock,
+): bool
+
+/// Whether a pending delay change would apply now.
+public fun is_delay_ready<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+    clock: &Clock,
+): bool
+
+/// The ID of the object that stores this set.
+public fun parent<K: copy + drop + store, E: copy + drop + store>(self: &DelayedSet<K, E>): ID
+
+/// The module-defined key of this set.
+public fun key<K: copy + drop + store, E: copy + drop + store>(self: &DelayedSet<K, E>): K
+
+/// The deadline of `member`'s pending admission, if one is pending.
+public fun admission_deadline<K: copy + drop + store, E: copy + drop + store>(
+    self: &DelayedSet<K, E>,
+    member: &E,
+): Option<delayed::Deadline>
+
+/// The member a change admits, or none for a delay change.
+public fun member<E: copy + drop + store>(self: &SetChange<E>): Option<E>
+```
+
+#### Events
+
+```move
+/// A set was created empty with its first applied delay.
+public struct SetCreated<K: copy + drop + store, phantom E: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    delay_ms: u64,
+}
+
+/// An admission or delay change was proposed, ready from `ready_at_ms`. `delay_ms` is the
+/// delay an admission waits, or the proposed next delay.
+public struct SetScheduled<K: copy + drop + store, E: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: SetChange<E>,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A proposed admission or delay change was discarded, by cancellation, replacement or
+/// removal; its fields match its `SetScheduled`.
+public struct SetCancelled<K: copy + drop + store, E: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: SetChange<E>,
+    delay_ms: u64,
+    ready_at_ms: u64,
+}
+
+/// A member was admitted, or a delay change applied; `delay_ms` matches its `SetScheduled`.
+public struct SetApplied<K: copy + drop + store, E: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    change: SetChange<E>,
+    delay_ms: u64,
+}
+
+/// A member left the set at once.
+public struct MemberRemoved<K: copy + drop + store, E: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+    member: E,
+}
+
+/// A set was deleted with nothing pending; its remaining members leave with it.
+public struct SetDestroyed<K: copy + drop + store, phantom E: copy + drop + store> has copy, drop {
+    parent: ID,
+    key: K,
+}
+```
+
+### `blast_admin::package_admin`
+
+One package's sealed Publisher and UpgradeCap, its delayed upgrade decisions, and the role-gated pause controls of its `PackageVersion`, typed by the package's one-time witness.  The native capabilities never leave the shared `PackageAdmin`: only the package itself, with its package witness, borrows the Publisher by immutable reference, nothing lends the UpgradeCap, and the cap acts only through a scheduled upgrade or the one terminal `make_immutable`. Each role is generic over the package's OTW, so the ACL stores `UpgradeAdmin<A>` and `UpgradeAdmin<B>` as distinct grants and one package's administrator never reaches another's PackageAdmin. This package is upgradeable under the UpgradeCap manager's 48-hour notice. No version gates these calls, so superseded entries stay callable, and a consumer whose new bytecode compiles the wrong version can still schedule a repair.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/package/package_admin.move
+
+#### Types
+
+```move
+/// The exact code digest or irreversible end of upgrades approved for execution.
+public enum UpgradeAction has copy, drop, store {
+    Upgrade(vector<u8>),
+    MakeImmutable,
+}
+
+/// Keys the delayed lifecycle of one package's upgrade actions and their delay.
+public struct UpgradeKey<phantom OTW: drop>() has copy, drop, store;
+
+/// One package's shared administration, sealing its framework Publisher and UpgradeCap. It has no destructor:
+/// deleting it would release or strand the native capabilities it seals.
+public struct PackageAdmin<phantom OTW: drop> has key {
+    id: UID,
+    publisher: Publisher,
+    /// Native upgrade authority; `none` once the package is immutable.
+    upgrade_cap: Option<UpgradeCap>,
+    upgrade: delayed_action::DelayedAction<UpgradeKey<OTW>, UpgradeAction>,
+}
+
+/// Schedules and executes the package's upgrades and immutability, and changes their delay.
+public struct UpgradeAdmin<phantom OTW> {}
+
+/// May set the package's pause bits immediately, never clear them.
+public struct PauseAdmin<phantom OTW> {}
+
+/// May clear the package's pause bits, only through the package's own unpause.
+public struct UnpauseAdmin<phantom OTW> {}
+
+/// May cancel the package's scheduled upgrade action or delay change.
+public struct CancelAdmin<phantom OTW> {}
+```
+
+#### Functions
+
+```move
+/// Consumes the unique publication proof, seals the never-upgraded native cap of the OTW's
+/// package beside its Publisher, and shares both the administration and the package version.
+/// The version starts with every defined bit paused; an `UnpauseAdmin` releases it through the
+/// package's own unpause.
+public fun wrap<OTW: drop>(
+    publication: package_version::Publication<OTW>,
+    upgrade_cap: UpgradeCap,
+    ctx: &mut TxContext,
+)
+
+/// Schedules one exact code digest under the applied delay, replacing any previous action.
+/// Changing the delay requires a separate delay-only proposal. Aborts once the package is
+/// immutable.
+public fun schedule_upgrade<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    digest: vector<u8>,
+    clock: &Clock,
+)
+
+/// Schedules the irreversible destruction of upgrade authority under the applied delay.
+/// Aborts once the package is immutable.
+public fun schedule_make_immutable<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    clock: &Clock,
+)
+
+/// Cancels the scheduled action or delay change, even after its execution threshold.
+public fun cancel_upgrade_action<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<CancelAdmin<OTW>>,
+)
+
+/// Consumes the ready upgrade action for exactly `digest` and authorizes it under the sealed
+/// cap's current policy. A scheduled upgrade implies the cap: scheduling requires it, and only a
+/// consumed immutability action removes it.
+public fun authorize_upgrade<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    digest: vector<u8>,
+    clock: &Clock,
+): UpgradeTicket
+
+/// Deprecated: always aborts. It advanced the version without proof that the new bytecode compiles
+/// it, so a release with the wrong version closed every version-gated call.
+public fun commit_upgrade_and_advance<OTW: drop>(
+    _: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: &mut package_version::PackageVersion<OTW>,
+    _: UpgradeReceipt,
+)
+
+/// Commits the native receipt into the sealed cap that authorized it. The version does not move:
+/// the old bytecode keeps serving until the new bytecode activates itself.
+public fun commit_upgrade<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    receipt: UpgradeReceipt,
+)
+
+/// Advances the version by one for the new bytecode, which passes its own compiled version and
+/// its package witness from a thin function of its own. Aborts unless that version is the next
+/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
+/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: PackageWitness,
+    package_version: &mut package_version::PackageVersion<OTW>,
+    compiled_version: u64,
+)
+
+/// Consumes the ready immutability action and irreversibly destroys native upgrade authority;
+/// the Publisher stays sealed. This is the one terminal upgrade action: the cap's policy is
+/// never narrowed in between. The package itself must pass its package witness (aborts with
+/// `EWrongPackageWitness` otherwise), so only its own code can end its upgrades. Each package
+/// that may end its upgrades wraps this call in a thin function that first runs
+/// `package_version.assert_current(constants::version!())`, so only its live bytecode can.
+public fun make_immutable<OTW: drop, PackageWitness: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: PackageWitness,
+    package_version: &package_version::PackageVersion<OTW>,
+    clock: &Clock,
+)
+
+/// Proposes only a new upgrade delay, ready after the applied one; replaces any pending
+/// upgrade or immutability action.
+public fun schedule_upgrade_delay<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    delay_ms: u64,
+    clock: &Clock,
+)
+
+/// Applies a ready delay-only proposal; anyone may call it, and it cannot consume an action.
+public fun apply_upgrade_delay<OTW: drop>(self: &mut PackageAdmin<OTW>, clock: &Clock)
+
+/// Sets the requested pause bits immediately.
+public fun pause<OTW: drop>(
+    package_version: &mut package_version::PackageVersion<OTW>,
+    _: &blast_acl::AdminWitness<PauseAdmin<OTW>>,
+    bits: u8,
+)
+
+/// Clears the requested pause bits for the package's own unpause, which first checks its own
+/// configuration delays and then passes a value of its package witness, the type pinned at
+/// publication. Aborts while any upgrade delay still to come could be zero. Only the package's
+/// own code constructs that type, so a role alone cannot skip its checks.
+public fun clear_pause_bits<OTW: drop, PackageWitness: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UnpauseAdmin<OTW>>,
+    _: PackageWitness,
+    package_version: &mut package_version::PackageVersion<OTW>,
+    bits: u8,
+)
+
+/// Borrows the sealed Publisher for package `OTW` itself, which passes a value of its
+/// package witness, the type pinned at publication, to create Display or transfer policies for
+/// its own types. The reference cannot move, mutate or burn the Publisher.
+public fun publisher<OTW: drop, PackageWitness: drop>(
+    self: &PackageAdmin<OTW>,
+    _: PackageWitness,
+    package_version: &package_version::PackageVersion<OTW>,
+): &Publisher
+
+/// Borrows the sealed Publisher mutably for package `OTW` itself, gated exactly like
+/// `publisher` (aborts with `EWrongPackageWitness`), for framework calls that take
+/// `&mut Publisher` such as `sui::display_registry::new_with_publisher`. A Publisher has no
+/// `drop`, so a mutable reference cannot overwrite it, and the pinned framework has no call that
+/// moves a value out from behind one. If a later framework adds a generic swap, only the package
+/// holding its witness could use it, and the Publisher would then leave this PackageAdmin.
+public fun publisher_mut<OTW: drop, PackageWitness: drop>(
+    self: &mut PackageAdmin<OTW>,
+    _: PackageWitness,
+    package_version: &package_version::PackageVersion<OTW>,
+): &mut Publisher
+
+/// The applied upgrade delay, in milliseconds.
+public fun upgrade_delay_ms<OTW: drop>(self: &PackageAdmin<OTW>): u64
+
+/// The pending upgrade action or delay change, if any.
+public fun pending_upgrade<OTW: drop>(
+    self: &PackageAdmin<OTW>,
+): Option<delayed::Proposal<delayed_action::Change<UpgradeAction>>>
+
+/// True when every upgrade action still to come waits a nonzero delay.
+public fun is_upgrade_delay_guarded<OTW: drop>(self: &PackageAdmin<OTW>): bool
+
+/// Whether native upgrade authority remains; false once the package is immutable.
+public fun has_upgrade_cap<OTW: drop>(self: &PackageAdmin<OTW>): bool
+
+/// The sealed UpgradeCap's ID, or none once the package is immutable.
+public fun upgrade_cap_id<OTW: drop>(self: &PackageAdmin<OTW>): Option<ID>
+
+/// The package ID the next upgrade starts from, or none once the package is immutable.
+public fun current_package_id<OTW: drop>(self: &PackageAdmin<OTW>): Option<ID>
+
+/// The native upgrade count plus one, or none once the package is immutable.
+public fun upgrade_cap_version<OTW: drop>(self: &PackageAdmin<OTW>): Option<u64>
+
+/// The native upgrade policy, or none once the package is immutable.
+public fun upgrade_policy<OTW: drop>(self: &PackageAdmin<OTW>): Option<u8>
+
+/// The sealed Publisher's ID.
+public fun publisher_id<OTW: drop>(self: &PackageAdmin<OTW>): ID
+
+/// The digest an upgrade action approves, or none for immutability.
+public fun upgrade_digest(self: &UpgradeAction): Option<vector<u8>>
+
+/// The delay every package's upgrade actions wait from wrap until changed, in milliseconds.
+public fun initial_upgrade_delay_ms(): u64
+```
+
+#### Constants
+
+- `INITIAL_UPGRADE_DELAY_MS: u64 = 48 * 60 * 60 * 1_000`: The delay every upgrade or immutability action waits from publication until changed.
+- `PACKAGE_DIGEST_LENGTH: u64 = 32`: The byte length of a package digest, the only length `schedule_upgrade` accepts.
+- `INITIAL_UPGRADE_CAP_VERSION: u64 = 1`: The framework stamps a freshly published package's `UpgradeCap` with version one.
+
+### `blast_admin::package_version`
+
+One package's publication proof, version and pause bits, typed by its one-time witness.  The consumer's initializer turns its one-time witness into an owned `Publication`, which `package_admin::wrap` later converts into the shared `PackageVersion`, fully paused at version one. The consumer compiles its own version constant and checks it with `assert_current`; it also chooses which pause bits exist and pins its package witness, the one type whose value its own code passes to clear pause bits or to borrow its Publisher. Setting and clearing bits and advancing the version are sealed here and reached only through `package_admin`'s role-gated calls, so no package can build a second version or move a version by any other path.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/package/package_version.move
+
+#### Types
+
+```move
+/// Owned publication custody; it cannot supply the `PackageVersion` that operations require. It has
+/// no destructor: it holds the package's Publisher, whose one exit is `package_admin::wrap`.
+public struct Publication<phantom OTW: drop> has key {
+    id: UID,
+    publisher: Publisher,
+    valid_pause_bits: u8,
+    package_witness: TypeName,
+}
+
+/// The package's shared version and pause bits. It has no destructor: every
+/// version-gated call of the package reads it.
+public struct PackageVersion<phantom OTW: drop> has key {
+    id: UID,
+    /// The bits this package defines; every pause or unpause request must fall within them.
+    valid_pause_bits: u8,
+    paused: u8,
+    /// The package witness: the exact type, with defining IDs, whose value only the package's own
+    /// code passes to `package_admin::clear_pause_bits`, `package_admin::publisher` and
+    /// `package_admin::make_immutable`.
+    package_witness: TypeName,
+    /// The only version whose compiled bytecode passes `assert_current`.
+    version: u64,
+}
+```
+
+#### Functions
+
+```move
+/// Claims the Publisher from the package's one-time witness, so a publication can only come into
+/// existence inside that package's initializer; the framework rejects any other witness.
+/// `valid_pause_bits` fixes the bits the package defines, and zero defines none.
+/// `PackageWitness` pins the package witness, the one type that clears those bits and borrows the
+/// Publisher: a struct the package defines, other than its OTW, that only the package's own
+/// code constructs and that it never returns or stores.
+public fun new_publication<OTW: drop, PackageWitness: drop>(
+    otw: OTW,
+    valid_pause_bits: u8,
+    ctx: &mut TxContext,
+): Publication<OTW>
+
+/// Transfers the publication to the transaction sender, who later wraps it with the
+/// package's `UpgradeCap`.
+public fun keep<OTW: drop>(self: Publication<OTW>, ctx: &mut TxContext)
+
+/// Rejects callable bytecode whose compiled version is not the active one.
+public fun assert_current<OTW: drop>(self: &PackageVersion<OTW>, compiled_version: u64)
+
+/// Rejects an operation whose pause bit is set, before its lifecycle or economic checks. This is a
+/// mask check only: a bit the package never defined is never set, so it never aborts.
+public fun assert_not_paused<OTW: drop>(self: &PackageVersion<OTW>, bit: u8)
+
+/// The active version; only bytecode compiling it passes `assert_current`.
+public fun version<OTW: drop>(self: &PackageVersion<OTW>): u64
+
+/// The pause bits the package defines.
+public fun valid_pause_bits<OTW: drop>(self: &PackageVersion<OTW>): u8
+
+/// The pause bits currently set.
+public fun paused<OTW: drop>(self: &PackageVersion<OTW>): u8
+
+/// True when any of `bits` is set.
+public fun is_paused<OTW: drop>(self: &PackageVersion<OTW>, bits: u8): bool
+
+/// The package witness type, with defining IDs, pinned at publication.
+public fun package_witness<OTW: drop>(self: &PackageVersion<OTW>): TypeName
+
+/// The pause bits the publication will define once wrapped.
+public fun publication_valid_pause_bits<OTW: drop>(self: &Publication<OTW>): u8
+
+/// The ID of the Publisher the publication holds.
+public fun publication_publisher_id<OTW: drop>(self: &Publication<OTW>): ID
+
+/// The package witness type, with defining IDs, the publication pins.
+public fun publication_package_witness<OTW: drop>(self: &Publication<OTW>): TypeName
+```
+
+#### Constants
+
+- `INITIAL_VERSION: u64 = 1`
+
+## API reference: `blast_core` (Shared core)
+
+Live on mainnet, published from an earlier revision. The source documented here has changed since; until it is republished, confirm signatures against the live package.
+
+Events: payload structs are emitted directly, each under its own type.
+
+Abort codes: this package aborts with the numeric codes below from whichever module detects the failure; the abort location names that module.
+
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| 0 | `EInvalidBps` | A basis-points rate must be at most 10,000. |
+| 1 | `EInvalidApportionment` | Apportioned rates must sum to 10,000 and name a rounded-up part inside them. |
+| 2 | `EInvalidVestingTerms` | Vesting needs positive steps whose total and cliff fit the technical bound. |
+| 3 | `EInvalidRoute` | A route needs a positive share and a nonzero address. |
+| 4 | `EInvalidFeeSplit` | A fee split needs at most 20 distinct routes summing to 10,000. |
+| 5 | `EInvalidTreasury` | The treasury must be a nonzero address. |
+| 6 | `EInvalidPair` | The Meme and Quote types must differ. |
+| 7 | `EPartnerMismatch` | Blast's fees pay with exactly the partner the sale named, or with none. |
+| 8 | `EWrongVenue` | Only the venue the sale stored can redeem its migration. |
+| 9 | `EWrongOwner` | The owner proof must name the vault's package witness and sale. |
+| 10 | `EWrongPackageWitness` | The package witness must be the one that sealed the vault terms or the treasury cap. |
+| 11 | `EInvalidLpFeeBps` | Blast's LP-fee share of each asset must be at most 3,000 basis points. |
+| 12 | `EInvalidRecipient` | A payout recipient must be a nonzero address. |
+| 13 | `ELedgerNotEmpty` | A ledger must hold no fees to be destroyed. |
+| 14 | `EVenueNotAdmitted` | A venue borrows a sealed treasury cap only with the sealing product's admission of that venue. |
+| 15 | `EDestinationNotAccepted` | A new treasury destination must first sign `accept_destination`. |
+| 16 | `EAlreadyAccepted` | The sender already holds an unused acceptance of the treasury role. |
+
+### `blast_core::blast_core_events`
+
+Event payloads and their package-only emitters for `blast_core`.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/lib/blast_core_events.move
+
+#### Events
+
+```move
+/// Blast's held fees were paid from the ledger of `origin`, created under `package_witness`: the
+/// treasury's amounts, and the partner's cut when a partner is bound.
+public struct ProtocolFeesPaid<phantom Meme, phantom Quote> has copy, drop {
+    package_witness: TypeName,
+    origin: ID,
+    treasury: address,
+    meme_amount: u64,
+    quote_amount: u64,
+    sui_amount: u64,
+    partner_id: Option<ID>,
+    partner_meme_amount: u64,
+    partner_quote_amount: u64,
+    partner_sui_amount: u64,
+}
+
+/// `destination` signed that it can act as the treasury; the treasury still pays its current address
+/// until an administrator schedules the change and it applies.
+public struct TreasuryDestinationAccepted has copy, drop {
+    treasury_id: ID,
+    destination: address,
+}
+```
+
+### `blast_core::blast_domain`
+
+Blast's product administration roles in the shared Blast ACL, one set for the launchpad, the presale, the vault, and the venues (ADR 0137). Package-infrastructure roles (upgrade, pause, unpause) are generic over each package's one-time witness (OTW) in `blast_admin`.  A role is a type. An `AdminCap` holding `Role` signs in to `AdminWitness<Role>`, and a function's witness parameter names the one role it accepts, so no role authorizes another's actions.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/blast_domain.move
+
+#### Types
+
+```move
+/// Chooses where Blast is paid and sets Blast's migration allocation for future launches.
+public struct TreasuryAdmin {}
+
+/// Sets Blast's fees and shares and the partners new sales may name.
+public struct FeeAdmin {}
+
+/// Admits or removes the Quotes and Meme decimals new sales may use.
+public struct ListingAdmin {}
+
+/// Admits or removes venues and vault issuers.
+public struct VenueAdmin {}
+
+/// Schedules holder-reward rounds and settles their gas reserves.
+public struct RewardsAdmin {}
+
+/// Swaps a vault's burn Quote for Meme to burn.
+public struct BuybackAdmin {}
+
+/// Reinvests waiting auto-LP fees under price bounds from a trusted off-chain quote.
+public struct AutoLpAdmin {}
+
+/// Revokes and reissues a launch's creator capabilities.
+public struct CreatorAdmin {}
+
+/// Proposes and revokes the keys that may sign account claims.
+public struct ClaimSignerAdmin {}
+
+/// May cancel any scheduled product administrative action.
+public struct CancelAdmin {}
+```
+
+### `blast_core::blast_treasury`
+
+The one address every Blast fee is paid to, for every product and vault. The new address first accepts by signing, then a `TreasuryAdmin` schedules the change behind the applied delay, a `CancelAdmin` cancels it, and anyone applies a ready one.  Acceptance comes before scheduling, so every scheduled change already names an address someone can sign for. `apply_destination` needs no check of its own, and this package has no version gate that could stop a caller of an earlier `apply_destination`.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/blast_treasury.move
+
+#### Types
+
+```move
+/// Shared singleton holding the protocol destination. It has no destroy: every ledger pays
+/// through it, so deleting it would strand Blast's held fees in every launch, presale, and vault.
+public struct Treasury has key {
+    id: UID,
+    destination: blast_admin::delayed::Delayed<DestinationKey, address>,
+}
+
+/// Keys the destination's delayed lifecycle.
+public struct DestinationKey() has copy, drop, store;
+
+/// Keys one address's signed acceptance on the treasury's UID; scheduling that address consumes it.
+public struct DestinationAcceptanceKey has copy, drop, store {
+    destination: address,
+}
+```
+
+#### Functions
+
+```move
+/// Accepts the treasury role for the transaction's sender, so a `TreasuryAdmin` may schedule it as
+/// the destination. Only an account can sign this, and Quote fees arrive as a `PayoutCredit` its
+/// owner must sign for, so an object address or a mistyped address never becomes the destination.
+/// Accepting grants nothing by itself; accepting twice aborts.
+public fun accept_destination(self: &mut Treasury, ctx: &mut TxContext)
+
+/// Schedules a new nonzero destination and next delay, ready after the applied delay. A destination
+/// other than the current one must be a signing account that called `accept_destination`; each
+/// acceptance serves one call, so replacing or repeating a proposal needs a new one. A change of
+/// only the delay keeps the current destination and needs no acceptance.
+public fun schedule_destination(
+    self: &mut Treasury,
+    _: &blast_admin::blast_acl::AdminWitness<blast_domain::TreasuryAdmin>,
+    destination: address,
+    delay_ms: u64,
+    clock: &Clock,
+)
+
+/// Applies the scheduled destination once ready.
+public fun apply_destination(self: &mut Treasury, clock: &Clock)
+
+/// Cancels the pending change, even a ready one.
+public fun cancel_destination(
+    self: &mut Treasury,
+    _: &blast_admin::blast_acl::AdminWitness<blast_domain::CancelAdmin>,
+)
+
+/// The address Blast's fees are paid to now.
+public fun destination(self: &Treasury): address
+
+/// Whether `destination` has signed an acceptance that no schedule has consumed.
+public fun is_destination_accepted(self: &Treasury, destination: address): bool
+
+/// The delay the next change waits, in milliseconds.
+public fun delay_ms(self: &Treasury): u64
+
+/// The scheduled destination with its next delay and ready time, if any.
+public fun pending_destination(self: &Treasury): Option<blast_admin::delayed::Proposal<address>>
+
+/// Whether `apply_destination` would succeed now: a destination is scheduled, its ready time has
+/// passed, and its next delay still fits in a Unix millisecond timestamp.
+public fun is_destination_ready(self: &Treasury, clock: &Clock): bool
+
+/// Whether every change waits a nonzero delay.
+public fun is_guarded(self: &Treasury): bool
+```
+
+### `blast_core::bps`
+
+Validated basis-points rates, their rounded application, and the one exact apportionment every Blast split uses.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/accounting/bps.move
+
+#### Types
+
+```move
+/// A rate from zero through 10,000 basis points; `new` is the only way to build one.
+public struct Bps(u64) has copy, drop, store;
+```
+
+#### Functions
+
+```move
+/// A rate of `value` basis points; aborts above 10,000.
+public fun new(value: u64): Bps
+
+/// The rate in basis points.
+public fun value(self: Bps): u64
+
+/// Applies the rate to `amount`, rounding up; the result is at most `amount`.
+public fun apply_up(self: Bps, amount: u64): u64
+
+/// Largest-remainder apportionment of `total` over `rates`, which must sum to exactly 10,000: the
+/// `rounded_up` part takes its ceiling, every other part its floor, and the leftover units go one
+/// each to the largest remaining remainders, earlier parts first. The amounts sum to `total`.
+public fun apportion(rates: vector<Bps>, total: u64, rounded_up: Option<u64>): vector<u64>
+```
+
+### `blast_core::constants`
+
+Core constants exposed as zero-cost macros. The basis-points denominator, Blast's LP-fee share maximum, and the bounds of core's public constructors are public, so every launch package uses the one value.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/lib/constants.move
+
+#### Functions
+
+```move
+/// Denominator for rates expressed in basis points.
+public fun basis_points_denominator(): u64
+
+/// Blast's largest share of each asset in a vault's LP fees, in basis points. `vault_terms`
+/// enforces it when a sale or issuer seals a vault's terms.
+public fun max_lp_fee_bps(): u64
+
+/// Maximum routes in one fee split, so 16 recipients still fit beside the four special kinds.
+/// Every collection pays them in the same transaction.
+public fun max_routes(): u64
+
+/// A technical bound on a vesting schedule's duration: from any clock below 2^63 ms, about 292
+/// million years, the schedule's end still fits in u64, so payout cannot overflow creating it.
+public fun max_vesting_duration_ms(): u64
+```
+
+#### Constants
+
+- `digest_length: u64 = 32`: Byte length of a Blake2b-256 digest: Merkle roots, leaves, and proof siblings.
+- `min_sqrt_price_x64: u128 = 4_295_048_016`: The lowest sqrt price, Q64.64, the Cetus and Bluefin `tick_math` modules accept.
+- `max_sqrt_price_x64: u128 = 79_226_673_515_401_279_992_447_579_055`: The highest sqrt price, Q64.64, the Cetus and Bluefin `tick_math` modules accept.
+- `initial_treasury_delay_ms: u64 = 48 * 60 * 60 * 1_000`: The delay every treasury change waits from publication: the genesis destination is compiled, so no setup needs a zero delay.
+
+### `blast_core::fee_split`
+
+How every LP-fee collection is divided after Blast's share: typed routes to addresses, the vault's owner, auto-LP, holder rewards, and burn, summing to exactly 10,000 basis points.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/accounting/fee_split.move
+
+#### Types
+
+```move
+/// Where one route's part of each collection goes. The vault decides what each special kind does
+/// with it: the owner claims its part, auto-LP adds liquidity, holder rewards fund rounds, and burn
+/// burns Meme and buys Meme back with Quote to burn.
+public enum Destination has copy, drop, store {
+    Address(address),
+    Owner,
+    AutoLp,
+    HolderRewards,
+    Burn,
+}
+
+/// One route's destination and positive share.
+public struct Route has copy, drop, store {
+    destination: Destination,
+    bps: bps::Bps,
+}
+
+/// Validated routes: at most 20, each positive, no address twice, at most one of each special
+/// kind, summing to exactly 10,000. Only `new` builds one, so every split a vault holds assigns
+/// each collection in full.
+public struct FeeSplit has copy, drop, store {
+    routes: vector<Route>,
+}
+```
+
+#### Functions
+
+```move
+/// A route to `destination`; aborts for the zero address. `destination` must be a signing account:
+/// the vault pays its Quote as a `PayoutCredit` that only the owning account withdraws, and the
+/// chain cannot tell an account from an object address, so this is a warning, not a check.
+public fun address_destination(destination: address): Destination
+
+/// A route to the vault's owner, who claims its part with an owner proof.
+public fun owner_destination(): Destination
+
+/// A route the vault adds back into its position as liquidity.
+public fun auto_lp_destination(): Destination
+
+/// A route that funds the vault's holder-reward rounds.
+public fun holder_rewards_destination(): Destination
+
+/// A route whose Meme is burned and whose Quote buys Meme back to burn.
+public fun burn_destination(): Destination
+
+/// A route of `bps` to `destination`; aborts for a zero share.
+public fun route(destination: Destination, bps: bps::Bps): Route
+
+/// A fee split of `routes`; aborts unless they are at most 20, distinct, and sum to 10,000.
+public fun new(routes: vector<Route>): FeeSplit
+
+/// Splits `total` across the routes exactly, in route order.
+public fun apportion(self: &FeeSplit, total: u64): vector<u64>
+
+/// The routes, in the order `apportion` pays them.
+public fun routes(self: &FeeSplit): &vector<Route>
+
+/// Where the route pays.
+public fun destination(self: &Route): Destination
+
+/// The route's share.
+public fun bps(self: &Route): bps::Bps
+
+/// The route's address, or none for a special kind.
+public fun address_of(self: &Destination): Option<address>
+
+/// Whether the destination is the vault's owner.
+public fun is_owner(self: &Destination): bool
+
+/// Whether the destination is auto-LP.
+public fun is_auto_lp(self: &Destination): bool
+
+/// Whether the destination is holder rewards.
+public fun is_holder_rewards(self: &Destination): bool
+
+/// Whether the destination is burn.
+public fun is_burn(self: &Destination): bool
+```
+
+### `blast_core::merkle`
+
+Positional Blake2b-256 proofs. Leaves hash under a `0x00` prefix and a consumer's domain string, internal nodes under `0x01`, so no internal node can pass as a leaf.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/merkle.move
+
+#### Functions
+
+```move
+/// Hashes one leaf: `blake2b256(0x00 || domain || payload)`. `domain` names the tree's purpose,
+/// such as `b"blast-holder-rewards-v1"`; `payload` is the leaf's BCS-encoded fields.
+public fun leaf(domain: vector<u8>, payload: vector<u8>): vector<u8>
+
+/// Hashes one ordered pair as an internal node: `blake2b256(0x01 || left || right)`.
+public fun node(left: vector<u8>, right: vector<u8>): vector<u8>
+
+/// Verifies a positional proof of `digest` at `index` among `leaf_count` leaves under `root`.
+/// Returns false, before hashing, for a malformed root or digest, an empty tree, an index outside
+/// it, a proof of the wrong depth, or a malformed sibling.
+public fun verify(
+    root: vector<u8>,
+    digest: vector<u8>,
+    index: u64,
+    leaf_count: u64,
+    proof: &vector<vector<u8>>,
+): bool
+
+/// Proves that the tree under `root` has exactly `leaf_count` leaves, by opening its last leaf
+/// `digest`: at each level the last node is its own sibling when the level's width is odd, and has
+/// a different left sibling when it is even. A consumer that stores a root beside a leaf count
+/// calls this first, with a `digest` it hashed itself through `leaf`. A root that is no tree's
+/// digest, such as all zeroes, has no leaf to open. Returns false for any input `verify` rejects.
+public fun commits_to_width(
+    root: vector<u8>,
+    digest: vector<u8>,
+    leaf_count: u64,
+    proof: &vector<vector<u8>>,
+): bool
+```
+
+### `blast_core::migration`
+
+The sealed contract between a sale and the venue that migrates it.  Before supply leaves the sale's `TreasuryCap`, a venue prepares the coin and returns a `VenueTicket` sealed by its witness; the product admits and stores the ticket's venue. At migration the product creates a `Migration` sealed by its own witness, carrying the pool's balances and the new vault's terms, and only the stored venue's witness can redeem it. Neither the ticket nor the migration can be dropped, copied, or stored, so a transaction completes the migration whole or aborts.  Every witness is identified by `type_name::with_original_ids`, which stays fixed across upgrades of the venue or product package; allowlists that admit these names must use the same form.  The module also derives the price a concentrated-liquidity venue seeds the pool at, and whether both such venues can seed it, so a product can refuse a sale that could never migrate.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/migration/migration.move
+
+#### Types
+
+```move
+/// What happens to the migration residuals the pool does not take.
+public enum ResidualPolicy has copy, drop, store {
+    /// Paid to Blast through the vault's protocol ledger.
+    Protocol,
+    /// Held in the vault for the sale's owner to claim.
+    Owner,
+}
+
+/// Everything a new vault snapshots from the sale that sealed its terms. Sealed terms authorize a
+/// vault, so products and venues must not return them by value: a venue takes them only from
+/// `redeem`.
+public struct VaultTerms has copy, drop, store {
+    /// The launch or presale the vault belongs to; owner proofs name it.
+    origin: ID,
+    /// The original type of the package witness that sealed the terms; owner proofs must name it.
+    package_witness: TypeName,
+    fee_split: fee_split::FeeSplit,
+    /// Blast's share of each LP-fee collection, per asset.
+    protocol_meme_bps: bps::Bps,
+    protocol_quote_bps: bps::Bps,
+    partner_id: Option<ID>,
+    residuals: ResidualPolicy,
+}
+
+/// A venue's sealed ticket for the `Meme` and `Quote` pair it prepared, redeemed by the product
+/// that admits it for a sale of exactly that pair. The venue keeps the pair's pool tier and any
+/// reserved pool-creation authority itself (ADR 0137).
+public struct VenueTicket<phantom Meme, phantom Quote> {
+    venue: TypeName,
+}
+
+/// A venue's statement, sealed by its witness, that it can migrate a sale of `Meme` in `Quote` now.
+/// A product asks for it before it sends an existing sale to another venue. It starts no sale:
+/// only a `VenueTicket` does. It lasts one transaction, because the venue can change later.
+public struct VenueReadiness<phantom Meme, phantom Quote> has drop {
+    venue: TypeName,
+}
+
+/// One sale's pool balances and vault terms, redeemable only by `venue`.
+public struct Migration<phantom Meme, phantom Quote> {
+    meme: Balance<Meme>,
+    quote: Balance<Quote>,
+    venue: TypeName,
+    terms: VaultTerms,
+}
+```
+
+#### Functions
+
+```move
+/// Residuals paid to Blast through the vault's protocol ledger.
+public fun residuals_to_protocol(): ResidualPolicy
+
+/// Residuals held in the vault for the sale's owner to claim.
+public fun residuals_to_owner(): ResidualPolicy
+
+/// Issues a ticket for the `Meme` and `Quote` pair the venue has prepared, sealed under its
+/// witness `Venue`.
+public fun issue_ticket<Meme, Quote, Venue: drop>(_: Venue): VenueTicket<Meme, Quote>
+
+/// Redeems a ticket, returning the venue witness type to admit and store.
+public fun redeem_ticket<Meme, Quote>(self: VenueTicket<Meme, Quote>): TypeName
+
+/// The original type of the venue witness that issued the ticket. Called as `ticket.venue()`;
+/// `redeem_ticket` stays the ticket's one consuming path.
+public fun ticket_venue<Meme, Quote>(self: &VenueTicket<Meme, Quote>): TypeName
+
+/// States under its witness `Venue` that the venue can migrate a sale of `Meme` in `Quote` now.
+public fun venue_ready<Meme, Quote, Venue: drop>(_: Venue): VenueReadiness<Meme, Quote>
+
+/// The original type of the venue witness that stated its readiness. Called as
+/// `readiness.venue()`.
+public fun ready_venue<Meme, Quote>(self: &VenueReadiness<Meme, Quote>): TypeName
+
+/// A vault's terms, sealed under the sale product's `PackageWitness` by borrowing the sale's
+/// `origin` UID; owner proofs for the vault must come from the same witness. Each Blast share is at
+/// most `constants::max_lp_fee_bps!()`, 3,000 basis points, so a vault trusts sealed terms.
+public fun vault_terms<PackageWitness: drop>(
+    _: PackageWitness,
+    origin: &UID,
+    fee_split: fee_split::FeeSplit,
+    protocol_meme_bps: bps::Bps,
+    protocol_quote_bps: bps::Bps,
+    partner_id: Option<ID>,
+    residuals: ResidualPolicy,
+): VaultTerms
+
+/// Creates a sale's migration under its `PackageWitness`, for the stored `venue`, with terms the
+/// same package witness sealed.
+public fun new<Meme, Quote, PackageWitness: drop>(
+    _: PackageWitness,
+    meme: Balance<Meme>,
+    quote: Balance<Quote>,
+    venue: TypeName,
+    terms: VaultTerms,
+): Migration<Meme, Quote>
+
+/// Redeems the migration under the stored venue's witness `Venue`, returning the pool's balances
+/// and the vault's terms. Aborts for any other venue.
+public fun redeem<Meme, Quote, Venue: drop>(
+    self: Migration<Meme, Quote>,
+    _: Venue,
+): (Balance<Meme>, Balance<Quote>, VaultTerms)
+
+/// The original type of the only venue witness that can redeem the migration.
+public fun venue<Meme, Quote>(self: &Migration<Meme, Quote>): TypeName
+
+/// The Meme and Quote the migration carries to the pool. Only `redeem` releases them.
+public fun balances<Meme, Quote>(self: &Migration<Meme, Quote>): (u64, u64)
+
+/// The vault's terms the migration carries. A copy authorizes nothing: an admitted venue never
+/// takes terms from its caller, and each sale has one vault.
+public fun terms<Meme, Quote>(self: &Migration<Meme, Quote>): &VaultTerms
+
+/// The launch or presale the vault belongs to.
+public fun origin(self: &VaultTerms): ID
+
+/// The original type of the package witness that sealed the terms.
+public fun package_witness(self: &VaultTerms): TypeName
+
+/// The fee split the vault starts with.
+public fun fee_split(self: &VaultTerms): fee_split::FeeSplit
+
+/// Blast's share of each LP-fee collection, Meme then Quote.
+public fun protocol_bps(self: &VaultTerms): (bps::Bps, bps::Bps)
+
+/// The partner the sale named, if any.
+public fun partner_id(self: &VaultTerms): Option<ID>
+
+/// What happens to the migration residuals.
+public fun residuals(self: &VaultTerms): ResidualPolicy
+
+/// Whether the policy pays residuals to Blast.
+public fun is_protocol(self: &ResidualPolicy): bool
+
+/// Whether the policy holds residuals for the sale's owner.
+public fun is_owner(self: &ResidualPolicy): bool
+
+/// The pool's seed price from the migration's atomic amounts, `floor(sqrt(B / A) * 2^64)` in the
+/// Q64.64 form concentrated-liquidity venues take: B / A is Quote / Meme when Meme is coin A, and
+/// Meme / Quote otherwise. Display decimals never enter it. A zero divisor amount (Meme when it
+/// is coin A, Quote otherwise) aborts with an arithmetic error.
+public fun sqrt_price_x64(meme_amount: u64, quote_amount: u64, meme_is_coin_a: bool): u128
+
+/// Whether `sqrt_price_x64` is inside the range a full-range Cetus or Bluefin seed uses.
+/// Both venues share the same `tick_math` bounds; halving that range keeps the price inside any
+/// full range aligned inward to a tick spacing. The price must be strictly above twice the venue
+/// minimum. The upper bound is `floor(2^128 / (2 * min + 1))`, the reciprocal of that exclusive
+/// minimum, and it is below half the venue maximum.
+///
+/// Presale and launch check only the Meme-as-coin-A order. `migrate` does not repeat this check:
+/// it passes the venue's own coin-order price to the pool. For every positive `u64` amount pair
+/// the two orders are on the same side of these bounds, so that one-sided check accepts a pair
+/// only when the other order would pass too. Half the venue maximum is not a tight enough cap:
+/// 1 Meme atom against 4,611,512,677,774,425,882 Quote atoms is still under that half and passes,
+/// while the other order is exactly twice the minimum and fails.
+public fun is_seedable_price(sqrt_price_x64: u128): bool
+```
+
+### `blast_core::owner_proof`
+
+A package's sealed statement that the caller holds its creator authority over one sale, so a vault can serve the sale's owner without importing either product. Each product keeps its own authority (a curve-fee cap, a presale cap) and issues the proof after checking it; the proof cannot be dropped, copied, or stored, so it authorizes exactly the one call that consumes it.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/migration/owner_proof.move
+
+#### Types
+
+```move
+/// The caller holds the creator authority of sale `origin`, as the witness's package attests.
+public struct OwnerProof {
+    package_witness: TypeName,
+    origin: ID,
+}
+```
+
+#### Functions
+
+```move
+/// Issues a proof by borrowing the sale's `origin` UID under the issuing package's
+/// `PackageWitness`, after the product checks the caller's creator authority.
+public fun new<PackageWitness: drop>(_: PackageWitness, origin: &UID): OwnerProof
+
+/// Consumes the proof, aborting unless it names `terms`' package witness and sale.
+public fun assert_terms(self: OwnerProof, terms: &migration::VaultTerms)
+
+/// The original type of the package witness that issued the proof.
+public fun package_witness(self: &OwnerProof): TypeName
+
+/// The sale whose creator authority the proof attests.
+public fun origin(self: &OwnerProof): ID
+```
+
+### `blast_core::payout`
+
+The one way Blast sends coins to people: an amount paid outright, or locked in an irrevocable linear vesting schedule. A `Recipient` says which of the two a destination gets; each product keeps its own recipient lists and shares.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/accounting/payout.move
+
+#### Types
+
+```move
+/// Linear vesting terms: `periods` equal steps of `period_duration_ms` each, the first available
+/// `cliff_delay_ms` after the payout. The whole schedule fits in `max_vesting_duration_ms`.
+public struct VestingTerms has copy, drop, store {
+    cliff_delay_ms: u64,
+    period_duration_ms: u64,
+    periods: u64,
+}
+
+/// Where a payout goes and how: outright, or locked under `vesting_terms` from the moment it is
+/// paid.
+public struct Recipient has copy, drop, store {
+    destination: address,
+    vesting_terms: Option<VestingTerms>,
+}
+```
+
+#### Functions
+
+```move
+/// Linear vesting terms whose steps and cliff fit in the technical bound, so a payout can always
+/// create the schedule. Product limits on the duration belong to creation tooling.
+public fun vesting_terms(cliff_delay_ms: u64, period_duration_ms: u64, periods: u64): VestingTerms
+
+/// A recipient at the nonzero `destination`, paid outright without `vesting_terms` and locked
+/// under them otherwise. `destination` must be a signing account: outright Quote arrives as a
+/// `PayoutCredit` that only the owning account withdraws, and the chain cannot tell an account from
+/// an object address, so this is a warning, not a check.
+public fun recipient(destination: address, vesting_terms: Option<VestingTerms>): Recipient
+
+/// The address the recipient's payouts go to, or vest for.
+public fun destination(self: &Recipient): address
+
+/// The terms the recipient's payouts vest under, or none when they are paid outright. Called as
+/// `recipient.vesting_terms()`.
+public fun recipient_vesting_terms(self: &Recipient): Option<VestingTerms>
+
+/// The delay from a payout to its first available step, in milliseconds.
+public fun cliff_delay_ms(self: &VestingTerms): u64
+
+/// The length of each equal step, in milliseconds.
+public fun period_duration_ms(self: &VestingTerms): u64
+
+/// The number of equal steps.
+public fun periods(self: &VestingTerms): u64
+
+/// Pays `amount` of `balance` to `recipient`: outright, or locked in an irrevocable linear
+/// schedule starting now when it vests, returning the schedule's ID. A zero amount sends and
+/// locks nothing.
+public fun pay_or_vest<Asset>(
+    balance: &mut Balance<Asset>,
+    amount: u64,
+    recipient: &Recipient,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Option<ID>
+
+/// Allocates Quote without requiring any recipient to receive a coin in this transaction.
+/// Irrevocable vesting already isolates withdrawals. Outright allocations issue owned credits.
+public fun credit_or_vest<Quote>(
+    balance: &mut Balance<Quote>,
+    amount: u64,
+    recipient: &Recipient,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Option<ID>
+
+/// Transfers `amount` split from `balance` to `destination` as a coin; a zero amount sends
+/// nothing.
+public fun pay<Asset>(
+    balance: &mut Balance<Asset>,
+    amount: u64,
+    destination: address,
+    ctx: &mut TxContext,
+)
+
+/// Transfers all of `balance` to `destination`; an empty balance sends nothing.
+public fun pay_all<Asset>(balance: Balance<Asset>, destination: address, ctx: &mut TxContext)
+```
+
+### `blast_core::protocol_fees`
+
+Blast's fees held by one launch, presale, or vault, and their one payout path: to the treasury, and, when the sale named a partner, the partner's cut of every asset first.  Only the module that defines the `PackageWitness` can create a ledger, and the payout event names that witness's original type, so a fee payment's origin is attributable to the product or vault that holds it. The embedding object owns the ledger, so only its module can accrue into it or pay it out; each product wraps the payout in its own permissionless call.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/accounting/protocol_fees.move
+
+#### Types
+
+```move
+/// Blast's Meme, Quote, and SUI fees, held until paid. `partner_id` is fixed at creation: a ledger
+/// bound to a partner pays only with that partner, so Blast's fees never skip the partner's cut.
+public struct Ledger<phantom Meme, phantom Quote> has store {
+    /// The original type of the package witness that created the ledger.
+    package_witness: TypeName,
+    origin: ID,
+    partner_id: Option<ID>,
+    meme: Balance<Meme>,
+    quote: Balance<Quote>,
+    sui: Balance<sui::SUI>,
+}
+```
+
+#### Functions
+
+```move
+/// An empty ledger for the object whose UID is borrowed as `origin`, created under the embedding
+/// module's `PackageWitness` and bound to `partner_id` if any.
+public fun new<Meme, Quote, PackageWitness: drop>(
+    _: PackageWitness,
+    origin: &UID,
+    partner_id: Option<ID>,
+): Ledger<Meme, Quote>
+
+/// Adds Meme and Quote owned wholly by Blast.
+public fun accrue<Meme, Quote>(
+    self: &mut Ledger<Meme, Quote>,
+    meme: Balance<Meme>,
+    quote: Balance<Quote>,
+)
+
+/// Adds SUI owned wholly by Blast, such as a creation fee.
+public fun accrue_sui<Meme, Quote>(self: &mut Ledger<Meme, Quote>, sui: Balance<sui::SUI>)
+
+/// Takes Blast's cut of one fee in each asset, `meme_bps` and `quote_bps` rounded up, into the
+/// ledger and leaves the rest in `meme_fee` and `quote_fee`. Returns the Meme and Quote taken.
+public fun take_cut<Meme, Quote>(
+    self: &mut Ledger<Meme, Quote>,
+    meme_fee: &mut Balance<Meme>,
+    quote_fee: &mut Balance<Quote>,
+    meme_bps: bps::Bps,
+    quote_bps: bps::Bps,
+): (u64, u64)
+
+/// Pays everything held to the treasury; an empty ledger sends and emits nothing. Aborts when the
+/// ledger is bound to a partner.
+public fun pay<Meme, Quote>(
+    self: &mut Ledger<Meme, Quote>,
+    treasury: &blast_treasury::Treasury,
+    ctx: &mut TxContext,
+)
+
+/// Pays the bound partner its cut of each asset, then the treasury the rest; an empty ledger sends
+/// and emits nothing. Aborts unless `partner` is the ledger's partner.
+///
+/// The partner is paid here, at settlement, not when each fee accrues. The cut is the share applied
+/// now, floored per asset per call, of everything held, so a share change re-prices every unpaid
+/// fee, including those earned under the earlier share. This is the intended product: settle a
+/// ledger before a scheduled share applies to pay it at the current one. Quote legs issue credits.
+public fun pay_with_partner<Meme, Quote>(
+    self: &mut Ledger<Meme, Quote>,
+    treasury: &blast_treasury::Treasury,
+    partner: &blast_partners::blast_partners::Partner,
+    ctx: &mut TxContext,
+)
+
+/// Deletes a ledger that holds nothing; pay it out first. Aborts while any fee is held, so no
+/// destruction loses Blast's or the partner's fees.
+public fun destroy<Meme, Quote>(self: Ledger<Meme, Quote>)
+
+/// The Meme, Quote, and SUI held.
+public fun balances<Meme, Quote>(self: &Ledger<Meme, Quote>): (u64, u64, u64)
+
+/// The original type of the package witness that created the ledger.
+public fun package_witness<Meme, Quote>(self: &Ledger<Meme, Quote>): TypeName
+
+/// The launch, presale, or vault whose fees the ledger holds.
+public fun origin<Meme, Quote>(self: &Ledger<Meme, Quote>): ID
+
+/// The partner the ledger pays with, fixed at creation, if any.
+public fun partner_id<Meme, Quote>(self: &Ledger<Meme, Quote>): Option<ID>
+```
+
+### `blast_core::sealed_treasury_cap`
+
+A coin's `TreasuryCap` sealed by the product that created the currency, from publication until that product's `new` opens it.  The seal closes the window in which a coin's creator could mint before a sale starts: between publication and the venue's preparation of the coin, which borrows the cap to reserve the pair's pool creation, the holder of a sealed cap can only hand it to a venue the sealing product admits. The product checks its own venue allowlist and issues a `VenueAdmission` under its package witness; the venue presents the admission with its own witness to borrow the cap. Only the sealing product's witness opens the seal, so the raw cap never reaches a creator's transaction, and a venue reaches it only through code the product admitted.  Every witness is identified by `type_name::with_original_ids`, as in `migration`.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/migration/sealed_treasury_cap.move
+
+#### Types
+
+```move
+/// A coin's `TreasuryCap` under the seal of one product's package witness. Wallet-held like the
+/// cap it replaces, and transferable; whoever starts the sale needs it.
+public struct SealedTreasuryCap<phantom Coin> has key, store {
+    id: UID,
+    /// The original type of the package witness that sealed the cap: its admissions borrow the
+    /// cap and only its witness opens the seal.
+    package_witness: TypeName,
+    treasury_cap: TreasuryCap<Coin>,
+}
+
+/// A product's proof, issued under its package witness after checking its own allowlist, that it
+/// admits the venue `venue`. Droppable and ephemeral: a venue presents it to borrow a cap the same
+/// product sealed, within the transaction that obtained it.
+public struct VenueAdmission has drop {
+    package_witness: TypeName,
+    venue: TypeName,
+}
+```
+
+#### Functions
+
+```move
+/// Seals `treasury_cap` under `PackageWitness`, the package witness of the product that will open
+/// it.
+public fun new<Coin, PackageWitness: drop>(
+    _: PackageWitness,
+    treasury_cap: TreasuryCap<Coin>,
+    ctx: &mut TxContext,
+): SealedTreasuryCap<Coin>
+
+/// A product's admission of the venue `Venue`, issued under its `PackageWitness`. The product
+/// checks its own venue allowlist first; the admission carries no check of its own.
+public fun venue_admission<Venue: drop, PackageWitness: drop>(_: PackageWitness): VenueAdmission
+
+/// Borrows the sealed cap for the venue `Venue`, which must hold `admission` from the product
+/// that sealed it. A reference result stays inside Move code, so only the venue's own call reaches
+/// the cap.
+public fun treasury_cap_mut<Coin, Venue: drop>(
+    self: &mut SealedTreasuryCap<Coin>,
+    admission: VenueAdmission,
+    _: Venue,
+): &mut TreasuryCap<Coin>
+
+/// Opens the seal under the package witness that made it, releasing the cap to the product.
+public fun into_treasury_cap<Coin, PackageWitness: drop>(
+    self: SealedTreasuryCap<Coin>,
+    _: PackageWitness,
+): TreasuryCap<Coin>
+
+/// The original type of the package witness that sealed the cap.
+public fun package_witness<Coin>(self: &SealedTreasuryCap<Coin>): TypeName
+
+/// The ID of the sealed `TreasuryCap`, which the product records when it opens the seal.
+public fun treasury_cap_id<Coin>(self: &SealedTreasuryCap<Coin>): ID
+
+/// The sealed cap's total supply.
+public fun total_supply<Coin>(self: &SealedTreasuryCap<Coin>): u64
+
+/// The original type of the package witness that issued the admission.
+public fun admission_package_witness(self: &VenueAdmission): TypeName
+
+/// The original type of the admitted venue witness.
+public fun admission_venue(self: &VenueAdmission): TypeName
+```
