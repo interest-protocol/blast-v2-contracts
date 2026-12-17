@@ -3,9 +3,9 @@ name: administration
 on:
   push:
     branches: [main]
-    paths: ['sui/**', 'scripts/check_admin_delay.py', 'scripts/test_admin_delay.sh', '.github/workflows/administration.yml']
+    paths: ['sui/**', 'scripts/check_admin_delay.py', 'scripts/test_admin_delay.sh', '.github/scripts/install-sui.sh', '.github/workflows/administration.yml']
   pull_request:
-    paths: ['sui/**', 'scripts/check_admin_delay.py', 'scripts/test_admin_delay.sh', '.github/workflows/administration.yml']
+    paths: ['sui/**', 'scripts/check_admin_delay.py', 'scripts/test_admin_delay.sh', '.github/scripts/install-sui.sh', '.github/workflows/administration.yml']
 
 jobs:
   verify:
@@ -17,7 +17,6 @@ jobs:
       matrix:
         package: [admin, partners, core, vault, launchpad, presale, migrators, presale_testkit, vendors/aftermath_dao_presale]
     env:
-      SUI_RELEASE: mainnet-v1.77.2
       CARGO_BUILD_JOBS: 1
       RAYON_NUM_THREADS: 1
     steps:
@@ -25,12 +24,7 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep
       - name: Install pinned Sui CLI
-        run: |
-          curl -fsSL -o sui.tgz \
-            "https://github.com/MystenLabs/sui/releases/download/${SUI_RELEASE}/sui-${SUI_RELEASE}-ubuntu-x86_64.tgz"
-          mkdir -p "$HOME/.local/bin"
-          tar -xzf sui.tgz -C "$HOME/.local/bin" ./sui
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-sui.sh"
       - name: Lint and test the fresh stack
         env:
           MOVE_PACKAGE: ${{ matrix.package }}

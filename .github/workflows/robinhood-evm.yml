@@ -1,0 +1,34 @@
+name: Robinhood EVM
+
+on:
+  push:
+    paths: ['evm/robinhood/**', '.github/workflows/robinhood-evm.yml']
+  pull_request:
+    paths: ['evm/robinhood/**', '.github/workflows/robinhood-evm.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: evm/robinhood
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.7.1
+      - run: bash install-dependencies.sh
+      - run: forge fmt --check src test fork
+      - run: forge lint src
+      - run: forge build --sizes --skip test
+      - run: forge test
+      - name: Exercise the deployment and position on a read-only Robinhood fork
+        env:
+          FOUNDRY_TEST: fork
+        run: forge test --fork-url https://rpc.mainnet.chain.robinhood.com --no-storage-caching -vv

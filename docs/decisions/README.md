@@ -135,6 +135,7 @@ records below it decide what 0137 does not restate.
 | [0141](0141-blast-sui-validator-list.md) | Blast SUI stakes across a short delayed validator list | proposed |
 | [0142](0142-boosts-shared-governance.md) | Boosts uses launchpad governance | accepted |
 | [0143](0143-launch-recovery-and-payouts.md) | Launch recovery, recipient consent and Quote payouts | proposed |
+| [0144](0144-robinhood-evm.md) | Robinhood Chain token authority and position custody | accepted |
 
 ## Open premises
 
@@ -158,3 +159,4 @@ passes.
 | [0052](0052-stepped-linear-vesting.md) | Stepped-linear vesting | accepted |
 | [0055](0055-global-vesting-package-and-checkpoints.md) | Global vesting package and checkpoints | accepted |
 | [0135](0135-utility-contracts-consolidation.md) | Utility contracts consolidation | accepted |
+| [0145](0145-otc-settlement.md) | OTC settlement and fee authority | accepted |

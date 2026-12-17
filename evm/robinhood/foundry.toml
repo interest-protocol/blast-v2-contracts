@@ -1,0 +1,18 @@
+[profile.default]
+src = "src"
+test = "test"
+solc_version = "0.8.39"
+optimizer = true
+optimizer_runs = 1
+auto_detect_remappings = false
+remappings = [
+  "solady/=lib/solady/src/",
+  "ntt/=lib/ntt/evm/",
+  "forge-std/=lib/ntt/evm/lib/forge-std/src/",
+  "ds-test/=lib/ntt/evm/lib/forge-std/lib/ds-test/src/",
+  "openzeppelin-contracts/=lib/ntt/evm/lib/openzeppelin-contracts/",
+  "wormhole-solidity-sdk/=lib/ntt/evm/lib/wormhole-solidity-sdk/src/",
+  "solidity-bytes-utils/=lib/ntt/evm/lib/solidity-bytes-utils/",
+]
+evm_version = "shanghai"
+via_ir = true
