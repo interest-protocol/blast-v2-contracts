@@ -296,13 +296,13 @@ signature:
 | Role | Calls |
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::pause` |
-| `blast_admin::package_admin::UnpauseAdmin<BLAST_PRESALE_PACKAGE>` | `creation_policy::unpause` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
+| `blast_admin::package_admin::UnpauseAdmin<BLAST_PRESALE_PACKAGE>` | `creation_policy::unpause`, `creation_policy::reopen` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance`, `blast_presale::blast_presale_package::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
 | `blast_core::blast_domain::ListingAdmin` | `creation_policy::allow_quote`, `creation_policy::set_quote_allowed` |
-| `blast_core::blast_domain::VenueAdmin` | `creation_policy::schedule_venue`, `creation_policy::remove_venue`, `creation_policy::schedule_venue_delay` |
+| `blast_core::blast_domain::VenueAdmin` | `creation_policy::schedule_venue`, `creation_policy::remove_venue`, `creation_policy::schedule_venue_delay`, `creation_policy::set_venue_creates_vault` |
 | `blast_core::blast_domain::TreasuryAdmin` | The treasury's destination (core guide); the presale has no payee of its own. |
 
 The product roles are shared, so the same administrator governs the launchpad's and the presale's
@@ -319,19 +319,19 @@ After migration, Blast's per-vault LP-fee share is the vault's own delayed setti
 ```
 Pending --share--> Open --settle (total >= raise)--> Funded --migrate--> Migrated
                      \--settle (total < raise)--> Cancelled
-                                 Funded --cancel_unlaunched (after notice or hard stop)--> Cancelled
+                                 Funded --cancel_after_notice or cancel_unlaunched--> Cancelled
 ```
 
 | State | Exists | Allows |
 | --- | --- | --- |
-| `Pending` | Only inside the creation PTB, between `finalize` and `share` | `blast_presale::blast_presale::set_protocol_fees` (admin, when the creation PTB also signs in as `FeeAdmin`), `blast_presale::blast_presale::share` |
+| `Pending` | Only inside the creation PTB, between `finalize` and `share` | `blast_presale::blast_presale::set_protocol_fees` (admin, when the creation PTB also signs in as `FeeAdmin`), `blast_presale::blast_presale::prove_allowlist`, `blast_presale::blast_presale::share` |
 | `Open` | From `share` until `settle` | Before `start_ms`: `blast_presale::blast_presale::set_protocol_fees` (admin), which may only keep or lower each rate. From `start_ms` until `end_ms`: commits. From `end_ms`, or earlier once the raise is full under a hard cap that closes the sale when filled: `blast_presale::blast_presale::settle` |
-| `Funded` | After a settle that met the raise | Migration at any time; `blast_presale::blast_presale::cancel_unlaunched` after notice or hard stop |
+| `Funded` | After a settle that met the raise | Migration at any time; from the LP deadline `blast_presale::blast_presale::request_cancellation`, then `blast_presale::blast_presale::cancel_after_notice`; from a day after it `blast_presale::blast_presale::cancel_unlaunched` |
 | `Migrated` | After migration | `blast_presale::blast_presale::claim` (tokens + overflow refund), `blast_presale::blast_presale::pay_protocol_fees_with_partner` on a partnered sale |
-| `Cancelled` | After an underfunded settle or `cancel_unlaunched` | `blast_presale::blast_presale::claim` (full refund), `blast_presale::blast_presale::destroy_cap` |
+| `Cancelled` | After an underfunded settle or a cancellation | `blast_presale::blast_presale::claim` (full refund), `blast_presale::blast_presale::retire_cancelled_supply`, `blast_presale::blast_presale::destroy_cap` |
 
 `blast_presale::blast_presale::prove_owner` works in every state, but only a migrated sale has a
-vault to present the proof to. Migration and cancellation race after the notice or hard stop:
+vault to present the proof to. Migration and cancellation race once a cancellation is allowed:
 whichever transaction lands first wins. Nobody can withdraw a commitment while the sale is `Open`
 or `Funded`. The current vault and venue code expose no position withdrawal. Their upgrade authorities can
 change custody behavior while those packages remain upgradeable.
@@ -355,15 +355,17 @@ Sui supplies it for PTB calls; direct Move callers forward their context.
    through the ordinary schedule/apply operations with Clock. At zero delay these can run in one
    PTB. Quote admission and partners use their ordinary setters. No publication proof authorizes
    policy changes. Each venue that creates vaults, and the presale's own
-   `blast_presale::blast_presale_package::PackageWitness` as the package witness that seals its vault terms, must
-   also be listed in the vault's `VaultRegistry` (`blast_vault_package::schedule_witness`), or its
-   migrations abort.
+   `blast_presale::blast_presale_package::PackageWitness` as the issuer that seals its vault terms, must
+   also be listed in the vault's `VaultRegistry` (`blast_vault_package::schedule_witness` for a venue,
+   `blast_vault_package::schedule_issuer` for the presale), or its migrations abort.
 4. Apply or cancel every outstanding zero-delay proposal. Use each operation's own role to
    schedule and apply its intended value and next notice. The PackageAdmin already holds its 48-hour
    notice from wrap. Read back every operation's notice and configured value before release.
 5. Sign in as `UnpauseAdmin<BLAST_PRESALE_PACKAGE>` and clear the intended bits (all = 7) with
-   `creation_policy::unpause(creation_policy, package_version, unpause_admin, package_admin,
-   fee_policy, treasury, bits)`. Unpause is immediate once every notice is guarded: the fee rates,
+   `creation_policy::reopen(creation_policy, package_version, unpause_admin, package_admin,
+   fee_policy, treasury, bits, clock)`, which takes the `CreationPolicy` mutably and any bits that
+   include migration. `creation_policy::unpause` takes the same inputs without the Clock and clears
+   only creation and commitment bits. Both are immediate once every notice is guarded: the fee rates,
    the venue set, and the core treasury destination each need a nonzero applied notice, no
    pending proposal that would set it to zero, and no pending venue admission; otherwise it
    aborts with
@@ -419,6 +421,8 @@ Value constructors (*anyone*, pure):
   with `MakeMoveVec` into two lists: token recipients and raise recipients.
 - `blast_presale::blast_presale::open_eligibility(wallet_cap, max_participants, min_commitment)` or
   `blast_presale::blast_presale::allowlisted_eligibility(root, leaf_count)` build the eligibility policy.
+- A recipient never changes once the sale exists. Name only accounts that can sign: an outright
+  Quote share arrives as a `PayoutCredit` its owner must withdraw, and vested value as coins.
 - `blast_presale::blast_presale::uncapped_for_eligible(start_delay_ms)` or
   `blast_presale::blast_presale::uncapped_for_anyone(start_delay_ms, max_participants, min_commitment)` build an
   uncapped phase.
@@ -447,7 +451,9 @@ Steps, type arguments `<Meme, Quote>` throughout:
    In order it checks the package version and the create pause bit, redeems the ticket, checks that
    the `CreationPolicy` allows Quote and then the ticket's venue, and that the sale coin differs
    from Quote, opens the seal, and checks that the treasury cap has minted nothing; snapshots
-   Blast's current rates from the `FeePolicy`; and returns the `PresaleInitializer`.
+   Blast's current rates from the `FeePolicy`; and returns the `PresaleInitializer`. For a venue
+   Blast marked as creating no vault, both LP-fee rates are zero and the fee split is already set to
+   auto-LP, because such a venue pays no LP-fee route.
 3. Required setters, each taking the initializer by mutable reference and the `PackageVersion`:
    - `blast_presale::blast_presale::set_supply(initializer, package_version, token_supply, burnable)`.
    - `blast_presale::blast_presale::set_token_allocations(initializer, package_version,
@@ -457,7 +463,8 @@ Steps, type arguments `<Meme, Quote>` throughout:
      commitment_duration_ms, liquidity_window_duration_ms)`.
    - `blast_presale::blast_presale::set_eligibility(initializer, package_version, eligibility)`.
    - `blast_presale::blast_presale::set_fee_split(initializer, package_version, fee_split)`: the
-     vault's starting LP-fee split.
+     vault's starting LP-fee split. It is set once (`blast_presale::errors::EFeeSplitAlreadySet`);
+     skip it for a venue that creates no vault.
 4. Optional setters:
    - `blast_presale::blast_presale::set_participant_vesting(initializer, package_version, vesting_terms)`:
      each buyer's tokens vest from that buyer's claim. Without it, claims pay tokens out at once.
@@ -468,9 +475,10 @@ Steps, type arguments `<Meme, Quote>` throughout:
      sale overflows for its whole window.
    - `blast_presale::blast_presale::set_partner(initializer, package_version, creation_policy,
      partner, clock)`: names a `blast_partners::blast_partners::Partner` the `CreationPolicy`
-     currently accepts. This is the only time a partner can be named.
+     currently accepts. This is the only time a partner can be named. A sale whose venue creates
+     no vault cannot name one (`blast_presale::errors::EVenueCreatesNoVault`).
 
-   A setter called twice keeps its last value.
+   Every other setter called twice keeps its last value.
 5. `blast_presale::blast_presale::finalize(initializer, package_version, registry, currency)`,
    with the shared `blast_presale::blast_presale::PresaleRegistry` mutable, first requires
    confirmed `Unregulated` currency status, then checks every setting together, mints the supply,
@@ -478,11 +486,15 @@ Steps, type arguments `<Meme, Quote>` throughout:
    supply becomes `Fixed`, or `BurnOnly` when `burnable` is true. Emits
    `blast_presale::blast_presale::PresaleCreated`.
 6. Optional, Blast admin only (`FeeAdmin`): `blast_presale::blast_presale::set_protocol_fees` on the pending sale.
-7. `blast_presale::blast_presale::share(presale, package_version, commitment_starts_at_ms, clock)`,
+7. For an allowlisted sale, `blast_presale::blast_presale::prove_allowlist(presale,
+   package_version, wallet, wallet_cap, proof)` with the last leaf of the tree: its wallet, its cap,
+   and its Merkle proof. It proves that the root commits exactly `leaf_count` leaves, so no listed
+   wallet is shut out, and aborts with `blast_presale::errors::EInvalidEligibilityProof` otherwise.
+8. `blast_presale::blast_presale::share(presale, package_version, commitment_starts_at_ms, clock)`,
    same caller, fixes the windows and shares the sale. The start is
    `max(commitment_starts_at_ms, now)`, so a sale can be published ahead of its start. Emits
    `blast_presale::events::PresaleOpened`.
-8. `TransferObjects([presale_cap], creator)`.
+9. `TransferObjects([presale_cap], creator)`.
 
 Settings:
 
@@ -516,7 +528,7 @@ Eligibility policies (`blast_presale::blast_presale::EligibilityPolicy`):
   (`blast_presale::errors::EUnreachableRaise`), so dust wallets cannot fill every slot and block the sale.
 - `Allowlisted { root, leaf_count }`: a 32-byte Merkle root over leaves `(index, wallet,
   wallet_cap)`, 1..=65,536 leaves. Caps may be equal, tiered, or custom. Any positive commitment
-  counts; there is no minimum.
+  counts; a listed wallet never has a minimum on `blast_presale::blast_presale::commit_allowlisted`.
 
 Uncapped phase (`blast_presale::blast_presale::UncappedPhase`): it starts `starts_after_ms` into the window
 (must be below `duration_ms`; zero means from the start) and lifts wallet caps until the end.
@@ -703,13 +715,26 @@ in the `vesting_id` field of `blast_presale::events::RaiseAllocated`,
 
 #### Cancelling an unlaunched sale and refunds
 
-After the LP deadline anyone can call `blast_presale::blast_presale::request_cancellation`
-with the funded sale, version and clock while migration is unpaused. The first call emits
-`CancellationRequested` and starts a one-hour notice. Later calls never reset the timer.
-Anyone can call `cancel_unlaunched` with those same arguments once the hour passes and
-migration is unpaused. From 24 hours after the original deadline, it works even during a
-pause or without a request. The sale becomes `Cancelled`, emits `PresaleCancelled` and
-each participant can claim a full refund. All minted tokens stay locked in the cancelled sale forever.
+A funded sale nobody migrated by its LP deadline becomes refundable in one of two ways. Both end in
+`Cancelled` and emit `blast_presale::events::PresaleCancelled`; each participant can then claim a
+full refund.
+
+- After a notice, while migration is open (*anyone*). From the deadline on, call
+  `blast_presale::blast_presale::request_cancellation(presale, package_version, creation_policy,
+  clock)`. It emits `blast_presale::events::CancellationRequested` and starts a one-hour notice. One
+  hour later call `blast_presale::blast_presale::cancel_after_notice(presale, package_version,
+  creation_policy, clock)`. Repeating the request never moves a standing notice. If migration was
+  paused and reopened since the notice, the notice no longer stands
+  (`blast_presale::errors::ENoCancellationNotice`): request again, and a new full hour starts.
+- Unconditionally (*anyone*). From 24 hours after the deadline, call
+  `blast_presale::blast_presale::cancel_unlaunched(presale, package_version, clock)`. It needs no
+  notice and works during a pause.
+
+The cancelled sale still holds its whole token supply, which can never circulate.
+`blast_presale::blast_presale::retire_cancelled_supply(presale, package_version, currency)`
+(*anyone*, once), with the sale coin's `Currency<SaleToken>` mutable, burns it when the supply is
+burn-only, or sends it to `@0x0` when the supply is fixed, and emits
+`blast_presale::events::CancelledSupplyRetired`. Refunds work before and after it.
 `blast_presale::blast_presale::destroy_cap(presale, presale_cap)` (*cap holder*) then deletes the
 `PresaleCap`; a migrated sale's cap cannot be destroyed.
 
@@ -849,8 +874,11 @@ create is 1, commit is 2, migrate is 4. Pauses never expire; a paused call abort
 `blast_admin::blast_admin_events::Paused` and `blast_admin::blast_admin_events::Unpaused`, typed
 by `BLAST_PRESALE_PACKAGE`. `blast_presale::blast_presale::new` and
 `blast_presale::blast_presale::share` check the create bit, all three commitment paths the commit
-bit, and migration and cancellation notices the migrate bit. Cancellation during a pause
-requires the hard stop. Settlement, claims, refunds, partner payouts and owner proofs stay open.
+bit, and migration, cancellation notices and cancellation after a notice the migrate bit.
+`blast_presale::blast_presale::cancel_unlaunched` ignores every pause. Only
+`creation_policy::reopen` clears the migrate bit, because it records the time in the
+`creation_policy::MigrationReopenedKey` field; `creation_policy::unpause` refuses that bit with
+`blast_presale::errors::EMigrationReopeningRequired`. Settlement, claims, refunds, partner payouts and owner proofs stay open.
 
 `blast_presale::blast_presale::set_protocol_fees` remains immediate before the
 sale starts, but takes the live `FeePolicy`; every rate must be at or below
@@ -979,8 +1007,10 @@ All times are Unix milliseconds from `Clock`.
 - `blast_presale::blast_presale::settle`: from `now >= end_ms`, at any later time, or earlier once the sale can close
   early.
 - Migration: any time while `Funded`, including after the LP deadline, until someone cancels.
-- `blast_presale::blast_presale::cancel_unlaunched`: after the notice or at the 24-hour hard stop. The 7-day minimum means a funded
-  sale stays migratable for at least a week after its end.
+- `blast_presale::blast_presale::cancel_after_notice`: one hour after a notice given at or after the
+  LP deadline, counted from the last notice given since migration reopened.
+- `blast_presale::blast_presale::cancel_unlaunched`: from 24 hours after the LP deadline. The 7-day
+  minimum means a funded sale stays migratable for at least a week after its end.
 - Vesting starts at migration for recipients and at each claim for participants.
 - `blast_presale::blast_presale::set_partner` needs the policy's partner list to accept the
   partner now: added, and any removal's `acceptance_ends_at_ms` not yet reached.
@@ -1053,7 +1083,9 @@ positional struct wrapping one u64.
   next notice. An admission becomes active only when applied into `members`, which preserves the
   applied notice. `partners` is a `blast_partners::partner_list::PartnerList` whose
   `acceptance_ends_at_ms` table maps each partner's ID to the time it stops being accepted (the
-  maximum u64 while accepted).
+  maximum u64 while accepted). A `creation_policy::NoVaultKey` dynamic field exists for each venue
+  type that creates no vault, and `creation_policy::MigrationReopenedKey` holds the time migration
+  last reopened.
 - The sale's `Vault` (terms, fee split, Blast's share, balances, positions): vault guide.
 - `Vesting<T>`: `balance`, `beneficiary`, `start_ms`, `cliff_ms`, `period_ms`, `periods`,
   `released`.
@@ -1075,6 +1107,10 @@ except `blast_presale::blast_presale::PresaleCreated`, which stays beside the sa
 | Migrate | `blast_core::blast_core_events::ProtocolFeesPaid` (unpartnered, when Blast's fees are not both zero), `blast_presale::events::RaiseAllocated` (per raise recipient), `blast_presale::events::RecipientAllocated` (per token recipient), `blast_presale::events::PresaleMigrated`, then the venue's and the vault's events (`blast_vault_events::VaultCreated`) | Blast's payment (`origin` is the sale, `meme_amount` its tokens, `quote_amount` its Quote, `treasury` the payee); payouts with `vesting_id`; `venue` and LP amounts; the vault and its sealed terms. |
 | Partner pay | `blast_partners::blast_partners::PartnerPaid` (per asset with a positive cut), `blast_core::blast_core_events::ProtocolFeesPaid` | The partner's cut of each asset (`partner_meme_amount`, `partner_quote_amount`) and Blast's rest. |
 | Claim | `blast_presale::events::Claimed` | `tokens`, `quote_refund`, `remaining_participants`, `vesting_id`. |
+| Cancel | `blast_presale::events::CancellationRequested` (`requested_at_ms`), `blast_presale::events::PresaleCancelled` | Start of the one-hour notice; the sale became refundable. |
+| Retire | `blast_presale::events::CancelledSupplyRetired` | `amount` of the sale token left custody; `burned`, or sent to `@0x0`. |
+| Reopen | `blast_presale::events::MigrationReopened` | `reopened_at_ms`; earlier cancellation notices no longer stand. |
+| Venue kind | `blast_presale::events::VenueVaultSet` | Typed by the venue; `creates_vault`. |
 | Partner list | `blast_partners::partner_list::PartnerAdded`, `blast_partners::partner_list::PartnerRemoved` | `parent` is the `CreationPolicy`'s ID. |
 | Quote list | `blast_presale::events::QuoteAllowed` | Typed by the Quote; `allowed`. |
 | Vesting | `VestingCreated`, `VestingClaimed` (from `blast_fun_vesting`) | Schedule terms and releases. |
@@ -1114,7 +1150,8 @@ maps each code to its name. Common ones by flow:
   `blast_presale::errors::EUnseedablePrice`. A PTB that leaves the `VenueTicket` or the
   `PresaleInitializer` unconsumed fails at its end with Sui's unused-value error, not a Move abort.
 - Partner: `blast_partners::errors::EPartnerNotAccepted` from `blast_partners::partner_list`.
-- Share: `blast_presale::errors::EInvalidLifecycle` (already shared); `blast_presale::errors::EInvalidWindow`.
+- Share: `blast_presale::errors::EUnprovenAllowlist` (call `prove_allowlist` first);
+  `blast_presale::errors::EInvalidLifecycle` (already shared); `blast_presale::errors::EInvalidWindow`.
 - Commit: `blast_presale::errors::EPresaleNotStarted`, `blast_presale::errors::EPresaleEnded` (check the window); `blast_presale::errors::EZeroCommitment`;
   `blast_presale::errors::EWrongEligibilityPolicy` (wrong commit function for the policy); `blast_presale::errors::EInvalidEligibilityProof`
   (wrong index, cap, proof, sender, or a different cap than the wallet's first commit);
@@ -1131,7 +1168,11 @@ maps each code to its name. Common ones by flow:
   sale's partner, or a sale without one).
 - Claim: `blast_presale::errors::EInvalidLifecycle` (not `Migrated`/`Cancelled`); `blast_presale::errors::ENoCommitment` (never committed or
   already claimed).
-- Cancel: `blast_presale::errors::ELiquidityDeadlineNotReached`; `blast_presale::errors::EInvalidLifecycle` (not `Funded`).
+- Cancel: `blast_presale::errors::ELiquidityDeadlineNotReached` (the deadline, the hour, or the day
+  has not passed); `blast_presale::errors::ENoCancellationNotice` (request one, again if migration
+  reopened since); `blast_presale::errors::EInvalidLifecycle` (not `Funded`).
+- Retire: `blast_presale::errors::ESupplyAlreadyRetired`; `blast_presale::errors::EInvalidLifecycle`
+  (not `Cancelled`).
 - Cap and owner: `blast_presale::errors::EWrongPresaleCap` (`prove_owner`, `destroy_cap`);
   `blast_presale::errors::EInvalidLifecycle` on `destroy_cap` before cancellation;
   `blast_core::errors::EWrongOwner` (proof presented to another sale's vault);
@@ -1140,7 +1181,9 @@ maps each code to its name. Common ones by flow:
   then `blast_presale::errors::EPresaleStarted`, `blast_presale::errors::EProtocolFeesIncreased` (a shared sale's override raises a rate),
   `blast_presale::errors::EAboveFeePolicy`, `blast_presale::errors::EProtocolFeesUnchanged`, `blast_presale::errors::EInvalidFees`,
   `blast_presale::errors::EAllowanceUnchanged` (Quote already in that state), `blast_presale::errors::EInvalidVenue`,
-  `blast_presale::errors::EUnguardedDelay`, `blast_partners::errors::EUnchanged` (partner already
+  `blast_presale::errors::EQuoteSymbolTooLong` (a Quote symbol over 32 bytes, which Bluefin rejects),
+  `blast_presale::errors::EUnguardedDelay`,
+  `blast_presale::errors::EMigrationReopeningRequired`, `blast_partners::errors::EUnchanged` (partner already
   accepted, or its removal already pending); pause, unpause and upgrade aborts are the generic
   administration's (admin guide).
 - Delayed administration (policy fees, venue admission, upgrades): Blast admin's
@@ -1184,13 +1227,14 @@ maps each code to its name. Common ones by flow:
   delays the schedule.
 - The minimum commitment applies to a wallet's running total; top-ups below it are fine.
 - `min_commitment × max_participants` must reach the raise; size the policy before creating.
-- A cancelled sale's tokens are locked forever and its supply is already fixed or burn-only; the
-  coin type cannot run another sale.
+- A cancelled sale's tokens never circulate and its supply is already fixed or burn-only; the coin
+  type cannot run another sale.
 - Outright raise recipients and Quote fee recipients receive owned payout credits at
   migration or settlement. They withdraw separately. Individual participant refunds and
   vesting claims still require an eligible coin recipient.
-- During an Anyone phase all commitment routes use that phase's minimum and participant
-  limit. The exception for filling the last hard-cap remainder still applies.
+- During an Anyone phase every route uses that phase's participant limit, and every route except
+  `blast_presale::blast_presale::commit_allowlisted` its minimum: a listed wallet may still commit
+  any positive amount. The exception for filling the last hard-cap remainder still applies.
 - `Committed` has no wallet field; take the wallet from the transaction sender.
 
 ### Vendor venues: the Aftermath DAO-pool presale
@@ -1207,8 +1251,10 @@ sale's `Migration` (`blast_core::errors::EWrongVenue` otherwise); the venue rece
 pool in the same call. `blast_presale::blast_presale::migrate` pays Blast, raise recipients, and
 token recipients exactly as for every other venue. Blast must first admit the witness with
 `creation_policy::schedule_venue`; removing it later never blocks existing sales. A venue creates a
-vault only if the vault's `VaultRegistry` admits it; a vendor sale without a vault has no Blast LP
-fees, no holder-reward rounds, and no owner claims. Every other sale rule (eligibility, claims,
+vault only if the vault's `VaultRegistry` admits it. Blast marks a venue that creates none with
+`creation_policy::set_venue_creates_vault` (`VenueAdmin`), before admitting it: its sales then state
+no Blast LP-fee rate and take no fee split and no partner, and have no holder-reward rounds and no
+owner claims. Every other sale rule (eligibility, claims,
 refunds, LP deadline, the seed-price check) applies unchanged.
 
 #### `blast_aftermath_dao_presale`
@@ -1247,12 +1293,13 @@ holds the sale token's sealed `TreasuryCap`), one PTB:
    and fees are the module's constants, so it records no tier.
 3. `blast_presale::blast_presale::new` with the sealed `TreasuryCap` and the ticket, as for any
    sale. The `CreationPolicy` must admit the vendor's `Venue`.
-4. The `blast_presale::blast_presale` setters as for any sale, including the optional
-   `blast_presale::blast_presale::set_partner`. The sale's LP-fee split never applies, because no
-   vault exists.
+4. The `blast_presale::blast_presale` setters as for any sale, except
+   `blast_presale::blast_presale::set_fee_split` and `blast_presale::blast_presale::set_partner`,
+   which abort because no vault exists to pay them.
 5. `blast_presale::blast_presale::finalize`, the optional
    `blast_presale::blast_presale::set_protocol_fees(...)` (which needs Blast's presale `FeeAdmin`
-   signed in within the same transaction), then `blast_presale::blast_presale::share`.
+   signed in within the same transaction), `blast_presale::blast_presale::prove_allowlist` for an
+   allowlisted sale, then `blast_presale::blast_presale::share`.
 
 Migrate (*anyone*, while `Funded`), one PTB:
 
@@ -1414,6 +1461,8 @@ vaults), which must also list each product's package witness, for launches
 | `blast_migrators::cetus::prepare`, `blast_migrators::bluefin::prepare` | holder of the coin's sealed `TreasuryCap<Meme>` (the creator), in the sale's creation PTB |
 | `blast_migrators::cetus::migrate`, `blast_migrators::bluefin::migrate` | anyone, with the `Migration` the product's `migrate` returned in the same PTB |
 | `blast_migrators::cetus::collect_fees`, `blast_migrators::bluefin::collect_fees` | anyone |
+| `blast_migrators::cetus::collect_reward`, `blast_migrators::bluefin::collect_reward` | anyone |
+| `blast_migrators::cetus::readiness`, `blast_migrators::bluefin::readiness` | anyone; only a product's delayed venue recovery uses the result |
 | `blast_migrators::cetus::settle_and_apply_fee_split`, `blast_migrators::bluefin::settle_and_apply_fee_split` | anyone, once the vault's proposed split is ready |
 | `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin` |
 | `blast_migrators::cetus::buyback_and_burn`, `blast_migrators::bluefin::buyback_and_burn` | Blast admin: `blast_core::blast_domain::BuybackAdmin` |
@@ -1475,7 +1524,8 @@ each package checks only its own version.
 `SealedTreasuryCap<Meme>` (owned, by mutable reference), the product's `VenueAdmission` of this
 venue (a value from an earlier command of the same PTB), and `tick_spacing: u32`. It:
 
-1. Checks that Cetus registers a fee rate for `tick_spacing` (Cetus aborts otherwise).
+1. Checks that Cetus registers a fee rate for `tick_spacing` (Cetus aborts otherwise) and that
+   Cetus allows both coins (`blast_migrators::errors::ECoinDenied`).
 2. Borrows the treasury cap from its seal with the admission (core guide: a wrong product or a
    wrong venue aborts there), mints the Meme type's single Cetus `PoolCreationCap` from it, and
    registers the pair at `tick_spacing`. Cetus aborts if it refuses the pair there.
@@ -1488,6 +1538,10 @@ venue (a value from an earlier command of the same PTB), and `tick_spacing: u32`
 After this, only that cap (or Cetus's pool-manager role) can create the pair's Cetus pool at that
 tick spacing, so no buyer can pre-create the migration pool at a price of their choosing. The fee
 rate is whatever Cetus registers for the tick spacing.
+
+`prepare` cannot tell whether a pool for the pair already exists, because Cetus's own lookups abort
+when there is none. Only `migrate` establishes that. Cetus can also deny a coin after `prepare`.
+In both cases the sale stays ready to migrate and its recovery path applies.
 
 #### Prepare a coin on Bluefin (creator, inside the sale's creation PTB)
 
@@ -1553,11 +1607,28 @@ Bluefin pools always have Meme as coin A: `Pool<Meme, Quote>`.
    `PackageVersion`, `Treasury`, the `Coin<SUI>` fee (by value), and `Clock`.
 
 The call redeems the hand-off and uses the prepared tier. When a recovered launch has no
-Bluefin record, the tier is spacing 60 and fee rate 3,000. Both symbols must fit 32 bytes.
-The pool uses both symbols and empty icons. Before opening the full-range position, Blast
+Bluefin record, the tier is spacing 60 and fee rate 3,000.
+The pool uses the first 32 bytes of each symbol and empty icons, so a long symbol never blocks a
+migration. Before opening the full-range position, Blast
 sets the pool manager to `0x0`. The caller retains no manager authority. The position and
-residuals follow the vault terms. External reward emissions for locked positions and auto-LP
-are forfeited on both venues. Do not fund those rewards.
+residuals follow the vault terms.
+
+#### State a venue's readiness (anyone, for a delayed venue recovery)
+
+A launch's `VenueAdmin` can move a graduated launch to another venue after a notice (launchpad
+guide). The launchpad takes a `blast_core::migration::VenueReadiness<Meme, Quote>` from that venue,
+in the same PTB, so a venue that cannot take the coin is refused before the notice starts.
+
+- Cetus: `blast_migrators::cetus::readiness`, type arguments `<Meme, Quote, CoinA, CoinB>` with the
+  coins in Cetus's order, takes the migrators `PackageVersion`, `VenueConfig`, Cetus `GlobalConfig`,
+  and Cetus `Pools` (mutable). It aborts with `blast_migrators::errors::EVenueNotPrepared` unless
+  the coin was prepared on Cetus at creation and Cetus still holds that reservation, and with
+  `blast_migrators::errors::ECoinDenied` when Cetus denies a coin. A sale that started on another venue
+  has no Cetus reservation, and can never get one.
+- Bluefin: `blast_migrators::bluefin::readiness<Meme, Quote>` takes only the migrators
+  `PackageVersion`. Bluefin needs no reservation.
+
+The value says the venue is ready now. It can be dropped, and it does not bind the venue later.
 
 #### Collect LP fees (anyone)
 
@@ -1586,6 +1657,27 @@ Order of operations:
 
 Collection never adds liquidity: the auto-LP share waits in the vault for `compound_auto_lp`
 below, so a venue refusing an add can never block collecting fees.
+
+#### Collect venue rewards (anyone)
+
+A venue can pay reward tokens to the liquidity in a pool. Call `collect_reward` once per reward
+token `Reward`; read the pool's reward list for the tokens it pays.
+
+- Cetus: `blast_migrators::cetus::collect_reward`, type arguments
+  `<Meme, Quote, CoinA, CoinB, Reward>`, with the `Vault<Meme, Quote>` (mutable), migrators
+  `PackageVersion`, vault `PackageVersion`, `Currency<Meme>` (mutable), Cetus `GlobalConfig`,
+  LP Burn `BurnManager`, Cetus `RewarderGlobalVault` (mutable), the vault's `Pool<CoinA, CoinB>`
+  (mutable), and `Clock`. It collects for the burned position and the auto-LP position.
+- Bluefin: `blast_migrators::bluefin::collect_reward`, type arguments `<Meme, Quote, Reward>`, with
+  the `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`,
+  `Currency<Meme>` (mutable), Bluefin `GlobalConfig`, the vault's `Pool<Meme, Quote>` (mutable), and
+  `Clock`.
+
+It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMismatch`), collects,
+and divides the whole amount with `blast_vault::vault::split_emission` (vault guide). Blast takes no
+share. A reward in the Meme or the Quote follows every route of the fee split. Of another token,
+address routes receive their parts and the owner claims the rest with
+`blast_vault::vault::claim_owner_emission`. The vault's current split applies when the call runs.
 
 #### Compound auto-LP (Blast admin: `AutoLpAdmin`)
 
@@ -1750,6 +1842,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 | the product's migration events | the product's `migrate`, earlier in the same PTB | recipients paid, Blast's one-time fees, pool amounts (product guides) |
 | `blast_vault_events::VaultCreated` | `migrate` | `vault_id`, `pool_id`, `position_id`, `liquidity`, the sealed `terms`, residual amounts; type arguments `<Meme, Quote, Venue>` |
 | `blast_vault_events::FeesCollected` | `collect_fees`, `settle_and_apply_fee_split` | gross amounts, Blast's cut, each route's amounts in route order |
+| `blast_vault_events::EmissionCollected` | `collect_reward` | type arguments `<Meme, Quote, Reward>`; the amount and each route's part in route order |
 | `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded` | `compound_auto_lp` | Cetus's auto-LP position; liquidity added and what still waits |
 | `blast_vault_events::BuybackBurned` | `buyback_and_burn` | `quote_spent`, `meme_burned`, burn Quote still waiting |
 | `blast_core::blast_core_events::ProtocolFeesPaid` | migration and collections on a vault without a partner | Blast's residuals and LP-fee cut paid to the treasury |
@@ -1764,14 +1857,15 @@ the same transactions.
 | Flow | Abort | Fix |
 | --- | --- | --- |
 | any | code 9 in `blast_admin::package_version` | call the current package ID of the migrators, product, or vault package |
-| Cetus prepare | Cetus aborts in its own modules | choose a tick spacing Cetus registers, for a pair it accepts |
+| Cetus prepare | Cetus aborts in its own modules; 7 `blast_migrators::errors::ECoinDenied` | choose a tick spacing Cetus registers, for a pair it accepts and coins it allows |
+| Cetus readiness | 6 `blast_migrators::errors::EVenueNotPrepared`, 7 `blast_migrators::errors::ECoinDenied` | recover on a venue that can take the coin; Bluefin needs no reservation |
 | Bluefin prepare | 3 `blast_migrators::errors::EInvalidTier`, then 4 `blast_migrators::errors::ESymbolTooLong` | tick spacing 1..=400, fee rate 1..=20,000; a Meme symbol of at most 32 bytes |
 | Cetus migrate, collect, buyback | 0 `blast_migrators::errors::EInvalidCoinOrder` (migrate), 2 `blast_migrators::errors::EWrongCoinPair` | pass the pool's coin order; `CoinA` and `CoinB` must be the sale's Meme and Quote |
 | migrate | `sui::dynamic_field` code 1 reading the tier; 8 `blast_core::errors::EWrongVenue` in `blast_core::migration` | call the migrate of the venue the sale stores, with that sale's `Migration` |
 | migrate | the product's own lifecycle or pause abort in its `migrate` (product guides) | wait until the sale is ready to migrate and its migration is unpaused |
 | migrate | 1 `blast_vault::errors::EUnadmittedVenue`, 33 `blast_vault::errors::EUnadmittedPackageWitness`, 4 `blast_vault::errors::EZeroLiquidity` (vault) | the venue and the product's package witness must be listed in `VaultRegistry`; the seed must give positive liquidity |
 | migrate | Cetus aborts when the pair's pool already exists or the tick spacing is no longer registered; Bluefin aborts on a wrong creation fee | the sale stays ready to migrate; pass the exact Bluefin fee |
-| collect, settle, buyback | 1 `blast_migrators::errors::EPositionPoolMismatch` in the venue's module | pass the vault's own pool |
+| collect fees or rewards, settle, buyback | 1 `blast_migrators::errors::EPositionPoolMismatch` in the venue's module | pass the vault's own pool |
 | settle and apply | 14 `ENoPending` or 13 `ENotReady` from Blast admin's `delayed` module | wait until the scheduled split is ready |
 | buyback | 7 `blast_vault::errors::EBuybackQuoteOutOfRange`, 8 `blast_vault::errors::EBuybackBelowMinimum`; Blast admin `EPaused` when the vault's admin bit is set | spend a positive amount up to the burn Quote; re-quote `min_meme_out` |
 
@@ -1793,6 +1887,7 @@ the same transactions.
   cannot be dropped, so the transaction aborts; pass it to the stored venue's `migrate`.
 - Forgetting the Bluefin pool-creation fee coin, or passing a different amount.
 - Expecting the burned Cetus position to grow: auto-LP goes to the second position.
+- Expecting `collect_fees` to collect a venue's reward tokens. Call `collect_reward` for each one.
 - Expecting a ready fee split to apply by itself. Someone must call `settle_and_apply_fee_split`.
 - Calling an old package ID after an upgrade.
 
@@ -1858,10 +1953,11 @@ venue's calls, and call the owner, round, and payout functions on it directly.
 
 ### Objects and authority
 
-- `blast_vault_package::VaultRegistry` (shared singleton) lists the admitted witness types: the
-  venues that may create vaults and the issuers whose sealed terms they may use (the launchpad's
-  and the presale's package witnesses). A witness is admitted by its type, which only its own module
-  can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
+- `blast_vault_package::VaultRegistry` (shared singleton) keeps two lists of admitted witness types:
+  the venues that may create vaults, and the issuers whose sealed terms they may use (the launchpad's
+  and the presale's package witnesses), a `DelayedSet` under `blast_vault_package::IssuersKey` on the
+  registry. An admission to one list never counts for the other. A witness is admitted by its type,
+  which only its own module can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
   terms from its caller.
 - `blast_vault::vault::Vault<Meme, Quote>` (shared, one per migrated sale) holds the position under
   the venue's key, the terms the sale sealed (`blast_core::migration::VaultTerms`), the fee split
@@ -1875,14 +1971,16 @@ venue's calls, and call the owner, round, and payout functions on it directly.
   creator-authority holder in the same PTB. A vault accepts it only for its own sale and package
   witness.
 
-Blast admins hold these roles: `VenueAdmin` admits and removes venue and package witnesses; `FeeAdmin` changes Blast's
+Blast admins hold these roles: `VenueAdmin` admits and removes venues
+(`blast_vault_package::schedule_witness`) and issuers (`blast_vault_package::schedule_issuer`); `FeeAdmin` changes Blast's
 per-vault share; `RewardsAdmin` schedules rounds and settles gas reserves; `BuybackAdmin` spends
 the burn route's Quote on buybacks; `CancelAdmin` cancels any pending change.
 
 ### Lifecycle
 
 1. A venue creates the vault with `blast_vault::vault::new`, unshared, from terms the sale sealed.
-   It aborts unless the venue's witness and the terms' sealing witness are both admitted. Blast's
+   It aborts unless the venue's witness is an admitted venue and the terms' sealing witness an
+   admitted issuer. Blast's
    share is at most 3,000 basis points per asset because `migration::vault_terms` refuses to seal
    more.
 2. The venue attaches its position and shares the vault with
@@ -1891,7 +1989,8 @@ the burn route's Quote on buybacks; `CancelAdmin` cancels any pending change.
    even if another venue is admitted. The position key can be attached only once: re-sharing with the
    bound venue aborts on the existing key, and another venue aborts before attaching anything or
    emitting an event.
-3. Each fee collection through the venue calls `blast_vault::vault::split_fees`.
+3. Each fee collection through the venue calls `blast_vault::vault::split_fees`, and each collection
+   of a venue's reward token calls `blast_vault::vault::split_emission`.
 4. Holder-reward rounds are scheduled, published, claimed, and closed (see Flows).
 
 The current code exposes no vault closure or position withdrawal. Upgrade authorities can
@@ -1911,10 +2010,20 @@ it for PTB calls; direct Move callers forward their context.
    owner residual, and emits `blast_vault_events::OwnerBalancesClaimed`. Transfer or use both coins
    in the same PTB.
 
+#### Claim the owner's part of a venue reward
+
+A venue can pay reward tokens to the vault's liquidity, and anyone collects them with the venue's
+`collect_reward` (migrators guide). When the token is neither the Meme nor the Quote, the owner's
+part waits in the vault. For each such token `Reward`, get an `OwnerProof` and call
+`blast_vault::vault::claim_owner_emission<Meme, Quote, Reward>` with the vault (shared), the proof,
+and the package version. It returns a `Coin<Reward>` with everything waiting and emits
+`blast_vault_events::OwnerEmissionClaimed`. Transfer or use the coin in the same PTB.
+
 #### Change the fee split (owner)
 
 1. Get an `OwnerProof`, then call `blast_vault::vault::schedule_fee_split` with the proposed
-   `blast_core::fee_split::FeeSplit` and the `Clock` (`0x6`). It is ready after a fixed 48-hour
+   `blast_core::fee_split::FeeSplit` and the `Clock` (`0x6`). Name only accounts that can sign in
+   address routes: their Quote arrives as a `PayoutCredit` its owner withdraws. It is ready after a fixed 48-hour
    notice.
 2. Once ready, the venue settles fees under the current split and applies the new one with
    `blast_vault::vault::apply_fee_split`, so every fee follows the split it accrued under. Integrators
@@ -1932,7 +2041,9 @@ cut is paid to the treasury during each collection.
 #### Claim a holder reward
 
 1. Read the round's leaf for your address from Blast's published allocation: the index, the
-   beneficiary, the Meme and Quote amounts, and the proof (a list of 32-byte siblings).
+   beneficiary, the Meme and Quote amounts, and the proof (a list of 48-byte tree entries). A round
+   version 1 published, whose object has no `blast_vault::holder_rewards::SumTreeKey` field, takes
+   32-byte siblings instead.
 2. Call `blast_vault::holder_rewards::claim` with the round (shared), the package version, those
    values, and the `Clock`. Anyone may relay a claim; the coins always go to the committed
    beneficiary. It emits `blast_vault_events::RewardClaimed`.
@@ -1943,12 +2054,31 @@ At or after its claim deadline, anyone calls `blast_vault::holder_rewards::close
 round, the package version, its vault, and the `Clock`. Every unclaimed balance and any unsettled gas
 reserve returns to the vault's holder rewards, and `blast_vault_events::RoundClosed` is emitted.
 
+#### Schedule a round (Blast admin: `RewardsAdmin`)
+
+A round commits a Merkle-sum tree, so its root fixes every allocation, how many there are, and what
+they add up to. `docs/vectors/holder-rewards.json` is a worked example.
+
+1. Hash each leaf as `blast_core::merkle::leaf` with the domain `blast-holder-rewards-v3` over the
+   BCS of the vault ID, round number, index, beneficiary, Meme amount, and Quote amount.
+2. Form each node's 48-byte entry: its 32-byte digest, then the Meme and the Quote allocated below
+   it, each a little-endian u64. A parent's digest is `blast_core::merkle::node` over its two
+   children's entries, and its amounts are their sums. A node without a right neighbour pairs with
+   48 zero bytes. The root is the top node's 32-byte digest.
+3. Call `blast_vault::holder_rewards::schedule_proven_round` with the round's terms and the last
+   leaf: its beneficiary, its two amounts, and its proof. It aborts with `round_mismatch` unless the
+   root commits exactly the stated leaf count, Meme, and Quote, so a published round can always pay
+   every leaf.
+
+`blast_vault::holder_rewards::schedule_round` always aborts with `unproven_round`.
+
 #### Publish a scheduled round
 
 Once a scheduled round's notice has passed, anyone calls
 `blast_vault::holder_rewards::publish_round` with the vault, the package version, the treasury, and
 the `Clock`. It reserves the round's budget from the vault, opens claims for the scheduled window,
-shares the `Round`, and emits `blast_vault_events::RoundPublished`.
+shares the `Round`, and emits `blast_vault_events::RoundPublished`. A round left scheduled by
+version 1 was never checked and aborts with `unproven_round`; schedule it again.
 
 ### Economics
 
@@ -1958,6 +2088,11 @@ shares the `Round`, and emits `blast_vault_events::RoundPublished`.
 - Address routes are paid at once. Owner, auto-LP, and holder-reward routes accrue in the vault.
   The burn route's Meme is burned when the supply is burn-only, or sent to `0x0` when it is
   fixed; its Quote is kept for buybacks.
+- A venue reward is divided whole over the same fee split: Blast takes no share. In the Meme or the
+  Quote it follows every route as a fee would. Of any other token, address routes receive their
+  parts as credits, and the parts of the owner, auto-LP, holder-reward, and burn routes go to the
+  owner, because the vault can compound, distribute, and burn only its own pair. The split applied
+  when the reward is collected decides, so collect before applying a new split.
 - Migration residuals go to Blast or the owner, as the sale's terms say.
 - A round's gas reserve is at most 10% of its Quote budget. It is reimbursed to the treasury once,
   measured and capped, with `blast_vault::holder_rewards::settle_gas_reserve` (Blast admin:
@@ -1965,10 +2100,10 @@ shares the `Round`, and emits `blast_vault_events::RoundPublished`.
 
 ### Time rules
 
-- Witness admissions start at zero notice, so Blast lists its products and venues at launch while
-  the package is still paused; Blast then raises the notice before unpausing. Afterwards each
-  admission and notice change waits the applied notice. Removing a witness takes effect at once:
-  a removed venue creates no more vaults, and a removed package witness's sales can no longer migrate.
+- Both admission lists start at zero notice, so Blast lists its products and venues at launch while
+  the package is still paused; Blast then raises both notices before unpausing. Afterwards each
+  admission and notice change waits its own list's applied notice. Removal takes effect at once:
+  a removed venue creates no more vaults, and a removed issuer's sales can no longer migrate.
 - Fee-split and Blast-share changes always wait 48 hours; no call changes that notice.
 - A round waits the vault's round notice, 2 hours at creation, before anyone may publish it.
 - Claims are open while the clock is before the deadline; a round closes at or after it.
@@ -1976,15 +2111,22 @@ shares the `Round`, and emits `blast_vault_events::RoundPublished`.
 ### Pause
 
 The package is published fully paused. The admin pause bit stops Blast-share changes, buybacks,
-round scheduling and publication, fee collection and settlement of a new split. Existing
+round scheduling and publication, fee and reward collection and settlement of a new split. Existing
 rounds can settle their gas reserve once. Venue admission, owner claims, partner payouts,
 holder claims, round closing and cancellations remain available. Address routes deliver
 Quote as an owned payout credit. Owner and holder claims retain their individual flow.
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
-nonzero witness admission notice and a nonzero core `blast_core::blast_treasury::Treasury` notice,
+nonzero admission notice on both lists and a nonzero core `blast_core::blast_treasury::Treasury` notice,
 with no pending admission or change to zero; it takes the `Treasury` beside the registry.
 
 ### Upgrades and immutability
+
+The registry the first release published keeps venues and issuers on one list. After the upgrade to
+version 2 a `VenueAdmin` calls `blast_vault_package::separate_issuers` once, with the launchpad's and
+the presale's package witnesses as type arguments: both move to the new issuer list at once, with the
+same applied notice. Until then the one list answers both checks, so migrations keep working, and
+every `blast_vault_package::schedule_issuer` and other issuer call aborts with `issuers_not_separated`.
+A second call aborts with `issuers_separated`.
 
 The vault is upgradeable through `blast_admin`'s generic administration and is to be made
 immutable after its audit. An `UpgradeAdmin<BLAST_VAULT_PACKAGE>` schedules that with
@@ -2024,6 +2166,9 @@ the `UpgradeCap`; no later upgrade or repair is possible.
   it is sent to `0x0` instead. Both supply states are final, so an indexer reads the
   currency's supply state once to tell the two apart.
 - `blast_vault_events::OwnerBalancesClaimed`: the owner's payout.
+- `blast_vault_events::EmissionCollected`: one venue reward, with its token as the third type
+  argument, the amount, and each route's part in route order.
+- `blast_vault_events::OwnerEmissionClaimed`: the owner's payout of one venue reward.
 - `blast_vault_events::RoundPublished`, `blast_vault_events::RewardClaimed`,
   `blast_vault_events::GasReserveSettled`, `blast_vault_events::RoundClosed`: rounds.
 
@@ -2036,12 +2181,14 @@ the `UpgradeCap`; no later upgrade or repair is possible.
   `EFieldAlreadyExists` error. Use the existing vault through its venue's calls.
 - A venue's buyback or auto-LP return: `wrong_vault` for another vault's receipt,
   `returned_exceeds_taken` when it returns more than it took.
-- Owner claim with nothing accrued: `nothing_to_claim`. A proof for another sale or package
+- Owner claim with nothing accrued, of fees or of one venue reward: `nothing_to_claim`. A proof for another sale or package
   aborts in `blast_core::owner_proof`.
 - Holder claim: `claims_closed` past the deadline, `invalid_index`, `already_claimed`,
   `invalid_beneficiary` for `0x0`, `empty_claim` for zero amounts, and `invalid_proof` when any
   leaf value or the proof is wrong.
 - Closing a round early: `claims_still_open`; with another vault: `wrong_vault`.
+- Scheduling: `round_mismatch` when the last leaf does not prove the root's leaf count and totals,
+  `unproven_round` from the retired `blast_vault::holder_rewards::schedule_round`.
 - Publishing: the scheduled round's notice must have passed, the treasury must still be the one it
   expected (`treasury_changed`), and the vault must still hold its budget
   (`insufficient_budget`).
@@ -2069,6 +2216,9 @@ to `0x0` when it is fixed.
 
 **Do claims stop when Blast pauses the vault package?** No. Holder claims, owner claims, gas settlement
 and round closing stay available. Collection waits for unpause.
+
+**Can a round promise more than it holds?** No. Scheduling proves that the root's allocations add up
+to exactly the funded budget.
 
 **What happens to unclaimed rewards?** At the deadline anyone closes the round and they return to
 the vault's holder rewards for later rounds.
@@ -2117,7 +2267,9 @@ product and transaction since anyone can issue a credit from their own balance.
   `blast_core::constants::max_vesting_duration_ms` (2^63 ms). All four are public compile-time
   macros.
 - A `payout::Recipient`, built with `payout::recipient`, is a nonzero destination address and
-  optional `payout::VestingTerms` (from `payout::vesting_terms`); the zero address aborts.
+  optional `payout::VestingTerms` (from `payout::vesting_terms`); the zero address aborts. Name an
+  account that can sign: an outright Quote payout arrives as a `PayoutCredit` its owner must
+  withdraw, and the chain cannot tell an account from an object address.
   `payout::pay_or_vest` pays an amount to a recipient as a coin or, when it vests, locks the amount
   in an irrevocable, shared `blast_fun_linear_vesting::Vesting` schedule that starts at the payout
   and returns its ID. A zero amount sends and locks nothing. Each product keeps its own recipient
@@ -2129,7 +2281,9 @@ product and transaction since anyone can issue a credit from their own balance.
 
 `fee_split::FeeSplit` is a list of up to 20 routes summing to 10,000. Each route has a positive
 share and a `fee_split::Destination`: an address, the vault's owner, auto-LP, holder rewards, or
-burn. No address and no special kind appears twice. `fee_split::apportion` divides one collection
+burn. An address route must name an account that can sign, because its Quote arrives as a
+`PayoutCredit`; `fee_split::address_destination` rejects only the zero address. No address and no
+special kind appears twice. `fee_split::apportion` divides one collection
 across the routes in order.
 
 ### Protocol fees, partners, and the treasury
@@ -2143,15 +2297,29 @@ owner authority.
 `protocol_fees::take_cut` moves Blast's rounded-up cut of a fee into it. A ledger is bound at
 creation to the partner its sale named, or to none. `protocol_fees::pay` pays everything to the
 treasury and aborts when a partner is bound; `protocol_fees::pay_with_partner` first pays that
-partner its cut of each asset through `blast_partners::blast_partners::pay`, then the treasury the
-rest. Both emit `blast_core_events::ProtocolFeesPaid`; an empty ledger sends and emits nothing. Products expose these payouts as calls anyone
+partner its cut of each asset, then the treasury the rest. Both emit `blast_core_events::ProtocolFeesPaid`; an empty ledger sends and emits nothing. Products expose these payouts as calls anyone
 may make. `protocol_fees::balances`, `protocol_fees::package_witness`, `protocol_fees::origin`, and
 `protocol_fees::partner_id` read a ledger. `protocol_fees::destroy` deletes one that holds nothing
 and aborts while any fee is held, so it must be paid out first.
 
-`blast_treasury::Treasury` is a shared singleton holding the address Blast's fees go to. A Blast
-admin with `blast_domain::TreasuryAdmin` schedules a new address with
-`blast_treasury::schedule_destination`; anyone applies it with `blast_treasury::apply_destination`
+A partner is paid when a ledger settles, never inside each trade or collection. Settlement applies
+the partner share in force at that moment to the ledger's whole balance, and the ledger records no
+rate. A share change therefore re-prices every fee not yet paid, including fees earned under the
+earlier share: with 100 SUI unpaid, a share that rises from 20% to 50% before anyone settles pays
+the partner 50 SUI, and one that falls from 50% to 20% pays it 20 SUI. Blast's own rate is
+different: it is fixed when each fee accrues. Share changes are announced seven days ahead, and
+settling is open to anyone, so a partner or Blast that wants the current share settles each ledger
+before the change applies.
+
+`blast_treasury::Treasury` is a shared singleton holding the address Blast's fees go to. A new
+address first signs `blast_treasury::accept_destination` (*anyone*, for its own address), which
+emits `blast_core_events::TreasuryDestinationAccepted` and by itself changes nothing;
+`blast_treasury::is_destination_accepted` reads it. A Blast
+admin with `blast_domain::TreasuryAdmin` then schedules that address with
+`blast_treasury::schedule_destination`, which consumes the acceptance and aborts with
+`blast_core::errors::EDestinationNotAccepted` (code 15) without one. Only a change that keeps the
+current address, such as a new notice, needs no acceptance. The destination must be an account that
+can sign, because Quote fees arrive as a `PayoutCredit` its owner withdraws. Anyone applies it with `blast_treasury::apply_destination`
 once its notice has passed (48 hours from publication); a Blast admin with
 `blast_domain::CancelAdmin` cancels it with `blast_treasury::cancel_destination`. Read the current
 address with `blast_treasury::destination`, the notice the next change waits with
@@ -2245,6 +2413,13 @@ as `blake2b256(0x00 || domain || payload)` with `blast_core::merkle::leaf`, wher
 purpose names its own domain string; internal nodes hash as `blake2b256(0x01 || left || right)`;
 an odd node at any level is its own sibling. Malformed roots, digests, or siblings,
 an empty tree, an index outside it, or a proof of the wrong depth return false instead of aborting.
+
+`blast_core::merkle::commits_to_width` proves that a root has exactly a claimed number of leaves.
+It takes the last leaf's digest and proof, and returns true only when that leaf really is the last
+one: at each level the last node is its own sibling when the level is odd and has a different left
+sibling when it is even. An all-zero root, or any other value that is not a tree's digest, has no
+leaf to open and never passes. A package that stores a root beside a leaf count checks this before
+it relies on the pair.
 
 ### Roles
 
@@ -2714,6 +2889,13 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 37 | `EAboveFeePolicy` | A sale fee override cannot exceed the currently applied fee policy. |
 | 38 | `EProtocolFeesIncreased` | A shared sale's fee override may only keep or lower each of its rates. |
 | 39 | `EQuoteCurrencyRequired` | Adding a Quote requires the corresponding currency object. |
+| 40 | `EUnprovenAllowlist` | An allowlisted sale must prove that its root commits exactly its leaf count before it is shared. |
+| 41 | `ENoCancellationNotice` | The sale has no cancellation notice given since migration last reopened. |
+| 42 | `EMigrationReopeningRequired` | Only the reopening call clears the migration pause, because it records the time, and it needs that bit. |
+| 43 | `EFeeSplitAlreadySet` | The LP-fee split is set once, and a sale whose venue creates no vault starts with its own. |
+| 44 | `EVenueCreatesNoVault` | A sale whose venue creates no vault cannot name a partner. |
+| 45 | `ESupplyAlreadyRetired` | The cancelled sale holds no tokens left to retire. |
+| 46 | `EQuoteSymbolTooLong` | A Quote symbol must fit the 32 bytes every venue accepts. |
 
 ### `blast_presale::blast_presale`
 
@@ -2724,8 +2906,13 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 #### Types
 
 ```move
-/// First unpaused notice after the LP deadline. Nobody may restart it.
+/// Dynamic-field name for the time of the standing cancellation notice. Only a notice older than
+/// migration's last reopening may be given again.
 public struct CancellationNotice() has copy, drop, store;
+
+/// Dynamic-field name marking an allowlisted sale whose root was proven to commit exactly its leaf
+/// count. `share` consumes it.
+public struct ProvenAllowlist() has copy, drop, store;
 
 /// Shared singleton every presale's object ID derives from, so a client finds a coin's one sale
 /// from the coin type alone.
@@ -2829,7 +3016,7 @@ public struct Commitment has copy, drop, store {
 /// consumes it, so every sale is finalized in the transaction whose `new` checked the creation
 /// policy and snapshotted Blast's rates. `finalize` validates the settings together; the supply,
 /// token allocations, raise, windows, eligibility policy, and the vault's LP-fee split must all be
-/// set.
+/// set. `new` sets the split itself for a venue that creates no vault.
 public struct PresaleInitializer<phantom SaleToken, phantom Quote> {
     treasury_cap: TreasuryCap<SaleToken>,
     venue: TypeName,
@@ -2863,8 +3050,9 @@ public struct PresaleInitializer<phantom SaleToken, phantom Quote> {
 /// If the raise is missed, every commitment
 /// is refunded. Anyone may migrate a funded sale until it is cancelled; once LP
 /// is still unmigrated at its deadline, anyone may cancel it so every
-/// commitment becomes refundable. Under participant vesting, each claim locks the
-/// participant's tokens in its own schedule instead of paying them out.
+/// commitment becomes refundable. A cancelled sale's tokens never reach circulation: anyone may
+/// then retire all of them with `retire_cancelled_supply`. Under participant vesting, each claim
+/// locks the participant's tokens in its own schedule instead of paying them out.
 public struct Presale<phantom SaleToken, phantom Quote> has key {
     id: UID,
     presale_cap_id: ID,
@@ -2918,7 +3106,8 @@ public fun open_eligibility(
     min_commitment: u64,
 ): EligibilityPolicy
 
-/// Creates one allowlist policy whose leaves are `(index, wallet, wallet_cap)`.
+/// Creates one allowlist policy whose leaves are `(index, wallet, wallet_cap)`. `prove_allowlist`
+/// must prove that `root` commits exactly `leaf_count` leaves before the sale is shared.
 public fun allowlisted_eligibility(root: vector<u8>, leaf_count: u64): EligibilityPolicy
 
 /// Lifts wallet caps for eligible wallets `start_delay_ms` into the window.
@@ -2934,7 +3123,8 @@ public fun uncapped_for_anyone(
 
 /// One recipient's share in BPS of the supply or the raise, paid or vested at migration as
 /// `recipient` says. Presale creation validates each list of shares under that list's own rules
-/// and error.
+/// and error. A recipient never changes once the sale exists, so name only an account that can
+/// sign: it must spend what it is paid, claim its vesting, and withdraw any Quote credited to it.
 public fun recipient_share(
     recipient: blast_core::payout::Recipient,
     bps: blast_core::bps::Bps,
@@ -2950,6 +3140,10 @@ public fun recipient_share(
 /// A venue in this or any other package issues tickets sealed by its own witness, which only its
 /// defining module can construct. The `CreationPolicy` must admit that venue, so Blast decides
 /// which venues may open sales; the sale's migration hand-off is then redeemable only by it.
+///
+/// A venue Blast marked as creating no vault routes no LP fee and pays no partner from one, so its
+/// sales start with no Blast LP-fee rate and their whole LP fee compounding into the locked
+/// liquidity, and they may name neither their own split nor a partner.
 public fun new<SaleToken, Quote>(
     sealed_treasury_cap: blast_core::sealed_treasury_cap::SealedTreasuryCap<SaleToken>,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
@@ -3030,7 +3224,8 @@ public fun set_hard_cap<SaleToken, Quote>(
 )
 
 /// Sets how the sale's vault splits every collected LP fee after Blast's share: any of the core
-/// routes, including the sale owner, auto-LP, holder rewards, and burn.
+/// routes, including the sale owner, auto-LP, holder rewards, and burn. It is set once; a sale
+/// whose venue creates no vault already has its split and aborts here.
 public fun set_fee_split<SaleToken, Quote>(
     self: &mut PresaleInitializer<SaleToken, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
@@ -3040,7 +3235,8 @@ public fun set_fee_split<SaleToken, Quote>(
 /// Names the sale's Blast partner, one the `CreationPolicy` lets new presales name; from
 /// `finalize` on it is the sale's partner for good. The partner earns its cut of Blast's raise and
 /// token fees, which migration holds until `pay_protocol_fees_with_partner` pays them, and its
-/// vault inherits the partner, which then earns its cut of Blast's LP fees (ADR 0137).
+/// vault inherits the partner, which then earns its cut of Blast's LP fees (ADR 0137). A sale
+/// whose venue creates no vault cannot name one.
 public fun set_partner<SaleToken, Quote>(
     self: &mut PresaleInitializer<SaleToken, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
@@ -3064,9 +3260,22 @@ public fun finalize<SaleToken, Quote>(
     ctx: &mut TxContext,
 ): (Presale<SaleToken, Quote>, PresaleCap)
 
+/// Proves, between `finalize` and `share`, that an allowlisted sale's root commits exactly its
+/// declared leaf count, from the last leaf: `wallet` and `wallet_cap` at index `leaf_count - 1`
+/// with its Merkle proof. A smaller declared count would shut listed wallets out of the sale, and
+/// a root nothing hashes to would shut out all of them.
+public fun prove_allowlist<SaleToken, Quote>(
+    self: &mut Presale<SaleToken, Quote>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    wallet: address,
+    wallet_cap: u64,
+    proof: vector<vector<u8>>,
+)
+
 /// Shares a newly created presale and fixes its windows from `commitment_starts_at_ms`, or from now once that
 /// has passed, so a sale can be created ahead of its start. Commitments open at the start; until
-/// then Blast's `FeeAdmin` may change the sale's Blast rates.
+/// then Blast's `FeeAdmin` may change the sale's Blast rates. An allowlisted sale must first pass
+/// `prove_allowlist`.
 public fun share<SaleToken, Quote>(
     self: Presale<SaleToken, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
@@ -3137,21 +3346,46 @@ public fun settle<SaleToken, Quote>(
     _: &mut TxContext,
 )
 
-/// Anyone may start the final hour for migration once the deadline arrives and
-/// migration is available. The shared version exposes no historical pause timestamps.
+/// Gives notice that a funded sale nobody migrated by its LP deadline will be cancelled, which
+/// starts a last hour to migrate it. Anyone may call it while migration is open. A standing notice
+/// keeps its time, so nobody can postpone the cancellation, unless migration was paused and
+/// reopened since: then this call gives a new one, because the hour counts only open time.
 public fun request_cancellation<SaleToken, Quote>(
     self: &mut Presale<SaleToken, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    creation_policy: &creation_policy::CreationPolicy,
     clock: &Clock,
 )
 
-/// Anyone may cancel after an unpaused notice and an hour of grace. A full day
-/// after the original deadline refunds are unconditional, even during a pause.
+/// Cancels a funded sale nobody migrated within a full hour of open migration after a
+/// `request_cancellation` notice, so every commitment becomes refundable. Anyone may call it while
+/// migration is open. `cancel_unlaunched` needs neither the notice nor open migration once a day
+/// has passed since the LP deadline.
+public fun cancel_after_notice<SaleToken, Quote>(
+    self: &mut Presale<SaleToken, Quote>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    creation_policy: &creation_policy::CreationPolicy,
+    clock: &Clock,
+)
+
+/// Cancels a funded sale still unmigrated a full day after its LP deadline, so every commitment
+/// becomes refundable. Anyone may call it, and no pause or notice can stand in its way. Before
+/// then, `cancel_after_notice` is the only way to cancel.
 public fun cancel_unlaunched<SaleToken, Quote>(
     self: &mut Presale<SaleToken, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
     clock: &Clock,
     _: &mut TxContext,
+)
+
+/// Retires the complete token supply a cancelled sale still holds: burned when the supply is
+/// burn-only, or, when it is fixed and so cannot be burned, sent to `@0x0`, where nobody can ever
+/// use it. Anyone may call it once, before or after the refunds, which it never touches.
+public fun retire_cancelled_supply<SaleToken, Quote>(
+    self: &mut Presale<SaleToken, Quote>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    currency: &mut Currency<SaleToken>,
+    ctx: &mut TxContext,
 )
 
 /// Delivers one participant's pro-rata tokens and overflow Quote after migration,
@@ -3203,8 +3437,8 @@ public fun pay_protocol_fees_with_partner<SaleToken, Quote>(
     ctx: &mut TxContext,
 )
 
-/// Destroys the creator capability after cancellation. All minted SaleToken
-/// allocations remain permanently locked in the cancelled presale.
+/// Destroys the creator capability after cancellation. It guards nothing by then: refunds and
+/// `retire_cancelled_supply` need no capability.
 public fun destroy_cap<SaleToken, Quote>(self: &Presale<SaleToken, Quote>, cap: PresaleCap)
 ```
 
@@ -3248,7 +3482,7 @@ public struct PresaleCreated<phantom SaleToken, phantom Quote> has copy, drop {
 
 ### `blast_presale::blast_presale_package`
 
-The presale's publication and the one constructor of its package witness.  Publication hands the deployer an owned `Publication<BLAST_PRESALE_PACKAGE>`, which `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_PRESALE_PACKAGE>` and the shared `PackageVersion<BLAST_PRESALE_PACKAGE>`, fully paused. Pausing, upgrades, and immutability go through `blast_admin::package_admin` under the package-scoped roles `PauseAdmin<BLAST_PRESALE_PACKAGE>`, `UpgradeAdmin<BLAST_PRESALE_PACKAGE>`, and `CancelAdmin<BLAST_PRESALE_PACKAGE>`.  The fee and creation policies start with zero delays so Blast configures them while the package is paused; `creation_policy::unpause` refuses until every delay is guarded, then clears bits with the package witness. It lives beside the policies it reads because they name `BLAST_PRESALE_PACKAGE`, so this module cannot import them.
+The presale's publication and the one constructor of its package witness.  Publication hands the deployer an owned `Publication<BLAST_PRESALE_PACKAGE>`, which `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_PRESALE_PACKAGE>` and the shared `PackageVersion<BLAST_PRESALE_PACKAGE>`, fully paused. Pausing, upgrades, and immutability go through `blast_admin::package_admin` under the package-scoped roles `PauseAdmin<BLAST_PRESALE_PACKAGE>`, `UpgradeAdmin<BLAST_PRESALE_PACKAGE>`, and `CancelAdmin<BLAST_PRESALE_PACKAGE>`.  The fee and creation policies start with zero delays so Blast configures them while the package is paused; `creation_policy::unpause` and `creation_policy::reopen` refuse until every delay is guarded, then clear bits with the package witness. They live beside the policies it reads because they name `BLAST_PRESALE_PACKAGE`, so this module cannot import them.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/presale/sources/blast_presale_package.move
 
@@ -3265,6 +3499,20 @@ public struct BLAST_PRESALE_PACKAGE() has drop;
 public struct PackageWitness() has drop;
 ```
 
+#### Functions
+
+```move
+/// Ends the presale package's upgrades once its scheduled immutability action is ready. It runs
+/// only on the live version; the generic administration then checks the package witness, consumes
+/// the action and destroys the upgrade capability.
+public fun make_immutable(
+    package_admin: &mut blast_admin::package_admin::PackageAdmin<BLAST_PRESALE_PACKAGE>,
+    upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>>,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_PRESALE_PACKAGE>,
+    clock: &Clock,
+)
+```
+
 ### `blast_presale::constants`
 
 Package-wide presale constants exposed as zero-cost macros. The basis-points denominator and Blast's LP-fee share maximum come from `blast_core::constants`.
@@ -3273,8 +3521,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 
 #### Constants
 
-- `lp_notice_ms: u64 = 60 * 60 * 1_000`: Minimum notice before a funded sale may be cancelled.
-- `lp_max_extension_ms: u64 = 24 * 60 * 60 * 1_000`: Absolute limit on extra waiting, even if migration remains paused.
+- `lp_notice_ms: u64 = 60 * 60 * 1_000`: The open migration time a cancellation notice leaves before a funded sale may be cancelled.
+- `lp_max_extension_ms: u64 = 24 * 60 * 60 * 1_000`: How long after its LP deadline a funded sale may be cancelled unconditionally, even while migration is paused.
 - `version: u64 = 2`: The package version this bytecode serves.
 - `create_pause_bit: u8 = 1`: Stops presale creation and sharing.
 - `commit_pause_bit: u8 = 2`: Stops open, allowlisted, and uncapped commitments.
@@ -3285,12 +3533,13 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 - `min_liquidity_window_duration_ms: u64 = 7 * 24 * 60 * 60 * 1_000`: The shortest LP-migration window. Migration is permissionless, so a funded sale reaches its refund exit only after a week in which nobody migrated it, and a sale that nobody settled by its end cannot be settled and cancelled in one transaction inside that week.
 - `max_raise_bps: u64 = 1_000`: Blast's largest share of a sale's raise.
 - `max_token_bps: u64 = 1_000`: Blast's largest share of a sale's tokens.
+- `max_symbol_length: u64 = 32`: The longest Quote symbol every reviewed venue's pool creation accepts, in bytes.
 - `digest_length: u64 = 32`: Byte length of a Blake2b-256 digest: an allowlist's Merkle root.
 - `allowlist_leaf_domain: vector<u8> = b"blast-presale-v1"`: The Merkle leaf domain of every presale allowlist, `blast_core::merkle::leaf`'s domain for each `(index, wallet, wallet_cap)` payload.
 
 ### `blast_presale::creation_policy`
 
-Blast's allowlists for new presales: the Quote coins a sale may raise, the venues whose tickets may start a sale, and the Blast partners a sale may name; and the presale's `unpause`, which reads these and the fee policy's delays.  A presale is checked once, when it is created. Later changes apply only to later sales, so a delisting never strands a live sale's commitments, blocks its migration, or stops paying its partner.
+Blast's allowlists for new presales: the Quote coins a sale may raise, the venues whose tickets may start a sale, and the Blast partners a sale may name; and the presale's `unpause` and `reopen`, which read these and the fee policy's delays.  A presale is checked once, when it is created. Later changes apply only to later sales, so a delisting never strands a live sale's commitments, blocks its migration, or stops paying its partner.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/presale/sources/config/creation_policy.move
 
@@ -3307,18 +3556,25 @@ public struct CreationPolicy has key {
 
 /// Keys the delayed lifecycle of venue admissions and their delay.
 public struct VenueKey() has copy, drop, store;
+
+/// Dynamic-field name marking the venue whose type it holds as one that creates no vault.
+public struct NoVaultKey(TypeName) has copy, drop, store;
+
+/// Dynamic-field name for the time migration last reopened after a pause.
+public struct MigrationReopenedKey() has copy, drop, store;
 ```
 
 #### Functions
 
 ```move
 /// Admits a Quote currency for future presales. The typed registry object proves
-/// that the type names a currency. ListingAdmin still vets its economic properties.
+/// that the type names a currency and that its symbol fits the venues' 32-byte limit, so a funded
+/// sale in it can always migrate. ListingAdmin still vets its economic properties.
 public fun allow_quote<Quote>(
     self: &mut CreationPolicy,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::ListingAdmin>,
-    _: &Currency<Quote>,
+    currency: &Currency<Quote>,
 )
 
 /// Delists a Quote for future presales. The original signature remains available for
@@ -3364,6 +3620,17 @@ public fun remove_venue<Venue: drop>(
     self: &mut CreationPolicy,
     package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
+)
+
+/// Records whether `Venue`'s migrations create a Blast vault. A venue creates one unless marked
+/// otherwise. A sale started afterward on a venue that creates none takes no LP-fee split, no
+/// partner and no Blast LP-fee rate, because that venue would never pay them. Set it before the
+/// venue's admission applies.
+public fun set_venue_creates_vault<Venue: drop>(
+    self: &mut CreationPolicy,
+    package_version: &blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
+    creates_vault: bool,
 )
 
 /// Lets new presales name `partner`, at once. Adding a partner whose removal is pending cancels
@@ -3412,7 +3679,9 @@ public fun cancel_venue_delay(
 /// guarded: nonzero, with no pending change that would set one to zero and no pending admission.
 /// A delay left at its zero publication value therefore blocks release instead of going live; the
 /// generic administration then checks the upgrade delay and the pinned witness. Settlement,
-/// cancellation, refunds and claims never require unpausing.
+/// refunds, claims and the cancellation a day after the LP deadline never require unpausing.
+///
+/// It refuses the migration bit, which only `reopen` clears because it must record the time.
 public fun unpause(
     self: &CreationPolicy,
     package_version: &mut blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
@@ -3421,6 +3690,20 @@ public fun unpause(
     fee_policy: &fee_policy::FeePolicy,
     treasury: &blast_core::blast_treasury::Treasury,
     bits: u8,
+)
+
+/// Clears pause bits that include migration, under the same conditions as `unpause`, and records
+/// the time. Every cancellation notice given earlier stops standing, so a funded sale past its LP
+/// deadline again gets a full hour of open migration before `blast_presale::cancel_after_notice`.
+public fun reopen(
+    self: &mut CreationPolicy,
+    package_version: &mut blast_admin::package_version::PackageVersion<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    unpause_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UnpauseAdmin<blast_presale_package::BLAST_PRESALE_PACKAGE>>,
+    package_admin: &blast_admin::package_admin::PackageAdmin<blast_presale_package::BLAST_PRESALE_PACKAGE>,
+    fee_policy: &fee_policy::FeePolicy,
+    treasury: &blast_core::blast_treasury::Treasury,
+    bits: u8,
+    clock: &Clock,
 )
 
 /// The presale's admission of the venue `Venue`, with which that venue borrows a sale token's
@@ -3443,6 +3726,24 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 public struct CancellationRequested<phantom SaleToken, phantom Quote> has copy, drop {
     presale_id: ID,
     requested_at_ms: u64,
+}
+
+/// A cancelled presale's whole token supply, `amount`, left its custody: `burned`, or sent to
+/// `@0x0` when the currency's supply is fixed.
+public struct CancelledSupplyRetired<phantom SaleToken, phantom Quote> has copy, drop {
+    presale_id: ID,
+    amount: u64,
+    burned: bool,
+}
+
+/// Migration reopened after a pause. Cancellation notices given earlier no longer stand.
+public struct MigrationReopened has copy, drop {
+    reopened_at_ms: u64,
+}
+
+/// Whether sales started afterward migrate into a vault that routes LP fees (`creates_vault`).
+public struct VenueVaultSet<phantom Venue> has copy, drop {
+    creates_vault: bool,
 }
 
 /// Presales created afterward may (`allowed`) or may not raise `Quote`.
@@ -3645,8 +3946,10 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 1 | `EPositionPoolMismatch` | The pool must be the vault's own pool. |
 | 2 | `EWrongCoinPair` | The coin pair must match the prepared pair on retry and the sale pair on migration. |
 | 3 | `EInvalidTier` | A Bluefin tier needs a tick spacing in 1..=400 and a fee rate in 1..=20,000. A retry on either venue must match the original tier. |
-| 4 | `ESymbolTooLong` | Each Bluefin coin symbol must be at most 32 bytes. |
+| 4 | `ESymbolTooLong` | `bluefin::prepare` takes a Meme symbol of at most 32 bytes. |
 | 5 | `EInvalidAutoLpPrice` | Auto-LP needs positive ordered bounds containing the current pool sqrt price. |
+| 6 | `EVenueNotPrepared` | Cetus can migrate only a coin it prepared, through the pool reservation it made for the pair. |
+| 7 | `ECoinDenied` | Cetus denies one of the two coins, so it would refuse the pair's pool. |
 
 ### `blast_migrators::blast_migrators`
 
@@ -3715,6 +4018,12 @@ public fun prepare<Meme, Quote>(
     _: &mut TxContext,
 ): blast_core::migration::VenueTicket<Meme, Quote>
 
+/// States that Bluefin can migrate a sale of `Meme` in `Quote`. It always can: a coin prepared here
+/// keeps its recorded tier, and any other coin migrates at the fixed recovery tier.
+public fun readiness<Meme, Quote>(
+    migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
+): blast_core::migration::VenueReadiness<Meme, Quote>
+
 /// Migrates a sale into a new full-range pool at the recorded tier and a `blast_vault` vault:
 /// `migration` is the hand-off the launch's or presale's own `migrate` returned earlier in the
 /// transaction.
@@ -3723,7 +4032,7 @@ public fun prepare<Meme, Quote>(
 /// seed the position on the side `is_meme_seed_side` chooses. `creation_fee` is paid whole, and
 /// Bluefin aborts unless it is exactly the configured SUI fee. The position and the venue
 /// residuals go to the vault, which has no withdrawal path. The caller retains no manager authority.
-/// External reward emissions are forfeited. Do not fund rewards for vault positions.
+/// Each symbol goes to Bluefin cut to its first 32 bytes, so no symbol can stop a funded sale.
 public fun migrate<Meme, Quote>(
     migration: blast_core::migration::Migration<Meme, Quote>,
     migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
@@ -3746,6 +4055,20 @@ public fun collect_fees<Meme, Quote>(
     migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
     vault_version: &blast_admin::package_version::PackageVersion<blast_vault::blast_vault_package::BLAST_VAULT_PACKAGE>,
     treasury: &blast_core::blast_treasury::Treasury,
+    currency: &mut Currency<Meme>,
+    bluefin_config: &config::GlobalConfig,
+    pool: &mut pool::Pool<Meme, Quote>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+)
+
+/// Collects the position's emission in `Reward` from its pool and divides it by the vault's fee
+/// split, with no Blast share. Anyone may call it, once per reward token; Bluefin refuses a token
+/// the pool does not emit. An emission follows the split applied when it is collected.
+public fun collect_reward<Meme, Quote, Reward>(
+    self: &mut blast_vault::vault::Vault<Meme, Quote>,
+    migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
+    vault_version: &blast_admin::package_version::PackageVersion<blast_vault::blast_vault_package::BLAST_VAULT_PACKAGE>,
     currency: &mut Currency<Meme>,
     bluefin_config: &config::GlobalConfig,
     pool: &mut pool::Pool<Meme, Quote>,
@@ -3845,8 +4168,10 @@ public struct CastKey() has copy, drop, store;
 /// The Meme type's single `PoolCreationCap` is minted from the coin's sealed `TreasuryCap`, which
 /// this venue borrows with `admission`, the product's admission of this venue, before any Meme
 /// can leave the sale's custody; the pair is registered at `tick_spacing`, and the spacing is
-/// recorded. Aborts, leaving Cetus unchanged, when Cetus does not register the spacing or refuses
-/// the pair at it, so the creator can choose another tier or venue instead.
+/// recorded. Aborts, leaving Cetus unchanged, when Cetus denies either coin, does not register the
+/// spacing or refuses the pair at it, so the creator can choose another tier or venue instead.
+/// Cetus offers no read of whether the pair's pool already exists that does not abort when it is
+/// absent, so a pool its pool-manager role created first shows only at `migrate`.
 /// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
 /// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
@@ -3860,8 +4185,19 @@ public fun prepare<Meme, Quote>(
     ctx: &mut TxContext,
 ): blast_core::migration::VenueTicket<Meme, Quote>
 
-/// External emissions on the locked position and auto-LP are forfeited. Do not fund rewards
-/// for vault positions.
+/// States that Cetus can migrate a sale of `Meme` in `Quote` now, for a product that would send an
+/// existing sale here. `CoinA` and `CoinB` name the pair in Cetus's canonical coin order.
+///
+/// Aborts unless this venue prepared the coin, holds the pool reservation of exactly this pair,
+/// Cetus still registers the recorded spacing, and Cetus allows both coins. Only `prepare` makes
+/// the reservation, before the sale starts, so an unprepared coin can never become ready.
+public fun readiness<Meme, Quote, CoinA, CoinB>(
+    migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
+    venue_config: &venue_config::VenueConfig,
+    cetus_config: &config::GlobalConfig,
+    pools: &mut factory::Pools,
+): blast_core::migration::VenueReadiness<Meme, Quote>
+
 /// Migrates a sale into a Cetus pool and a `blast_vault` vault: `migration` is the hand-off the
 /// launch's or presale's own `migrate` returned earlier in the transaction. `CoinA` and `CoinB`
 /// name the sale's Meme and Quote in Cetus's canonical coin order.
@@ -3898,6 +4234,23 @@ public fun collect_fees<Meme, Quote, CoinA, CoinB>(
     cetus_config: &config::GlobalConfig,
     burn_manager: &lp_burn::BurnManager,
     pool: &mut pool::Pool<CoinA, CoinB>,
+    ctx: &mut TxContext,
+)
+
+/// Collects the burned migration position's emission in `Reward` and, once it exists, the auto-LP
+/// position's, and divides both by the vault's fee split, with no Blast share. Anyone may call it,
+/// once per reward token; Cetus refuses a token the pool does not emit. An emission follows the
+/// split applied when it is collected. `CoinA` and `CoinB` are the pool's coin order.
+public fun collect_reward<Meme, Quote, CoinA, CoinB, Reward>(
+    self: &mut blast_vault::vault::Vault<Meme, Quote>,
+    migrators_version: &blast_admin::package_version::PackageVersion<blast_migrators::BLAST_MIGRATORS>,
+    vault_version: &blast_admin::package_version::PackageVersion<blast_vault::blast_vault_package::BLAST_VAULT_PACKAGE>,
+    currency: &mut Currency<Meme>,
+    cetus_config: &config::GlobalConfig,
+    burn_manager: &lp_burn::BurnManager,
+    reward_vault: &mut rewarder::RewarderGlobalVault,
+    pool: &mut pool::Pool<CoinA, CoinB>,
+    clock: &Clock,
     ctx: &mut TxContext,
 )
 
@@ -3969,7 +4322,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 - `version: u64 = 2`: The package version this bytecode serves.
 - `bluefin_max_tick_spacing: u32 = 400`: Bluefin pool creation's own tick-spacing bound (`pool` aborts 1026 above it).
 - `bluefin_max_fee_rate: u64 = 20_000`: Bluefin pool creation's own fee-rate bound (`pool` aborts 1027 above it).
-- `max_meme_symbol_length: u64 = 32`: Longest Meme symbol, in bytes, a Bluefin pool accepts: the pool and its position store the symbol, and the pool name repeats it, so a longer one would make the position too large.
+- `max_symbol_length: u64 = 32`: Longest coin symbol, in bytes, handed to Bluefin: the pool and its position store both symbols, and the pool name repeats them, so longer ones would make the position too large.
 - `min_swap_sqrt_price: u128 = 4_295_048_017`: Lowest sqrt price a Cetus or Bluefin swap accepts as its limit; buybacks selling Quote as coin A run to it and rely on the caller's minimum Meme out instead.
 - `max_swap_sqrt_price: u128 = 79_226_673_515_401_279_992_447_579_054`: Highest sqrt price a Cetus or Bluefin swap accepts as its limit, for buybacks selling Quote as coin B.
 - `q64_shift: u8 = 64`: Fractional bits of a Q64.64 sqrt price.
@@ -4152,6 +4505,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 12 | `EInvalidRecipient` | A payout recipient must be a nonzero address. |
 | 13 | `ELedgerNotEmpty` | A ledger must hold no fees to be destroyed. |
 | 14 | `EVenueNotAdmitted` | A venue borrows a sealed treasury cap only with the sealing product's admission of that venue. |
+| 15 | `EDestinationNotAccepted` | A new treasury destination must first sign `accept_destination`. |
+| 16 | `EAlreadyAccepted` | The sender already holds an unused acceptance of the treasury role. |
 
 ### `blast_core::blast_core_events`
 
@@ -4175,6 +4530,13 @@ public struct ProtocolFeesPaid<phantom Meme, phantom Quote> has copy, drop {
     partner_meme_amount: u64,
     partner_quote_amount: u64,
     partner_sui_amount: u64,
+}
+
+/// `destination` signed that it can act as the treasury; the treasury still pays its current address
+/// until an administrator schedules the change and it applies.
+public struct TreasuryDestinationAccepted has copy, drop {
+    treasury_id: ID,
+    destination: address,
 }
 ```
 
@@ -4220,7 +4582,7 @@ public struct CancelAdmin {}
 
 ### `blast_core::blast_treasury`
 
-The one address every Blast fee is paid to, for every product and vault. A `TreasuryAdmin` schedules a change behind the applied delay, a `CancelAdmin` cancels it, and anyone applies a ready one.
+The one address every Blast fee is paid to, for every product and vault. The new address first accepts by signing, then a `TreasuryAdmin` schedules the change behind the applied delay, a `CancelAdmin` cancels it, and anyone applies a ready one.  Acceptance comes before scheduling, so every scheduled change already names an address someone can sign for. `apply_destination` needs no check of its own, and this package has no version gate that could stop a caller of an earlier `apply_destination`.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/blast_treasury.move
 
@@ -4236,12 +4598,26 @@ public struct Treasury has key {
 
 /// Keys the destination's delayed lifecycle.
 public struct DestinationKey() has copy, drop, store;
+
+/// Keys one address's signed acceptance on the treasury's UID; scheduling that address consumes it.
+public struct DestinationAcceptanceKey has copy, drop, store {
+    destination: address,
+}
 ```
 
 #### Functions
 
 ```move
-/// Schedules a new nonzero destination and next delay, ready after the applied delay.
+/// Accepts the treasury role for the transaction's sender, so a `TreasuryAdmin` may schedule it as
+/// the destination. Only an account can sign this, and Quote fees arrive as a `PayoutCredit` its
+/// owner must sign for, so an object address or a mistyped address never becomes the destination.
+/// Accepting grants nothing by itself; accepting twice aborts.
+public fun accept_destination(self: &mut Treasury, ctx: &mut TxContext)
+
+/// Schedules a new nonzero destination and next delay, ready after the applied delay. A destination
+/// other than the current one must be a signing account that called `accept_destination`; each
+/// acceptance serves one call, so replacing or repeating a proposal needs a new one. A change of
+/// only the delay keeps the current destination and needs no acceptance.
 public fun schedule_destination(
     self: &mut Treasury,
     _: &blast_admin::blast_acl::AdminWitness<blast_domain::TreasuryAdmin>,
@@ -4261,6 +4637,9 @@ public fun cancel_destination(
 
 /// The address Blast's fees are paid to now.
 public fun destination(self: &Treasury): address
+
+/// Whether `destination` has signed an acceptance that no schedule has consumed.
+public fun is_destination_accepted(self: &Treasury, destination: address): bool
 
 /// The delay the next change waits, in milliseconds.
 public fun delay_ms(self: &Treasury): u64
@@ -4376,7 +4755,9 @@ public struct FeeSplit has copy, drop, store {
 #### Functions
 
 ```move
-/// A route to `destination`; aborts for the zero address.
+/// A route to `destination`; aborts for the zero address. `destination` must be a signing account:
+/// the vault pays its Quote as a `PayoutCredit` that only the owning account withdraws, and the
+/// chain cannot tell an account from an object address, so this is a warning, not a check.
 public fun address_destination(destination: address): Destination
 
 /// A route to the vault's owner, who claims its part with an owner proof.
@@ -4451,6 +4832,18 @@ public fun verify(
     leaf_count: u64,
     proof: &vector<vector<u8>>,
 ): bool
+
+/// Proves that the tree under `root` has exactly `leaf_count` leaves, by opening its last leaf
+/// `digest`: at each level the last node is its own sibling when the level's width is odd, and has
+/// a different left sibling when it is even. A consumer that stores a root beside a leaf count
+/// calls this first, with a `digest` it hashed itself through `leaf`. A root that is no tree's
+/// digest, such as all zeroes, has no leaf to open. Returns false for any input `verify` rejects.
+public fun commits_to_width(
+    root: vector<u8>,
+    digest: vector<u8>,
+    leaf_count: u64,
+    proof: &vector<vector<u8>>,
+): bool
 ```
 
 ### `blast_core::migration`
@@ -4493,6 +4886,13 @@ public struct VenueTicket<phantom Meme, phantom Quote> {
     venue: TypeName,
 }
 
+/// A venue's statement, sealed by its witness, that it can migrate a sale of `Meme` in `Quote` now.
+/// A product asks for it before it sends an existing sale to another venue. It starts no sale:
+/// only a `VenueTicket` does. It lasts one transaction, because the venue can change later.
+public struct VenueReadiness<phantom Meme, phantom Quote> has drop {
+    venue: TypeName,
+}
+
 /// One sale's pool balances and vault terms, redeemable only by `venue`.
 public struct Migration<phantom Meme, phantom Quote> {
     meme: Balance<Meme>,
@@ -4521,6 +4921,13 @@ public fun redeem_ticket<Meme, Quote>(self: VenueTicket<Meme, Quote>): TypeName
 /// The original type of the venue witness that issued the ticket. Called as `ticket.venue()`;
 /// `redeem_ticket` stays the ticket's one consuming path.
 public fun ticket_venue<Meme, Quote>(self: &VenueTicket<Meme, Quote>): TypeName
+
+/// States under its witness `Venue` that the venue can migrate a sale of `Meme` in `Quote` now.
+public fun venue_ready<Meme, Quote, Venue: drop>(_: Venue): VenueReadiness<Meme, Quote>
+
+/// The original type of the venue witness that stated its readiness. Called as
+/// `readiness.venue()`.
+public fun ready_venue<Meme, Quote>(self: &VenueReadiness<Meme, Quote>): TypeName
 
 /// A vault's terms, sealed under the sale product's `PackageWitness` by borrowing the sale's
 /// `origin` UID; owner proofs for the vault must come from the same witness. Each Blast share is at
@@ -4673,7 +5080,9 @@ public struct Recipient has copy, drop, store {
 public fun vesting_terms(cliff_delay_ms: u64, period_duration_ms: u64, periods: u64): VestingTerms
 
 /// A recipient at the nonzero `destination`, paid outright without `vesting_terms` and locked
-/// under them otherwise.
+/// under them otherwise. `destination` must be a signing account: outright Quote arrives as a
+/// `PayoutCredit` that only the owning account withdraws, and the chain cannot tell an account from
+/// an object address, so this is a warning, not a check.
 public fun recipient(destination: address, vesting_terms: Option<VestingTerms>): Recipient
 
 /// The address the recipient's payouts go to, or vest for.
@@ -4787,9 +5196,13 @@ public fun pay<Meme, Quote>(
     ctx: &mut TxContext,
 )
 
-/// Uses the applied share at settlement, flooring each asset per call. Quote legs issue credits.
 /// Pays the bound partner its cut of each asset, then the treasury the rest; an empty ledger sends
 /// and emits nothing. Aborts unless `partner` is the ledger's partner.
+///
+/// The partner is paid here, at settlement, not when each fee accrues. The cut is the share applied
+/// now, floored per asset per call, of everything held, so a share change re-prices every unpaid
+/// fee, including those earned under the earlier share. This is the intended product: settle a
+/// ledger before a scheduled share applies to pay it at the current one. Quote legs issue credits.
 public fun pay_with_partner<Meme, Quote>(
     self: &mut Ledger<Meme, Quote>,
     treasury: &blast_treasury::Treasury,
@@ -4933,6 +5346,10 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 32 | `EClaimsStillOpen` | A round can close only at or after its claim deadline. |
 | 33 | `EUnadmittedPackageWitness` | Only terms sealed by an admitted issuer may create vaults. |
 | 34 | `EReturnedExceedsTaken` | A venue returns at most what it took from the vault. |
+| 35 | `EUnprovenRound` | A round must be scheduled through `schedule_proven_round`, which proves what its root allocates. |
+| 36 | `ERoundMismatch` | The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote. |
+| 37 | `EIssuersSeparated` | The registry already keeps issuers apart from venues. |
+| 38 | `EIssuersNotSeparated` | The registry has no issuer list yet; `separate_issuers` creates it. |
 
 ### `blast_vault::blast_vault_events`
 
@@ -5045,11 +5462,25 @@ public struct RoundClosed<phantom Meme, phantom Quote> has copy, drop {
     quote_returned: u64,
     gas_reserve_returned: u64,
 }
+
+/// A reward emission was collected and divided, in the fee split's route order. Outside Meme and
+/// Quote, every part that is not an address route's waits for the owner.
+public struct EmissionCollected<phantom Meme, phantom Quote, phantom Reward> has copy, drop {
+    vault_id: ID,
+    amount: u64,
+    route_amounts: vector<u64>,
+}
+
+/// The owner claimed its waiting emissions in a token other than Meme and Quote.
+public struct OwnerEmissionClaimed<phantom Meme, phantom Quote, phantom Reward> has copy, drop {
+    vault_id: ID,
+    amount: u64,
+}
 ```
 
 ### `blast_vault::blast_vault_package`
 
-The vault package's publication, its witness admission, and its unpause.  One list of admitted witness types decides who may create a vault: the venue whose witness calls `vault::new`, and the issuer whose witness sealed the vault's terms, must both be on it. Each witness is the one its module alone can construct. The launchpad and presale witnesses are issuers and the venue witnesses are venues. The list does not distinguish the two roles, so an admitted product witness would also pass the venue check; both are Blast-reviewed code, and products never call `vault::new`. Gating venues binds every position key to venue code Blast reviewed; gating issuers keeps a stranger's terms, with a Blast share and partner of its choosing, out of Blast vaults.  An admitted venue obtains `VaultTerms` only from `migration::redeem`; it never accepts `VaultTerms` from its caller. Terms are `copy`, so a venue that took them as an argument would let anyone who obtained a sale's terms create a second vault claiming that sale.  An `VenueAdmin` schedules an admission, anyone applies it once its delay has passed, a `CancelAdmin` cancels it, and an `VenueAdmin` removes a witness at once. Removing a venue stops it creating vaults; removing an issuer stops every vault for its sales, so a migration sealed by it can no longer complete. Existing vaults keep working either way.  The admission delay starts at zero and admissions ignore the pause, so Blast lists the launchpad, presale, and venue witnesses and raises the delay while publication keeps the package paused; `unpause` refuses until that delay is guarded. The product and venue packages must therefore be published before the vault is unpaused.
+The vault package's publication, its witness admission, and its unpause.  Two lists of admitted witness types decide who may create a vault: the venue whose witness calls `vault::new` must be on the venue list, and the issuer whose witness sealed the vault's terms on the issuer list. Each witness is the one its module alone can construct. The launchpad and presale witnesses are issuers and the venue modules' witnesses are venues; an admission to one list never counts for the other. Gating venues binds every position key to venue code Blast reviewed; gating issuers keeps a stranger's terms, with a Blast share and partner of its choosing, out of Blast vaults.  The registry of the first release holds one list for both roles. `separate_issuers` moves its issuers to the issuer list once; until then that one list answers both checks, so migrations keep completing between the upgrade and the call.  An admitted venue obtains `VaultTerms` only from `migration::redeem`; it never accepts `VaultTerms` from its caller. Terms are `copy`, so a venue that took them as an argument would let anyone who obtained a sale's terms create a second vault claiming that sale.  For each list, a `VenueAdmin` schedules an admission, anyone applies it once its delay has passed, a `CancelAdmin` cancels it, and a `VenueAdmin` removes a witness at once. Removing a venue stops it creating vaults; removing an issuer stops every vault for its sales, so a migration sealed by it can no longer complete. Existing vaults keep working either way.  Both admission delays start at zero and admissions ignore the pause, so Blast lists the launchpad, presale, and venue witnesses and raises the delays while publication keeps the package paused; `unpause` refuses until both delays are guarded. The product and venue packages must therefore be published before the vault is unpaused.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/vault/sources/blast_vault_package.move
 
@@ -5063,12 +5494,17 @@ public struct BLAST_VAULT_PACKAGE() has drop;
 /// Only this module constructs it, and it is never stored or returned.
 public struct PackageWitness() has drop;
 
-/// Keys the admitted witnesses' delayed lifecycle.
+/// Keys the admitted venues' delayed lifecycle.
 public struct WitnessesKey() has copy, drop, store;
 
-/// Shared singleton holding the venue and issuer witness types that may create vaults.
+/// Keys the admitted issuers' delayed lifecycle, and the registry field that holds them.
+public struct IssuersKey() has copy, drop, store;
+
+/// Shared singleton holding the venue and issuer witness types that may create vaults. The issuers
+/// are a `DelayedSet` under `IssuersKey` on its UID.
 public struct VaultRegistry has key {
     id: UID,
+    /// The admitted venues, and the issuers too until `separate_issuers` moves them.
     witnesses: blast_admin::delayed_set::DelayedSet<WitnessesKey, TypeName>,
 }
 ```
@@ -5076,8 +5512,73 @@ public struct VaultRegistry has key {
 #### Functions
 
 ```move
-/// Schedules `Witness`'s admission after the applied delay. Framework and primitive types are
-/// rejected because anyone can construct them.
+/// Moves the two products' witnesses from the one list of the first release to a new issuer list
+/// with the same applied admission delay, so no remaining venue can seal a vault's terms and no
+/// product can act as a venue. Both must already be admitted, which is why they wait no new notice.
+/// It runs once; a registry published with both lists never needs it.
+public fun separate_issuers<LaunchpadIssuer: drop, PresaleIssuer: drop>(
+    self: &mut VaultRegistry,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+    clock: &Clock,
+)
+
+/// Schedules the admission of `Issuer`, whose package seals vault terms, after the issuer list's
+/// applied delay. Framework and primitive types are rejected because anyone can construct them.
+public fun schedule_issuer<Issuer: drop>(
+    self: &mut VaultRegistry,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+    clock: &Clock,
+)
+
+/// Applies `Issuer`'s ready admission; anyone may call it.
+public fun apply_issuer<Issuer: drop>(
+    self: &mut VaultRegistry,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+    clock: &Clock,
+)
+
+/// Cancels `Issuer`'s pending admission, even a ready one.
+public fun cancel_issuer<Issuer: drop>(
+    self: &mut VaultRegistry,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::CancelAdmin>,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+)
+
+/// Removes an admitted issuer at once: migrations of its sales stop until it is admitted again, and
+/// existing vaults keep working.
+public fun remove_issuer<Issuer: drop>(
+    self: &mut VaultRegistry,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+)
+
+/// Schedules a new issuer admission delay after the applied one.
+public fun schedule_issuer_delay(
+    self: &mut VaultRegistry,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+    delay_ms: u64,
+    clock: &Clock,
+)
+
+/// Applies a ready issuer admission-delay change; anyone may call it.
+public fun apply_issuer_delay(
+    self: &mut VaultRegistry,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+    clock: &Clock,
+)
+
+/// Cancels the pending issuer admission-delay change, even a ready one.
+public fun cancel_issuer_delay(
+    self: &mut VaultRegistry,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::CancelAdmin>,
+    package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+)
+
+/// Schedules the admission of `Witness`, a venue, after the applied delay. Framework and primitive
+/// types are rejected because anyone can construct them.
 public fun schedule_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
@@ -5099,14 +5600,14 @@ public fun cancel_witness<Witness: drop>(
     package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
 )
 
-/// Removes an admitted witness at once; existing vaults keep working.
+/// Removes an admitted venue at once; existing vaults keep working.
 public fun remove_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
     package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
 )
 
-/// Schedules a new admission delay after the applied one.
+/// Schedules a new venue admission delay after the applied one.
 public fun schedule_witness_delay(
     self: &mut VaultRegistry,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
@@ -5115,21 +5616,21 @@ public fun schedule_witness_delay(
     clock: &Clock,
 )
 
-/// Applies a ready admission-delay change; anyone may call it.
+/// Applies a ready venue admission-delay change; anyone may call it.
 public fun apply_witness_delay(
     self: &mut VaultRegistry,
     package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
     clock: &Clock,
 )
 
-/// Cancels the pending admission-delay change, even a ready one.
+/// Cancels the pending venue admission-delay change, even a ready one.
 public fun cancel_witness_delay(
     self: &mut VaultRegistry,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::CancelAdmin>,
     package_version: &blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
 )
 
-/// Clears pause bits once the witness admission delay and the core treasury's delay are guarded:
+/// Clears pause bits once both admission delays and the core treasury's delay are guarded:
 /// nonzero, with no pending change that would set one to zero and no pending admission. It runs
 /// only on the live version; the generic administration then checks the upgrade delay and the
 /// pinned witness.
@@ -5170,17 +5671,22 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 - `max_gas_reserve_bps: u64 = 1_000`: Largest holder-reward gas reserve, in basis points of the round's holder Quote.
 - `max_reward_leaves: u64 = 65_536`: The most leaves one holder-reward round may commit.
 - `digest_length: u64 = 32`: Byte length of a round's Merkle root and manifest digest.
-- `reward_leaf_domain: vector<u8> = b"blast-holder-rewards-v2"`: The domain every holder-reward leaf hashes under.
+- `proven_reward_leaf_domain: vector<u8> = b"blast-holder-rewards-v3"`: The domain every proven round's leaf hashes under, in its Merkle-sum tree.
+- `reward_leaf_domain: vector<u8> = b"blast-holder-rewards-v2"`: The domain of the leaves of rounds published by version 1, whose roots commit no totals.
 
 ### `blast_vault::holder_rewards`
 
-Holder rewards: rounds funded from a vault's holder-reward route and paid by Merkle proof.  Blast's off-chain system turns checkpointed holder balances into a Merkle allocation, and a `RewardsAdmin` schedules it as a round on the vault. Once the vault's round delay has elapsed, anyone publishes it, reserving its Meme and Quote budget from the vault. Anyone can relay a proof afterwards; each leaf pays its committed beneficiary once, and anyone closes the round at its deadline, returning what is left to the vault.  A claim pays by transfer, so a leaf's beneficiary must be an account: a coin sent to an object's address (a pool, a vesting schedule, another vault) has no recovery path, and the claimed leaf never returns to the vault. Nothing on chain tells the two apart, so the allocation leaves object-held balances out.
+Holder rewards: rounds funded from a vault's holder-reward route and paid by Merkle proof.  Blast's off-chain system turns checkpointed holder balances into a Merkle allocation, and a `RewardsAdmin` schedules it as a round on the vault. Once the vault's round delay has elapsed, anyone publishes it, reserving its Meme and Quote budget from the vault. The root commits a Merkle-sum tree (`reward_tree`), and scheduling proves that it allocates exactly the round's leaf count, Meme, and Quote, so the budget covers every leaf. Anyone can relay a proof afterwards; each leaf pays its committed beneficiary once, and anyone closes the round at its deadline, returning what is left to the vault.  A claim pays by transfer, so a leaf's beneficiary must be an account: a coin sent to an object's address (a pool, a vesting schedule, another vault) has no recovery path, and the claimed leaf never returns to the vault. Nothing on chain tells the two apart, so the allocation leaves object-held balances out.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/vault/sources/holder_rewards.move
 
 #### Types
 
 ```move
+/// Marks a round whose root commits a Merkle-sum tree. A round without it was published by version
+/// 1 and keeps paying proofs of its plain Merkle tree.
+public struct SumTreeKey() has copy, drop, store;
+
 /// A published round: independently funded claims with optional, one-shot gas custody that claims
 /// never touch, returned to its vault at the claim deadline.
 public struct Round<phantom Meme, phantom Quote> has key {
@@ -5201,11 +5707,35 @@ public struct Round<phantom Meme, phantom Quote> has key {
 #### Functions
 
 ```move
+/// Always aborts: a round scheduled here could promise more than its budget. Schedule with
+/// `schedule_proven_round`.
+public fun schedule_round<Meme, Quote>(
+    _: &mut vault::Vault<Meme, Quote>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::RewardsAdmin>,
+    _: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: vector<u8>,
+    _: vector<u8>,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: address,
+    _: &Clock,
+)
+
 /// Schedules a round's terms for publication after the vault's applied round delay, replacing
 /// any scheduled round or delay change. The terms' static checks run now; the round number,
 /// interval, and budget are checked against the vault now to fail fast and again at publication.
 /// A zero reserve disables gas reimbursement. Gas attribution remains off chain.
-public fun schedule_round<Meme, Quote>(
+///
+/// The last three arguments open the tree's last leaf, at index `leaf_count - 1`: its beneficiary
+/// and amounts, and its `proof` of 48-byte `reward_tree` entries. They must show that `root`
+/// commits exactly `leaf_count` leaves adding up to `meme_amount` and `quote_amount`.
+public fun schedule_proven_round<Meme, Quote>(
     vault: &mut vault::Vault<Meme, Quote>,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::RewardsAdmin>,
     package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
@@ -5220,11 +5750,17 @@ public fun schedule_round<Meme, Quote>(
     gas_reserve_amount: u64,
     claim_window_duration_ms: u64,
     expected_treasury: address,
+    last_beneficiary: address,
+    last_meme_amount: u64,
+    last_quote_amount: u64,
+    last_proof: vector<vector<u8>>,
     clock: &Clock,
 )
 
-/// Publishes the scheduled round once its delay has elapsed: the treasury must still be the
-/// expected one, and the round's number, interval, and budget must still fit the vault. Funds
+/// Publishes the scheduled round once its delay has elapsed: its root must be the one
+/// `schedule_proven_round` checked, the treasury must still be the expected one, and the round's
+/// number, interval, and budget must still fit the vault. A round left scheduled by version 1 was
+/// never checked, so it must be scheduled again. Funds
 /// holder claims and optional gas custody separately, with claims open for the scheduled window
 /// from now, and shares the round. Anyone may call it.
 public fun publish_round<Meme, Quote>(
@@ -5266,7 +5802,8 @@ public fun cancel_round_delay<Meme, Quote>(
 )
 
 /// Pays one committed allocation before the claim deadline, only to its committed beneficiary;
-/// anyone may relay an unchanged proof. Claims never pause.
+/// anyone may relay an unchanged proof. `proof` holds the 48-byte `reward_tree` entries beside the
+/// leaf's path, or the 32-byte siblings of a round version 1 published. Claims never pause.
 public fun claim<Meme, Quote>(
     self: &mut Round<Meme, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
@@ -5302,6 +5839,26 @@ public fun close_round<Meme, Quote>(
 )
 ```
 
+### `blast_vault::reward_tree`
+
+The Merkle-sum tree a holder-reward round commits: its root fixes every allocation, how many there are, and what they add up to.  An entry is 48 bytes: a 32-byte digest, then the Meme and the Quote allocated below it, each a little-endian u64. A parent's digest hashes its two entries as `0x01 || left || right`, and its amounts are their sums, so a claim only verifies when the amounts on its path add up the way the root says. The claims one root can pay therefore never exceed the root's total. A node without a right neighbour pairs with the empty entry, 48 zero bytes, which no real entry equals, so opening the last leaf also proves the leaf count.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/vault/sources/reward_tree.move
+
+#### Types
+
+```move
+/// The Meme and Quote a verified path adds up to: everything the root allocates.
+public struct Totals has copy, drop {
+    meme_amount: u64,
+    quote_amount: u64,
+}
+```
+
+#### Constants
+
+- `ENTRY_LENGTH: u64 = 48`: A 32-byte digest and two u64 amounts.
+
 ### `blast_vault::vault`
 
 The LP vault every Blast sale migrates into: custody of a venue position with no exposed withdrawal path, and the split of every fee collection it earns.  While the vault or its venue package remains upgradeable, authorized upgrades can change custody behavior. Cetus separately burns the migration position through its LP Burn contract; the vault holds that burn proof and any unburned auto-LP position.  An admitted venue builds the vault from the terms it redeemed from a sale's migration, attaches the position under its sealed `Venue` key, and shares it. Every collection then pays Blast its per-vault share through the core protocol ledger, at once or held for the sale's partner, and divides the rest by the vault's fee split: address routes are paid at once, and the owner, auto-LP, holder-reward, and burn routes accrue here. The owner acts with an `OwnerProof` from the sale's product; Blast acts through its roles; venue-only operations require the venue's witness, which only the venue module constructs.
@@ -5333,8 +5890,18 @@ public struct ProtocolBpsKey() has copy, drop, store;
 /// Keys the holder-reward round publication's delayed lifecycle; its action is the round's terms.
 public struct RoundPublicationKey() has copy, drop, store;
 
+/// Keys the root of the last round scheduled with a proof of what it allocates.
+public struct ProvenRootKey() has copy, drop, store;
+
 /// The witness that creates every vault's protocol ledger; only this module constructs it.
 public struct VaultWitness() has drop;
+
+/// Dynamic-field name of the owner's waiting share of emissions paid in `Reward`, a token other
+/// than Meme and Quote.
+public struct OwnerEmissionKey<phantom Reward>() has copy, drop, store;
+
+/// Transient dynamic-field name `cast` uses to retype a balance.
+public struct CastKey() has copy, drop, store;
 
 /// What a venue took from one vault's burn Quote for a buyback; `burn_buyback` on the same vault
 /// consumes it, so the Quote spent is measured here, not reported by the venue.
@@ -5485,6 +6052,19 @@ public fun split_fees<Meme, Quote, Venue>(
     ctx: &mut TxContext,
 )
 
+/// Divides a reward emission the venue collected on the vault's positions across the applied fee
+/// split, taking no Blast share. Meme and Quote follow every route exactly as fees do. In any other
+/// token the address routes are credited and the rest waits for the owner, who claims it with
+/// `claim_owner_emission`. A zero emission moves and emits nothing.
+public fun split_emission<Meme, Quote, Venue, Reward>(
+    self: &mut Vault<Meme, Quote>,
+    _: &Venue,
+    package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
+    currency: &mut Currency<Meme>,
+    reward: Balance<Reward>,
+    ctx: &mut TxContext,
+)
+
 /// Aborts unless the scheduled fee split is ready; a venue checks this before settling fees under
 /// the current split.
 public fun assert_fee_split_ready<Meme, Quote>(self: &Vault<Meme, Quote>, clock: &Clock)
@@ -5553,7 +6133,19 @@ public fun claim_owner_balances<Meme, Quote>(
     ctx: &mut TxContext,
 ): (Coin<Meme>, Coin<Quote>)
 
-/// Proposes a new fee split with an owner proof, ready after the fixed 48-hour delay.
+/// Claims the owner's waiting share of emissions in `Reward`, a token other than Meme and Quote,
+/// with an owner proof from the sale's product. Aborts when none waits. The owner's share of Meme
+/// and Quote emissions is in `claim_owner_balances`.
+public fun claim_owner_emission<Meme, Quote, Reward>(
+    self: &mut Vault<Meme, Quote>,
+    proof: blast_core::owner_proof::OwnerProof,
+    package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
+    ctx: &mut TxContext,
+): Coin<Reward>
+
+/// Proposes a new fee split with an owner proof, ready after the fixed 48-hour delay. Name only
+/// signing accounts in address routes: Quote arrives there as a `PayoutCredit`, and an object
+/// address can redeem one only if its own module calls the partners package's receiving function.
 public fun schedule_fee_split<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     proof: blast_core::owner_proof::OwnerProof,
