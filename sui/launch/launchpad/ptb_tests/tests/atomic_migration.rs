@@ -63,7 +63,7 @@ const BID: u64 = 1_000_000;
 const INVALID_LAUNCH_LIFECYCLE: u64 = 12;
 const OPENING_ROUND_ENDED: u64 = 15;
 const OPENING_ROUND_NOT_ENDED: u64 = 16;
-const CREATOR_CAP_NOT_LIVE: u64 = 18;
+const CREATOR_CAP_NOT_CLAIMABLE: u64 = 35;
 const INVALID_CREATOR_RECIPIENT: u64 = 20;
 const ZERO_OPENING_ROUND_BID: u64 = 29;
 /// `blast_admin::errors` codes, raised by `blast_admin::package_version`.
@@ -482,7 +482,7 @@ fn cap_recipient_schedules_enforce_live_roles_and_roll_back_failed_replacements(
         let watched = [launch.launch, launch.currency, w.version, w.acl, w.admin_cap, w.config, w.runtime];
         let owners = [w.h.sender, recipient];
         let blast = w.blast;
-        let unavailable = || Expected::Abort { package: blast, module: "launch", code: CREATOR_CAP_NOT_LIVE };
+        let unavailable = || Expected::Abort { package: blast, module: "launch", code: CREATOR_CAP_NOT_CLAIMABLE };
         // Neither single-cap claim is available before reassignment.
         let premature = w.remaining_cap_claim(&launch, cap)?;
         w.h.assert_rolled_back(premature, unavailable(), &watched, &owners)?;
@@ -781,7 +781,7 @@ fn failed_migration_ptbs_commit_nothing_and_one_ptb_completes_atomically() -> Re
     outcome.assert_success();
     assert_eq!(
         outcome.payload_names(w.blast),
-        ["MigrationAllocationPaid", "ProtocolFeesAccrued", "Migrated"]
+        ["MigrationAllocationPaid", "ProtocolFeesAccrued", "Migrated", "UnsoldMemeRetained"]
     );
     assert_eq!(w.launch_lifecycle(&a)?, LaunchLifecycle::Migrated);
     let migrated = outcome.events_of("events", "Migrated");
@@ -907,7 +907,7 @@ fn maximum_fee_split_fits_protocol_limits_at_creation_and_migration() -> Result<
     migrated.assert_success();
     assert_eq!(
         migrated.payload_names(w.blast),
-        ["MigrationAllocationPaid", "ProtocolFeesAccrued", "Migrated"]
+        ["MigrationAllocationPaid", "ProtocolFeesAccrued", "Migrated", "UnsoldMemeRetained"]
     );
     records.push(w.record(&a, "migrate", "4 parts + 16 address routes", &migrated));
 

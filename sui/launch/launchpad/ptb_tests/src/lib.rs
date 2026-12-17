@@ -1055,14 +1055,15 @@ impl Harness {
         assert!(signers.members.is_empty() && signers.admissions.is_empty(), "publication admits no claim signer");
         assert_eq!(signers.delay_ms, 0, "publication starts the signer delay at zero");
         let config_cap = self.configuration_admin(admin, admin_publication, core, "blast_domain", &["ListingAdmin", "VenueAdmin", "FeeAdmin", "TreasuryAdmin", "ClaimSignerAdmin"])?;
+        let quote_currency = fork::insert_currency(self, &quote)?;
         let mut b = ProgrammableTransactionBuilder::new();
         let config = b.obj(self.shared(config_id, true))?;
         let version_arg = b.obj(self.shared(version[0], false))?;
         let clock = b.obj(self.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?;
         let listing = self.configuration_witness(&mut b, admin, admin_publication, config_cap, core, "blast_domain", "ListingAdmin")?;
         let adapter = self.configuration_witness(&mut b, admin, admin_publication, config_cap, core, "blast_domain", "VenueAdmin")?;
-        let allowed = b.pure(true)?;
-        call(&mut b, package, "launch_config", "set_quote_allowed", vec![quote], vec![config, version_arg, listing, allowed]);
+        let currency = b.obj(self.shared(quote_currency, false))?;
+        call(&mut b, package, "launch_config", "allow_quote", vec![quote], vec![config, version_arg, listing, currency]);
         // At the zero publication delay a venue's schedule and apply share one PTB.
         call(&mut b, package, "launch_config", "schedule_venue", vec![venue.clone()], vec![config, version_arg, adapter, clock]);
         call(&mut b, package, "launch_config", "apply_venue", vec![venue], vec![config, version_arg, clock]);

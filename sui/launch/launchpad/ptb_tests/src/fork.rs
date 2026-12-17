@@ -116,6 +116,25 @@ pub fn insert_snapshot(h: &mut Harness) -> Result<(u64, BTreeMap<String, ObjectI
     Ok((manifest.checkpoint, objects))
 }
 
+/// The shared `Currency<coin>` at its real registry ID, inserted from the snapshot unless the store
+/// already holds it. Admitting a Quote needs this object.
+pub fn insert_currency(h: &mut Harness, coin: &TypeTag) -> Result<ObjectID> {
+    let key = tag(&format!("0x2::coin_registry::CurrencyKey<{}>", coin.to_canonical_string(true)));
+    let currency = crate::derived_id(sui_types::SUI_COIN_REGISTRY_OBJECT_ID, &key, &[0])?;
+    if h.sim.store().get_object(&currency).is_some() {
+        return Ok(currency);
+    }
+    let dir = snapshot_dir();
+    let manifest: Manifest = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json"))?)?;
+    let entry = manifest.objects.iter().find(|entry| id(&entry.id) == currency)
+        .with_context(|| format!("the snapshot holds no Currency of {coin}"))?;
+    let object: Object = bcs::from_bytes(&std::fs::read(dir.join(&entry.file))?)?;
+    ensure!(object.digest().to_string() == entry.digest, "{} does not match its digest", entry.file);
+    h.insert(object);
+
+    Ok(currency)
+}
+
 /// The venue packages a venue adapter links: Cetus, LP Burn, Bluefin, and every package in their
 /// linkage tables at the highest version any of them names, as publication requires.
 pub fn venue_dependencies(h: &Harness) -> Result<Vec<ObjectID>> {
