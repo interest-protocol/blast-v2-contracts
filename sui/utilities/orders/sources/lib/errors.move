@@ -83,6 +83,10 @@ const EUnguardedDelay: u64 = 17;
 /// A trailing stop's drop is zero or the whole price.
 const EInvalidDrop: u64 = 18;
 
+#[test_only]
+/// A stop-loss's stop level is below its floor.
+const EInvalidStop: u64 = 19;
+
 macro public(package) fun same_coin(): u64 { 0 }
 
 macro public(package) fun invalid_recipient(): u64 { 1 }
@@ -120,3 +124,5 @@ macro public(package) fun still_open(): u64 { 16 }
 macro public(package) fun unguarded_delay(): u64 { 17 }
 
 macro public(package) fun invalid_drop(): u64 { 18 }
+
+macro public(package) fun invalid_stop(): u64 { 19 }

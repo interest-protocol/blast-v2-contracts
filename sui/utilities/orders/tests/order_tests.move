@@ -43,13 +43,13 @@ public struct Fixture {
 // === Tests ===
 
 #[test]
-fun limit_fills_at_its_floor_and_pays_both_fee_halves_to_the_treasury() {
+fun a_limit_fills_at_its_floor_and_pays_both_fee_halves_to_the_treasury() {
     let mut f = start();
     // At least 2 OUT per IN.
-    let mut order = f.limit(1_000_000_000, price::new(2, 1));
+    let mut order = f.create(1_000_000_000, trigger::limit(), price::new(2, 1));
     f.fill(&mut order, 2_000_000_000);
 
-    let filled = event::events_by_type<OrderFilled>();
+    let filled = event::events_by_type<OrderFilled<IN, OUT>>();
     assert_eq!(filled.length(), 1);
     let (order_id, input, output, input_fee, output_fee, fills_left) =
         filled[0].order_filled_fields();
@@ -71,95 +71,152 @@ fun limit_fills_at_its_floor_and_pays_both_fee_halves_to_the_treasury() {
     // Anyone retires a finished order.
     f.scenario.next_tx(STRANGER);
     order.retire(&f.clock, f.scenario.ctx());
+    let closed = event::events_by_type<OrderClosed<IN, OUT>>();
+    let (_, refund, cancelled) = closed[0].order_closed_fields();
+    assert_eq!(refund, 0);
+    assert!(!cancelled);
     f.end();
 }
 
 #[test]
 fun creation_records_its_terms() {
     let mut f = start();
-    let order = f.limit(1_000, price::new(3, 2));
+    let stop = price::new(3, 1);
+    let order = f.create(1_000, trigger::stop_loss(stop), price::new(5, 2));
 
-    let created = event::events_by_type<OrderCreated>();
-    let (order_id, owner, recipient, input_amount, fills, floor_output, floor_input, expires, fee) =
+    let created = event::events_by_type<OrderCreated<IN, OUT>>();
+    let (order_id, recipient, recorded, input_amount, floor, expires, fee) =
         created[0].order_created_fields();
     assert_eq!(order_id, object::id(&order));
-    assert_eq!(owner, OWNER);
     assert_eq!(recipient, RECIPIENT);
+    assert_eq!(recorded, trigger::stop_loss(stop));
     assert_eq!(input_amount, 1_000);
-    assert_eq!(fills, 1);
-    assert_eq!(floor_output, 3);
-    assert_eq!(floor_input, 2);
+    assert_eq!(floor, price::new(5, 2));
     assert_eq!(expires, START_MS + DAY_MS);
     assert_eq!(fee, FEE_BPS);
     assert_eq!(order.owner(), OWNER);
     assert_eq!(order.recipient(), RECIPIENT);
-    assert_eq!(order.fee_bps(), FEE_BPS);
+    assert_eq!(order.trigger().stop(), option::some(stop));
+    assert_eq!(order.fee().value(), FEE_BPS);
     assert_eq!(order.fills_left(), 1);
     assert_eq!(order.next_slice(), 1_000);
     assert_eq!(order.expires_at_ms(), START_MS + DAY_MS);
-    assert_eq!(order.floor().output(), 3);
+    assert_eq!(order.floor().output(), 5);
+    assert_eq!(order.floor().input(), 2);
 
     order.share();
     f.end();
 }
 
 #[test]
-fun each_kind_creates_a_one_fill_order() {
-    let mut f = start();
-    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let take_profit = order::new_take_profit<IN, OUT>(
-        &f.fee_rate, &f.version, input, price::new(1, 1), RECIPIENT, START_MS + DAY_MS, FEE_BPS,
-        &f.clock, f.scenario.ctx(),
-    );
-    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let stop_loss = order::new_stop_loss<IN, OUT>(
-        &f.fee_rate, &f.version, input, price::new(1, 1), RECIPIENT, START_MS + DAY_MS, FEE_BPS,
-        &f.clock, f.scenario.ctx(),
-    );
-    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let trailing = order::new_trailing_stop<IN, OUT>(
-        &f.fee_rate, &f.version, input, 1_000, price::new(1, 1), RECIPIENT, START_MS + DAY_MS,
-        FEE_BPS, &f.clock, f.scenario.ctx(),
-    );
-    assert_eq!(take_profit.fills_left(), 1);
-    assert_eq!(stop_loss.fills_left(), 1);
-    assert_eq!(trailing.fills_left(), 1);
-    destroy(take_profit);
-    destroy(stop_loss);
-    destroy(trailing);
-    f.end();
+fun every_trigger_records_its_own_facts() {
+    assert_eq!(trigger::take_profit().fills(), 1);
+    assert_eq!(trigger::limit().interval_duration_ms(), 0);
+    assert_eq!(trigger::trailing_stop(1_000).drop().map!(|drop| drop.value()), option::some(1_000));
+    assert_eq!(trigger::trailing_stop(9_999).fills(), 1);
+    assert!(trigger::limit().drop().is_none());
+    assert!(trigger::limit().stop().is_none());
+    let dca = trigger::dca(255, 2_592_000_000);
+    assert_eq!(dca.fills(), 255);
+    assert_eq!(dca.interval_duration_ms(), 2_592_000_000);
 }
 
 #[test]
-fun dca_fills_on_schedule_and_its_last_slice_takes_the_rest() {
+fun a_dca_fills_on_schedule_and_conserves_every_unit() {
     let mut f = start();
-    let mut order = f.dca(1_000, 3, HOUR_MS);
-    assert_eq!(order.next_slice(), 333);
-    f.fill(&mut order, 333);
+    let mut order = f.create(1_000_000, trigger::dca(3, HOUR_MS), price::new(1, 1));
+    assert_eq!(order.next_slice(), 333_333);
+    f.fill(&mut order, 333_333);
     assert_eq!(order.next_fill_at_ms(), START_MS + HOUR_MS);
     f.clock.increment_for_testing(HOUR_MS);
-    f.fill(&mut order, 333);
+    f.fill(&mut order, 333_333);
     f.clock.increment_for_testing(HOUR_MS);
-    assert_eq!(order.next_slice(), 334);
-    f.fill(&mut order, 334);
-    assert_eq!(order.filled_input(), 1_000);
+    assert_eq!(order.next_slice(), 333_334);
+    f.fill(&mut order, 333_334);
+    assert_eq!(order.filled_input(), 1_000_000);
     assert_eq!(order.balance_value(), 0);
     assert_eq!(order.next_slice(), 0);
+    // Each slice pays floor(333_333 * 5 / 20_000) = 83 per side; the last 83 too.
+    assert_eq!(f.received<OUT>(TREASURY), 83 * 3);
+    assert_eq!(f.received<OUT>(RECIPIENT), 1_000_000 - 83 * 3);
     destroy(order);
     f.end();
 }
 
 #[test]
-fun owner_cancels_and_recovers_the_unfilled_input_while_paused() {
+fun fee_halves_round_down_and_a_dust_fill_pays_nothing() {
     let mut f = start();
-    let mut order = f.dca(1_000, 2, HOUR_MS);
+    // 3,999 * 5 / 20,000 rounds to 0; 4,000 pays 1.
+    let mut dust = f.create(3_999, trigger::limit(), price::new(1, 1));
+    f.fill(&mut dust, 3_999);
+    assert_eq!(f.received<OUT>(TREASURY), 0);
+    let mut paying = f.create(4_000, trigger::limit(), price::new(1, 1));
+    f.fill(&mut paying, 4_000);
+    assert_eq!(f.received<OUT>(TREASURY), 1);
+    destroy(dust);
+    destroy(paying);
+    f.end();
+}
+
+#[test]
+fun a_fill_exactly_at_the_floor_one_millisecond_before_expiry_settles() {
+    let mut f = start();
+    let mut order = f.create(1_000, trigger::take_profit(), price::new(3, 2));
+    f.clock.increment_for_testing(DAY_MS - 1);
+    f.fill(&mut order, 1_500);
+    assert_eq!(order.fills_left(), 0);
+    destroy(order);
+    f.end();
+}
+
+#[test]
+fun the_floor_is_compared_exactly_at_the_u64_limit() {
+    let max = std::u64::max_value!();
+    let floor = price::new(max, max - 1);
+    assert!(floor.is_met_by(max - 1, max));
+    assert!(!floor.is_met_by(max, max));
+    assert!(floor.is_at_least(&price::new(1, 1)));
+    assert!(!price::new(1, 1).is_at_least(&floor));
+}
+
+#[test]
+fun the_edges_of_every_creation_bound_are_accepted() {
+    let mut f = start();
+    // A lifetime of exactly 366 days.
+    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
+    let longest = order::new<IN, OUT>(
+        &f.fee_rate,
+        &f.version,
+        input,
+        trigger::limit(),
+        price::new(1, 1),
+        RECIPIENT,
+        START_MS + 366 * DAY_MS,
+        FEE_BPS,
+        &f.clock,
+        f.scenario.ctx(),
+    );
+    // As many units as fills, and a schedule one millisecond shorter than the lifetime.
+    let tightest = f.create(2, trigger::dca(2, DAY_MS - 1), price::new(1, 1));
+    // A stop exactly at its floor.
+    let level = f.create(1_000, trigger::stop_loss(price::new(1, 1)), price::new(2, 2));
+    destroy(longest);
+    destroy(tightest);
+    destroy(level);
+    f.end();
+}
+
+#[test]
+fun the_owner_cancels_and_recovers_the_unfilled_input_while_paused() {
+    let mut f = start();
+    let mut order = f.create(1_000, trigger::dca(2, HOUR_MS), price::new(1, 1));
     f.fill(&mut order, 500);
     f.pause(constants::valid_pause_bits!());
 
     f.scenario.next_tx(OWNER);
     let refund = order.cancel(f.scenario.ctx());
     assert_eq!(refund.value(), 500);
-    let closed = event::events_by_type<OrderClosed>();
+    let closed = event::events_by_type<OrderClosed<IN, OUT>>();
     let (_, refunded, cancelled) = closed[0].order_closed_fields();
     assert_eq!(refunded, 500);
     assert!(cancelled);
@@ -168,20 +225,21 @@ fun owner_cancels_and_recovers_the_unfilled_input_while_paused() {
 }
 
 #[test]
-fun anyone_retires_an_expired_order_for_its_owner() {
+fun anyone_retires_an_expired_partly_filled_dca_for_its_owner() {
     let mut f = start();
-    let order = f.limit(1_000, price::new(1, 1));
+    let mut order = f.create(1_000, trigger::dca(2, HOUR_MS), price::new(1, 1));
+    f.fill(&mut order, 500);
     f.clock.increment_for_testing(DAY_MS);
     f.scenario.next_tx(STRANGER);
     order.retire(&f.clock, f.scenario.ctx());
-    assert_eq!(f.received<IN>(OWNER), 1_000);
+    assert_eq!(f.received<IN>(OWNER), 500);
     f.end();
 }
 
 #[test]
 fun a_new_fee_reaches_only_new_orders() {
     let mut f = start();
-    let mut order = f.limit(1_000_000_000, price::new(1, 1));
+    let mut order = f.create(1_000_000_000, trigger::limit(), price::new(1, 1));
     let Fixture { fee_rate, version, .. } = &mut f;
     fee_rate.set_fee_bps(version, &blast_acl::witness_for_testing<FeeAdmin>(), 100);
     f.fill(&mut order, 1_000_000_000);
@@ -194,7 +252,7 @@ fun a_new_fee_reaches_only_new_orders() {
 #[expected_failure(abort_code = blast_orders::errors::EBelowFloor, location = blast_orders::order)]
 fun a_fill_below_the_floor_aborts() {
     let mut f = start();
-    let mut order = f.limit(1_000, price::new(2, 1));
+    let mut order = f.create(1_000, trigger::limit(), price::new(2, 1));
     f.fill(&mut order, 1_999);
     abort
 }
@@ -203,7 +261,7 @@ fun a_fill_below_the_floor_aborts() {
 #[expected_failure(abort_code = blast_orders::errors::EFinished, location = blast_orders::order)]
 fun a_one_fill_order_cannot_fill_twice() {
     let mut f = start();
-    let mut order = f.limit(1_000, price::new(1, 1));
+    let mut order = f.create(1_000, trigger::limit(), price::new(1, 1));
     f.fill(&mut order, 1_000);
     f.fill(&mut order, 1_000);
     abort
@@ -213,7 +271,7 @@ fun a_one_fill_order_cannot_fill_twice() {
 #[expected_failure(abort_code = blast_orders::errors::ETooEarly, location = blast_orders::order)]
 fun a_dca_waits_its_interval() {
     let mut f = start();
-    let mut order = f.dca(1_000, 3, HOUR_MS);
+    let mut order = f.create(1_000, trigger::dca(3, HOUR_MS), price::new(1, 1));
     f.fill(&mut order, 333);
     f.clock.increment_for_testing(HOUR_MS - 1);
     f.fill(&mut order, 333);
@@ -224,7 +282,7 @@ fun a_dca_waits_its_interval() {
 #[expected_failure(abort_code = blast_orders::errors::EExpired, location = blast_orders::order)]
 fun an_expired_order_cannot_fill() {
     let mut f = start();
-    let mut order = f.limit(1_000, price::new(1, 1));
+    let mut order = f.create(1_000, trigger::limit(), price::new(1, 1));
     f.clock.increment_for_testing(DAY_MS);
     f.fill(&mut order, 1_000);
     abort
@@ -234,13 +292,19 @@ fun an_expired_order_cannot_fill() {
 #[expected_failure(abort_code = blast_orders::errors::EWrongOrder, location = blast_orders::order)]
 fun a_slice_settles_only_against_its_own_order() {
     let mut f = start();
-    let mut strict = f.limit(1_000, price::new(10, 1));
-    let mut loose = f.limit(1_000, price::new(1, 1));
+    let mut strict = f.create(1_000, trigger::limit(), price::new(10, 1));
+    let mut loose = f.create(1_000, trigger::limit(), price::new(1, 1));
     let keeper = blast_acl::witness_for_testing<OrderKeeper>();
-    let (fill, sold) = strict.request(&f.version, &keeper, &f.treasury, &f.clock, f.scenario.ctx());
+    let (fill, sold) = strict.take_slice(
+        &f.version,
+        &keeper,
+        &f.treasury,
+        &f.clock,
+        f.scenario.ctx(),
+    );
     sold.burn_for_testing();
     let bought = coin::mint_for_testing<OUT>(1_000, f.scenario.ctx());
-    loose.confirm(&f.version, &f.treasury, fill, bought, f.scenario.ctx());
+    loose.settle_fill(&f.version, &f.treasury, fill, bought, f.scenario.ctx());
     abort
 }
 
@@ -248,7 +312,7 @@ fun a_slice_settles_only_against_its_own_order() {
 #[expected_failure(abort_code = blast_orders::errors::ENotOwner, location = blast_orders::order)]
 fun only_the_owner_cancels() {
     let mut f = start();
-    let order = f.limit(1_000, price::new(1, 1));
+    let order = f.create(1_000, trigger::limit(), price::new(1, 1));
     f.scenario.next_tx(STRANGER);
     let refund = order.cancel(f.scenario.ctx());
     refund.burn_for_testing();
@@ -259,7 +323,7 @@ fun only_the_owner_cancels() {
 #[expected_failure(abort_code = blast_orders::errors::EStillOpen, location = blast_orders::order)]
 fun an_open_order_cannot_be_retired() {
     let mut f = start();
-    let order = f.limit(1_000, price::new(1, 1));
+    let order = f.create(1_000, trigger::limit(), price::new(1, 1));
     order.retire(&f.clock, f.scenario.ctx());
     abort
 }
@@ -268,11 +332,7 @@ fun an_open_order_cannot_be_retired() {
 #[expected_failure(abort_code = blast_orders::errors::EFeeChanged, location = blast_orders::order)]
 fun creation_requires_the_approved_fee() {
     let mut f = start();
-    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let _order = order::new_limit<IN, OUT>(
-        &f.fee_rate, &f.version, input, price::new(1, 1), RECIPIENT, START_MS + DAY_MS, 4,
-        &f.clock, f.scenario.ctx(),
-    );
+    let _order = f.create_with(1_000, trigger::limit(), price::new(1, 1), RECIPIENT, DAY_MS, 4);
     abort
 }
 
@@ -280,11 +340,7 @@ fun creation_requires_the_approved_fee() {
 #[expected_failure(abort_code = blast_orders::errors::EInvalidRecipient, location = blast_orders::order)]
 fun the_recipient_is_never_the_zero_address() {
     let mut f = start();
-    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let _order = order::new_limit<IN, OUT>(
-        &f.fee_rate, &f.version, input, price::new(1, 1), @0x0, START_MS + DAY_MS, FEE_BPS,
-        &f.clock, f.scenario.ctx(),
-    );
+    let _order = f.create_with(1_000, trigger::limit(), price::new(1, 1), @0x0, DAY_MS, FEE_BPS);
     abort
 }
 
@@ -293,10 +349,26 @@ fun the_recipient_is_never_the_zero_address() {
 fun input_and_output_coins_differ() {
     let mut f = start();
     let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let _order = order::new_limit<IN, IN>(
-        &f.fee_rate, &f.version, input, price::new(1, 1), RECIPIENT, START_MS + DAY_MS, FEE_BPS,
-        &f.clock, f.scenario.ctx(),
+    let _order = order::new<IN, IN>(
+        &f.fee_rate,
+        &f.version,
+        input,
+        trigger::limit(),
+        price::new(1, 1),
+        RECIPIENT,
+        START_MS + DAY_MS,
+        FEE_BPS,
+        &f.clock,
+        f.scenario.ctx(),
     );
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidStop, location = blast_orders::order)]
+fun a_stop_sits_at_or_above_its_floor() {
+    let mut f = start();
+    let _order = f.create(1_000, trigger::stop_loss(price::new(1, 2)), price::new(1, 1));
     abort
 }
 
@@ -304,19 +376,50 @@ fun input_and_output_coins_differ() {
 #[expected_failure(abort_code = blast_orders::errors::EInvalidExpiry, location = blast_orders::order)]
 fun an_order_lives_at_most_366_days() {
     let mut f = start();
-    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let _order = order::new_limit<IN, OUT>(
-        &f.fee_rate, &f.version, input, price::new(1, 1), RECIPIENT, START_MS + 367 * DAY_MS,
-        FEE_BPS, &f.clock, f.scenario.ctx(),
+    let _order = f.create_with(
+        1_000,
+        trigger::limit(),
+        price::new(1, 1),
+        RECIPIENT,
+        366 * DAY_MS + 1,
+        FEE_BPS,
     );
     abort
 }
 
 #[test]
-#[expected_failure(abort_code = blast_orders::errors::EInvalidFills, location = blast_orders::order)]
-fun a_dca_has_at_least_two_fills() {
+#[expected_failure(abort_code = blast_orders::errors::EInvalidExpiry, location = blast_orders::order)]
+fun an_order_expires_in_the_future() {
     let mut f = start();
-    let _order = f.dca(1_000, 1, HOUR_MS);
+    let _order = f.create_with(1_000, trigger::limit(), price::new(1, 1), RECIPIENT, 0, FEE_BPS);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidFills, location = blast_orders::trigger)]
+fun a_dca_has_at_least_two_fills() {
+    trigger::dca(1, HOUR_MS);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidFills, location = blast_orders::trigger)]
+fun a_dca_has_at_most_255_fills() {
+    trigger::dca(256, HOUR_MS);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidSchedule, location = blast_orders::trigger)]
+fun a_dca_interval_is_positive() {
+    trigger::dca(2, 0);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidSchedule, location = blast_orders::trigger)]
+fun a_dca_interval_is_at_most_30_days() {
+    trigger::dca(2, 2_592_000_001);
     abort
 }
 
@@ -324,8 +427,8 @@ fun a_dca_has_at_least_two_fills() {
 #[expected_failure(abort_code = blast_orders::errors::EInvalidSchedule, location = blast_orders::order)]
 fun a_dca_schedule_finishes_before_expiry() {
     let mut f = start();
-    // 25 fills an hour apart cannot finish within a day.
-    let _order = f.dca(1_000, 25, HOUR_MS);
+    // 25 fills an hour apart span exactly the 24-hour lifetime.
+    let _order = f.create(1_000, trigger::dca(25, HOUR_MS), price::new(1, 1));
     abort
 }
 
@@ -333,26 +436,35 @@ fun a_dca_schedule_finishes_before_expiry() {
 #[expected_failure(abort_code = blast_orders::errors::EInvalidAmount, location = blast_orders::order)]
 fun every_fill_gets_at_least_one_unit() {
     let mut f = start();
-    let _order = f.dca(2, 3, HOUR_MS);
+    let _order = f.create(2, trigger::dca(3, HOUR_MS), price::new(1, 1));
     abort
 }
 
 #[test]
-#[expected_failure(abort_code = blast_orders::errors::EInvalidDrop, location = blast_orders::order)]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidDrop, location = blast_orders::trigger)]
 fun a_trailing_drop_is_below_the_whole_price() {
-    let mut f = start();
-    let input = coin::mint_for_testing<IN>(1_000, f.scenario.ctx());
-    let _order = order::new_trailing_stop<IN, OUT>(
-        &f.fee_rate, &f.version, input, 10_000, price::new(1, 1), RECIPIENT, START_MS + DAY_MS,
-        FEE_BPS, &f.clock, f.scenario.ctx(),
-    );
+    trigger::trailing_stop(10_000);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidDrop, location = blast_orders::trigger)]
+fun a_trailing_drop_is_positive() {
+    trigger::trailing_stop(0);
     abort
 }
 
 #[test]
 #[expected_failure(abort_code = blast_orders::errors::EInvalidPrice, location = blast_orders::price)]
-fun a_price_has_no_zero_side() {
+fun a_price_has_no_zero_output() {
     price::new(0, 1);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_orders::errors::EInvalidPrice, location = blast_orders::price)]
+fun a_price_has_no_zero_input() {
+    price::new(1, 0);
     abort
 }
 
@@ -360,7 +472,7 @@ fun a_price_has_no_zero_side() {
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
 fun a_paused_package_stops_fills() {
     let mut f = start();
-    let mut order = f.limit(1_000, price::new(1, 1));
+    let mut order = f.create(1_000, trigger::limit(), price::new(1, 1));
     f.pause(constants::fill_pause_bit!());
     f.fill(&mut order, 1_000);
     abort
@@ -368,10 +480,19 @@ fun a_paused_package_stops_fills() {
 
 #[test]
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
-fun a_paused_package_stops_creation() {
+fun a_paused_package_stops_creation_before_checking_its_terms() {
     let mut f = start();
     f.pause(constants::create_pause_bit!());
-    let _order = f.limit(1_000, price::new(1, 1));
+    let _order = f.create_with(1_000, trigger::limit(), price::new(1, 1), @0x0, 0, 4);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
+fun a_stale_version_stops_creation_before_checking_its_terms() {
+    let mut f = start();
+    f.version.set_version_for_testing(constants::version!() + 1);
+    let _order = f.create_with(1_000, trigger::limit(), price::new(1, 1), @0x0, 0, 4);
     abort
 }
 
@@ -379,9 +500,29 @@ fun a_paused_package_stops_creation() {
 #[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
 fun a_stale_version_stops_fills() {
     let mut f = start();
-    let mut order = f.limit(1_000, price::new(1, 1));
+    let mut order = f.create(1_000, trigger::limit(), price::new(1, 1));
     f.version.set_version_for_testing(constants::version!() + 1);
     f.fill(&mut order, 1_000);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
+fun a_stale_version_stops_settlement() {
+    let mut f = start();
+    let mut order = f.create(1_000, trigger::limit(), price::new(1, 1));
+    let keeper = blast_acl::witness_for_testing<OrderKeeper>();
+    let (fill, sold) = order.take_slice(
+        &f.version,
+        &keeper,
+        &f.treasury,
+        &f.clock,
+        f.scenario.ctx(),
+    );
+    sold.burn_for_testing();
+    f.version.set_version_for_testing(constants::version!() + 1);
+    let bought = coin::mint_for_testing<OUT>(1_000, f.scenario.ctx());
+    order.settle_fill(&f.version, &f.treasury, fill, bought, f.scenario.ctx());
     abort
 }
 
@@ -398,37 +539,32 @@ fun start(): Fixture {
     Fixture { scenario, clock, version, fee_rate, treasury }
 }
 
-fun limit(f: &mut Fixture, amount: u64, floor: Price): Order<IN, OUT> {
-    f.scenario.next_tx(OWNER);
-    let input = coin::mint_for_testing<IN>(amount, f.scenario.ctx());
-
-    order::new_limit(
-        &f.fee_rate,
-        &f.version,
-        input,
-        floor,
-        RECIPIENT,
-        START_MS + DAY_MS,
-        FEE_BPS,
-        &f.clock,
-        f.scenario.ctx(),
-    )
+fun create(f: &mut Fixture, amount: u64, trigger: Trigger, floor: Price): Order<IN, OUT> {
+    f.create_with(amount, trigger, floor, RECIPIENT, DAY_MS, FEE_BPS)
 }
 
-fun dca(f: &mut Fixture, amount: u64, fills: u64, interval_duration_ms: u64): Order<IN, OUT> {
+/// Creates as the owner with an expiry `lifetime_duration_ms` after the fixture's start.
+fun create_with(
+    f: &mut Fixture,
+    amount: u64,
+    trigger: Trigger,
+    floor: Price,
+    recipient: address,
+    lifetime_duration_ms: u64,
+    fee_bps: u64,
+): Order<IN, OUT> {
     f.scenario.next_tx(OWNER);
     let input = coin::mint_for_testing<IN>(amount, f.scenario.ctx());
 
-    order::new_dca(
+    order::new(
         &f.fee_rate,
         &f.version,
         input,
-        fills,
-        interval_duration_ms,
-        price::new(1, 1),
-        RECIPIENT,
-        START_MS + DAY_MS,
-        FEE_BPS,
+        trigger,
+        floor,
+        recipient,
+        START_MS + lifetime_duration_ms,
+        fee_bps,
         &f.clock,
         f.scenario.ctx(),
     )
@@ -438,10 +574,16 @@ fun dca(f: &mut Fixture, amount: u64, fills: u64, interval_duration_ms: u64): Or
 fun fill(f: &mut Fixture, order: &mut Order<IN, OUT>, output: u64) {
     f.scenario.next_tx(KEEPER);
     let keeper = blast_acl::witness_for_testing<OrderKeeper>();
-    let (fill, sold) = order.request(&f.version, &keeper, &f.treasury, &f.clock, f.scenario.ctx());
+    let (fill, sold) = order.take_slice(
+        &f.version,
+        &keeper,
+        &f.treasury,
+        &f.clock,
+        f.scenario.ctx(),
+    );
     sold.burn_for_testing();
     let bought = coin::mint_for_testing<OUT>(output, f.scenario.ctx());
-    order.confirm(&f.version, &f.treasury, fill, bought, f.scenario.ctx());
+    order.settle_fill(&f.version, &f.treasury, fill, bought, f.scenario.ctx());
 }
 
 fun pause(f: &mut Fixture, bits: u8) {
@@ -452,7 +594,7 @@ fun pause(f: &mut Fixture, bits: u8) {
     );
 }
 
-/// Every coin of `T` sent to `who` in the previous transaction, burned and summed.
+/// Every coin of `T` sent to `who` in earlier transactions, burned and summed.
 fun received<T>(f: &mut Fixture, who: address): u64 {
     f.scenario.next_tx(who);
     let mut total = 0;
@@ -486,9 +628,11 @@ use blast_core::{blast_domain::FeeAdmin, blast_treasury::{Self, Treasury}};
 use blast_orders::{
     blast_orders::{BLAST_ORDERS, OrderKeeper},
     constants,
+    events::{OrderClosed, OrderCreated, OrderFilled},
     fee_rate::{Self, FeeRate},
-    order::{Self, Order, OrderClosed, OrderCreated, OrderFilled},
+    order::{Self, Order},
     price::{Self, Price},
+    trigger::{Self, Trigger},
 };
 
 use std::unit_test::{assert_eq, destroy};

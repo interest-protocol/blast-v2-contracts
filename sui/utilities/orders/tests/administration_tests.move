@@ -17,11 +17,11 @@ fun the_fee_role_changes_the_fee_for_new_orders() {
     let mut ctx = tx_context::dummy();
     let version = blast_orders::blast_orders::version_for_testing(&mut ctx);
     let mut fee_rate = fee_rate::new_for_testing(&mut ctx);
-    assert_eq!(fee_rate.fee_bps(), 5);
+    assert_eq!(fee_rate.fee().value(), 5);
 
     fee_rate.set_fee_bps(&version, &blast_acl::witness_for_testing<FeeAdmin>(), 100);
 
-    assert_eq!(fee_rate.fee_bps(), 100);
+    assert_eq!(fee_rate.fee().value(), 100);
     let changed = event::events_by_type<FeeChanged>();
     let (previous_bps, fee_bps) = changed[0].fee_changed_fields();
     assert_eq!(previous_bps, 5);
@@ -48,6 +48,22 @@ fun a_fee_change_must_change_the_fee() {
     let mut fee_rate = fee_rate::new_for_testing(&mut ctx);
     fee_rate.set_fee_bps(&version, &blast_acl::witness_for_testing<FeeAdmin>(), 5);
     abort
+}
+
+#[test]
+fun publication_shares_the_fee_rate_and_keeps_the_publication_fully_paused() {
+    let mut scenario = test_scenario::begin(@0xAD);
+    blast_orders::blast_orders::init_for_testing(scenario.ctx());
+    fee_rate::init_for_testing(scenario.ctx());
+    scenario.next_tx(@0xAD);
+
+    let publication = scenario.take_from_sender<Publication<BLAST_ORDERS>>();
+    assert_eq!(publication.publication_valid_pause_bits(), constants::valid_pause_bits!());
+    let fee_rate = scenario.take_shared<FeeRate>();
+    assert_eq!(fee_rate.fee().value(), 5);
+    scenario.return_to_sender(publication);
+    test_scenario::return_shared(fee_rate);
+    scenario.end();
 }
 
 #[test]
@@ -104,16 +120,21 @@ fun unpause_waits_while_the_treasury_could_change_without_notice() {
 
 // === Imports ===
 
-use blast_admin::{blast_acl, package_admin::{Self, PauseAdmin, UnpauseAdmin}};
+use blast_admin::{
+    blast_acl,
+    package_admin::{Self, PauseAdmin, UnpauseAdmin},
+    package_version::Publication,
+};
 
 use blast_core::{blast_domain::{FeeAdmin, TreasuryAdmin}, blast_treasury};
 
 use blast_orders::{
     blast_orders::{BLAST_ORDERS},
     constants,
-    fee_rate::{Self, FeeChanged},
+    events::FeeChanged,
+    fee_rate::{Self, FeeRate},
 };
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{clock, event};
+use sui::{clock, event, test_scenario};

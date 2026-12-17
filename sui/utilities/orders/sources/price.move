@@ -24,9 +24,14 @@ public fun new(output: u64, input: u64): Price {
     Price { output, input }
 }
 
-/// Whether `output` for `input` pays at least this rate.
+/// Whether `output` for `input` pays at least this rate, compared exactly.
 public fun is_met_by(self: &Price, input: u64, output: u64): bool {
     (output as u128) * (self.input as u128) >= (input as u128) * (self.output as u128)
+}
+
+/// Whether this rate pays at least `other`, compared exactly.
+public fun is_at_least(self: &Price, other: &Price): bool {
+    other.is_met_by(self.input, self.output)
 }
 
 /// The output side of the rate.

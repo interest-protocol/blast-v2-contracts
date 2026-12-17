@@ -13,7 +13,7 @@ module blast_orders::fee_rate;
 /// Shared singleton created at publication.
 public struct FeeRate has key {
     id: UID,
-    fee_bps: u64,
+    fee: Bps,
 }
 
 // === Private Initialization ===
@@ -24,7 +24,8 @@ fun init(ctx: &mut TxContext) {
 
 // === Public Functions ===
 
-/// Changes the fee for future orders. Requires the shared Blast ACL's fee role.
+/// Changes the fee for future orders, up to 100 basis points. Requires the shared Blast ACL's fee
+/// role.
 public fun set_fee_bps(
     self: &mut FeeRate,
     package_version: &PackageVersion<BLAST_ORDERS>,
@@ -34,33 +35,39 @@ public fun set_fee_bps(
     package_version.assert_current(constants::version!());
     assert!(fee_bps <= constants::max_fee_bps!(), blast_orders::errors::fee_too_high!());
 
-    let previous_bps = self.fee_bps;
+    let previous_bps = self.fee.value();
     assert!(previous_bps != fee_bps, blast_orders::errors::fee_unchanged!());
 
-    self.fee_bps = fee_bps;
+    self.fee = bps::new(fee_bps);
 
-    event::emit(FeeChanged { previous_bps, fee_bps });
+    events::fee_changed(previous_bps, fee_bps);
 }
 
-/// The fee, in basis points, new orders are created with.
-public fun fee_bps(self: &FeeRate): u64 {
-    self.fee_bps
+/// The fee new orders are created with.
+public fun fee(self: &FeeRate): Bps {
+    self.fee
 }
 
 // === Package Functions ===
 
-/// Half the fee on `amount`, rounded down so a dust fill never pays more than the nominal rate.
-public(package) fun half_fee_down(amount: u64, fee_bps: u64): u64 {
-    amount.mul_div(fee_bps, 2 * constants::bps!())
+/// Half of `fee` on `amount`, rounded down so a dust fill never pays more than the nominal rate.
+public(package) fun half_fee_down(fee: Bps, amount: u64): u64 {
+    amount.mul_div(fee.value(), 2 * constants::basis_points_denominator!())
 }
 
 // === Private Functions ===
 
 fun new(ctx: &mut TxContext): FeeRate {
-    FeeRate { id: object::new(ctx), fee_bps: constants::initial_fee_bps!() }
+    FeeRate { id: object::new(ctx), fee: bps::new(constants::initial_fee_bps!()) }
 }
 
 // === Test-Only Functions ===
+
+#[test_only]
+/// Runs the module's publication initializer under `test_scenario`.
+public fun init_for_testing(ctx: &mut TxContext) {
+    init(ctx);
+}
 
 #[test_only]
 /// An unshared rate at the publication fee.
@@ -68,25 +75,10 @@ public fun new_for_testing(ctx: &mut TxContext): FeeRate {
     new(ctx)
 }
 
-#[test_only]
-public fun fee_changed_fields(self: &FeeChanged): (u64, u64) {
-    (self.previous_bps, self.fee_bps)
-}
-
-// === Events ===
-
-/// Change in the fee applied to new orders.
-public struct FeeChanged has copy, drop {
-    previous_bps: u64,
-    fee_bps: u64,
-}
-
 // === Imports ===
 
 use blast_admin::{blast_acl::AdminWitness, package_version::PackageVersion};
 
-use blast_core::blast_domain::FeeAdmin;
+use blast_core::{blast_domain::FeeAdmin, bps::{Self, Bps}};
 
-use blast_orders::{blast_orders::BLAST_ORDERS, constants};
-
-use sui::event;
+use blast_orders::{blast_orders::BLAST_ORDERS, constants, events};

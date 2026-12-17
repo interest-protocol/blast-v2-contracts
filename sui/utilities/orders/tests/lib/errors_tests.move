@@ -28,6 +28,7 @@ fun error_registry_is_stable() {
     assert_eq!(blast_orders::errors::still_open!(), 16);
     assert_eq!(blast_orders::errors::unguarded_delay!(), 17);
     assert_eq!(blast_orders::errors::invalid_drop!(), 18);
+    assert_eq!(blast_orders::errors::invalid_stop!(), 19);
 }
 
 // === Imports ===

@@ -36,8 +36,8 @@ macro public(package) fun max_fee_bps(): u64 {
     100
 }
 
-/// Basis-point denominator.
-macro public(package) fun bps(): u64 {
+/// Basis points in a whole.
+macro public(package) fun basis_points_denominator(): u64 {
     10_000
 }
 
