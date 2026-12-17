@@ -41,6 +41,7 @@ PACKAGES = {
     "migrators": "sui/launch/migrators",
     "blast_sui": "sui/defi/blast_sui",
     "boosts": "sui/defi/boosts/aftermath_adapter",
+    "orders": "sui/utilities/orders",
 }
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 FRESH_VERSION = 1

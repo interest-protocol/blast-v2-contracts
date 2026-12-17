@@ -18,7 +18,7 @@ repair. In Blast SUI that includes both redemptions. The audit reported it (96f3
   stored one plus one. It also needs `UpgradeAdmin<OTW>`, so a stranger cannot choose when a release goes
   live or split a release that must switch together.
 - It aborts once the package is immutable, so a forgotten candidate cannot replace final code.
-- The launchpad, presale, vault, migrators, Blast SUI and the Boosts adapter each ship a thin
+- The launchpad, presale, vault, migrators, Blast SUI, Orders and the Boosts adapter each ship a thin
   `activate_upgrade` that passes `constants::version!()`. The adapter's own generation and its marker
   type per build (ADRs 0123 and 0148) are removed.
 - `commit_upgrade_and_advance` keeps its ABI, is deprecated and always aborts.

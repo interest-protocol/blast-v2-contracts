@@ -312,6 +312,9 @@ trigger is met, and every fill must pay at least the floor the owner signed.
 - The shared `PackageVersion` pauses creation and fills separately. Cancelling
   and retiring never pause. A Blast admin with the package's unpause role calls
   `blast_orders::unpause`, which waits until the treasury's delay is guarded.
+- After a committed upgrade, a Blast admin with the package's upgrade role calls
+  `blast_orders::activate_upgrade` in the new package. It aborts unless the new
+  bytecode compiles the next version; until then the previous bytecode serves.
 
 ### Trust
 
@@ -6878,7 +6881,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 
 ### `blast_orders::blast_orders`
 
-The orders package's publication, its package witness and its keeper role.  Publication hands the deployer an owned `Publication<BLAST_ORDERS>`, which `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_ORDERS>` and `PackageVersion<BLAST_ORDERS>`, fully paused. Pausing and upgrades go through `blast_admin::package_admin` under the package-scoped roles; `unpause` releases pause bits once the core treasury's delay is guarded.
+The orders package's publication, its package witness and its keeper role.  Publication hands the deployer an owned `Publication<BLAST_ORDERS>`, which `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_ORDERS>` and `PackageVersion<BLAST_ORDERS>`, fully paused. Pausing and upgrades go through `blast_admin::package_admin` under the package-scoped roles; `unpause` releases pause bits once the core treasury's delay is guarded, and `activate_upgrade` makes a committed upgrade live.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/blast_orders.move
 
@@ -6909,6 +6912,14 @@ public fun unpause(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_ORDERS>,
     treasury: &blast_core::blast_treasury::Treasury,
     bits: u8,
+)
+
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_ORDERS>,
+    upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_ORDERS>>,
+    package_version: &mut blast_admin::package_version::PackageVersion<BLAST_ORDERS>,
 )
 ```
 
