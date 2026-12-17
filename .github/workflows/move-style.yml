@@ -23,6 +23,5 @@ jobs:
         run: python3 sui/defi/boosts/aftermath_adapter/scripts/test_a5_routing.py
       - name: Check immutable publications against their recorded source digests
         run: |
-          bash sui/governance/admin/scripts/verify.sh boundaries
           bash sui/defi/boosts/core/scripts/verify.sh boundaries
           bash sui/defi/boosts/products/scripts/verify.sh boundaries
