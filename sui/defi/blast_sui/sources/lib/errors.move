@@ -39,7 +39,7 @@ const ENonzeroInitialSupply: u64 = 6;
 const ESlippageExceeded: u64 = 7;
 
 #[test_only]
-/// Eligible positions and liquid SUI cannot cover the requested amount.
+/// Liquid SUI and every native position together cannot cover the requested amount.
 const EInsufficientNativeRedemption: u64 = 8;
 
 #[test_only]
@@ -91,7 +91,7 @@ const EUnguardedDelay: u64 = 19;
 const EMaxValidatorsReached: u64 = 20;
 
 #[test_only]
-/// Permissionless retirement requires a departed validator.
+/// Permissionless withdrawal or retirement requires a departed validator.
 const EValidatorStillActive: u64 = 21;
 
 #[test_only]

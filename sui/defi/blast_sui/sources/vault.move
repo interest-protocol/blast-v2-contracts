@@ -488,8 +488,13 @@ public fun top_up_fun_reserve(
 /// Every redemption is partial against the total supply because the locked
 /// seed shares can never be presented, so every redemption pays the applied
 /// redemption fee, which stays in blast custody. The deposit pause does not
-/// affect redemption. Pricing waits for active rates to be checked and for
-/// pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
+/// affect redemption. Pricing waits for live pools' rates to be checked and for
+/// their pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
+///
+/// A departed pool counts in the price and pays only when liquid SUI and live stake
+/// fall short. It never delays an exit, so rewards it has not settled yet are left to the
+/// remaining holders. To share them, call `withdraw_departed_stake` or
+/// `retire_departed_validator` first in the same transaction.
 public fun redeem_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -747,8 +752,11 @@ public fun unpause(
     package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits);
 }
 
-/// Anyone may retry one departed pool in isolation. Keep its membership
-/// and both ledgers intact if the framework cannot pay its rewards.
+/// Anyone may retire one departed pool in isolation, moving its stake to liquid SUI.
+///
+/// The framework aborts when the pool's rewards fall a few MIST short of the whole claim, which
+/// keeps membership and both ledgers intact. Then drain the pool with `withdraw_departed_stake`
+/// and retry: a remainder worth at most the native rounding margin per ledger is written off.
 public fun retire_departed_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -758,18 +766,32 @@ public fun retire_departed_validator(
 ) {
     package_version.assert_current(constants::version!());
 
-    self.assert_accepted(&pool_id);
-    let validator = system_state.validator_address_by_pool_id(&pool_id);
-    let epoch = ctx.epoch();
-    assert!(
-        self.pool_rates[&pool_id].is_departed()
-            || !system_state.active_validator_addresses_ref().contains(&validator)
-            || (system_state.exchange_rate_at(&pool_id, epoch).is_none()
-                && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some())),
-        blast_sui::errors::validator_still_active!(),
-    );
-
+    self.assert_departed(system_state, &pool_id, ctx);
     self.retire_pool(system_state, pool_id, ctx);
+}
+
+/// Anyone may move part of a departed pool's stake to liquid SUI while it stays listed.
+///
+/// Withdraws every pending receipt and up to `pool_tokens` active tokens from each ledger, which
+/// books rewards that pending principal was hiding. Pass zero to settle only the receipts. When
+/// the pool is too short of rewards to redeem an amount, a smaller one succeeds.
+public fun withdraw_departed_stake(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    system_state: &mut SuiSystemState,
+    pool_id: ID,
+    pool_tokens: u64,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+
+    self.assert_departed(system_state, &pool_id, ctx);
+    let rate = self.pool_rates[&pool_id];
+    self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
+    self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
+    self.assert_fun_backed();
+
+    events::vault_synced(self.custody());
 }
 
 /// Marks departures without redeeming those positions, refreshes both ledgers, sweeps fun yield
@@ -1088,6 +1110,27 @@ fun assert_deposit_pool(self: &Vault, pool_id: &ID) {
     assert!(!self.pool_rates[pool_id].is_departed(), blast_sui::errors::validator_not_accepted!());
 }
 
+/// Requires a listed pool that refresh marked as departed, or whose departure the active set or
+/// the rate tables show now. A missing rate alone proves nothing, because safe mode hides all.
+fun assert_departed(
+    self: &Vault,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    ctx: &TxContext,
+) {
+    self.assert_accepted(pool_id);
+
+    let validator = system_state.validator_address_by_pool_id(pool_id);
+    let epoch = ctx.epoch();
+    assert!(
+        self.pool_rates[pool_id].is_departed()
+            || !system_state.active_validator_addresses_ref().contains(&validator)
+            || (system_state.exchange_rate_at(pool_id, epoch).is_none()
+                && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some())),
+        blast_sui::errors::validator_still_active!(),
+    );
+}
+
 /// Pending principal can hide rewards earned after activation on either ledger.
 fun has_pending_before(self: &Vault, pool_id: &ID, epoch: u64): bool {
     self.blast_custody.has_pending_before(pool_id, epoch)
@@ -1096,10 +1139,15 @@ fun has_pending_before(self: &Vault, pool_id: &ID, epoch: u64): bool {
 
 /// A completed search bounds rewards by the latest usable rate, even in safe mode.
 /// Until then, only pools without active stake or potentially earned rewards are safe.
+///
+/// A departed pool never refuses an exit, because it can stay that way for good. Its position
+/// counts at principal and at the last rate found, which can only understate it.
 fun has_redemption_rates(self: &Vault, epoch: u64): bool {
     self.pool_rates.keys().all!(|id| {
         let rate = self.pool_rates[id];
-        if (rate.checked_through_epoch() == epoch) {
+        if (rate.is_departed()) {
+            true
+        } else if (rate.checked_through_epoch() == epoch) {
             !self.has_pending_before(id, rate.epoch())
         } else {
             self.blast_custody.active_pool_tokens(id) == 0

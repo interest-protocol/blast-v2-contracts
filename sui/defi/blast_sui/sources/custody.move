@@ -99,19 +99,45 @@ public(package) fun add_position(self: &mut Custody, pool_id: ID) {
         );
 }
 
-/// Withdraws a pool's whole position into liquid SUI and destroys it.
+/// Withdraws a pool's whole position into liquid SUI, whatever each receipt's activation
+/// epoch, and destroys it.
+///
+/// Native redemption aborts when the pool cannot pay the last MIST of rewards, and Move cannot
+/// catch that. So an active remainder worth at most the native rounding margin is sent to `@0x0`
+/// instead, which lets a position that `withdraw_departed` has drained always be retired.
 public(package) fun retire_position(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
     ctx: &mut TxContext,
 ) {
-    self.unwind_position(system_state, pool_id, ctx);
+    self.realize_every_pending(system_state, pool_id, ctx);
+    if (self.positions[pool_id].active_sui > constants::native_redemption_rounding_margin!()) {
+        self.redeem_all_active(system_state, pool_id, ctx);
+    };
 
     let (_, position) = self.positions.remove(pool_id);
     let Position { pending_stakes, active_stake, active_sui: _ } = position;
     pending_stakes.destroy_empty();
-    active_stake.destroy_none();
+    active_stake.destroy!(|dust| transfer::public_transfer(dust, @0x0));
+}
+
+/// Moves every pending receipt and up to `pool_tokens` active tokens of a departed pool into
+/// liquid SUI, keeping the position.
+///
+/// A receipt always pays its principal, because the framework caps its reward at what the pool
+/// holds. Redeeming active tokens aborts only when they claim more rewards than the pool still
+/// has, so the caller can pick a smaller amount and repeat.
+public(package) fun withdraw_departed(
+    self: &mut Custody,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    pool_tokens: u64,
+    rate: PoolRate,
+    ctx: &mut TxContext,
+) {
+    self.realize_every_pending(system_state, pool_id, ctx);
+    self.redeem_active(system_state, pool_id, pool_tokens, rate, ctx);
 }
 
 /// Adds liquid SUI without changing any position.
@@ -318,9 +344,14 @@ public(package) fun revalue(self: &mut Custody, pool_id: &ID, rate: PoolRate) {
 
 /// Moves exactly `amount` MIST out of custody in the vault's order, never the caller's.
 ///
-/// Skip departed positions. Use liquid first, then pending stake by principal, largest first, then
-/// active stake by `active_sui`, largest first, the earliest on a tie. Each position is touched
-/// at most once per phase, so an exit loses at most one native margin per position.
+/// Use liquid first, then pending stake by principal, largest first, then active stake by
+/// `active_sui`, largest first and current pools before stale ones, the earliest on a tie.
+/// Departed positions come last, in the same order. Each position is touched at most once per
+/// phase, so an exit loses at most one native margin per position.
+///
+/// Departed stake counts in the price, so it must also be able to pay. Its native redemption can
+/// abort, so it is reached only when everything else falls short: an exit that the live backing
+/// covers never touches it, and one that needs it would otherwise abort anyway.
 ///
 /// The native rounding margin carries headroom above the proven three-MIST bound, so bounded
 /// rounding drift in a live system upgrade cannot starve an exact redemption. Sufficiency still
@@ -335,8 +366,14 @@ public(package) fun withdraw_exact(
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ): Balance<SUI> {
-    self.withdraw_pending_largest_first(system_state, amount, pool_rates, ctx);
-    self.redeem_active_largest_first(system_state, amount, pool_rates, ctx);
+    let (departed, listed) = self.positions.keys().partition!(|id| pool_rates[id].departed);
+    let (current, stale) = listed.partition!(|id| pool_rates[id].epoch == ctx.epoch());
+
+    self.withdraw_pending_largest_first(system_state, amount, listed, ctx);
+    self.redeem_active_largest_first(system_state, amount, current, pool_rates, ctx);
+    self.redeem_active_largest_first(system_state, amount, stale, pool_rates, ctx);
+    self.withdraw_pending_largest_first(system_state, amount, departed, ctx);
+    self.redeem_active_largest_first(system_state, amount, departed, pool_rates, ctx);
 
     assert!(
         self.liquid_sui.value() >= amount,
@@ -444,15 +481,14 @@ fun smallest_position(self: &Custody, pools: &vector<ID>): ID {
     smallest
 }
 
-/// Funds `amount` from pending principal, visiting each position once, largest first.
+/// Funds `amount` from pending principal at `pools`, visiting each position once, largest first.
 fun withdraw_pending_largest_first(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     amount: u64,
-    pool_rates: &VecMap<ID, PoolRate>,
+    mut pools: vector<ID>,
     ctx: &mut TxContext,
 ) {
-    let mut pools = self.positions.keys().filter!(|id| !pool_rates[id].departed);
     while (self.liquid_sui.value() < amount && !pools.is_empty()) {
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].pending_sui());
         let needed = amount - self.liquid_sui.value();
@@ -460,20 +496,16 @@ fun withdraw_pending_largest_first(
     };
 }
 
-/// Funds `amount` from active stake, visiting each position once, largest first.
+/// Funds `amount` from active stake at `pools`, visiting each position once, largest first.
 fun redeem_active_largest_first(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     amount: u64,
+    mut pools: vector<ID>,
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
-    let mut pools = self.positions.keys().filter!(|id| pool_rates[id].is_live_at(ctx.epoch()));
-    let mut stale = self.positions.keys().filter!(|id|
-        pool_rates[id].epoch != ctx.epoch() && !pool_rates[id].departed
-    );
-    while (self.liquid_sui.value() < amount && (!pools.is_empty() || !stale.is_empty())) {
-        if (pools.is_empty()) { pools = stale; stale = vector[]; };
+    while (self.liquid_sui.value() < amount && !pools.is_empty()) {
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].active_sui);
         if (self.positions[&pool_id].active_stake.is_some()) {
             let position = &self.positions[&pool_id];
@@ -488,9 +520,8 @@ fun redeem_active_largest_first(
     };
 }
 
-/// Withdraws a pool's whole native stake into liquid SUI for retirement, whatever each
-/// receipt's activation epoch, leaving the position empty.
-fun unwind_position(
+/// Withdraws all of a pool's pending receipts into liquid SUI, whatever their activation epoch.
+fun realize_every_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
@@ -499,7 +530,6 @@ fun unwind_position(
     while (!self.positions[pool_id].pending_stakes.is_empty()) {
         self.realize_oldest_pending(system_state, pool_id, ctx);
     };
-    self.redeem_all_active(system_state, pool_id, ctx);
 }
 
 /// Redeems up to `pool_tokens` of a pool's active tokens and re-floors any remaining position.

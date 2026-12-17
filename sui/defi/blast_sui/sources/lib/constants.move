@@ -109,7 +109,8 @@ macro public(package) fun max_pending_stakes(): u64 {
 /// The constant carries ten times that proven bound: the vault calls the
 /// live system package, and headroom keeps exact redemption alive if a
 /// system upgrade drifts native rounding by a few MIST. Over-requested
-/// residue stays liquid in custody. A full redemption can still lose a few
+/// residue stays liquid in custody. Retirement writes off an active remainder
+/// worth at most this margin. A full redemption can still lose a few
 /// MIST to native floors. Blast custody bears its own shortfall and fun
 /// custody uses its rounding reserve. An unbounded rate decrease is not a
 /// rounding drift and still fails closed.

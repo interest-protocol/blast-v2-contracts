@@ -783,24 +783,31 @@ fun sync_closes_a_long_rate_gap_without_activating_a_stale_pool() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInsufficientNativeRedemption, location = blast_sui::custody)]
-fun ordinary_withdrawal_cannot_redeem_a_departed_position() {
+fun a_withdrawal_reaches_a_departed_position_only_after_every_other_source() {
     let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
     fixture.depart(1);
     fixture.advance_epoch();
-    fixture.sync();
-    fixture.redeem_fun(14 * MIST_PER_SUI);
+
+    let custody = fixture.redeem_fun(10 * MIST_PER_SUI);
+    assert_position(&custody.fun_position(pool), 0, 5 * MIST_PER_SUI, 5 * MIST_PER_SUI);
+
+    // The other pools are nearly empty, so only the departed stake can pay this.
+    let custody = fixture.redeem_fun(4 * MIST_PER_SUI);
+    let (_, tokens, _) = custody.fun_position(pool).position_custody_fields();
+    assert!(tokens < 5 * MIST_PER_SUI);
+    assert!(custody.fun_totals().pool_assets() >= MIST_PER_SUI);
     fixture.end();
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInsufficientNativeRedemption, location = blast_sui::custody)]
-fun address_reuse_followed_by_safe_mode_keeps_departed_stake_out_of_withdrawals() {
+fun address_reuse_followed_by_safe_mode_still_pays_from_the_departed_stake() {
     let mut fixture = start_with_active_fun(3);
     fixture.rejoin_at_same_address(1);
     fixture.sync();
     fixture.advance_epoch_safe_mode();
-    fixture.redeem_fun(14 * MIST_PER_SUI);
+    let custody = fixture.redeem_fun(14 * MIST_PER_SUI);
+    assert!(custody.fun_totals().pool_assets() >= MIST_PER_SUI);
     fixture.end();
 }
 
@@ -830,9 +837,10 @@ fun departure_prices_the_final_reward_without_activating_or_delegating_stake() {
     fixture.end();
 }
 
+/// Rewards hidden behind a departed pool's pending principal never block an exit. The price
+/// leaves them out, and settling the receipt first shares them.
 #[test]
-#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
-fun redemption_waits_for_pending_fun_rewards_even_after_repeated_sync() {
+fun hidden_fun_rewards_at_a_departed_pool_are_paid_only_once_settled() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
@@ -842,13 +850,18 @@ fun redemption_waits_for_pending_fun_rewards_even_after_repeated_sync() {
     fixture.advance_epoch_with_rewards(240);
     fixture.sync();
     fixture.sync();
-    fixture.redeem_blast(MIST_PER_SUI);
+    let (unsettled_net, _) = fixture.redeem_blast(MIST_PER_SUI);
+
+    let custody = fixture.withdraw_departed(pools[0], 0);
+    assert_position(&custody.fun_position(pools[0]), 0, 0, 0);
+    let (settled_net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    // The redemption fee alone moves the price by less than this.
+    assert!(settled_net > unsettled_net + MIST_PER_SUI / 100);
     fixture.end();
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
-fun redemption_waits_for_pending_blast_rewards_at_a_departed_pool() {
+fun hidden_blast_rewards_at_a_departed_pool_do_not_block_redemption() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
@@ -856,7 +869,10 @@ fun redemption_waits_for_pending_blast_rewards_at_a_departed_pool() {
     fixture.advance_epoch();
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(240);
-    fixture.redeem_blast(MIST_PER_SUI);
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(net >= MIST_PER_SUI);
+    let (pending, _, _) = custody.blast_position(pools[0]).position_custody_fields();
+    assert!(pending > 0);
     fixture.end();
 }
 
@@ -869,9 +885,8 @@ fun redemption_checks_a_rate_gap_with_only_active_fun_stake() {
     let (_, custody) = fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
     assert_position(&custody.fun_position(pools[1]), 0, 4 * MIST_PER_SUI, 4 * MIST_PER_SUI);
     assert_position(&custody.blast_position(pools[1]), 0, 0, 0);
-    fixture.depart(1);
-    fixture.advance_epoch();
-    constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch());
+    fixture.remove(pools[0]);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch_safe_mode());
     fixture.redeem_blast(MIST_PER_SUI);
     fixture.end();
 }
@@ -879,8 +894,95 @@ fun redemption_checks_a_rate_gap_with_only_active_fun_stake() {
 #[test]
 #[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
 fun redemption_checks_a_rate_gap_even_with_only_pending_stake() {
-    let mut fixture = start_with_pending_rate_gap();
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[0], 10 * MIST_PER_SUI);
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    fixture.remove(pools[0]);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch_safe_mode());
     fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+/// The search for a departed pool's final rate is one epoch short, yet the exit goes through.
+#[test]
+fun a_departed_pools_rate_gap_does_not_block_redemption() {
+    let mut fixture = start_with_pending_rate_gap();
+    let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert_eq!(net, 999_800_000);
+    fixture.end();
+}
+
+/// The framework cannot pay this pool's last rewards, so a full withdrawal always aborts.
+#[test]
+#[expected_failure(abort_code = sui::balance::ENotEnough, location = sui::balance)]
+fun a_pool_short_of_rewards_cannot_be_retired_at_once() {
+    let (mut fixture, pool) = start_with_stuck_departure();
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+/// Two equal holders exit in turn while a third of the backing sits in a pool that cannot be
+/// retired. Exit order must not decide who is left holding it: both receive the same price.
+#[test]
+fun exit_order_does_not_strand_the_last_holder_behind_a_stuck_pool() {
+    let (mut fixture, pool) = start_with_stuck_departure();
+    let before = fixture.sync();
+    let stuck = before.blast_position(pool);
+    let shares = 150 * MIST_PER_SUI;
+
+    let (first_net, custody) = fixture.redeem_blast(shares);
+    assert_eq!(custody.blast_position(pool), stuck);
+    let (second_net, custody) = fixture.redeem_blast(shares - MIST_PER_SUI);
+    let (_, tokens, _) = custody.blast_position(pool).position_custody_fields();
+    let (_, stuck_tokens, _) = stuck.position_custody_fields();
+    assert!(tokens < stuck_tokens);
+    // Only the retained fees separate the two prices.
+    assert!(second_net.mul_div(shares, shares - MIST_PER_SUI) >= first_net);
+
+    fixture.end();
+}
+
+/// Partial withdrawals release everything but dust, and retirement then frees the list slot.
+#[test]
+fun a_stuck_pool_is_drained_in_parts_and_then_retired() {
+    let (mut fixture, pool) = start_with_stuck_departure();
+    let before = fixture.sync();
+    let (_, tokens, _) = before.blast_position(pool).position_custody_fields();
+
+    let custody = fixture.withdraw_departed(pool, tokens - 10);
+    assert!(fixture.pools().contains(&pool));
+    let (_, left, _) = custody.blast_position(pool).position_custody_fields();
+    assert_eq!(left, 10);
+    fixture.retire_departed(pool);
+    assert!(!fixture.pools().contains(&pool));
+
+    let after = fixture.sync();
+    let margin = constants::native_redemption_rounding_margin!();
+    assert!(after.blast_totals().pool_assets() + 2 * margin >= before.blast_totals().pool_assets());
+    assert!(after.fun_totals().pool_assets() + 2 * margin >= before.fun_totals().pool_assets());
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun stake_of_a_live_pool_cannot_be_withdrawn_by_anyone() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.withdraw_departed(pool, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun stale_package_version_rejects_departed_withdrawal_before_its_membership_check() {
+    let mut fixture = start(2, 2);
+    let unlisted = object::id_from_address(@0xDEAD);
+    fixture.version.set_version_for_testing(2);
+    fixture.withdraw_departed(unlisted, 1);
     fixture.end();
 }
 
@@ -1279,14 +1381,19 @@ fun a_receipt_from_a_removed_pool_can_still_be_cancelled() {
 // Exit Order
 
 #[test]
-#[expected_failure(abort_code = errors::EInsufficientNativeRedemption, location = blast_sui::custody)]
-fun ordinary_withdrawal_cannot_take_pending_stake_from_a_departed_pool() {
+fun a_withdrawal_takes_pending_stake_from_a_departed_pool_last() {
     let mut fixture = start(3, 2);
-    let pool = fixture.pools()[1];
-    fixture.mint(pool, 2 * MIST_PER_SUI);
+    let pools = fixture.pools();
+    fixture.mint(pools[0], 2 * MIST_PER_SUI);
+    fixture.mint(pools[1], 3 * MIST_PER_SUI);
     fixture.depart(1);
     fixture.advance_epoch();
-    fixture.redeem_fun(2 * MIST_PER_SUI);
+
+    let custody = fixture.redeem_fun(MIST_PER_SUI);
+    assert_position(&custody.fun_position(pools[1]), 3 * MIST_PER_SUI, 0, 0);
+    let custody = fixture.redeem_fun(4 * MIST_PER_SUI);
+    assert_position(&custody.fun_position(pools[1]), 0, 0, 0);
+    assert_eq!(custody.fun_totals().pool_assets(), constants::fun_rounding_reserve_mist!());
     fixture.end();
 }
 
@@ -1983,6 +2090,30 @@ fun start_with_pending_rate_gap(): Fixture {
     fixture
 }
 
+/// USER holds 300 blastSUI over three pools. The second departed and every other staker left it,
+/// so the framework holds a few MIST less than its last rewards claim.
+fun start_with_stuck_departure(): (Fixture, ID) {
+    let mut fixture = start(3, 3);
+    let pools = fixture.pools();
+    pools.do_ref!(|pool_id| fixture.request(*pool_id, 100 * MIST_PER_SUI));
+    fixture.advance_epoch();
+    pools.length().do!(|_| { fixture.claim(0); });
+    fixture.mint(pools[1], 3_333_333_337);
+    fixture.advance_epoch_with_rewards(1_001);
+    fixture.sync();
+    fixture.mint(pools[1], 3_333_333_337);
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(1_001);
+
+    let validator = fixture.runner.genesis_validator_addresses()[1];
+    fixture.runner.set_sender(validator).unstake(0);
+    while (fixture.runner.scenario_mut().has_most_recent_for_sender<StakedSui>()) {
+        fixture.runner.unstake(0);
+    };
+
+    (fixture, pools[1])
+}
+
 /// Every validator listed, each charging its given commission in basis points.
 fun start_with_commission(commissions: vector<u64>): Fixture {
     let members = commissions.length();
@@ -2136,6 +2267,15 @@ fun retire_departed(self: &mut Fixture, id: ID) {
     self.next_tx!(USER, |f| {
         f.vault!().retire_departed_validator(&f.version, f.system!(), id, f.ctx!());
     });
+}
+
+/// Anyone withdraws up to `pool_tokens` per ledger from a departed pool.
+fun withdraw_departed(self: &mut Fixture, id: ID, pool_tokens: u64): events::VaultCustody {
+    self.next_tx!(USER, |f| {
+        f.vault!().withdraw_departed_stake(&f.version, f.system!(), id, pool_tokens, f.ctx!());
+    });
+
+    events::collect_one<events::VaultSynced>(0).vault_synced_custody()
 }
 
 /// The genesis validator at `index` requests removal, effective at the next epoch change.
@@ -2416,6 +2556,7 @@ use std::unit_test::{assert_eq, destroy};
 use sui::{clock, coin::{Self, Coin}, display_registry::DisplayRegistry, test_scenario};
 
 use sui_system::{
+    staking_pool::StakedSui,
     sui_system::SuiSystemState,
     test_runner::{Self, TestRunner},
     validator_builder::{Self, ValidatorBuilder},
