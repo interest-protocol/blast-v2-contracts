@@ -608,6 +608,46 @@ public fun redemption_position<Product>(self: &RedemptionPlan<Product>): ActiveP
 /// Shares the redeemer must burn.
 public fun redemption_shares<Product>(self: &RedemptionPlan<Product>): u64 { self.shares_to_redeem }
 
+/// Rounds of profit realization one redemption may run before it is settled.
+public fun max_redemption_realizations(): u64 { constants::max_redemption_realizations!() }
+
+/// Sizes one exact close and reopen that turns enough unrealized profit into
+/// cash for the venue to release this redemption's payout. The venue counts
+/// positive PnL in the claim but not in the cash it pays out, so a profitable
+/// vault can owe more than it may withdraw.
+///
+/// `observation` follows the proportional sell. `releasable` is what the venue
+/// would pay now and `cash_shortfall` what must first refill its margin floor.
+/// Returns zero when the payout already fits or no profit is left to realize.
+/// The reopen restores the kept exposure, and its cost lowers only this payout:
+/// the remaining holders keep their full pre-sell claim.
+public fun redemption_realization_base<Product>(
+    self: &State<Product>,
+    plan: &RedemptionPlan<Product>,
+    observation: PositionObservation,
+    releasable: u64,
+    cash_shortfall: u64,
+    unrealized_profit: u64,
+    now_at_ms: u64,
+): u64 {
+    self.lifecycle.assert_active();
+
+    let after = self.validated_active_position(observation, now_at_ms);
+    let (_, _, fee, net) = self.redemption_after_sell(plan, &after);
+    let payout = net + accounting_math::admin_share_down(fee, plan.admin_share_bps);
+    if (payout <= releasable || unrealized_profit == 0) return 0;
+
+    // Trading costs leave the payout with the cash, so the deficit needs no cost
+    // margin. Three atoms cover normalization and land above the venue's floor.
+    let needed = ((payout - releasable) as u256) + (cash_shortfall as u256) + 3;
+    let lot_size = after.lot_size as u256;
+    let base = (needed * (after.base as u256))
+        .div_ceil(unrealized_profit as u256)
+        .div_ceil(lot_size) * lot_size;
+
+    (base.min(after.base as u256) as u64).min(self.max_holder_order_base(&after))
+}
+
 /// Computes the payout after the sell and credits the fee once, excluding admin cash.
 /// The gross is capped at the proportional claim, so a favorable sell accrues
 /// to the remaining holders (ADR 0084 D3).
@@ -620,43 +660,17 @@ public fun complete_redemption<Product>(
     now_at_ms: u64,
 ): (u64, u64, u64, u64) {
     self.lifecycle.assert_active();
+
+    let after = self.validated_active_position(observation, now_at_ms);
+    let (reserve_with_fee, nav_kept, fee, net) = self.redemption_after_sell(&plan, &after);
     let RedemptionPlan {
         before,
         shares_to_redeem,
         total_share_supply,
         minimum_collateral_out,
-        fee_bps,
         admin_share_bps,
-        base_to_sell,
+        ..
     } = plan;
-
-    let after = self.validated_active_position(observation, now_at_ms);
-    assert!(
-        before.is_same_checkpoint(&after),
-        blast_boosts_core::errors::active_checkpoint_changed!()
-    );
-    assert!(
-        before.base >= after.base && before.base - after.base == base_to_sell,
-        blast_boosts_core::errors::active_fill_incomplete!(),
-    );
-    accounting_math::assert_redemption_base_within_bounds(
-        after.base,
-        shares_to_redeem,
-        before.base,
-        total_share_supply,
-        before.lot_size,
-        self.vault_policy.min_order_lots(),
-    );
-
-    let reserve_priced = self.admitted_reserve(&before);
-    let (reserve_with_fee, nav_kept, fee, net) = accounting_math::redemption_accounting_quote(
-        shares_to_redeem,
-        before.equity,
-        after.equity,
-        reserve_priced,
-        total_share_supply,
-        fee_bps,
-    );
     assert!(
         net >= minimum_collateral_out,
         blast_boosts_core::errors::redemption_output_below_minimum!()
@@ -669,9 +683,13 @@ public fun complete_redemption<Product>(
         blast_boosts_core::errors::arithmetic_overflow!(),
     );
 
+    let nav_before = accounting_math::shareholder_nav(
+        before.equity,
+        self.admitted_reserve(&before)
+    );
     self.maintenance_reserve = self.reserve_within_cap(reserve_retained, &after);
     assert_holders_not_diluted(
-        accounting_math::shareholder_nav(before.equity, reserve_priced),
+        nav_before,
         total_share_supply,
         nav_kept,
         total_share_supply - shares_to_redeem,
@@ -1585,6 +1603,43 @@ fun assert_realization_leverage<Product>(
         !self.vault_policy.rebalance_policy().is_leverage_above_max(position.notional, nav),
         blast_boosts_core::errors::active_leverage_above_cap!(),
     );
+}
+
+/// Prices a redemption on the position its sell left, after proving the sell
+/// closed exactly the planned base at the sealed prices.
+/// Returns the reserve including the fee, the NAV kept for the remaining
+/// holders, the fee and the redeemer's net.
+fun redemption_after_sell<Product>(
+    self: &State<Product>,
+    plan: &RedemptionPlan<Product>,
+    after: &ActivePosition,
+): (u64, u64, u64, u64) {
+    let before = &plan.before;
+    assert!(
+        before.is_same_checkpoint(after),
+        blast_boosts_core::errors::active_checkpoint_changed!()
+    );
+    assert!(
+        before.base >= after.base && before.base - after.base == plan.base_to_sell,
+        blast_boosts_core::errors::active_fill_incomplete!(),
+    );
+    accounting_math::assert_redemption_base_within_bounds(
+        after.base,
+        plan.shares_to_redeem,
+        before.base,
+        plan.total_share_supply,
+        before.lot_size,
+        self.vault_policy.min_order_lots(),
+    );
+
+    accounting_math::redemption_accounting_quote(
+        plan.shares_to_redeem,
+        before.equity,
+        after.equity,
+        self.admitted_reserve(before),
+        plan.total_share_supply,
+        plan.fee_bps,
+    )
 }
 
 /// Returns the stored reserve as the ceiling admits it against `position`.

@@ -98,6 +98,8 @@ public(package) fun assert_releasable(self: &CashLiquidity, amount: u64) {
     );
 }
 
+public(package) fun releasable(self: &CashLiquidity): u64 { self.releasable }
+
 public(package) fun shortfall(self: &CashLiquidity): u64 { self.shortfall }
 
 public(package) fun unrealized_profit(self: &CashLiquidity): u64 { self.unrealized_profit }

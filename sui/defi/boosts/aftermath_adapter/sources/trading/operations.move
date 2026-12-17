@@ -209,6 +209,9 @@ public fun mint<Product, Collateral>(
 }
 
 /// Burns native shares only after their proportional close and exact collateral payout.
+/// When unrealized profit, not cash, backs the claim, the redemption first closes
+/// and reopens enough of the kept position for the venue to release the payout.
+/// The trading cost is the redeemer's, and `minimum_collateral` bounds it.
 /// Entry-quote and realized PnL use authenticated post-session state, never an invented formula.
 /// Returns the ClearingHouse for composition; the transaction must share it afterward.
 public fun redeem<Product, Collateral>(
@@ -267,6 +270,18 @@ public fun redeem<Product, Collateral>(
         clock,
         ctx,
     );
+    let (market, base_realized) = vault.realize_for_redemption(
+        account,
+        registry,
+        clearing_house,
+        base_oracle,
+        collateral_oracle,
+        &binding,
+        &plan,
+        clock,
+        ctx,
+    );
+    clearing_house = market;
 
     let (after_sell, after_sell_checkpoint) = binding
         .capture(
@@ -324,6 +339,7 @@ public fun redeem<Product, Collateral>(
         admin,
         fee,
         reserve_fee,
+        base_realized,
         final_checkpoint,
         ctx
     );
@@ -795,6 +811,7 @@ entry fun realize_profit<Product, Collateral>(
             clearing_house.live_venue_fee_bps(),
             clock.timestamp_ms(),
         );
+    let position = plan.realization_position();
     let clearing_house = vault.realize_profit_orders(
         account,
         registry,
@@ -802,7 +819,8 @@ entry fun realize_profit<Product, Collateral>(
         base_oracle,
         collateral_oracle,
         before_checkpoint,
-        plan.realization_position(),
+        vault.reducing_terms(position),
+        vault.increasing_terms(position),
         plan.base_to_realize(),
         clock,
         ctx,
@@ -1277,6 +1295,7 @@ fun complete_redemption<Product, Collateral>(
     admin: u64,
     fee: u64,
     reserve_fee: u64,
+    base_realized: u64,
     checkpoint: Checkpoint,
     ctx: &mut TxContext,
 ): Coin<Collateral> {
@@ -1299,6 +1318,7 @@ fun complete_redemption<Product, Collateral>(
         vault.state().maintenance_reserve(),
         vault.admin_cash_balance<_, Collateral>(),
         vault.total_share_supply(),
+        base_realized,
         checkpoint,
     );
 
@@ -1919,10 +1939,11 @@ public fun complete_redemption_for_testing<Product, Collateral>(
     admin: u64,
     fee: u64,
     reserve_fee: u64,
+    base_realized: u64,
     checkpoint: Checkpoint,
     ctx: &mut TxContext,
 ): Coin<Collateral> {
-    vault.complete_redemption(shares, cash, net, admin, fee, reserve_fee, checkpoint, ctx)
+    vault.complete_redemption(shares, cash, net, admin, fee, reserve_fee, base_realized, checkpoint, ctx)
 }
 
 #[test_only]
@@ -2116,6 +2137,8 @@ use fun orders::increasing_terms as Vault.increasing_terms;
 use fun orders::mint_terms as Vault.mint_terms;
 
 use fun orders::redemption_terms as Vault.redemption_terms;
+
+use fun orders::realize_for_redemption as Vault.realize_for_redemption;
 
 use fun orders::live_venue_fee_bps as ClearingHouse.live_venue_fee_bps;
 

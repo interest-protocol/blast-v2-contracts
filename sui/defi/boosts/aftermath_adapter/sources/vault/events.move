@@ -90,6 +90,8 @@ public struct Redeemed<phantom Product> has copy, drop {
     reserve_after: u64,
     admin_cash_after: u64,
     supply_after: u64,
+    /// Kept base closed and reopened to free the payout; zero when cash already covered it.
+    base_realized: u64,
     checkpoint: Checkpoint,
 }
 
@@ -441,6 +443,7 @@ public(package) fun redeemed<Product>(
     reserve_after: u64,
     admin_cash_after: u64,
     supply_after: u64,
+    base_realized: u64,
     checkpoint: Checkpoint,
 ) {
     emit_event(Redeemed<Product> {
@@ -453,6 +456,7 @@ public(package) fun redeemed<Product>(
         reserve_after,
         admin_cash_after,
         supply_after,
+        base_realized,
         checkpoint,
     });
 }
@@ -892,6 +896,9 @@ public fun redeemed_amounts<Product>(self: &Redeemed<Product>): vector<u64> {
         self.supply_after
     ]
 }
+
+#[test_only]
+public fun redeemed_base_realized<Product>(self: &Redeemed<Product>): u64 { self.base_realized }
 
 // --- Rebalance ---
 

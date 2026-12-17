@@ -136,11 +136,17 @@ assert '):ClearingHouse' not in realization
 orders = Path(sys.argv[1]).with_name('orders.move').read_text().split('// === Test-Only Functions ===')[0]
 round_trip = function(orders, 'fun realize_profit_orders<')
 assert round_trip.count('.fill_exact_order(') == 2
-assert round_trip.index('&before,vault.reducing_terms(position),base') < round_trip.index('&reduced,vault.increasing_terms(position),base')
+assert round_trip.index('&before,closing,base') < round_trip.index('&reduced,reopening,base')
+assert realization.index('vault.reducing_terms(position),vault.increasing_terms(position),plan.base_to_realize()') > realization.index('.realize_profit_orders(')
+redemption_rounds = function(orders, 'fun realize_for_redemption<')
+assert 'while(rounds<state::max_redemption_realizations())' in redemption_rounds
+assert redemption_rounds.index('.into_observation()') < redemption_rounds.index('.capture_cash_liquidity(') < redemption_rounds.index('.redemption_realization_base(') < redemption_rounds.index('if(base==0)break') < redemption_rounds.index('.realize_profit_orders(')
+assert 'checkpoint,vault.redemption_terms(position),vault.mint_terms(position),base' in redemption_rounds
 exact_fill = function(orders, 'fun fill_exact_order<')
 assert exact_fill.index('base<=terms.max_order_base') < exact_fill.index('.place_order(') < exact_fill.index('receipt.filled==base') < exact_fill.index('.capture_checkpoint(') < exact_fill.index('receipt.proven_fill(')
 redeem = function(source, 'public fun redeem<')
-assert redeem.index('.assert_releasable(net+admin)') < redeem.index('.withdraw(')
+assert redeem.index('.fill_orders(') < redeem.index('.realize_for_redemption(') < redeem.index('.settle_redemption(') < redeem.index('.assert_releasable(net+admin)') < redeem.index('.withdraw('), \
+    'A redemption must realize its missing cash before it is priced and paid.'
 rebalance = function(source, 'entry fun rebalance<')
 unwind = function(source, 'entry fun unwind<')
 assert rebalance.index('.into_rebalance_plan(') < rebalance.index('plan.assert_gas_price(ctx)') < rebalance.index('.rebalance_orders('), \

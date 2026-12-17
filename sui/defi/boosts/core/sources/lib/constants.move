@@ -47,6 +47,12 @@ macro public(package) fun max_active_orders(): u64 {
     16
 }
 
+/// Close-and-reopen rounds one redemption may run to turn unrealized profit into
+/// cash the venue releases. Two orders each, so at most another active budget.
+macro public(package) fun max_redemption_realizations(): u64 {
+    8
+}
+
 /// Minimum-size operations whose base must always fit the active order budget,
 /// whatever the live cap. Two, because any holding of at least one minimum can
 /// then leave in full: exiting only the minimum would strand the remainder.

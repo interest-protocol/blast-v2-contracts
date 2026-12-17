@@ -290,6 +290,79 @@ public(package) fun rebalance_orders<Product, Collateral>(
     (clearing_house, checkpoint)
 }
 
+/// Turns unrealized profit into releasable cash until the venue can pay this
+/// redemption, or its round budget ends. Each round closes and reopens the same
+/// base, so the kept exposure is unchanged; the core sizes it from the live
+/// claim and charges its cost to this payout alone. A redemption the venue can
+/// already pay places no order here.
+///
+/// Returns the market and the base closed and reopened in total.
+public(package) fun realize_for_redemption<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    account: &mut Account<Collateral>,
+    registry: &Registry,
+    mut clearing_house: ClearingHouse<Collateral>,
+    base_oracle: &PriceFeedStorage,
+    collateral_oracle: &PriceFeedStorage,
+    binding: &Binding,
+    plan: &RedemptionPlan<Product>,
+    clock: &Clock,
+    ctx: &TxContext,
+): (ClearingHouse<Collateral>, u64) {
+    let position = plan.redemption_position();
+    let mut realized = 0;
+    let mut rounds = 0;
+    while (rounds < state::max_redemption_realizations()) {
+        let (observation, checkpoint) = binding
+            .capture(
+                account,
+                registry,
+                &clearing_house,
+                base_oracle,
+                collateral_oracle,
+                clock,
+            )
+            .into_observation();
+        let cash = binding.capture_cash_liquidity(
+            account,
+            registry,
+            &clearing_house,
+            base_oracle,
+            collateral_oracle,
+            clock,
+        );
+        let base = vault
+            .state()
+            .redemption_realization_base(
+                plan,
+                observation,
+                cash.releasable(),
+                cash.shortfall(),
+                cash.unrealized_profit(),
+                clock.timestamp_ms(),
+            );
+        if (base == 0) break;
+
+        clearing_house = vault.realize_profit_orders(
+            account,
+            registry,
+            clearing_house,
+            base_oracle,
+            collateral_oracle,
+            checkpoint,
+            vault.redemption_terms(position),
+            vault.mint_terms(position),
+            base,
+            clock,
+            ctx,
+        );
+        realized = realized + base;
+        rounds = rounds + 1;
+    };
+
+    (clearing_house, realized)
+}
+
 /// Exactly two capped orders: close the sealed amount, then reopen that same
 /// amount. Either incomplete fill aborts the entire transaction. Each boundary
 /// retains the ordinary fill, checkpoint, price and actual-notional proofs.
@@ -301,7 +374,8 @@ public(package) fun realize_profit_orders<Product, Collateral>(
     base_oracle: &PriceFeedStorage,
     collateral_oracle: &PriceFeedStorage,
     before: Checkpoint,
-    position: ActivePosition,
+    closing: OrderTerms,
+    reopening: OrderTerms,
     base: u64,
     clock: &Clock,
     ctx: &TxContext,
@@ -313,7 +387,7 @@ public(package) fun realize_profit_orders<Product, Collateral>(
         base_oracle,
         collateral_oracle,
         &before,
-        vault.reducing_terms(position),
+        closing,
         base,
         clock,
         ctx,
@@ -325,7 +399,7 @@ public(package) fun realize_profit_orders<Product, Collateral>(
         base_oracle,
         collateral_oracle,
         &reduced,
-        vault.increasing_terms(position),
+        reopening,
         base,
         clock,
         ctx,
@@ -1013,9 +1087,11 @@ public fun order_terms_fields(self: &OrderTerms): (bool, bool, u64, u64, u64, u6
 use fun fill_exact_order as Vault.fill_exact_order;
 
 
-use fun reducing_terms as Vault.reducing_terms;
+use fun redemption_terms as Vault.redemption_terms;
 
-use fun increasing_terms as Vault.increasing_terms;
+use fun mint_terms as Vault.mint_terms;
+
+use fun realize_profit_orders as Vault.realize_profit_orders;
 
 use authority_cap::authority::{ADMIN, AuthorityCap};
 
@@ -1033,12 +1109,14 @@ use blast_boosts_aftermath::{
 // `venue_account`, so the aliases stay local.
 use fun snapshot::capture as Binding.capture;
 
+use fun snapshot::capture_cash_liquidity as Binding.capture_cash_liquidity;
+
 use fun snapshot::capture_checkpoint as Binding.capture_checkpoint;
 
 use blast_boosts_core::{
     observation,
     policy::{Self, ExecutionBound, PositionSide},
-    state::{Self, ActivePosition, Issuance, RebalancePlan},
+    state::{Self, ActivePosition, Issuance, RebalancePlan, RedemptionPlan},
 };
 
 use ifixed::ifixed;

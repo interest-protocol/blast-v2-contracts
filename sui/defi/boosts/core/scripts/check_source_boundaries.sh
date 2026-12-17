@@ -275,6 +275,7 @@ expected_state_public="$(printf '%s\n' \
   max_order_base \
   max_holder_order_base \
   max_active_orders \
+  max_redemption_realizations \
   max_rebalance_orders \
   mint_position \
   needs_rebalance \
@@ -288,6 +289,7 @@ expected_state_public="$(printf '%s\n' \
   realization_position \
   rebalance_position \
   redemption_position \
+  redemption_realization_base \
   redemption_shares \
   seed_execution_bound \
   seed_side \

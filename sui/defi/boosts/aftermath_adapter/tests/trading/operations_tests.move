@@ -138,6 +138,29 @@ fun fill_receipt_rejects_unrelated_cash_changes_on_reduction() {
     );
 }
 
+/// The minimum mint size already implies that a minter can leave. The gate still
+/// refuses shares whose base could not be redeemed, here by pricing the mint on
+/// a supply far below the minted one.
+#[test]
+#[expected_failure(abort_code = errors::EWouldLockRedemptions, location = blast_boosts_aftermath::operations)]
+fun a_mint_that_would_leave_unredeemable_shares_is_refused() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
+    let plan = vault.state().prepare_mint(
+        position_observation(SEED_EQUITY), SEED_EQUITY, 10, 1, 0, REFERENCE_AT_MS,
+    );
+    let after = active_position_with_base(
+        2 * SEED_EQUITY, plan.mint_position().base() + plan.base_to_buy(),
+    );
+    let shares = vault.complete_mint_for_testing(
+        plan, SEED_EQUITY, after, initial_checkpoint(), REFERENCE_AT_MS, fixture.ctx!(),
+    );
+
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
 /// One share held by somebody else no longer traps the last large holder. The
 /// exit pays in full, the dust cannot redeem on its own, and the protected
 /// 48-hour notice then settles it without an administrator.
@@ -160,7 +183,7 @@ fun a_dust_holder_cannot_block_the_last_large_holders_exit() {
     let cash = sui::coin::mint_for_testing<Collateral>(net + admin, fixture.ctx!());
     let after = protected_checkpoint((remaining_base as u256) * 1_000_000_000, LOT_SIZE, 0, 0, 0);
     let cash = vault.complete_redemption_for_testing(
-        shares, cash, net, admin, fee, reserve_fee, after, fixture.ctx!(),
+        shares, cash, net, admin, fee, reserve_fee, 0, after, fixture.ctx!(),
     );
     assert_eq!(cash.value(), net);
     assert_eq!(vault.total_share_supply(), vault.locked_shares() + 1);
@@ -423,6 +446,29 @@ fun profit_realization_restores_short_redemption_and_replays_without_changing_ho
     fixture.end();
 }
 
+/// A redemption alone, with no maintenance call before it, pays out of the
+/// profit it realizes. The proportional sell by itself left too little cash.
+#[test]
+fun a_long_redemption_realizes_its_own_cash() {
+    let mut fixture = start();
+    fixture.redeem_out_of_profit(policy::long(), 0);
+    fixture.end();
+}
+
+#[test]
+fun a_short_redemption_realizes_its_own_cash() {
+    let mut fixture = start();
+    fixture.redeem_out_of_profit(policy::short(), 0);
+    fixture.end();
+}
+
+#[test]
+fun a_redemption_realizes_the_cash_a_haircut_withholds() {
+    let mut fixture = start();
+    fixture.redeem_out_of_profit(policy::long(), ONE_FIXED / 20);
+    fixture.end();
+}
+
 #[test]
 fun profit_realization_restores_redemption_with_a_collateral_haircut() {
     let mut fixture = start();
@@ -579,6 +625,7 @@ fun rebaseline_reprices_mint_and_redemption_without_changing_existing_claims() {
         admin,
         fee,
         reserve_fee,
+        0,
         after,
         fixture.ctx!()
     );
@@ -2238,6 +2285,7 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
         admin,
         fee,
         reserve_fee,
+        0,
         initial_checkpoint(),
         fixture.ctx!()
     );
@@ -2737,6 +2785,7 @@ fun completed_redemption_burns_the_native_input_only_after_exact_cash_return() {
         admin,
         fee,
         reserve_fee,
+        0,
         final_checkpoint,
         fixture.ctx!()
     );
@@ -6070,6 +6119,7 @@ fun complete_redemption_with_cash(cash_amount: u64) {
         admin,
         fee,
         reserve_fee,
+        0,
         final_checkpoint,
         fixture.ctx!()
     );
@@ -6838,6 +6888,7 @@ fun replay_active_economics<Tag>(fixture: &mut Fixture, vault: &mut Vault<Tag, C
         admin,
         fee,
         reserve_fee,
+        0,
         initial_checkpoint(),
         fixture.ctx!()
     );
@@ -7320,6 +7371,71 @@ fun profit_checkpoint(cash: u64, profit: u64, notional: u64, side: PositionSide)
     )
 }
 
+/// Redeems half of a vault whose claim is mostly profit in one sequence:
+/// proportional sell, realization rounds sized by the core, payout. Both legs of
+/// a round fill at the oracle and cost two atoms in total.
+fun redeem_out_of_profit(self: &mut Fixture, side: PositionSide, haircut: u256) {
+    let mut cash = 300;
+    let mut profit = 700;
+    let initial = profit_checkpoint(cash, profit, ABSOLUTE_NOTIONAL, side);
+    let mut vault = issue_and_activate_product_with_side(
+        self, Product(), initial, standard_vault_policy_for_side(side), side,
+    );
+    vault.change_fees(&self.protocol, 0, 0, 0, self.ctx!());
+    let initial_supply = vault.total_share_supply();
+    let shares = vault.mint_shares(initial_supply, self.ctx!());
+    let supply = vault.total_share_supply();
+    let reserve = vault.state().maintenance_reserve();
+    let claim = (cash + profit - reserve) / 2;
+    let plan = vault.state().prepare_redemption(
+        position_observation_for_side(cash + profit, side), shares.value(), supply, 1, REFERENCE_AT_MS,
+    );
+
+    // The proportional sell closes half of the base and realizes half of the profit.
+    let sold = profit.mul_div(plan.base_to_sell(), ABSOLUTE_BASE);
+    let remaining = ABSOLUTE_NOTIONAL - plan.base_to_sell() / BASE_PER_NOTIONAL;
+    cash = cash + sold;
+    profit = profit - sold;
+    assert!(profit_cash_with_haircut(cash, profit, remaining, haircut).releasable() < claim);
+
+    let mut base_realized = 0;
+    let mut rounds = 0;
+    while (rounds < state::max_redemption_realizations()) {
+        let live = profit_cash_with_haircut(cash, profit, remaining, haircut);
+        let base = vault.state().redemption_realization_base(
+            &plan, active_position_for_side(cash + profit, remaining, side),
+            live.releasable(), live.shortfall(), live.unrealized_profit(), REFERENCE_AT_MS,
+        );
+        if (base == 0) break;
+        let realized = profit.mul_div(base, remaining * BASE_PER_NOTIONAL);
+        cash = cash + realized - 2;
+        profit = profit - realized;
+        base_realized = base_realized + base;
+        rounds = rounds + 1;
+    };
+    assert!(rounds > 0);
+
+    let (net, admin, fee, reserve_fee) = vault.settle_redemption_for_testing(
+        plan, &shares, active_position_for_side(cash + profit, remaining, side), REFERENCE_AT_MS,
+    );
+    profit_cash_with_haircut(cash, profit, remaining, haircut).assert_releasable(net + admin);
+    // The redeemer alone pays for the rounds; the holders who stay keep a full half.
+    assert_eq!(net, claim - 2 * rounds);
+    assert!(cash + profit - net - reserve >= claim);
+
+    let payment = sui::coin::mint_for_testing<Collateral>(net, self.ctx!());
+    let output = vault.complete_redemption_for_testing(
+        shares, payment, net, admin, fee, reserve_fee, base_realized,
+        profit_checkpoint(cash - net, profit, remaining, side), self.ctx!(),
+    );
+    let recorded = events::collect<events::Redeemed<Product>>();
+    assert_eq!(recorded.length(), 1);
+    assert_eq!(recorded[0].redeemed_base_realized(), base_realized);
+    assert_eq!(vault.total_share_supply(), supply / 2);
+    destroy(output);
+    destroy(vault);
+}
+
 fun realize_then_redeem(self: &mut Fixture, side: PositionSide, haircut: u256) {
     let mut cash = 300;
     let mut profit = 700;
@@ -7443,6 +7559,7 @@ fun realize_then_redeem(self: &mut Fixture, side: PositionSide, haircut: u256) {
         admin,
         fee,
         reserve_fee,
+        0,
         withdrawn,
         self.ctx!()
     );
