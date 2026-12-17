@@ -183,10 +183,10 @@ fn a_minted_coin_feeds_a_redemption_in_one_ptb() -> Result<()> {
     Ok(())
 }
 
-/// Adds 9 SUI of claimed backing to the 1 SUI seed. The instant route then takes 1 SUI per epoch
-/// and sees two posted rates.
+/// Adds 19 SUI of claimed backing to the 1 SUI seed. The instant route then takes 2 SUI per epoch,
+/// less a possible MIST of conversion rounding, and sees two posted rates.
 fn deepen_backing(h: &mut Harness, stack: &BlastSui, pool: ObjectID) -> Result<()> {
-    stack.request_and_keep(h, pool, 9 * MIST_PER_SUI)?.assert_success();
+    stack.request_and_keep(h, pool, 19 * MIST_PER_SUI)?.assert_success();
     advance_epoch(h);
     let receipt = receipts(h)[0];
     stack.claim_and_keep(h, receipt)?.assert_success();
@@ -213,30 +213,35 @@ fn mint_instant(
     Ok(())
 }
 
-/// Ten SUI back ten blastSUI and no rewards were posted, so a 1 SUI deposit pays only the
-/// 500,000 MIST fee, all of it to existing shares.
-const INSTANT_SHARES: u64 = 999_450_027;
+/// Deposits 1 SUI directly and returns the delivered shares.
+fn deliver_instant(h: &mut Harness, stack: &BlastSui, pool: ObjectID, minimum: u64) -> Result<u64> {
+    let held = stack.coins_of(h, "blast_sui::BLAST_SUI");
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(h, stack, &mut b, pool, MIST_PER_SUI, minimum)?;
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
+    assert!(receipts(h).is_empty());
+
+    let mut coins = stack.coins_of(h, "blast_sui::BLAST_SUI");
+    coins.retain(|coin| !held.contains(coin));
+    assert_eq!(coins.len(), 1);
+    Ok(h.object(coins[0]).get_coin_value_unsafe())
+}
 
 #[test]
 fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> Result<()> {
     let (mut h, stack, pools) = deploy("blast_sui_instant")?;
     deepen_backing(&mut h, &stack, pools[0].pool_id)?;
-    let held = stack.coins_of(&h, "blast_sui::BLAST_SUI");
 
-    let mut b = ProgrammableTransactionBuilder::new();
-    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, INSTANT_SHARES)?;
-    let outcome = h.execute(b.finish())?;
-    outcome.assert_success();
-    assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
-    let mut coins = stack.coins_of(&h, "blast_sui::BLAST_SUI");
-    coins.retain(|coin| !held.contains(coin));
-    assert_eq!(coins.len(), 1);
-    assert_eq!(h.object(coins[0]).get_coin_value_unsafe(), INSTANT_SHARES);
-    assert!(receipts(&h).is_empty());
+    let shares = deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
+    // At one SUI per share the 500,000 MIST fee alone would leave 999,475,013. The simulator
+    // posts staking rewards, so the price is higher and the next posting costs extra.
+    assert!(shares > 0 && shares < 999_475_013);
 
-    // The epoch's limit is used up, for every sender and however the deposit is split.
+    // Each deposit fits the limit on its own. The epoch's total does not.
     let mut b = ProgrammableTransactionBuilder::new();
-    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, 0)?;
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI + 1_000_000, 0)?;
     h.assert_rolled_back(
         b.finish(),
         Expected::Abort { package: stack.package, module: "vault", code: 26 }, // EInstantDepositLimitExceeded
@@ -248,6 +253,13 @@ fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> R
 
 #[test]
 fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Result<()> {
+    // The simulator is seeded, so an identical deployment quotes the exact output.
+    let quote = {
+        let (mut h, stack, pools) = deploy("blast_sui_instant_quote")?;
+        deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+        deliver_instant(&mut h, &stack, pools[0].pool_id, 0)?
+    };
+
     let (mut h, stack, pools) = deploy("blast_sui_instant_minimum")?;
     deepen_backing(&mut h, &stack, pools[0].pool_id)?;
     let mut b = ProgrammableTransactionBuilder::new();
@@ -255,13 +267,16 @@ fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Res
     // Include a preceding accounting change to check transaction-wide rollback.
     let top_up = split_gas(&mut b, 1)?;
     call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
-    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, INSTANT_SHARES + 1)?;
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, quote + 1)?;
     h.assert_rolled_back(
         b.finish(),
         Expected::Abort { package: stack.package, module: "vault", code: 7 }, // ESlippageExceeded
         &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
         &[h.sender],
     )?;
+
+    // The exact output still passes, so the rejected minimum was one unit too high.
+    assert_eq!(deliver_instant(&mut h, &stack, pools[0].pool_id, quote)?, quote);
     Ok(())
 }
 
