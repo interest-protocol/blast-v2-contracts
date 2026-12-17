@@ -301,8 +301,7 @@ Every order event is typed by the spent and bought coins.
 
 - Express the floor in atomic units of each coin, not display units.
 - A floor far below the market gives the keeper room to settle low.
-- Fills transfer the output to the recipient; a recipient that cannot receive
-  the coin makes the order unfillable until the owner cancels.
+- The recipient is fixed at creation; to change it, cancel and create again.
 
 ### Common questions
 
