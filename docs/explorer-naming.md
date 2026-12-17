@@ -89,8 +89,8 @@ is what an auditor reads on every package-administration object.
 | `blast_vault` | `blast_vault_package::VaultRegistry` | new (ADR 0137); shared singleton from which each vault's ID derives | module |
 | `blast_vault` | `blast_admin::package_admin::PackageAdmin<BLAST_VAULT_PACKAGE>`, `blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>` | new (ADR 0137) | OTW |
 | `blast_boosts_aftermath` | `vault::Vault<Product>` (shared custody) | unchanged | `Product` is a `blast_boosts_products` tag |
-| `blast_boosts_aftermath` | `protocol::Protocol` | `blast_boosts_aftermath::Protocol` | module; holds `OperationalVersion<BLAST_BOOSTS_AFTERMATH>` |
-| `blast_boosts_aftermath` | `package_admin::PackageAdmin` | unchanged | holds `UpgradeCustody<BLAST_BOOSTS_AFTERMATH>` |
+| `blast_boosts_aftermath` | `protocol::Protocol` | `blast_boosts_aftermath::Protocol` | module; holds the accepted partners |
+| `blast_boosts_aftermath` | `package_admin::PackageAdmin` | `blast_admin::package_admin::PackageAdmin<BLAST_BOOSTS_AFTERMATH>`, `blast_admin::package_version::PackageVersion<BLAST_BOOSTS_AFTERMATH>` (ADRs 0142 and 0149) | OTW |
 | `blast_boosts_aftermath` | `blast_boost::BlastBoost<Product>` | new; never instantiated | module and struct |
 | `blast_partners` | `blast_partners::Partner` | new (ADR 0095) | module |
 | `blast_partners` | `blast_partners::PartnerCap` | new (ADR 0095); wallet-held, one per company | module |

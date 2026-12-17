@@ -367,7 +367,8 @@ python3 scripts/check_release_version.py publish <package>               # befor
 python3 scripts/check_release_version.py wrap <package> --package-id <id> --upgrade-cap <id> --publication <id>
 ```
 
-`<package>` is `launchpad`, `presale`, `vault`, `migrators` or `blast_sui`. The script builds the
+`<package>` is `launchpad`, `presale`, `vault`, `migrators`, `blast_sui` or `boosts`. The Boosts adapter
+builds for mainnet only once its core is published. The script builds the
 checked-out source, reads the constant at every version gate of the bytecode, and reads the live
 counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 
@@ -385,8 +386,7 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate.
 
-OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
-activates its own Protocol generation the same way, in a separate call that checks its own compiled value.
+OTC is not covered. It keeps its own generation, as described above.
 
 ## Moving an authority
 
@@ -443,19 +443,17 @@ Record the verified package IDs with the release evidence.
 1. Wrap the adapter's single publication proof and original native UpgradeCap
    through the shared admin package. Record the typed PackageAdmin and PackageVersion.
    Check the live Blast ACL grants and treasury destination before releasing deposits.
-2. For an upgrade, compile the successor with the active Protocol generation plus one.
-   Schedule its exact digest through the shared PackageAdmin. Once ready, the
-   scoped UpgradeAdmin authorizes the digest, upgrades, and calls
-   `commit_upgrade` with the receipt. The
-   native count advances while the active Protocol generation stays the same.
-3. From the newly installed package ID, in a **second transaction**, sign in
-   again and call `package_admin::activate_upgrade(protocol, witness)`. It checks
-   its own compiled version; no caller supplies a version number. Failure leaves
-   the old version usable. Publish a corrected successor through the same
-   repair path and retry; native and operational counts can diverge.
+2. For an upgrade, compile the live version plus one and run the
+   [release version check](#release-version-check) for `boosts`. Schedule the exact digest through the
+   shared PackageAdmin. Once ready, the scoped UpgradeAdmin authorizes the digest, upgrades, and calls
+   `commit_upgrade` with the receipt. The live version does not change.
+3. In a **second transaction**, sign in again and call the new package's
+   `package_admin::activate_upgrade(package_admin, witness, package_version)`. It passes its own compiled
+   version; no caller supplies one. Failure leaves the old version usable. Schedule a corrected
+   upgrade and retry; native and package versions can diverge.
 4. Record both transaction digests, original and installed package IDs, exact
    source/toolchain/digest, dependencies, native count, version,
-   custody/Protocol IDs, UpgradeCommitted and GenerationActivated events,
+   custody and version IDs, UpgradeCommitted and VersionAdvanced events,
    and before/after checks of old rejection, new operations and required exits.
    Direct callers and dependent packages to the reviewed activated release.
 

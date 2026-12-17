@@ -1,8 +1,8 @@
 # Successor-activated Boosts upgrades
 
-Status: accepted. Date: 2026-10-24. Amended by [0148](0148-boosts-closure-and-venue-recovery.md): each build
-carries its own marker type, and activation refuses a successor whose marker is
-the active one.
+Status: accepted. Date: 2026-10-24. Amended by [0149](0149-upgrades-activate-from-new-bytecode.md): the
+version and its activation check now live in the shared `blast_admin` package. `Protocol` no longer
+holds a generation.
 
 ## Problem and audit recommendation
 

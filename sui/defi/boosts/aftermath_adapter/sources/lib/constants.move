@@ -6,6 +6,11 @@ module blast_boosts_aftermath::constants;
 
 // === Package Constants ===
 
+/// The package version this bytecode serves. Every upgrade raises it by exactly one.
+macro public(package) fun version(): u64 {
+    1
+}
+
 /// Fixed decimals for every Boost currency issued by this adapter.
 macro public(package) fun share_decimals(): u8 {
     9

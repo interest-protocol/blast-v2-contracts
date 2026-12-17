@@ -23,7 +23,8 @@ Emergency shutdown and constrained checkpoint recovery remain immediate.
 Use shared package custody and its scoped pause, unpause, upgrade and cancellation
 roles. Issuance and minting start paused. Releasing deposits requires guarded
 treasury and upgrade delays. Redemption and risk reduction remain available.
-Retain the separate successor activation from ADR 0123 so a malformed generation
+Retain the separate successor activation from ADR 0123, now through the shared version
+([ADR 0149](0149-upgrades-activate-from-new-bytecode.md)), so a malformed release
 can be repaired while the previous code serves holders.
 
 ## Consequences

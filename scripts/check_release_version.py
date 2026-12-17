@@ -40,6 +40,7 @@ PACKAGES = {
     "vault": "sui/launch/vault",
     "migrators": "sui/launch/migrators",
     "blast_sui": "sui/defi/blast_sui",
+    "boosts": "sui/defi/boosts/aftermath_adapter",
 }
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 FRESH_VERSION = 1
@@ -199,7 +200,10 @@ def origin(path):
     if not manifest.exists():
         raise ValueError(f"{path} has no Published.toml: an unpublished package uses publish")
     with manifest.open("rb") as file:
-        return address(tomllib.load(file)["published"]["mainnet"]["original-id"])
+        published = tomllib.load(file).get("published", {}).get("mainnet")
+    if not published:
+        raise ValueError(f"{path} has no mainnet publication: an unpublished package uses publish")
+    return address(published["original-id"])
 
 
 def recorded_ids(original_id):

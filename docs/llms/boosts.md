@@ -53,7 +53,7 @@ Three packages implement it:
 | Object | Type | Created by | Role |
 | --- | --- | --- | --- |
 | Vault | `blast_boosts_aftermath::vault::Vault<Product, Collateral>` | Blast issuer, once per product | Custody of the core `State`, the bound venue account, the share `TreasuryCap` and `MetadataCap` (dynamic object fields under `TreasuryKey<Product>` and `MetadataKey<Product>`), the locked seed count, earned admin cash, post-shutdown holder cash, and protected cash with no exposed withdrawal path from shutdown. |
-| Protocol | `blast_boosts_aftermath::blast_boosts_aftermath::Protocol` | package publish | The adapter's operational generation (ordinary calls require the current generation; upgrade activation requires exactly the next one) and the Boosts acceptance list of canonical Blast partner objects. |
+| Protocol | `blast_boosts_aftermath::blast_boosts_aftermath::Protocol` | package publish | The Boosts acceptance list of canonical Blast partner objects. Only the two partner trades and the two partner settings take it. |
 | PackageAdmin | `blast_admin::package_admin::PackageAdmin` | deployment | Sealed Publisher and UpgradeCap of the adapter. |
 | Package version | `blast_admin::package_version::PackageVersion` for the adapter | custody wrap | Gates issuance and minting with the deposit pause bit. |
 | Blast ACL | `blast_acl::ACL` | `blast_admin` | Role membership for every Blast admin. |
@@ -189,13 +189,13 @@ and activation succeed or fail together.
    initial_mint_fee_bps, initial_redeem_fee_bps, mint_fee_cap_bps,
    redeem_fee_cap_bps, admin_share_cap_bps, min_order_lots, max_reserve_bps)`
    returns the `VaultPolicy`.
-3. `blast_boosts_aftermath::vault::issue<Product, Collateral>` takes `Protocol`, the adapter’s shared `PackageVersion`,
+3. `blast_boosts_aftermath::vault::issue<Product, Collateral>` takes the adapter’s shared `PackageVersion`,
    the witness, the Coin Registry (`0xc`), the policy, `max_order_notional`,
    `nav_cap`, and the coin's `symbol`, `name`, `description`, `icon_url`.
    `Product` must be a non-primitive type. It registers the 9-decimal currency,
    emits `VaultIssued`, and returns a `VaultIssuance<Product, Collateral>`.
 4. Split the seed `Coin<Collateral>`.
-5. `operations::initialize<Product, Collateral>` takes the issuance, `Protocol`,
+5. `operations::initialize<Product, Collateral>` takes the issuance, `PackageVersion`,
    the collateral's Coin Registry `Currency<Collateral>`, the Aftermath
    `Registry` (mutable), the `ClearingHouse`, both `PriceFeedStorage` objects,
    the seed coin, `seed_reserve` (atoms of the seed kept as reserve; must be
@@ -232,9 +232,9 @@ PTB:
 
 1. `SplitCoins` the user's `Coin<Collateral>` into the deposit `cash` (any
    positive amount).
-2. `operations::mint<Product, Collateral>(vault, protocol, package_version, account, registry,
+2. `operations::mint<Product, Collateral>(vault, package_version, account, registry,
    clearing_house, base_oracle, collateral_oracle, cash, minimum_shares,
-   deadline_ms, clock)`. Objects: `Vault` (shared, mutable), `Protocol`
+   deadline_ms, clock)`. Objects: `Vault` (shared, mutable), `PackageVersion`
    (shared, read), `Account<Collateral>` (shared, mutable), `Registry` (shared,
    read), `ClearingHouse<Collateral>` (shared, by value), both
    `PriceFeedStorage` (shared, read), `Clock`. Returns
@@ -248,7 +248,7 @@ set it). `deadline_ms` is inclusive against `Clock`.
 
 What happens, in order, all atomic:
 
-1. Generation, `Active`, positive deposit, and deadline checks.
+1. Package version, `Active`, positive deposit, and deadline checks.
 2. Synchronize: refresh Aftermath's cumulative funding if due, settle the
    position's funding, book it to the reserve (see Funding), and require that
    the venue still matches the accepted checkpoint. Any unexplained change
@@ -304,13 +304,13 @@ PTB:
 
 1. Select the `Coin<BlastBoost<Product>>` to burn (split or merge first; any
    positive amount below total supply).
-2. `operations::redeem<Product, Collateral>(vault, protocol, account, registry,
+2. `operations::redeem<Product, Collateral>(vault, package_version, account, registry,
    clearing_house, base_oracle, collateral_oracle, shares, minimum_collateral,
    deadline_ms, clock)`. Returns `(Coin<Collateral>, ClearingHouse<Collateral>)`.
 3. Reuse the returned market, then call Aftermath `clearing_house::share`.
    `TransferObjects` the collateral to the user.
 
-What happens: the same generation, lifecycle, deadline, synchronize and price
+What happens: the same version, lifecycle, deadline, synchronize and price
 checks as mint (no band check: redemptions work outside the band). The Vault
 sells the proportional position reduce-only:
 `max_final_base = floor(base * (S - x) / S)`,
@@ -343,7 +343,7 @@ mint restores the minimum first (see Shutdown).
 `operations::mint_with_partner` and `operations::redeem_with_partner` take the
 same arguments as their plain counterparts. Insert the shared `Partner` before the
 Aftermath account. On mint the adapter’s `PackageVersion` precedes the partner.
-On redemption the protocol precedes the partner.
+Both take `Protocol`, then `PackageVersion`, then the partner.
 
 1. The call first requires the partner to be accepted by Boosts at
    `Clock` time (code 4 in `blast_partners::partner_list` otherwise).
@@ -364,7 +364,7 @@ Blast removes the partner). Otherwise use the plain calls. While a Vault's
 
 #### Realize profit for all holders (anyone; keepers)
 
-`operations::realize_profit<Product, Collateral>(vault, protocol, account,
+`operations::realize_profit<Product, Collateral>(vault, package_version, account,
 registry, clearing_house, base_oracle, collateral_oracle, clock)` is a private
 `entry` call. Pass the shared market directly; the call shares it internally
 and returns nothing. Submit at or below reference gas price. The keeper builder
@@ -401,7 +401,7 @@ this call does not bypass either. See ADR 0122 and its live execution release ga
 
 #### Rebalance (anyone; keepers)
 
-`operations::rebalance<Product, Collateral>(vault, protocol, account, registry,
+`operations::rebalance<Product, Collateral>(vault, package_version, account, registry,
 clearing_house, base_oracle, collateral_oracle, clock)`. Anyone can submit this
 private `entry` call directly in a PTB. It shares the clearing house internally
 and returns nothing; no earlier trading session may supply its market and no
@@ -414,7 +414,7 @@ Holders pay Aftermath's configured priority trading surcharge on those fills.
 The caller pays the network gas bill. The extra trading rate is set by the
 venue; it does not grow with the gas bid.
 
-1. Generation, `Active`; synchronize the checkpoint and validate prices,
+1. Package version, `Active`; synchronize the checkpoint and validate prices,
    side, positive shareholder NAV, no resting orders and an operational venue.
    The core chooses the direction. An increase requires opening margin; a
    reduction does not, including an ordinary reduction below the hard cap.
@@ -498,7 +498,7 @@ venue; it does not grow with the gas bid.
 6. Store the checkpoint; emit `Rebalanced`. Reserve, supply and admin cash do
    not change; execution cost lowers NAV.
 
-Dry run: `operations::needs_rebalance<Product, Collateral>(vault, protocol,
+Dry run: `operations::needs_rebalance<Product, Collateral>(vault, package_version,
 account, registry, clearing_house, base_oracle, collateral_oracle, clock)`
 takes every object by immutable reference and returns `bool`. Run it with
 dev-inspect. It returns true for a needed, sizeable reduction even below opening
@@ -532,7 +532,7 @@ still be delayed by higher-priced traffic.
 
 #### Sync health (anyone)
 
-`operations::sync_health<Product, Collateral>(vault, protocol, account,
+`operations::sync_health<Product, Collateral>(vault, package_version, account,
 registry, clearing_house, base_oracle, collateral_oracle, clock)` with the
 `ClearingHouse` by mutable reference. Works in `Active` and `Unwinding`.
 
@@ -556,7 +556,7 @@ still abort. A failed transaction does not emit `CheckpointDrifted`.
 
 #### Recover a reviewed forced reduction or aligned lot change (Blast admin: RiskAdmin)
 
-`operations::rebaseline` takes the Vault, Protocol, a live
+`operations::rebaseline` takes the Vault, PackageVersion, a live
 `AdminWitness<RiskAdmin>`, reviewed digest, maximum historical delta, bound account, registry, clearing house, both current
 oracle storages and Clock. The clearing house is borrowed mutably; no object or
 coin is returned. An administrator obtains the witness through the shared ACL
@@ -609,7 +609,7 @@ recommendation adopted, explicit extensions and release evidence limits.
 
 #### Donate (anyone)
 
-`operations::donate<Product, Collateral>(vault, protocol, account, registry,
+`operations::donate<Product, Collateral>(vault, package_version, account, registry,
 clearing_house, base_oracle, collateral_oracle, cash, clock)`, `Active` only,
 `cash` positive. It synchronizes (drift aborts), deposits the coin into the
 Vault's Aftermath account and immediately allocates that amount to its
@@ -622,7 +622,7 @@ active checks still apply. No shares, no fees. Emits `Donated`.
 #### Shutdown
 
 1. **Begin** (Blast admin: ShutdownAdmin).
-   `blast_boosts_aftermath::vault::begin_shutdown(vault, protocol, witness,
+   `blast_boosts_aftermath::vault::begin_shutdown(vault, package_version, witness,
    reason, clock)` with `reason` from `lifecycle::emergency_reason()` or
    `lifecycle::observed_venue_change_reason()` (an operator's label, never an
    on-chain liquidation verdict). Needs no venue or oracle object; the `Clock`
@@ -630,7 +630,7 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    `Active` to `Unwinding`, emits `ShutdownBegun`. Mint, redeem, rebalance and
    donate stop.
    Alternatively, anyone may call `operations::begin_protected_shutdown(vault,
-   protocol, account, registry, clearing_house, base_oracle, collateral_oracle,
+   package_version, account, registry, clearing_house, base_oracle, collateral_oracle,
    clock)`. It authenticates a raw, accepted, order-free checkpoint and native
    supply. If even burning all circulating shares fails the ordinary minimum
    order, the first call writes a `blast_boosts_aftermath::vault::ClosureNotice` under the Vault's
@@ -651,7 +651,7 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    if desired). The offline planner leaves this optional: unconditional sync
    would block closed markets. Entry places no trade and pays no reward.
 2. **Unwind** (anyone, repeat until flat). `operations::unwind<Product,
-   Collateral>(vault, protocol, account, registry, clearing_house, base_oracle,
+   Collateral>(vault, package_version, account, registry, clearing_house, base_oracle,
    collateral_oracle, clock)`. Any gas price is allowed, including a higher
    bid to compete during congestion. Holders pay the venue's priority trading
    surcharge on those fills; the caller pays network gas. The call is refused
@@ -675,7 +675,7 @@ active checks still apply. No shares, no fees. Emits `Donated`.
      venue order (`UnwindProgress` with `market_orders = 0`,
      `filled_quote = none`). Before that it aborts (adapter code 30).
 3. **Finalize** (anyone). `operations::finalize_shutdown<Product,
-   Collateral>(vault, protocol, account, registry, clearing_house, base_oracle,
+   Collateral>(vault, package_version, account, registry, clearing_house, base_oracle,
    collateral_oracle, clock)`. Requires exactly zero base and quote, no orders,
    position funding snapshots current unless flat and unallocated,
    and nonnegative allocated collateral. It withdraws all free collateral plus
@@ -690,14 +690,14 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    it first, for example with `operations::sync_health` earlier in the same
    PTB.
 4. **Claim** (any holder). `blast_boosts_aftermath::vault::redeem_shutdown<Product,
-   Collateral>(vault, protocol, shares, minimum_collateral, deadline_ms,
+   Collateral>(vault, package_version, shares, minimum_collateral, deadline_ms,
    clock)` returns `Coin<Collateral>`. No venue, oracle or fee. Emits
    `ShutdownRedeemed`.
 
 #### Admin settings (Blast admin)
 
-Each needs `Protocol` and the role witness. The order-cap update also needs
-venue objects and prices.
+Each needs `PackageVersion` and the role witness. The partner settings also need `Protocol`, and
+the order-cap update needs venue objects and prices.
 
 | Call | Role | Effect | Event |
 | --- | --- | --- | --- |
@@ -705,9 +705,9 @@ venue objects and prices.
 | `blast_boosts_aftermath::vault::schedule_nav_cap` / `blast_boosts_aftermath::vault::apply_nav_cap` | RiskAdmin / anyone | Apply a positive NAV cap within the current order capacity. | `NavCapUpdated` |
 | `blast_boosts_aftermath::vault::schedule_max_order_notional` / `operations::apply_max_order_notional` | RiskAdmin / anyone | Apply the proposed cap using fresh bound venue prices and lot size. | `MaxOrderNotionalUpdated` |
 | `blast_boosts_aftermath::vault::withdraw_admin_fees` | TreasuryAdmin | Transfer earned collateral to the current destination of the shared `blast_treasury::Treasury`. | `AdminFeesWithdrawn` |
-| `blast_boosts_aftermath::vault::update_metadata(vault, protocol, witness, currency, name, description, icon_url)` | VaultIssuer | Updates the share coin's name, description and icon in its Coin Registry `Currency<BlastBoost<Product>>`; the symbol is fixed. At least one must change. | `MetadataUpdated` |
-| `operations::add_partner(protocol, witness, partner)` | FeeAdmin | Accepts a `Partner` at once, or cancels its pending removal. | `PartnerAdded` |
-| `operations::remove_partner(protocol, witness, partner, clock)` | FeeAdmin | Partner stays accepted until `now + blast_partners::blast_partners::delay_ms()` (seven days). | `PartnerRemoved` |
+| `blast_boosts_aftermath::vault::update_metadata(vault, package_version, witness, currency, name, description, icon_url)` | VaultIssuer | Updates the share coin's name, description and icon in its Coin Registry `Currency<BlastBoost<Product>>`; the symbol is fixed. At least one must change. | `MetadataUpdated` |
+| `operations::add_partner(protocol, package_version, witness, partner)` | FeeAdmin | Accepts a `Partner` at once, or cancels its pending removal. | `PartnerAdded` |
+| `operations::remove_partner(protocol, package_version, witness, partner, clock)` | FeeAdmin | Partner stays accepted until `now + blast_partners::blast_partners::delay_ms()` (seven days). | `PartnerRemoved` |
 
 Each vault proposal has a separate 48-hour notice. Replacement restarts the clock.
 The shared CancelAdmin can veto even a ready proposal. Anyone can apply the
@@ -721,14 +721,13 @@ requires guarded upgrade and treasury delays. Exits and risk reduction stay avai
 The adapter-scoped upgrade administrator schedules the exact digest, waits the applied
 notice (initially 48 hours), then calls `blast_admin::package_admin::authorize_upgrade`.
 Commit the native receipt with `blast_admin::package_admin::commit_upgrade`.
-Call `blast_boosts_aftermath::package_admin::activate_upgrade` on the installed successor
-in a second transaction. Each candidate must define a new marker type, including every repair of an
-unactivated candidate. The Protocol's `ActiveBuildKey` stores its defining
-package ID. Calls require this ID and the compiled generation. A fresh
-Protocol starts with its compiled generation and marker. The serving generation advances only by one and emits
-`blast_boosts_aftermath::blast_boosts_aftermath::GenerationActivated`. A failed activation
-leaves the previous generation available. Immutability also requires notice and a call
-from the serving generation. The core remains immutable.
+The old package keeps serving. In a second transaction call
+`blast_boosts_aftermath::package_admin::activate_upgrade` in the new package with the
+`PackageAdmin`, the witness and the `PackageVersion` by mutable reference. It aborts and changes
+nothing unless the new package compiles the stored version plus one. It emits
+`blast_admin::blast_admin_events::VersionAdvanced`, and calls into the old package then abort.
+This is the same lifecycle as every other Blast package. Immutability also requires notice and a call
+from the live package. The core remains immutable.
 
 ### Economics
 
@@ -1027,8 +1026,9 @@ Codes repeat across packages. Decode by the aborting module: modules
 `observation` belong to `blast_boosts_core`; `operations`, `vault`, `orders`,
 `checkpoint`, `snapshot`, `venue_account`, `blast_boosts_aftermath`,
 `package_admin` belong to `blast_boosts_aftermath`. A call through a
-stale serving generation aborts in the adapter marker module with code 0.
-Activating a successor that kept the active build marker aborts there with code 2.
+superseded package aborts in `blast_admin::package_version` with code 9
+(`EVersionMismatch`). Activating a build that does not compile the next version
+aborts there with code 27 (`ENotNextVersion`).
 
 #### Adapter (`blast_boosts_aftermath`)
 
@@ -1124,7 +1124,7 @@ Activating a successor that kept the active build marker aborts there with code 
   admitted forced reduction; other drift may require ShutdownAdmin to shut
   the Boost down. Market-wide margin changes are accepted automatically.
 - Decoding an abort by code alone. Core and adapter codes overlap.
-- Calling an old adapter generation after activation (adapter marker code 0). Types
+- Calling an old adapter package after activation (`blast_admin::package_version` code 9). Types
   keep their original package IDs; calls must target the current package.
 - Treating the tag name as the policy. `NVDA_BULL_2X` is a label; read `side`
   and `target_leverage_bps` from the Vault.
@@ -1137,11 +1137,11 @@ Activating a successor that kept the active build marker aborts there with code 
 ### Q&A
 
 **How do I mint a Boost?** Split a collateral coin and call `operations::mint`
-with the Vault, `Protocol`, adapter `PackageVersion`, the five bound Aftermath objects, the coin, a
+with the Vault, adapter `PackageVersion`, the five bound Aftermath objects, the coin, a
 `minimum_shares` floor, an inclusive `deadline_ms`, and the `Clock`. Transfer
 the returned coin and re-share the returned clearing house after its final
 use. With a partner code call
-`operations::mint_with_partner` and put the `Partner` after the adapter’s `PackageVersion`.
+`operations::mint_with_partner` and pass `Protocol` before the adapter’s `PackageVersion` and the `Partner` after it.
 
 **How many shares will I get?** `floor(S * contribution / N)`, where
 `contribution` is your deposit minus the mint fee, reduced by any execution

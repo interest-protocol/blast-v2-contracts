@@ -33,7 +33,6 @@ const SUI_FRAMEWORK = `0x${'0'.repeat(63)}2`;
 const OBJECT_ROLES = [
     'acl',
     'adminCap',
-    'protocol',
     'packageVersion',
     'coinRegistry',
     'currency',
@@ -117,7 +116,7 @@ const PHASE_ORDER = [
         from: 'public fun initialize<',
         to: '\npublic fun mint<',
         markers: [
-            'protocol.assert_current()',
+            'version.assert_current(constants::version!())',
             'assert_initialization_inputs(',
             'terms.assert_initial_margin(',
             'open_venue_account(',
@@ -359,7 +358,6 @@ function buildPlan(input) {
                 `${adapter}::vault::issue`,
                 productArguments,
                 [
-                    object('protocol'),
                     object('packageVersion'),
                     'admin_witness',
                     object('coinRegistry'),
@@ -379,7 +377,7 @@ function buildPlan(input) {
                 productArguments,
                 [
                     'issuance',
-                    object('protocol'),
+                    object('packageVersion'),
                     object('currency'),
                     object('registry'),
                     object('clearingHouse'),
@@ -843,7 +841,7 @@ function selfTest() {
     passed += 1;
 
     const wrongType = structuredClone(fixture.objectTypes);
-    wrongType.protocol = wrongType.registry;
+    wrongType.packageVersion = wrongType.registry;
     expectFailure('objectTypes', () => assertEqual(
         wrongType,
         fixture.objectTypes,
@@ -866,7 +864,7 @@ function selfTest() {
     passed += 1;
 
     const foreignVault = structuredClone(fixture.rawDevInspectResponse);
-    foreignVault.transaction.event_json[0].pos0.vault_id = fixture.builderInput.objects.protocol;
+    foreignVault.transaction.event_json[0].pos0.vault_id = fixture.builderInput.objects.packageVersion;
     expectFailure('VaultInitialized.vault_id', () => normalizeDevInspect(
         foreignVault,
         fixture.builderInput,

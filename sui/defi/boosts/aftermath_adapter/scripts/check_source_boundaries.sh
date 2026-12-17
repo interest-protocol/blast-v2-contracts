@@ -128,7 +128,7 @@ def function(source, declaration):
 
 source = Path(sys.argv[1]).read_text().split('// === Test-Only Functions ===')[0]
 realization = function(source, 'entry fun realize_profit<')
-assert realization.index('protocol.assert_current()') < realization.index('.assert_active()') < realization.index('.gas_price()')
+assert realization.index('version.assert_current(constants::version!())') < realization.index('.assert_active()') < realization.index('.gas_price()')
 assert realization.count(').into_observation()') == 2
 assert realization.index(').into_observation()') < realization.index('.prepare_profit_realization(')
 assert realization.index('.gas_price()<=ctx.reference_gas_price()') < realization.index('.synchronize_or_fail(') < realization.index('.realize_profit_orders(') < realization.index('.complete_profit_realization(') < realization.index('clearing_house.share()')
@@ -174,11 +174,11 @@ assert source.count('.gas_price(') == 2 and source.count('.reference_gas_price('
 assert source.count('.assert_gas_price(') == 1, \
     'Only rebalance may invoke the gas-price restriction.'
 dust = function(source, 'public fun begin_protected_shutdown<')
-assert dust.index('.assert_can_begin_protected_shutdown(protocol)') < dust.index('.capture_checkpoint(') < dust.index('.begin_protected_shutdown_from_checkpoint(')
+assert dust.index('.assert_can_begin_protected_shutdown(version)') < dust.index('.capture_checkpoint(') < dust.index('.begin_protected_shutdown_from_checkpoint(')
 authorization = function(source, 'fun assert_can_begin_protected_shutdown<')
-assert authorization.index('protocol.assert_current()') < authorization.index('.assert_active()')
+assert authorization.index('version.assert_current(constants::version!())') < authorization.index('.assert_active()')
 seam = function(Path(sys.argv[1]).read_text(), 'public fun begin_protected_shutdown_for_testing<')
-assert seam.index('.assert_can_begin_protected_shutdown(protocol)') < seam.index('.begin_protected_shutdown_from_checkpoint(')
+assert seam.index('.assert_can_begin_protected_shutdown(version)') < seam.index('.begin_protected_shutdown_from_checkpoint(')
 assert '.capture(' not in dust and '.into_observation(' not in dust and 'AdminWitness' not in dust
 dust_completion = function(source, 'fun begin_protected_shutdown_from_checkpoint<')
 assert dust_completion.index('.matches_closure(&checkpoint)') < dust_completion.index('.base_to_close(') < dust_completion.index('.begin_protected_shutdown(') < dust_completion.index('.replace_checkpoint(') < dust_completion.index('events::protected_shutdown_begun')
@@ -213,7 +213,7 @@ foreign_admin_witnesses="$(
 [[ "$(grep -Fc 'AdminWitness<UpgradeAdmin<BLAST_BOOSTS_AFTERMATH>>' "$package_dir/sources/config/package_admin.move")" -eq 2 ]] \
   || fail "Activation and immutability require the adapter-scoped upgrade role."
 
-# Policy narrowing would prevent future operational version changes (ADR 0123).
+# Policy narrowing would prevent future version changes (ADR 0149).
 if grep -nE 'restrict_to_|commit_upgrade_and_advance' <<<"$(production "$package_dir/sources/config/package_admin.move")"; then
   fail "The adapter must keep repairable upgrades and separate receipt commit from activation."
 fi

@@ -9,9 +9,9 @@ Administration belongs to the singleton Blast ACL in the immutable `blast_admin`
 package. This package declares only the role types every Series1 adapter shares:
 `VaultIssuer`, `RiskAdmin`, and `ShutdownAdmin`
 ([ADR 0097](../../../../docs/decisions/0097-one-singleton-acl-with-typed-roles.md)).
-Series1 is published immutably, so it holds no operational generation, no
+Series1 is published immutably, so it holds no package version, no
 package custody, and no surviving `UpgradeCap`; an adapter that uses these roles
-still owns and advances its own generation.
+still owns and advances its own version.
 
 Read the accepted Series1 ADRs from the
 [decision index](../../../../docs/decisions/README.md) and the

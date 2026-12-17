@@ -18,8 +18,9 @@ repair. In Blast SUI that includes both redemptions. The audit reported it (96f3
   stored one plus one. It also needs `UpgradeAdmin<OTW>`, so a stranger cannot choose when a release goes
   live or split a release that must switch together.
 - It aborts once the package is immutable, so a forgotten candidate cannot replace final code.
-- The launchpad, presale, vault, migrators and Blast SUI each ship a thin `activate_upgrade` that passes
-  `constants::version!()`. The Boosts adapter keeps its own generation and calls only `commit_upgrade`.
+- The launchpad, presale, vault, migrators, Blast SUI and the Boosts adapter each ship a thin
+  `activate_upgrade` that passes `constants::version!()`. The adapter's own generation and its marker
+  type per build (ADRs 0123 and 0148) are removed.
 - `commit_upgrade_and_advance` keeps its ABI, is deprecated and always aborts.
 
 ## Alternatives considered
@@ -39,7 +40,10 @@ activate together, so a vault upgrade no longer closes migrations and fee collec
 relink.
 
 Activation proves the next version number, not which package calls. A rejected build that compiled a
-higher number can activate once the version reaches one below it. Activate only the reviewed package ID.
+higher number can activate once the version reaches one below it, and one that kept the live number is
+callable beside it until the next activation. The marker refused this in Boosts (audit finding 75-I).
+Instead the release check runs before scheduling and before the commit, so a wrong build is not installed.
+Activate only the reviewed package ID.
 
 ## Verification
 

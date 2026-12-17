@@ -42,6 +42,7 @@ public struct Fixture {
     scenario: Scenario,
     registry: CoinRegistry,
     protocol: Protocol,
+    version: PackageVersion<BLAST_BOOSTS_AFTERMATH>,
 }
 
 public struct ReplayState has drop {
@@ -189,9 +190,9 @@ fun a_dust_holder_cannot_block_the_last_large_holders_exit() {
     assert_eq!(vault.total_share_supply(), vault.locked_shares() + 1);
     vault.state().assert_active();
 
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, after, REFERENCE_AT_MS);
     vault.state().assert_active();
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS + 172_800_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, after, REFERENCE_AT_MS + 172_800_000);
     vault.state().assert_unwinding();
 
     destroy(cash);
@@ -206,14 +207,14 @@ fun protected_notice_cannot_be_accelerated_or_survive_a_supply_change() {
     let checkpoint = protected_checkpoint(100_000_000_000, 1, 0, 0, 0);
     let mut vault = issue_and_activate(&mut fixture, checkpoint);
     let shares = vault.mint_shares(1, fixture.ctx!());
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 0);
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 172_799_999);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 0);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 172_799_999);
     vault.state().assert_active();
     let extra = vault.mint_shares(1, fixture.ctx!());
     vault.burn_redeemed_shares(extra);
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 172_800_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 172_800_000);
     vault.state().assert_active();
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 345_600_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 345_600_000);
     vault.state().assert_unwinding();
     destroy(shares);
     destroy(vault);
@@ -233,13 +234,13 @@ fun the_closure_clock_announces_every_start_and_removal_exactly_once() {
     let shares = vault.mint_shares(1, fixture.ctx!());
     assert!(events::collect<events::ClosureNoticeCleared<Product>>().is_empty());
 
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 0);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 0);
     assert_closure_notices(id, vector[vector[100, 1, 172_800_000]], vector[]);
 
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 1);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 1);
     assert_closure_notices(id, vector[vector[100, 1, 172_800_000]], vector[]);
 
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, regridded, 2);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, regridded, 2);
     assert_closure_notices(
         id,
         vector[vector[100, 1, 172_800_000], vector[100, 2, 172_800_002]],
@@ -248,8 +249,8 @@ fun the_closure_clock_announces_every_start_and_removal_exactly_once() {
 
     vault.burn_redeemed_shares(shares);
     let shares = vault.mint_shares(1, fixture.ctx!());
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 3);
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 172_800_003);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 3);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, 172_800_003);
     vault.state().assert_unwinding();
     assert_closure_notices(
         id,
@@ -288,13 +289,13 @@ fun protected_cash_cannot_be_withdrawn_by_the_admin() {
     let checkpoint = protected_checkpoint(100_000_000_000, 1, 0, 0, 0);
     let mut vault = issue_and_activate(&mut fixture, checkpoint);
     let shares = vault.mint_shares(1, fixture.ctx!());
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, REFERENCE_AT_MS);
     vault.state().assert_active();
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS + 172_800_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, REFERENCE_AT_MS + 172_800_000);
     vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(1_000, fixture.ctx!()));
     let clock = fixture.reference_clock();
     let output = vault.redeem_shutdown(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         0,
         REFERENCE_AT_MS,
@@ -303,7 +304,7 @@ fun protected_cash_cannot_be_withdrawn_by_the_admin() {
     );
     assert_eq!(output.value(), 0);
     assert_eq!(vault.protected_cash_for_testing(), 1_000);
-    destroy(vault.take_admin_fees_for_testing(&fixture.protocol, &blast_acl::witness_for_testing(), 1, fixture.ctx!()));
+    destroy(vault.take_admin_fees_for_testing(&fixture.version, &blast_acl::witness_for_testing(), 1, fixture.ctx!()));
     destroy(output);
     destroy(clock);
     destroy(vault);
@@ -403,17 +404,17 @@ fun protected_exit_drift_precedes_seed_only_rejection() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch, location = blast_boosts_aftermath::blast_boosts_aftermath)]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
 fun protected_exit_version_precedes_lifecycle_and_account_checks() {
     let mut fixture = start();
     let mut vault = issue_and_activate(
         &mut fixture,
         protected_checkpoint(100_000_000_000, 1, 0, 0, 0)
     );
-    fixture.protocol.set_version_for_testing(3);
+    fixture.version.set_version_for_testing(3);
     vault.set_unwinding_for_testing();
     vault.begin_protected_shutdown_for_testing(
-        &fixture.protocol,
+        &fixture.version,
         protected_checkpoint(0, 0, 1, 1, 1),
         REFERENCE_AT_MS
     );
@@ -483,7 +484,7 @@ fun profitable_position_cannot_pay_proportional_redemption_before_realization() 
     let side = policy::long();
     let before = profit_checkpoint(300, 700, ABSOLUTE_NOTIONAL, side);
     let mut vault = issue_and_activate(&mut fixture, before);
-    vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+    vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
     let initial_supply = vault.total_share_supply();
     let shares = vault.mint_shares(initial_supply, fixture.ctx!());
     let plan = vault
@@ -548,7 +549,7 @@ fun rebaseline_reprices_mint_and_redemption_without_changing_existing_claims() {
     let mut vault = issue_and_activate(&mut fixture, before);
     let mut replay = replay_issued(events::collect_one<events::VaultIssued<Product>>(0));
     replay.replay_initialized(events::collect_one<events::VaultInitialized<Product>>(0));
-    vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+    vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
     replay.replay_fees(events::collect_one<events::FeesUpdated<Product>>(0));
     let supply_before = vault.total_share_supply();
     let reserve_before = vault.state().maintenance_reserve();
@@ -963,7 +964,7 @@ fun aligned_grid_recovery_books_a_previous_settlement_once_even_without_local_fu
     let after = snapshot::captured_position_for_testing(
         live, 910, 1_800 * BASE_PER_NOTIONAL, policy::long(), true, true,
     );
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
+    vault.rebaseline_from_captures_for_testing(&fixture.version, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
     replay.replay_rebaseline(events::collect_one<events::CheckpointRebaselined<Product>>(0));
     replay.replay_funding(events::collect_one<events::FundingSettled<Product>>(0));
     replay.assert_replay(&vault);
@@ -988,7 +989,7 @@ fun flat_rebaseline_replays_locally_refreshed_snapshots_with_zero_funding() {
         market_long, market_short, market_long, market_short, LOT_SIZE, 0, 0, 0, 0, false, 1, 1, 1);
     let before = snapshot::captured_position_for_testing(before_checkpoint, 550, 0, policy::long(), true, true);
     let after = snapshot::captured_position_for_testing(after_checkpoint, 550, 0, policy::long(), true, true);
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
+    vault.rebaseline_from_captures_for_testing(&fixture.version, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
 
     replay.replay_rebaseline(events::collect_one<events::CheckpointRebaselined<Product>>(0));
     assert_eq!(*replay.checkpoint.borrow(), before_checkpoint);
@@ -1018,7 +1019,7 @@ fun rebaseline_rejects_an_unexplained_change_during_its_own_funding_settlement()
     // The remaining 0.001 base owes 50 collateral atoms, not 49.
     let after = funding_recovery_capture(501, market, market, false);
     vault.rebaseline_from_captures_for_testing(
-        &fixture.protocol,
+        &fixture.version,
         &risk_admin(),
         before,
         after,
@@ -1082,11 +1083,11 @@ fun rebaseline_rejects_shutdown() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch, location = blast_boosts_aftermath::blast_boosts_aftermath)]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
 fun rebaseline_rejects_wrong_version_before_lifecycle_or_capture() {
     let mut fixture = start();
     let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
-    fixture.protocol.set_version_for_testing(3);
+    fixture.version.set_version_for_testing(3);
     vault.set_unwinding_for_testing();
     fixture.recover(
         &mut vault,
@@ -1139,15 +1140,15 @@ fun order_filled_event_carries_every_fill_fact_in_order() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch, location = blast_boosts_aftermath::blast_boosts_aftermath)]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
 fun terminal_claim_checks_version_before_lifecycle_or_zero_shares() {
     let mut fixture = start();
     let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
-    fixture.protocol.set_version_for_testing(3);
+    fixture.version.set_version_for_testing(3);
     let shares = vault.mint_shares(0, fixture.ctx!());
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     destroy(vault.redeem_shutdown<Product, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         0,
         0,
@@ -1160,11 +1161,11 @@ fun terminal_claim_checks_version_before_lifecycle_or_zero_shares() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch, location = blast_boosts_aftermath::blast_boosts_aftermath)]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
 fun shutdown_checks_version_before_an_authorized_transition() {
     let mut fixture = start();
     let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
-    fixture.protocol.set_version_for_testing(3);
+    fixture.version.set_version_for_testing(3);
     fixture.begin_shutdown_at_reference(
         &mut vault,
         blast_boosts_core::lifecycle::emergency_reason()
@@ -1187,7 +1188,7 @@ fun expired_terminal_claim_cannot_burn_shares_or_pay_cash() {
     let mut clock = sui::clock::create_for_testing(fixture.ctx!());
     clock.set_for_testing(1);
     destroy(vault.redeem_shutdown<Product, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         0,
         0,
@@ -1286,7 +1287,7 @@ fun short_terminal_claims_allow_changed_order_and_split_merge_without_fees() {
     vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(SEED_RESERVE + 13, fixture.ctx!()));
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     let first_out = vault.redeem_shutdown<OtherProduct, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         first,
         7,
         0,
@@ -1294,7 +1295,7 @@ fun short_terminal_claims_allow_changed_order_and_split_merge_without_fees() {
         fixture.ctx!()
     );
     let last_out = vault.redeem_shutdown<OtherProduct, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         6,
         0,
@@ -1340,7 +1341,7 @@ fun terminal_zero_cash_burns_native_shares_and_returns_composable_zero_coin() {
     vault.finalize_recovered(sui::coin::zero<Collateral>(fixture.ctx!()));
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     let output = vault.redeem_shutdown<Product, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         0,
         0,
@@ -1956,7 +1957,7 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
     vault.finalize_recovered(recovered);
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     let first_out = vault.redeem_shutdown<Product, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         first,
         5,
         0,
@@ -1965,7 +1966,7 @@ fun terminal_claims_exclude_locked_seed_burn_native_shares_and_give_last_claiman
     );
     assert_eq!(first_out.value(), 45);
     let last_out = vault.redeem_shutdown<Product, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         8,
         0,
@@ -2037,7 +2038,7 @@ fun terminal_claim_before_shutdown_rejects_lifecycle_before_missing_cash_field()
     let shares = vault.mint_shares(5, fixture.ctx!());
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     destroy(vault.redeem_shutdown<Product, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         0,
         0,
@@ -2181,7 +2182,7 @@ fun zero_admin_withdrawal_fails_before_empty_cash_lookup() {
     let mut fixture = start();
     let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
     let cash = vault.take_admin_fees_for_testing<_, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         &blast_acl::witness_for_testing(),
         0,
         fixture.ctx!()
@@ -2227,7 +2228,7 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
         initial_checkpoint(),
         fee_capped_vault_policy_for_side(policy::long())
     );
-    vault.change_fees(&fixture.protocol, 10, 10, 2_000, fixture.ctx!());
+    vault.change_fees(&fixture.version, 10, 10, 2_000, fixture.ctx!());
     let plan = vault
         .state()
         .prepare_mint(
@@ -2240,7 +2241,7 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
         );
     assert_eq!(plan.admin_fee(), 2);
     assert_eq!(plan.base_to_buy(), 19_980_000);
-    vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+    vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
     vault.retain_admin_cash(sui::balance::create_for_testing<Collateral>(2));
     let shares = vault.complete_mint_for_testing<Product, Collateral>(
         plan,
@@ -2258,7 +2259,7 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
         vector[minted, contribution, fee, admin, buffer, reserve, cash, supply],
         vector[8_990_100, 9_989, 10, 2, 8, 108, 2, 9_890_100]
     );
-    vault.change_fees(&fixture.protocol, 10, 10, 2_000, fixture.ctx!());
+    vault.change_fees(&fixture.version, 10, 10, 2_000, fixture.ctx!());
     let plan = vault
         .state()
         .prepare_redemption(
@@ -2297,11 +2298,11 @@ fun native_fee_allocations_preserve_historical_cash_through_redemption_and_rate_
         events::collect_one<events::Redeemed<Product>>(0).redeemed_amounts(),
         vector[8_990_100, 9_887, 10, 2, 8, 116, 4, 900_000]
     );
-    vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+    vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
     assert_eq!(vault.admin_cash_balance<_, Collateral>(), 4);
     assert_eq!(vault.state().maintenance_reserve(), 116);
     let earnings = vault.take_admin_fees_for_testing<_, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         &blast_acl::witness_for_testing(),
         4,
         fixture.ctx!()
@@ -2575,13 +2576,13 @@ fun removing_a_removed_partner_is_refused() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun a_stale_adapter_version_rejects_adding_a_partner() {
     let mut fixture = start();
     let partner = partners::new_for_testing(PARTNER_PAYOUT, 5_000, fixture.ctx!());
-    fixture.protocol.set_version_for_testing(3);
+    fixture.version.set_version_for_testing(3);
 
     fixture.add_partner(&partner);
 
@@ -2590,15 +2591,15 @@ fun a_stale_adapter_version_rejects_adding_a_partner() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun a_stale_adapter_version_rejects_removing_a_partner() {
     let mut fixture = start();
     let partner = partners::new_for_testing(PARTNER_PAYOUT, 5_000, fixture.ctx!());
     let clock = fixture.reference_clock();
     fixture.add_partner(&partner);
-    fixture.protocol.set_version_for_testing(3);
+    fixture.version.set_version_for_testing(3);
 
     fixture.remove_partner(&partner, &clock);
 
@@ -3663,7 +3664,7 @@ fun earned_admin_cash_withdraws_without_venue_or_oracle_in_terminal_state() {
     vault.retain_admin_cash(sui::balance::create_for_testing<Collateral>(25));
     vault.set_unwinding_for_testing();
     let cash = vault.take_admin_fees_for_testing<_, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         &blast_acl::witness_for_testing(),
         10,
         fixture.ctx!(),
@@ -3688,7 +3689,7 @@ fun admin_cash_withdrawal_cannot_spend_the_buffer_when_earnings_are_absent() {
     let mut fixture = start();
     let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
     let cash = vault.take_admin_fees_for_testing<_, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         &blast_acl::witness_for_testing(),
         1,
         fixture.ctx!(),
@@ -4678,10 +4679,10 @@ fun reducer_reconstructs_every_canonical_vault_fact_from_the_event_stream() {
     let funding = initial_checkpoint.sync_change(&funding_before, &funded_checkpoint, ONE_FIXED);
     vault.apply_connected_change(funded_checkpoint, funding);
     let mut clock = sui::clock::create_for_testing(fixture.ctx!());
-    vault.schedule_max_order_notional(&fixture.protocol, &risk_admin(), 300, &clock);
+    vault.schedule_max_order_notional(&fixture.version, &risk_admin(), 300, &clock);
     clock.set_for_testing(172_800_000);
     vault.apply_order_cap(
-        &fixture.protocol, &clock, observation::new_price(PRICE, 0, clock.timestamp_ms()),
+        &fixture.version, &clock, observation::new_price(PRICE, 0, clock.timestamp_ms()),
         observation::new_price(PRICE, 0, clock.timestamp_ms()), LOT_SIZE,
     );
     clock.destroy_for_testing();
@@ -5408,9 +5409,9 @@ fun a4_protected_close(short: bool, cost: bool) {
     let mut replay = replay_issued(events::collect_one<events::VaultIssued<Product>>(0));
     replay.replay_initialized(events::collect_one<events::VaultInitialized<Product>>(0));
     replay.supply = replay.supply + locked;
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, before, REFERENCE_AT_MS);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, before, REFERENCE_AT_MS);
     vault.state().assert_active();
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, before, REFERENCE_AT_MS + 172_800_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, before, REFERENCE_AT_MS + 172_800_000);
     replay.replay_protected_shutdown(
         events::collect_one<events::ProtectedShutdownBegun<Product>>(0)
     );
@@ -5445,7 +5446,7 @@ fun a4_protected_close(short: bool, cost: bool) {
     replay.replay_finalization(finalized);
     let clock = reference_clock(&mut fixture);
     let cash = vault.redeem_shutdown(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         holder_pool,
         REFERENCE_AT_MS,
@@ -5528,9 +5529,9 @@ fun protected_policy_case(pause: u8, frozen: bool, base: u256, lot: u64) {
     let mut vault = issue_and_activate(&mut fixture, before);
     let locked = vault.locked_shares();
     let shares = vault.mint_shares(locked, fixture.ctx!());
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, after, REFERENCE_AT_MS);
     vault.state().assert_active();
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS + 172_800_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, after, REFERENCE_AT_MS + 172_800_000);
     vault.state().assert_unwinding();
     assert_eq!(vault.state().maintenance_reserve(), SEED_RESERVE);
     assert_eq!(*vault.venue().checkpoint(), after);
@@ -5592,9 +5593,9 @@ fun protected_funding_case(account_first: bool) {
         assert_eq!(change.amount(), 5);
         vault.apply_post_capture_for_testing(after, change);
     };
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, after, REFERENCE_AT_MS);
     vault.state().assert_active();
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS + 172_800_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, after, REFERENCE_AT_MS + 172_800_000);
     vault.state().assert_unwinding();
     assert_eq!(vault.state().maintenance_reserve(), SEED_RESERVE - 5);
     assert_eq!(*vault.venue().checkpoint(), after);
@@ -5618,7 +5619,7 @@ fun protected_trigger_case(
     let shares = vault.mint_shares(minted, fixture.ctx!());
     let observed = if (drift) protected_checkpoint(base + 1_000_000_000, lot, asks, bids, orders)
     else checkpoint;
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, observed, REFERENCE_AT_MS);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, observed, REFERENCE_AT_MS);
     destroy(shares);
     destroy(vault);
     fixture.end();
@@ -5646,9 +5647,9 @@ fun protected_exit<Tag: drop>(product: Tag, side: PositionSide, recovered: u64) 
     // Fixture-only mint/admin deposit establish the initial native balances.
     replay.supply = replay.supply + locked;
     replay.admin_cash = 7;
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, REFERENCE_AT_MS);
     vault.state().assert_active();
-    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, REFERENCE_AT_MS + 172_800_000);
+    vault.begin_protected_shutdown_for_testing(&fixture.version, checkpoint, REFERENCE_AT_MS + 172_800_000);
     vault.state().assert_unwinding();
     replay.replay_protected_shutdown(events::collect_one<events::ProtectedShutdownBegun<Tag>>(0));
     assert_eq!(events::collect<events::ShutdownBegun<Tag>>().length(), 0);
@@ -5666,7 +5667,7 @@ fun protected_exit<Tag: drop>(product: Tag, side: PositionSide, recovered: u64) 
     let clock = fixture.reference_clock();
     let first = shares.split(locked / 3, fixture.ctx!());
     let first_out = vault.redeem_shutdown(
-        &fixture.protocol,
+        &fixture.version,
         first,
         0,
         REFERENCE_AT_MS,
@@ -5674,7 +5675,7 @@ fun protected_exit<Tag: drop>(product: Tag, side: PositionSide, recovered: u64) 
         fixture.ctx!()
     );
     let last_out = vault.redeem_shutdown(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         0,
         REFERENCE_AT_MS,
@@ -5703,7 +5704,7 @@ fun protected_exit<Tag: drop>(product: Tag, side: PositionSide, recovered: u64) 
         vector[last_burn, last_paid, remaining_cash, remaining_eligible],
         vector[locked - locked / 3, last_out.value(), 0, 0]
     );
-    let admin = vault.take_admin_fees_for_testing(&fixture.protocol, &blast_acl::witness_for_testing(), 7, fixture.ctx!());
+    let admin = vault.take_admin_fees_for_testing(&fixture.version, &blast_acl::witness_for_testing(), 7, fixture.ctx!());
     assert_eq!(admin.value(), 7);
     assert_eq!(vault.protected_cash_for_testing(), reserve_cash + seed_cash);
     assert_eq!(vault.terminal_cash_for_testing(), 0);
@@ -5729,7 +5730,7 @@ fun recover_historical_funding(is_cost: bool, reviewed: u64, booked: u64) {
     let live = before.checkpoint();
     let after = funding_recovery_capture(550, rate, rate, false);
     vault.rebaseline_from_captures_for_testing(
-        &fixture.protocol, &risk_admin(), before, after, (reviewed as u256) * ATOM_FIXED, REFERENCE_AT_MS,
+        &fixture.version, &risk_admin(), before, after, (reviewed as u256) * ATOM_FIXED, REFERENCE_AT_MS,
     );
 
     let baseline = events::collect_one<events::CheckpointRebaselined<Product>>(0);
@@ -5774,7 +5775,7 @@ fun recover_with_funding(is_cost: bool, amount: u64, with_deficit: bool, short: 
     let before_checkpoint = before.checkpoint();
     let after = funding_recovery_capture(equity, market, market, short);
     let after_checkpoint = after.checkpoint();
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
+    vault.rebaseline_from_captures_for_testing(&fixture.version, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
 
     let baseline = events::collect_one<events::CheckpointRebaselined<Product>>(0);
     let (_, event_previous, event_before) = baseline.checkpoint_rebaselined_fields();
@@ -5913,7 +5914,7 @@ fun recover_short(notional: u64) {
         true
     );
     vault.rebaseline_from_captures_for_testing(
-        &fixture.protocol,
+        &fixture.version,
         &risk_admin(),
         before_funding,
         capture,
@@ -5962,7 +5963,7 @@ fun recover(
     let before_funding = snapshot::captured_position_for_testing(
         checkpoint, equity, notional * BASE_PER_NOTIONAL, policy::long(), margin_safe, venue_operational,
     );
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before_funding, capture, 0, now_at_ms);
+    vault.rebaseline_from_captures_for_testing(&fixture.version, &risk_admin(), before_funding, capture, 0, now_at_ms);
 }
 
 fun assert_rebalance_gas_at(side: PositionSide, notional: u64, gas_price: u64) {
@@ -6063,7 +6064,7 @@ fun begin_shutdown_at_reference<Tag>(
     reason: ShutdownReason
 ) {
     let clock = fixture.reference_clock();
-    vault.begin_shutdown(&fixture.protocol, &shutdown_admin(), reason, &clock);
+    vault.begin_shutdown(&fixture.version, &shutdown_admin(), reason, &clock);
     destroy(clock);
 }
 
@@ -6144,9 +6145,10 @@ fun funding_binding(): Binding {
 }
 
 fun end(fixture: Fixture) {
-    let Fixture { scenario, registry, protocol } = fixture;
+    let Fixture { scenario, registry, protocol, version } = fixture;
     destroy(registry);
     destroy(protocol);
+    destroy(version);
     scenario.end();
 }
 
@@ -6156,9 +6158,10 @@ fun start(): Fixture {
         scenario.ctx(),
     );
     let protocol = protocol::new_for_testing(scenario.ctx());
+    let version = protocol::active_version_for_testing(scenario.ctx());
     scenario.next_tx(ADMIN);
 
-    Fixture { scenario, registry, protocol }
+    Fixture { scenario, registry, protocol, version }
 }
 
 fun vault_issuer(): AdminWitness<VaultIssuer> {
@@ -6189,12 +6192,12 @@ fun reference_clock(fixture: &mut Fixture): Clock {
 
 fun add_partner(self: &mut Fixture, partner: &Partner) {
     let witness = blast_acl::witness_for_testing();
-    self.protocol.add_partner(&witness, partner);
+    self.protocol.add_partner(&self.version, &witness, partner);
 }
 
 fun remove_partner(self: &mut Fixture, partner: &Partner, clock: &Clock) {
     let witness = blast_acl::witness_for_testing();
-    self.protocol.remove_partner(&witness, partner, clock);
+    self.protocol.remove_partner(&self.version, &witness, partner, clock);
 }
 
 fun issue_and_activate_with_policy(
@@ -6221,11 +6224,9 @@ fun issue_and_activate_product_with_side<Tag: drop>(
     vault_policy: VaultPolicy,
     side: PositionSide,
 ): Vault<Tag, Collateral> {
-    let Fixture { scenario, registry, protocol } = fixture;
-    let version = protocol::active_version_for_testing(scenario.ctx());
+    let Fixture { scenario, registry, version, .. } = fixture;
     let issuance = vault::issue<Tag, Collateral>(
-        protocol,
-        &version,
+        version,
         &vault_issuer(),
         registry,
         vault_policy,
@@ -6237,7 +6238,6 @@ fun issue_and_activate_product_with_side<Tag: drop>(
         b"".to_string(),
         scenario.ctx(),
     );
-    destroy(version);
     let binding = venue_account::new_binding(@0xB.to_id(), 7, @0xC.to_id(), @0xD.to_id());
     let admin_cap = authority::new_for_testing<ACCOUNT, AdminRole>(@0xB.to_id(), scenario.ctx());
     let seeded = observation::new_position(
@@ -6657,7 +6657,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
     );
     let mut replay = replay_issued(events::collect_one<events::VaultIssued<Tag>>(0));
     replay.replay_initialized(events::collect_one<events::VaultInitialized<Tag>>(0));
-    vault.change_fees(&fixture.protocol, 10, 10, 2_000, fixture.ctx!());
+    vault.change_fees(&fixture.version, 10, 10, 2_000, fixture.ctx!());
     replay.replay_fees(events::collect_one<events::FeesUpdated<Tag>>(0));
     let plan = vault
         .state()
@@ -6777,7 +6777,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
     let first = shares.split(2_000_000, fixture.ctx!());
     let clock = sui::clock::create_for_testing(fixture.ctx!());
     let first_cash = vault.redeem_shutdown<Tag, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         first,
         2,
         0,
@@ -6786,7 +6786,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
     );
     replay.replay_terminal_claim(events::collect<events::ShutdownRedeemed<Tag>>()[0]);
     let last_cash = vault.redeem_shutdown<Tag, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         shares,
         11,
         0,
@@ -6800,7 +6800,7 @@ fun replay_terminal_lifecycle<Tag: drop>(product: Tag, side: PositionSide) {
     assert_eq!(*replay.checkpoint.borrow(), *vault.venue().checkpoint());
     assert!(replay.unresolved_checkpoint.is_none());
     let admin = vault.take_admin_fees_for_testing<_, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         &blast_acl::witness_for_testing(),
         2,
         fixture.ctx!()
@@ -6826,7 +6826,7 @@ fun replay_active_economics<Tag>(fixture: &mut Fixture, vault: &mut Vault<Tag, C
     replay.replay_initialized(events::collect_one<events::VaultInitialized<Tag>>(0));
     replay.assert_replay(vault);
 
-    vault.change_fees(&fixture.protocol, 10, 10, 2_000, fixture.ctx!());
+    vault.change_fees(&fixture.version, 10, 10, 2_000, fixture.ctx!());
     replay.replay_fees(events::collect<events::FeesUpdated<Tag>>()[0]);
     replay.assert_replay(vault);
     let plan = vault
@@ -6840,7 +6840,7 @@ fun replay_active_economics<Tag>(fixture: &mut Fixture, vault: &mut Vault<Tag, C
             REFERENCE_AT_MS
         );
     // Several events in this same transaction: live rates change after the plan seals.
-    vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+    vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
     replay.replay_fees(events::collect<events::FeesUpdated<Tag>>()[1]);
     replay.assert_replay(vault);
     let partner = partners::new_for_testing(PARTNER_PAYOUT, 5_000, fixture.ctx!());
@@ -6861,7 +6861,7 @@ fun replay_active_economics<Tag>(fixture: &mut Fixture, vault: &mut Vault<Tag, C
     replay.replay_partner_fee_paid(events::collect<events::PartnerFeePaid<Tag>>()[0]);
     replay.assert_replay(vault);
 
-    vault.change_fees(&fixture.protocol, 10, 10, 2_000, fixture.ctx!());
+    vault.change_fees(&fixture.version, 10, 10, 2_000, fixture.ctx!());
     replay.replay_fees(events::collect<events::FeesUpdated<Tag>>()[2]);
     replay.assert_replay(vault);
     let admin_cash_before = vault.admin_cash_balance<_, Collateral>();
@@ -6901,11 +6901,11 @@ fun replay_active_economics<Tag>(fixture: &mut Fixture, vault: &mut Vault<Tag, C
     destroy(partner);
     clock.destroy_for_testing();
 
-    vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+    vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
     replay.replay_fees(events::collect<events::FeesUpdated<Tag>>()[3]);
     replay.assert_replay(vault);
     let cash = vault.take_admin_fees_for_testing<_, Collateral>(
-        &fixture.protocol,
+        &fixture.version,
         &blast_acl::witness_for_testing(),
         2,
         fixture.ctx!()
@@ -7381,7 +7381,7 @@ fun redeem_out_of_profit(self: &mut Fixture, side: PositionSide, haircut: u256) 
     let mut vault = issue_and_activate_product_with_side(
         self, Product(), initial, standard_vault_policy_for_side(side), side,
     );
-    vault.change_fees(&self.protocol, 0, 0, 0, self.ctx!());
+    vault.change_fees(&self.version, 0, 0, 0, self.ctx!());
     let initial_supply = vault.total_share_supply();
     let shares = vault.mint_shares(initial_supply, self.ctx!());
     let supply = vault.total_share_supply();
@@ -7448,7 +7448,7 @@ fun realize_then_redeem(self: &mut Fixture, side: PositionSide, haircut: u256) {
         standard_vault_policy_for_side(side),
         side
     );
-    vault.change_fees(&self.protocol, 0, 0, 0, self.ctx!());
+    vault.change_fees(&self.version, 0, 0, 0, self.ctx!());
     let initial_supply = vault.total_share_supply();
     let shares = vault.mint_shares(initial_supply, self.ctx!());
     let supply = vault.total_share_supply();
@@ -7576,6 +7576,7 @@ use fun blast_boosts_aftermath::vault_tests::change_fees as Vault.change_fees;
 
 use authority_cap::authority::{Self, ADMIN as AdminRole};
 
+use blast_admin::package_version::PackageVersion;
 use blast_admin::blast_acl::{Self, AdminWitness};
 
 use blast_boosts_aftermath::{
@@ -7586,7 +7587,7 @@ use blast_boosts_aftermath::{
     events,
     operations,
     orders,
-    blast_boosts_aftermath::{Self as protocol, Protocol},
+    blast_boosts_aftermath::{Self as protocol, BLAST_BOOSTS_AFTERMATH, Protocol},
     snapshot::{Self, CapturedSnapshot},
     vault::{Self, Vault},
     venue_account::{Self, Binding},

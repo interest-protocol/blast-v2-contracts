@@ -1,21 +1,19 @@
 # Blast Boosts Aftermath adapter
 
 `blast_boosts_aftermath` connects the Boosts core policy and accounting to
-Aftermath-owned venue state. It owns product currencies, its own operational
-generation, sealed package custody, and `Vault<Product, Collateral>` custody
+Aftermath-owned venue state. It owns product currencies, its own package
+version, sealed package custody, and `Vault<Product, Collateral>` custody
 while relying on the core's administration roles.
 
 Membership is shared, custody is not: administrators sign in to the singleton
-Blast ACL with a core role, but this package's generation and `UpgradeCap` belong only to
+Blast ACL with a core role, but this package's version and `UpgradeCap` belong only to
 it, and advancing them leaves the core untouched. Its Publisher and `UpgradeCap`
 are validated once and sealed inside `blast_admin` custody, from which no call
-returns them. An upgrade commits its receipt without changing the active
-operational generation. In a follow-up transaction the successor activates its
-own compiled generation, which must be exactly next. Each build, including
-a repair, must introduce a fresh marker type. Activation refuses a build that
-kept the active marker. Only the activated marker and generation can serve requests. A wrong generation leaves the previous
-build usable. Destroying upgrade authority requires matching active code
-and a guarded delay. Revoke upgrade grants when destroying the cap. See [ADR 0123](../../../../docs/decisions/0123-successor-activated-boosts-upgrades.md)
+returns them. An upgrade commits its receipt without changing the live version in the shared
+`PackageVersion`. In a follow-up transaction the new bytecode activates itself, which aborts unless it
+compiles exactly the next version, so a wrong build leaves the previous one usable. Destroying upgrade
+authority requires the live version and a guarded delay. Revoke upgrade grants when destroying the cap.
+See [ADR 0149](../../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.md)
 and the [upgrade procedure](../../../../deployments/README.md#boosts-adapter-upgrades).
 
 A product is any non-primitive type. The share currency is
@@ -173,10 +171,10 @@ Verify the published adapter lineage and cap custody before relying on
 Disclose the controlling multisigs and upgrade notice before issuance.
 
 Before scheduling, run an automated upgrade rehearsal on a disposable network.
-Check that the candidate uses the active Protocol generation plus one and a
-fresh build marker. Rehearse activation in a separate transaction. Verify that
+Run `python3 scripts/check_release_version.py upgrade boosts`, which checks that the candidate compiles the
+live version plus one. Rehearse activation in a separate transaction. Verify that
 failed activation leaves the previous build usable and that successful activation
-rejects old and superseded builds. Block scheduling if any check fails or is missing.
+rejects the old package. Block scheduling if any check fails or is missing.
 
 ### Local upgrade regression
 

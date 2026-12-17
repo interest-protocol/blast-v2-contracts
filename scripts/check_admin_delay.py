@@ -17,7 +17,8 @@ READER = LAUNCH / 'launchpad/scripts/move_facts.awk'
 def module_path(package, module):
     """The one source file declaring `module`, at any depth under the package's sources."""
     package_dir = {'admin': ROOT / 'sui/governance/admin',
-                   'blast_sui': ROOT / 'sui/defi/blast_sui'}.get(package, LAUNCH / package)
+                   'blast_sui': ROOT / 'sui/defi/blast_sui',
+                   'boosts': ROOT / 'sui/defi/boosts/aftermath_adapter'}.get(package, LAUNCH / package)
     paths = list((package_dir / 'sources').rglob(f'{module}.move'))
     assert len(paths) == 1, (package, module, paths)
     return paths[0]
@@ -312,6 +313,7 @@ for package, module, otw, witness, version in (
     ('launchpad', 'blast_fun', 'BLAST_FUN', 'package_witness()', 'constants::version!()'),
     ('migrators', 'blast_migrators', 'BLAST_MIGRATORS', 'PackageWitness()', 'blast_migrators::constants::version!()'),
     ('blast_sui', 'blast_sui_package', 'BLAST_SUI_PACKAGE', 'package_witness()', 'constants::version!()'),
+    ('boosts', 'package_admin', 'BLAST_BOOSTS_AFTERMATH', 'marker::package_witness()', 'constants::version!()'),
 ):
     signature, body = functions(package, module)['activate_upgrade']
     require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &mut PackageVersion<{otw}>')

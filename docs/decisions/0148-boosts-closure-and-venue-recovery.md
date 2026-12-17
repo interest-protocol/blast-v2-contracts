@@ -94,14 +94,10 @@ books the lower bound. The same reserve and deficit rules as any settlement
 apply, netted with the local settlement, and the event carries the amount. The
 rest of the collateral change is realized PnL and stays in NAV.
 
-Bind the serving generation to the defining ID of a newly introduced marker
-type. Every native upgrade, including a replacement for an unactivated build,
-must add its own marker and retain all preceding types. Activation refuses a
-build whose marker is the active one, so a forgotten rotation fails on chain.
-It cannot see a marker shared by two builds that were never activated: check the
-marker in the reviewed source and rehearse a rejected predecessor before release.
-The shared admin version remains distinct from this operational generation.
-Existing Protocol objects without a marker are outside this release.
+Use the shared `PackageVersion` as the only version, as every other Blast package does
+([ADR 0149](0149-upgrades-activate-from-new-bytecode.md)). `Protocol` keeps only the accepted partners.
+An earlier revision of this decision kept a separate generation in `Protocol` and a marker type per
+build. It is removed: two version systems cost more to operate than the marker saved.
 
 ## Alternatives considered
 

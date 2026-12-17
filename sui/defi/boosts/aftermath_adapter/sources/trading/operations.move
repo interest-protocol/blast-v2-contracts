@@ -19,7 +19,7 @@ module blast_boosts_aftermath::operations;
 /// so it cannot be stored, shared, or handed to another signer.
 public fun initialize<Product, Collateral>(
     issuance: VaultIssuance<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     currency: &Currency<Collateral>,
     registry: &mut Registry,
     mut clearing_house: ClearingHouse<Collateral>,
@@ -31,7 +31,7 @@ public fun initialize<Product, Collateral>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): (Vault<Product, Collateral>, ClearingHouse<Collateral>) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     let terms = issuance.issuance();
     let position_side = terms.seed_side();
@@ -114,7 +114,6 @@ public fun initialize<Product, Collateral>(
 /// Returns the ClearingHouse for composition; the transaction must share it afterward.
 public fun mint<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
     version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
@@ -127,7 +126,7 @@ public fun mint<Product, Collateral>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): (Coin<BlastBoost<Product>>, ClearingHouse<Collateral>) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     version.assert_not_paused(marker::deposits!());
 
     vault.state().assert_active();
@@ -216,7 +215,7 @@ public fun mint<Product, Collateral>(
 /// Returns the ClearingHouse for composition; the transaction must share it afterward.
 public fun redeem<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     mut clearing_house: ClearingHouse<Collateral>,
@@ -228,7 +227,7 @@ public fun redeem<Product, Collateral>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): (Coin<Collateral>, ClearingHouse<Collateral>) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.state().assert_active();
     assert!(shares.value() > 0, blast_boosts_aftermath::errors::zero_amount!());
@@ -351,10 +350,11 @@ public fun redeem<Product, Collateral>(
 /// partner whose removal is pending cancels the removal.
 public fun add_partner(
     protocol: &mut Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<FeeAdmin>,
     partner: &Partner,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     let partner_id = object::id(partner);
     protocol.partners_mut().add(partner);
@@ -367,11 +367,12 @@ public fun add_partner(
 /// paid, for `blast_partners::delay_ms()`.
 public fun remove_partner(
     protocol: &mut Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<FeeAdmin>,
     partner: &Partner,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     let partner_id = object::id(partner);
     protocol.partners_mut().remove(partner_id, clock);
@@ -403,7 +404,6 @@ public fun mint_with_partner<Product, Collateral>(
     let admin_cash_before = vault.admin_cash_balance<_, Collateral>();
 
     let (shares, clearing_house) = vault.mint(
-        protocol,
         version,
         account,
         registry,
@@ -427,6 +427,7 @@ public fun mint_with_partner<Product, Collateral>(
 public fun redeem_with_partner<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
     protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     partner: &Partner,
     account: &mut Account<Collateral>,
     registry: &Registry,
@@ -443,7 +444,7 @@ public fun redeem_with_partner<Product, Collateral>(
     let admin_cash_before = vault.admin_cash_balance<_, Collateral>();
 
     let (cash, clearing_house) = vault.redeem(
-        protocol,
+        version,
         account,
         registry,
         clearing_house,
@@ -468,7 +469,7 @@ public fun redeem_with_partner<Product, Collateral>(
 /// Additional funding settlement, gas, liquidity and fill progress remain execution checks.
 public fun needs_rebalance<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &Account<Collateral>,
     registry: &Registry,
     clearing_house: &ClearingHouse<Collateral>,
@@ -476,7 +477,7 @@ public fun needs_rebalance<Product, Collateral>(
     collateral_oracle: &PriceFeedStorage,
     clock: &Clock,
 ): bool {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.state().assert_active();
 
@@ -505,7 +506,7 @@ public fun needs_rebalance<Product, Collateral>(
 /// Risk administration remains available without healthy margin or positive NAV.
 public fun apply_max_order_notional<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &Account<Collateral>,
     registry: &Registry,
     clearing_house: &ClearingHouse<Collateral>,
@@ -513,7 +514,7 @@ public fun apply_max_order_notional<Product, Collateral>(
     collateral_oracle: &PriceFeedStorage,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     let binding = vault.venue().binding();
     let (base_price, collateral_price, lot_size) = binding.capture_order_capacity(
@@ -526,7 +527,7 @@ public fun apply_max_order_notional<Product, Collateral>(
     );
 
     vault.apply_order_cap(
-        protocol,
+        version,
         clock,
         base_price,
         collateral_price,
@@ -537,7 +538,7 @@ public fun apply_max_order_notional<Product, Collateral>(
 /// Deposits configured collateral into the active funding buffer without shares or fees.
 public fun donate<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     clearing_house: &mut ClearingHouse<Collateral>,
@@ -546,7 +547,7 @@ public fun donate<Product, Collateral>(
     cash: Coin<Collateral>,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.state().assert_active();
     let amount = cash.value();
@@ -595,7 +596,7 @@ public fun donate<Product, Collateral>(
 /// This changes no share supply, admin cash, fees or lifecycle.
 public fun rebaseline<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     witness: &AdminWitness<RiskAdmin>,
     reviewed_digest: vector<u8>,
     max_historical_delta: u256,
@@ -607,7 +608,7 @@ public fun rebaseline<Product, Collateral>(
     collateral_oracle: &PriceFeedStorage,
     clock: &Clock,
 ) {
-    vault.assert_can_rebaseline(protocol, witness);
+    vault.assert_can_rebaseline(version, witness);
     let binding = vault.venue().binding();
     // Authenticate the complete object graph before the first venue mutation.
     binding.assert_bound_graph(account, registry, clearing_house, base_oracle, collateral_oracle);
@@ -649,7 +650,7 @@ public fun rebaseline<Product, Collateral>(
 /// accepted checkpoint standing and emits `CheckpointDrifted`.
 public fun sync_health<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     clearing_house: &mut ClearingHouse<Collateral>,
@@ -657,7 +658,7 @@ public fun sync_health<Product, Collateral>(
     collateral_oracle: &PriceFeedStorage,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.synchronize(
         account,
@@ -679,7 +680,7 @@ public fun sync_health<Product, Collateral>(
 /// changes need reconciliation. Unwind still enforces its execution protections.
 public fun begin_protected_shutdown<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &Account<Collateral>,
     registry: &Registry,
     clearing_house: &ClearingHouse<Collateral>,
@@ -687,7 +688,7 @@ public fun begin_protected_shutdown<Product, Collateral>(
     collateral_oracle: &PriceFeedStorage,
     clock: &Clock,
 ) {
-    vault.assert_can_begin_protected_shutdown(protocol);
+    vault.assert_can_begin_protected_shutdown(version);
     let checkpoint = vault
         .venue()
         .binding()
@@ -705,7 +706,7 @@ public fun begin_protected_shutdown<Product, Collateral>(
 /// Recovers all actual collateral only from an exactly settled bound account.
 public fun finalize_shutdown<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     clearing_house: &mut ClearingHouse<Collateral>,
@@ -714,7 +715,7 @@ public fun finalize_shutdown<Product, Collateral>(
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.state().assert_unwinding();
 
@@ -766,7 +767,7 @@ public fun finalize_shutdown<Product, Collateral>(
 /// Private entry and internal sharing preserve the maintenance PTB boundary.
 entry fun realize_profit<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     mut clearing_house: ClearingHouse<Collateral>,
@@ -775,7 +776,7 @@ entry fun realize_profit<Product, Collateral>(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.state().assert_active();
     assert!(
@@ -900,7 +901,7 @@ fun complete_profit_realization<Product, Collateral>(
 /// Shares the ClearingHouse internally, ending its use in this transaction.
 entry fun rebalance<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     mut clearing_house: ClearingHouse<Collateral>,
@@ -909,7 +910,7 @@ entry fun rebalance<Product, Collateral>(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.state().assert_active();
 
@@ -963,7 +964,7 @@ entry fun rebalance<Product, Collateral>(
 /// Shares the ClearingHouse internally, ending its use in this transaction.
 entry fun unwind<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     mut clearing_house: ClearingHouse<Collateral>,
@@ -972,7 +973,7 @@ entry fun unwind<Product, Collateral>(
     clock: &Clock,
     ctx: &TxContext,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     vault.state().assert_unwinding();
     assert!(!clearing_house.is_frozen(), blast_boosts_aftermath::errors::venue_not_ready!());
@@ -1013,7 +1014,7 @@ entry fun unwind<Product, Collateral>(
 #[allow(unused_function)]
 fun observe<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &Account<Collateral>,
     registry: &Registry,
     clearing_house: &ClearingHouse<Collateral>,
@@ -1021,7 +1022,7 @@ fun observe<Product, Collateral>(
     collateral_oracle: &PriceFeedStorage,
     clock: &Clock,
 ): (CapturedSnapshot, ID, u64, u64) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     let binding = vault.venue().binding();
     let captured = binding.capture(
@@ -1394,10 +1395,10 @@ fun complete_donation<Product, Collateral>(
 
 fun assert_can_rebaseline<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<RiskAdmin>,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     vault.state().assert_active();
 }
 
@@ -1796,9 +1797,9 @@ fun complete_finalization<Product, Collateral>(
 /// Runs before venue capture, including when only that capture is substituted in tests.
 fun assert_can_begin_protected_shutdown<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
-    protocol: &Protocol
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     vault.state().assert_active();
 }
 
@@ -1836,11 +1837,11 @@ fun begin_protected_shutdown_from_checkpoint<Product, Collateral>(
 #[test_only]
 public fun begin_protected_shutdown_for_testing<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     checkpoint: Checkpoint,
     now_at_ms: u64,
 ) {
-    vault.assert_can_begin_protected_shutdown(protocol);
+    vault.assert_can_begin_protected_shutdown(version);
     vault.begin_protected_shutdown_from_checkpoint(checkpoint, now_at_ms);
 }
 
@@ -1872,14 +1873,14 @@ public fun complete_profit_realization_for_testing<Product, Collateral>(
 #[test_only]
 public fun rebaseline_from_captures_for_testing<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     witness: &AdminWitness<RiskAdmin>,
     before: CapturedSnapshot,
     after: CapturedSnapshot,
     historical_funding: u256,
     now_at_ms: u64,
 ) {
-    vault.assert_can_rebaseline(protocol, witness);
+    vault.assert_can_rebaseline(version, witness);
     let digest = vault.venue().checkpoint().review_digest(vault.id(), &before.checkpoint());
     vault.complete_rebaseline(before, after, digest, std::u256::max_value!(), historical_funding, now_at_ms);
 }
