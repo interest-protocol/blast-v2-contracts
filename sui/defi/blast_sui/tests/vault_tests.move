@@ -2459,6 +2459,9 @@ fun instant_mint_stays_shut_after_a_gap_longer_than_the_rate_search() {
     let mut fixture = start_deep_vault();
     let gap = constants::default_reward_lookback_epochs!() + constants::rate_lookback_epochs!();
     gap.do!(|_| fixture.advance_epoch_safe_mode());
+    // The whole record and the search before it see no rate at all.
+    let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert_eq!(growth, 0);
     fixture.advance_epoch();
     fixture.record_growth();
     fixture.instant(MIST_PER_SUI, 1);
@@ -2791,6 +2794,23 @@ fun a_lookback_beyond_the_history_is_recorded_backwards_in_batches() {
     assert!(from <= epoch.saturating_sub(59).max(1));
     assert!(growth > 0);
     fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+/// Safe mode left the recorded lookback without any posting. A longer one still reaches the last
+/// posting before it.
+#[test]
+fun a_longer_lookback_reaches_a_posting_before_an_empty_record() {
+    let mut fixture = start_rewarded_vault();
+    let gap = constants::default_reward_lookback_epochs!() + 2;
+    gap.do!(|_| fixture.advance_epoch_safe_mode());
+    let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert_eq!(growth, 0);
+
+    fixture.set_lookback(60);
+    let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert!(growth > 0);
+    assert!(fixture.record_growth().is_empty());
     fixture.end();
 }
 

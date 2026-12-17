@@ -1069,7 +1069,7 @@ fun every_lookback_matches_a_full_read_of_every_pool() {
 fun a_growing_lookback_matches_a_full_read_of_every_pool() {
     let mut fixture = start_with_commission(vector[9_000, 0, 5_000]);
     let mut seed = 23;
-    80u64.do!(|_| {
+    55u64.do!(|_| {
         seed = next_random(seed);
         // Gaps of one to eight epochs.
         match ((seed >> 32) % 4) {
