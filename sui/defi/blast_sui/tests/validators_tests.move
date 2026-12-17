@@ -943,22 +943,30 @@ fun exit_order_does_not_strand_the_last_holder_behind_a_stuck_pool() {
     fixture.end();
 }
 
-/// Partial withdrawals release everything but dust, and retirement then frees the list slot.
+/// Partial withdrawals release everything but dust. Retirement then writes the dust off without
+/// a native redemption and frees the list slot.
 #[test]
 fun a_stuck_pool_is_drained_in_parts_and_then_retired() {
     let (mut fixture, pool) = start_with_stuck_departure();
     let before = fixture.sync();
+    let margin = constants::native_redemption_rounding_margin!();
     let (_, tokens, _) = before.blast_position(pool).position_custody_fields();
 
-    let custody = fixture.withdraw_departed(pool, tokens - 10);
+    let custody = fixture.withdraw_departed(pool, tokens - 2);
     assert!(fixture.pools().contains(&pool));
-    let (_, left, _) = custody.blast_position(pool).position_custody_fields();
-    assert_eq!(left, 10);
+    let (_, left, dust) = custody.blast_position(pool).position_custody_fields();
+    assert_eq!(left, 2);
+    assert!(dust > 0 && dust <= margin);
+    let (liquid, _, _, _) = custody.blast_totals().ledger_totals_fields();
+
     fixture.retire_departed(pool);
     assert!(!fixture.pools().contains(&pool));
+    fixture.next_tx!(USER, |f| {
+        let (after_liquid, _, _, _) = f.vault!().blast_custody_for_testing().ledger_totals_fields();
+        assert_eq!(after_liquid, liquid);
+    });
 
     let after = fixture.sync();
-    let margin = constants::native_redemption_rounding_margin!();
     assert!(after.blast_totals().pool_assets() + 2 * margin >= before.blast_totals().pool_assets());
     assert!(after.fun_totals().pool_assets() + 2 * margin >= before.fun_totals().pool_assets());
     fixture.end();

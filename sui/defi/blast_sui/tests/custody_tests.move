@@ -211,6 +211,37 @@ fun activate_pending_stops_at_the_first_unarrived_receipt() {
     fixture.end();
 }
 
+/// Stake earns from its activation epoch on, at live pools only. A receipt still waiting and
+/// anything at a departed pool earn nothing.
+#[test]
+fun only_activated_stake_at_live_pools_counts_as_earning() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+
+    fixture.next_tx!(USER, |f| {
+        ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI));
+        let rates = f.current_rates();
+        assert_eq!(ledger.borrow().earning_sui(&rates, f.ctx!().epoch()), 0);
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        f.stake_more(ledger, 3 * MIST_PER_SUI);
+
+        let rates = f.current_rates();
+        assert_eq!(ledger.earning_sui(&rates, f.ctx!().epoch()), 2 * MIST_PER_SUI);
+
+        f.activate_at_par(ledger);
+        assert_eq!(ledger.earning_sui(&rates, f.ctx!().epoch()), 2 * MIST_PER_SUI);
+
+        let stale = f.ctx!().epoch() + 1;
+        assert_eq!(ledger.earning_sui(&rates, stale), 0);
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
 /// Two receipts sit at the pool: one activates this epoch, the other next epoch. Neither has
 /// completed its activation epoch, so the protective unwind leaves both earning.
 #[test]
