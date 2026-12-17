@@ -35,9 +35,10 @@ network from the deployed version to the reviewed candidate. Follow
 published API and stored layouts, then exercise the actual upgrade flow
 against existing objects.
 
-- For `commit_upgrade_and_advance`, verify the candidate's compiled version
-  equals the live `PackageVersion` plus one before commit. After commit,
-  verify the stored version matches and old version-gated calls fail.
+- Verify the candidate's compiled version equals the live `PackageVersion` plus
+  one before scheduling. After `commit_upgrade`, verify the old version still
+  serves. After the new package's `activate_upgrade`, verify the stored version
+  matches and old version-gated calls fail.
 - Exercise user exits and affected dependent calls through the intended
   package IDs. For shared `blast_admin` changes, check which consumers need
   relinking and whether older callable versions bypass the new safeguards.

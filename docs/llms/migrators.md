@@ -67,7 +67,7 @@ vaults), which must also list each product's package witness, for launches
 | `blast_migrators::cetus::settle_and_apply_fee_split`, `blast_migrators::bluefin::settle_and_apply_fee_split` | anyone, once the vault's proposed split is ready |
 | `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin` |
 | `blast_migrators::cetus::buyback_and_burn`, `blast_migrators::bluefin::buyback_and_burn` | Blast admin: `blast_core::blast_domain::BuybackAdmin` |
-| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
+| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_migrators::blast_migrators::activate_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::cancel_upgrade_action<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::CancelAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::wrap<BLAST_MIGRATORS>` | holder of the package's `blast_admin::package_version::Publication` and native `UpgradeCap` (once, at deployment) |
 
@@ -354,12 +354,12 @@ off-chain price, because anyone can move the pool price inside a transaction.
 The package uses Blast's generic package administration, typed by
 `blast_migrators::blast_migrators::BLAST_MIGRATORS`. `blast_admin::package_admin::schedule_upgrade`
 announces an exact 32-byte digest. After the notice, `blast_admin::package_admin::authorize_upgrade`
-returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade_and_advance` commits the
-receipt and moves `PackageVersion<BLAST_MIGRATORS>` to the next version in the same transaction.
-From then on every call to the old package's code aborts the version check, so integrators must
+returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade` commits the
+receipt while the old package keeps serving. `blast_migrators::blast_migrators::activate_upgrade` in the
+new package then moves `PackageVersion<BLAST_MIGRATORS>` to the next version. From then on every call to the old package's code aborts the version check, so integrators must
 call the current package address; type names keep the original address. Upgrading this package
 leaves the products and the vault on their own versions; an upgrade of the vault requires a
-relink of this package. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
+relink of this package, activated in the same transaction. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
 `blast_admin::package_admin::make_immutable` executes only from this package's own code (a later
 upgrade must add that wrapper);
 `blast_admin::package_admin::schedule_upgrade_delay` changes the notice. The package defines no

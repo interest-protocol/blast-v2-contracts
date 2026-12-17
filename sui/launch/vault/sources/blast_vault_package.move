@@ -294,6 +294,21 @@ public fun unpause(
     package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits);
 }
 
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &PackageAdmin<BLAST_VAULT_PACKAGE>,
+    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_VAULT_PACKAGE>>,
+    package_version: &mut PackageVersion<BLAST_VAULT_PACKAGE>,
+) {
+    package_admin.activate_upgrade(
+        upgrade_admin,
+        PackageWitness(),
+        package_version,
+        constants::version!(),
+    );
+}
+
 /// Ends the vault package's upgrades once its scheduled immutability action is ready (#195,
 /// after the audit). It runs only on the live version; the generic administration then checks
 /// the package witness, consumes the action and destroys the UpgradeCap.

@@ -357,6 +357,8 @@ grep -Fq 'sui::package::claim(otw, ctx)' "$package_version_file" \
 if production_lines "$package_version_file" | grep -E 'fun[[:space:]]+(activate|set_version|set_version)' >/dev/null; then
   fail "The version must expose no separate activation or arbitrary setter."
 fi
+grep -Fq 'compiled_version == previous_version + 1,' "$package_version_file" \
+  || fail "advance must require the caller to compile exactly the next version."
 [[ "$(non_test_lines "$package_version_file" | grep -cE 'self\.version[[:space:]]*=[^=]')" -eq 1 ]] \
   || fail "Only advance may move the version, by exactly one."
 grep -Fq 'self.version = previous_version + 1;' "$package_version_file" \
@@ -364,10 +366,12 @@ grep -Fq 'self.version = previous_version + 1;' "$package_version_file" \
 
 actual_package_admin_public="$(externally_callable_function_names "$package_admin_file" | sort)"
 expected_package_admin_public="$(printf '%s\n' \
+  activate_upgrade \
   apply_upgrade_delay \
   authorize_upgrade \
   cancel_upgrade_action \
   clear_pause_bits \
+  commit_upgrade \
   commit_upgrade_and_advance \
   current_package_id \
   has_upgrade_cap \
@@ -399,8 +403,14 @@ grep -Fq 'package_version.assert_unpause_witness<_, PackageWitness>();' "$packag
   || fail "Only publisher (and its test-only twin) may return the Publisher by immutable reference."
 [[ "$(function_declarations "$package_admin_file" | grep -cE '\)[[:space:]]*:[[:space:]]*&mut[[:space:]]+Publisher[[:space:]]*\{')" -eq 1 ]] \
   || fail "Only publisher_mut may return the Publisher by mutable reference."
-[[ "$(grep -Fc 'package_version.assert_package_witness<_, PackageWitness>();' "$package_admin_file")" -eq 3 ]] \
-  || fail "publisher, publisher_mut and make_immutable must each check the pinned package witness."
+[[ "$(grep -Fc 'package_version.assert_package_witness<_, PackageWitness>();' "$package_admin_file")" -eq 4 ]] \
+  || fail "publisher, publisher_mut, activate_upgrade and make_immutable must each check the pinned package witness."
+sed -n '/^public fun activate_upgrade</,/^}/p' "$package_admin_file" \
+  | grep -F 'package_version.assert_package_witness<_, PackageWitness>();' >/dev/null \
+  || fail "activate_upgrade must check the pinned package witness before it moves the version."
+[[ "$(production_lines "$package_admin_file" | grep -c 'package_version\.advance(compiled_version);')" -eq 1 \
+  && "$(production_lines "$package_admin_file" | grep -c '\.advance(')" -eq 1 ]] \
+  || fail "Only activate_upgrade may move the version, with the caller's compiled version."
 sed -n '/^public fun make_immutable</,/^}/p' "$package_admin_file" \
   | grep -F 'package_version.assert_package_witness<_, PackageWitness>();' >/dev/null \
   || fail "make_immutable must check the pinned package witness before ending upgrades."

@@ -136,6 +136,7 @@ records below it decide what 0137 does not restate.
 | [0142](0142-boosts-shared-governance.md) | Boosts uses launchpad governance | accepted |
 | [0143](0143-launch-recovery-and-payouts.md) | Launch recovery, recipient consent and Quote payouts | proposed |
 | [0144](0144-robinhood-evm.md) | Robinhood Chain token authority and position custody | accepted |
+| [0149](0149-upgrades-activate-from-new-bytecode.md) | Upgrades activate from the new bytecode | proposed |
 
 ## Open premises
 

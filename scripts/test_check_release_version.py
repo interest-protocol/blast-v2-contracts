@@ -7,6 +7,7 @@ from check_partner_cap import MAINNET, address
 from check_release_version import (
     PACKAGES,
     ROOT,
+    check_activation,
     check_fresh,
     check_scheduled,
     check_upgrade,
@@ -62,6 +63,18 @@ class CompiledVersionTests(unittest.TestCase):
             compiled_version([runtime])
 
 
+    def test_reads_the_version_the_activation_passes(self):
+        activation = listing(2).replace("package_version::assert_current", "package_admin::activate_upgrade")
+        self.assertEqual(compiled_version([activation, listing(2)]), 2)
+        check_activation([listing(2), activation])
+        with self.assertRaisesRegex(ValueError, r"different versions: \[1, 2\]"):
+            compiled_version([activation, listing(1)])
+
+    def test_refuses_an_upgrade_that_cannot_activate(self):
+        with self.assertRaisesRegex(ValueError, "can never go live"):
+            check_activation([listing(2)])
+
+
 class CounterTests(unittest.TestCase):
     def test_an_upgrade_compiles_the_next_version(self):
         check_upgrade(compiled=2, stored=1)
@@ -71,9 +84,7 @@ class CounterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"to 2 and rebuild"):
                 check_upgrade(compiled, stored=1)
 
-    def test_a_repair_compiles_the_next_version_not_the_missed_one(self):
-        # A release that still compiled 1 moved the counter to 2. Compiling the missed 2 would
-        # commit at 3 and stay closed; only 3 reopens the package.
+    def test_a_repair_compiles_the_next_live_version(self):
         with self.assertRaisesRegex(ValueError, r"to 3 and rebuild"):
             check_upgrade(compiled=2, stored=2)
         check_upgrade(compiled=3, stored=2)

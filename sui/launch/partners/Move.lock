@@ -25,5 +25,5 @@ deps = { Sui = "Sui" }
 [pinned.mainnet.blast_partners]
 source = { root = true }
 use_environment = "mainnet"
-manifest_digest = "2EE0BE6CC23D1718E36913BC8AFF07AB623F8E972B9E6253C5BE9AFEE9962448"
+manifest_digest = "6314E4C05FDEA489F3DBA810029C66D1C6561E5DE4962FE77001F481127140E7"
 deps = { blast_admin = "blast_admin", std = "MoveStdlib", sui = "Sui" }

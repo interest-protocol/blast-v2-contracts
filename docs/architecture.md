@@ -344,21 +344,20 @@ Upgradeability is a product/security decision, not a default convenience.
   `AdminWitness<UpgradeAdmin<BLAST_FUN>>` signed in on the singleton Blast ACL
   (ADR 0097) schedules an exact digest and, after the upgrade notice, authorizes
   it under the cap's compatible policy, which no path narrows (ADR 0137); the
-  native receipt then commits against the same cap and
-  advances the version, and `make_immutable` is the deliberate end of
+  native receipt then commits against the same cap, and `make_immutable` is the deliberate end of
   upgrades. No pre-planted governance cutover flag exists.
   The launchpad's OTW retains its Publisher and initial version in an owned
   `Publication`. Only validated capability wrapping consumes it and creates the
   shared `PackageVersion` required by launch creation and routine configuration setters
   (ADR 0137).
-  The only upgrade finalizer commits the native receipt and advances the
-  package version to the exact next compiled version in the same call;
-  there is no separate activation step.
+  Committing an upgrade leaves the version alone. The new bytecode then activates
+  itself with its own compiled version, which must be exactly the next one
+  (ADR 0149).
 - `blast_migrators` keeps its `UpgradeCap` in its generic
   `PackageAdmin<BLAST_MIGRATORS>` and stays upgradeable: Cetus and Bluefin gate
   callers by package version, so each of their bumps forces a migrators relink.
-  A vault upgrade forces one too, in the same release window, because the venues
-  call version-gated vault functions. A product upgrade forces none, since the
+  A vault upgrade forces one too, activated in the same transaction, because the
+  venues call version-gated vault functions. A product upgrade forces none, since the
   venues take the `Migration` from the PTB. Every migrators upgrade uses the
   compatible policy and bumps its compiled version constant; no path narrows
   cap policy.

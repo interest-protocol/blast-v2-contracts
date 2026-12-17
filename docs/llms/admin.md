@@ -91,15 +91,13 @@ holder may then delete it with `blast_acl::destroy_retired_super_admin_cap`.
 **Package.** Published (owned `Publication<OTW>`) → wrapped (shared
 `PackageAdmin<OTW>` and `PackageVersion<OTW>`, version 1, every defined bit
 paused) → unpaused by the package's own `unpause` → upgraded any number of
-times (each commit advances the version by exactly one) → optionally
+times (the new bytecode activates itself, which advances the version by exactly one) → optionally
 immutable. At wrap, operators must verify compatible policy (0).
 The deployed wrapper checks package and version but accepts a cap narrowed
 before custody. A correctly enrolled cap stays compatible until `blast_admin::package_admin::make_immutable`
 destroys it, the one terminal upgrade action. Narrowing is deliberately absent:
 under an additive or dependency-only policy a release cannot change existing
-modules, so it could not compile the next version, and after
-`blast_admin::package_admin::commit_upgrade_and_advance` every version-gated call
-would abort forever.
+modules, so it could not compile the next version and could never activate.
 
 ### Operational constraints
 
@@ -114,7 +112,8 @@ well as key type. A generic key type alone cannot authenticate its emitter.
 
 Use a constructible private package witness distinct from every one-time
 witness in the package. Verify each successor's compiled version before
-commit. The shared version advances on commit even if the build is wrong.
+scheduling. A wrong build cannot activate and the live version keeps serving, but
+its repair waits the whole notice.
 Keep the upgrade delay guarded before destroying authority and revoke the
 upgrade role at destruction. The generic scheduler can still change a
 capless delay and an unguarded delay can prevent unpause.
@@ -193,17 +192,28 @@ what each transaction leaves on chain.
    `Clock` consumes the ready action (code 22 when it is not the upgrade of that
    digest) and returns an `UpgradeTicket` under the cap's current policy (emits
    `UpgradeAuthorized`); the native `Upgrade` command returns an
-   `UpgradeReceipt`; `blast_admin::package_admin::commit_upgrade_and_advance`
-   takes the `PackageAdmin<OTW>`, the witness, the `PackageVersion<OTW>` by mutable
-   reference, and the receipt. It commits the receipt into the sealed cap and
-   advances the stored version by one in the same call (emits
-   `UpgradeCommitted` and `VersionAdvanced`). Any failure rolls back
-   the whole upgrade.
+   `UpgradeReceipt`; `blast_admin::package_admin::commit_upgrade` takes the
+   `PackageAdmin<OTW>`, the witness and the receipt, and commits the receipt into
+   the sealed cap (emits `UpgradeCommitted`). The version does not move, so the
+   old bytecode keeps serving. Any failure rolls back the whole upgrade.
+3. In a later transaction, sign in and call the new package's own
+   `activate_upgrade` with the `PackageAdmin<OTW>`, the witness and the
+   `PackageVersion<OTW>` by mutable reference. The launchpad's is
+   `blast_fun::blast_fun::activate_upgrade`. It passes its package witness and its
+   compiled version to `blast_admin::package_admin::activate_upgrade`, which aborts
+   with code 26 for any other witness type, with code 12 once the package is
+   immutable, and with code 27 unless that version is the stored one plus one. It
+   then advances the stored version (emits `VersionAdvanced`). Several packages can
+   activate in one transaction.
 
-From the next transaction, calls into the previous bytecode abort with code 9
-and the new bytecode, which must compile the next version, is the only one
-that works. These administration calls check no consumer version: a package whose new bytecode compiled the wrong
-version can still schedule and install a repair.
+After the activation, calls into the previous bytecode abort with code 9 and only
+the new bytecode works. A build that compiled the wrong version never activates:
+the previous one keeps serving while a repair is scheduled and installed. Activate
+only the reviewed package ID.
+
+`blast_admin::package_admin::commit_upgrade_and_advance` is deprecated and always
+aborts with code 28. Version 1 of this package stays callable, and its version of
+that call still moves the stored version with no check; do not use it.
 
 `blast_admin::package_admin::schedule_make_immutable` and
 `blast_admin::package_admin::make_immutable` destroy the `UpgradeCap` the same
@@ -266,7 +276,7 @@ Every protected call of an upgradeable package passes its shared
 `PackageVersion<OTW>` and runs `package_version::assert_current` with the
 version compiled into that bytecode, which aborts with code 9 unless it
 equals the stored one. The version starts at 1 at wrap and changes only in
-`blast_admin::package_admin::commit_upgrade_and_advance`, by exactly one.
+`blast_admin::package_admin::activate_upgrade`, by exactly one.
 `VersionAdvanced<OTW>` carries `container_id` (the `PackageVersion<OTW>`
 ID), `original_package_id`, and the old and new versions. Integrators pass
 the version object as a shared, immutable input to every call that takes it and
@@ -456,8 +466,8 @@ the embedding module's key `K` and the value, action, member or entry types, and
 | `blast_admin_events::PackageAdminCreated` | `blast_admin::package_admin::wrap` | `PackageAdmin<OTW>` created: Publisher, cap, package, UpgradeCap version, policy |
 | `blast_admin_events::PackageVersionCreated` | `blast_admin::package_admin::wrap` | `PackageVersion<OTW>` created beside its `PackageAdmin<OTW>` (`package_admin_id`): defined and paused bits, package witness, version 1 |
 | `blast_admin_events::UpgradeAuthorized` | `blast_admin::package_admin::authorize_upgrade` | the exact digest authorized, from `current_package_id` |
-| `blast_admin_events::UpgradeCommitted` | `blast_admin::package_admin::commit_upgrade_and_advance` | new package ID and UpgradeCap version |
-| `blast_admin_events::VersionAdvanced` | `blast_admin::package_admin::commit_upgrade_and_advance` | version bump of package `OTW` |
+| `blast_admin_events::UpgradeCommitted` | `blast_admin::package_admin::commit_upgrade` | new package ID and UpgradeCap version |
+| `blast_admin_events::VersionAdvanced` | `blast_admin::package_admin::activate_upgrade` | version bump of package `OTW` |
 | `blast_admin_events::UpgradeCapDestroyed` | `blast_admin::package_admin::make_immutable` | final UpgradeCap version and policy |
 | `blast_admin_events::Paused` | `blast_admin::package_admin::pause` | bits set on package `OTW`'s version and the resulting mask; the one pause event of every package |
 | `blast_admin_events::Unpaused` | `blast_admin::package_admin::clear_pause_bits` | bits cleared and the resulting mask |
@@ -505,7 +515,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 6 | `EInvalidSuperAdminRecipient` | `blast_acl` | nominee is `0x0` or the sender; or publish with `blast_acl_root` left at `0x0` |
 | 7 | `ENotPendingSuperAdminRecipient` | `blast_acl` | accept from an address that is not the nominee, or with no nomination pending; checked before readiness |
 | 8 | `ESuperAdminCapStillActive` | `blast_acl` | destroying the active root |
-| 9 | `EVersionMismatch` | `package_version` | the call reached outdated bytecode; call the latest package version (or the upgrade did not compile the next version) |
+| 9 | `EVersionMismatch` | `package_version` | the call reached outdated bytecode; call the latest package version |
 | 10 | `EInvalidUpgradeCap` | `blast_admin::package_admin` | wrap received a cap for another package, an already upgraded cap, or one with an outstanding ticket |
 | 11 | `EInvalidPackageDigest` | `blast_admin::package_admin` | scheduling a digest that is not 32 bytes |
 | 12 | `EUpgradeCapUnavailable` | `blast_admin::package_admin` | the package was made immutable |
@@ -522,7 +532,9 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 23 | `EUnguardedUpgradeDelay` | `blast_admin::package_admin` | clearing pause bits while the upgrade notice is zero or a pending change would make it zero |
 | 24 | `EInvalidPackageWitness` | `package_version` | the package witness type given to `new_publication` is a primitive, the package's OTW, or from another package |
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
-| 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
+| 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
+| 27 | `ENotNextVersion` | `package_version` | the activating bytecode does not compile the stored version plus one; schedule a build that does |
+| 28 | `EDeprecatedFunction` | `package_admin` | `blast_admin::package_admin::commit_upgrade_and_advance` always aborts; call `blast_admin::package_admin::commit_upgrade`, then the new package's `activate_upgrade` |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication`.
@@ -582,14 +594,13 @@ core and vault awaits the final audit. Vault also requires a quiet period.
 
 **What stops a stale package version from moving funds?** Every protected call
 checks the shared version against the version compiled into the bytecode,
-and the upgrade finalizer advances the version in the same transaction that
-commits the upgrade.
+and activating an upgrade advances the version, which closes the old bytecode.
 
 **What does an upgrade leave on chain?** `UpgradeAuthorized` with the exact
-digest, `UpgradeCommitted` with the new package ID, and
-`VersionAdvanced` with the new version, all in one transaction.
+digest and `UpgradeCommitted` with the new package ID in one transaction, then
+`VersionAdvanced` with the new version when the new bytecode activates.
 
 **Can someone forge a version bump event?** No. A `PackageVersion<OTW>` exists
 only through `OTW`'s own publication, which needs the `OTW` value inside
-its package `init`, and only `blast_admin::package_admin::commit_upgrade_and_advance`
-advances it.
+its package `init`, and only `blast_admin::package_admin::activate_upgrade`
+advances it, for the package's own witness.

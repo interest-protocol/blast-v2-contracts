@@ -45,7 +45,7 @@ package's one-time witness and the type argument of its version, administration 
 Routine state-changing public calls below take `&PackageVersion<BLAST_PRESALE_PACKAGE>` immediately
 after their first object argument, including initializer setters, policy administration,
 migration, payouts, and `blast_presale::blast_presale::prove_owner`. It is a read-only shared input
-except during pause, unpause and upgrade commit-and-advance. A stale or future version aborts in
+except during pause, unpause and upgrade activation. A stale or future version aborts in
 `blast_admin::package_version` before effects. Pure value constructors, the initializer's
 `blast_presale::blast_presale::venue` getter and `blast_presale::blast_presale::destroy_cap` do not
 take it. Venue and vault calls take their own packages' versions, because each package checks only
@@ -116,7 +116,7 @@ signature:
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::pause` |
 | `blast_admin::package_admin::UnpauseAdmin<BLAST_PRESALE_PACKAGE>` | `creation_policy::unpause`, `creation_policy::reopen` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance`, `blast_presale::blast_presale_package::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade`, `blast_presale::blast_presale_package::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
@@ -602,11 +602,11 @@ Integrators cannot call these; they explain state changes. Each takes the
 | `creation_policy::schedule_venue` | Schedules admission of a venue witness; rejects primitives, vectors, and `0x1`/`0x2` types (`blast_presale::errors::EInvalidVenue`). Anyone applies it once ready with `creation_policy::apply_venue`, which emits `delayed_set::SetApplied<creation_policy::VenueKey, TypeName>`. `creation_policy::remove_venue` removes immediately (emitting `delayed_set::MemberRemoved` for an admitted venue) and cancels a pending admission. |
 | `creation_policy::add_partner` | Lets new sales name a partner at once (also cancels a pending removal). Emits `blast_partners::partner_list::PartnerAdded` with the policy's ID as `parent`. |
 | `creation_policy::remove_partner` | New sales may still name the partner for `blast_partners::blast_partners::delay_ms` (7 days). Sales that already name it keep paying it. Emits `blast_partners::partner_list::PartnerRemoved`. |
-| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance` | Compatible upgrades with atomic version cutover, typed `<BLAST_PRESALE_PACKAGE>` (admin guide). |
+| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade` | Compatible upgrades; the new package activates itself, typed `<BLAST_PRESALE_PACKAGE>` (admin guide). |
 
 `blast_admin::package_admin::wrap` consumes the Publication and the never-upgraded matching cap
-once. Each upgrade raises the compiled version and commits and advances the version in one
-PTB; old bytecode then rejects the advanced version.
+once. Each upgrade raises the compiled version. Its commit leaves the old bytecode serving; the new
+bytecode's activation advances the version, which old bytecode then rejects.
 
 ### Delayed administration
 

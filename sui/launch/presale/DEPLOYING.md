@@ -119,6 +119,7 @@ with its amendments [0102](../../../docs/decisions/0102-presale-creation-allowli
 For later governed upgrades, increment `constants::version`. Schedule the digest with
 `blast_admin::package_admin::schedule_upgrade` under `UpgradeAdmin<BLAST_PRESALE_PACKAGE>`,
 wait its snapshotted deadline, authorize it, execute the native upgrade, and call
-`blast_admin::package_admin::commit_upgrade_and_advance` with the receipt and mutable
-PackageVersion in the same PTB. Refresh SDK package IDs while retaining the original type identity and
-shared objects. Never advance a version separately from the native commit.
+`blast_admin::package_admin::commit_upgrade` with the receipt in the same PTB. The old version keeps
+serving until `blast_presale_package::activate_upgrade` runs in the new package, which refuses any
+compiled version but the next one. Refresh SDK package IDs while retaining the original type identity and
+shared objects.

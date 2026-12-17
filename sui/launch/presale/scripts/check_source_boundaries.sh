@@ -38,7 +38,7 @@ admin_roles="$(for file in "${source_files[@]}"; do
  awk -f "$package_dir/../launchpad/scripts/move_facts.awk" "$file" | awk -F'\t' -v module="$(basename "$file" .move)" '
  $1 == "FN" && $6 == 0 && match($9, /AdminWitness<[A-Za-z]+(<[A-Z_]+>)?>/) { print module ":" $2 ":" substr($9, RSTART + 13, RLENGTH - 14) }'
 done | sort)"
-[ "$admin_roles" == "$(printf '%s\n' 'blast_presale:set_protocol_fees:FeeAdmin' 'creation_policy:add_partner:FeeAdmin' 'creation_policy:cancel_venue:CancelAdmin' 'creation_policy:cancel_venue_delay:CancelAdmin' 'creation_policy:remove_partner:FeeAdmin' 'creation_policy:remove_venue:VenueAdmin' 'creation_policy:schedule_venue:VenueAdmin' 'creation_policy:schedule_venue_delay:VenueAdmin' 'creation_policy:allow_quote:ListingAdmin' 'creation_policy:set_quote_allowed:ListingAdmin' 'creation_policy:release:UnpauseAdmin<BLAST_PRESALE_PACKAGE>' 'creation_policy:reopen:UnpauseAdmin<BLAST_PRESALE_PACKAGE>' 'creation_policy:set_venue_creates_vault:VenueAdmin' 'creation_policy:unpause:UnpauseAdmin<BLAST_PRESALE_PACKAGE>' 'blast_presale_package:make_immutable:UpgradeAdmin<BLAST_PRESALE_PACKAGE>' 'fee_policy:cancel_fees:CancelAdmin' 'fee_policy:schedule_fees:FeeAdmin' | sort)" ] || fail "Every administrator action must take its pinned role."
+[ "$admin_roles" == "$(printf '%s\n' 'blast_presale:set_protocol_fees:FeeAdmin' 'creation_policy:add_partner:FeeAdmin' 'creation_policy:cancel_venue:CancelAdmin' 'creation_policy:cancel_venue_delay:CancelAdmin' 'creation_policy:remove_partner:FeeAdmin' 'creation_policy:remove_venue:VenueAdmin' 'creation_policy:schedule_venue:VenueAdmin' 'creation_policy:schedule_venue_delay:VenueAdmin' 'creation_policy:allow_quote:ListingAdmin' 'creation_policy:set_quote_allowed:ListingAdmin' 'creation_policy:release:UnpauseAdmin<BLAST_PRESALE_PACKAGE>' 'creation_policy:reopen:UnpauseAdmin<BLAST_PRESALE_PACKAGE>' 'creation_policy:set_venue_creates_vault:VenueAdmin' 'creation_policy:unpause:UnpauseAdmin<BLAST_PRESALE_PACKAGE>' 'blast_presale_package:activate_upgrade:UpgradeAdmin<BLAST_PRESALE_PACKAGE>' 'blast_presale_package:make_immutable:UpgradeAdmin<BLAST_PRESALE_PACKAGE>' 'fee_policy:cancel_fees:CancelAdmin' 'fee_policy:schedule_fees:FeeAdmin' | sort)" ] || fail "Every administrator action must take its pinned role."
 for file in "${source_files[@]}"; do
   if rg -q 'AdminWitness<(FeeAdmin|CancelAdmin|VenueAdmin|ListingAdmin)>' <<<"$(production "$file")"; then
     rg -q 'blast_domain::' "$file" || fail "$(basename "$file") must take product roles from blast_core::blast_domain."
@@ -104,7 +104,8 @@ settle_body="$(sed -n '/^public fun settle</,/^}/p' <<<"$presale_production")"
 # 5. The hand-off (ADR 0137): the package witness, pinned at publication, is constructed only by
 #    `blast_presale_package::package_witness`, which only `new` (opening the sale token's sealed
 #    cap, ADR 0138), `finalize` (the fee ledger), `migrate`, `prove_owner`, `sale_token::new` (sealing
-#    the cap), `creation_policy::release`, `blast_presale_package::make_immutable`, and `creation_policy::venue_admission` call, sealing the
+#    the cap), `creation_policy::release`, `blast_presale_package::activate_upgrade`,
+#    `blast_presale_package::make_immutable`, and `creation_policy::venue_admission` call, sealing the
 #    sale's own terms with its owner's residuals and its snapshotted LP-fee rates. The sale never
 #    reaches a vault or a venue; the venue the stored witness names redeems the hand-off.
 migrate_body="$(sed -n '/^public fun migrate</,/^}/p' <<<"$presale_production")"
@@ -113,7 +114,7 @@ finalize_body="$(sed -n '/^public fun finalize</,/^}/p' <<<"$presale_production"
 otw_production="$(production "$sources/blast_presale_package.move")"
 rg -q '^public struct PackageWitness\(\) has drop;$' <<<"$otw_production" \
   && [ "$(rg -c 'PackageWitness\(\)' <<<"$otw_production")" == 2 ] \
-  && [ "$(for file in "${source_files[@]}"; do production "$file" | rg -c 'package_witness\(\)' || true; done | paste -sd+ | bc)" == 10 ] \
+  && [ "$(for file in "${source_files[@]}"; do production "$file" | rg -c 'package_witness\(\)' || true; done | paste -sd+ | bc)" == 11 ] \
   && [ "$(production "$sources/config/creation_policy.move" | rg -c 'package_witness\(\)')" == 2 ] \
   && [ "$(production "$sources/sale_token.move" | rg -c 'package_witness\(\)')" == 1 ] \
   && [ "$(rg -c 'blast_presale_package::package_witness\(\)' <<<"$presale_production")" == 5 ] \
@@ -121,7 +122,7 @@ rg -q '^public struct PackageWitness\(\) has drop;$' <<<"$otw_production" \
   && [ "$(rg -c 'package_witness\(\)' <<<"$migrate_body")" == 2 ] \
   && [ "$(rg -c 'package_witness\(\)' <<<"$prove_owner_body")" == 1 ] \
   && [ "$(rg -c 'package_witness\(\)' <<<"$finalize_body")" == 1 ] \
-  || fail "Only new, finalize, migrate, prove_owner, sale_token::new, release, make_immutable and venue_admission may take the presale's package witness."
+  || fail "Only new, finalize, migrate, prove_owner, sale_token::new, release, activate_upgrade, make_immutable and venue_admission may take the presale's package witness."
 for term in '&self.id,' 'self.fee_split,' 'self.protocol_fees.lp_fee_meme_bps(),' \
   'self.protocol_fees.lp_fee_quote_bps(),' 'self.partner_id,' 'migration::residuals_to_owner(),'; do
   rg -Fq "$term" <<<"$migrate_body" || fail "migrate must seal ${term%,} into its vault terms."

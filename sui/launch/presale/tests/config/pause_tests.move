@@ -109,6 +109,37 @@ fun reopen_rejects_the_zero_publication_delay() {
 }
 
 #[test]
+/// The new bytecode takes over from the version before its own.
+fun the_presale_activates_its_own_next_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let package_admin = otw::package_admin_for_testing(ctx);
+    version.set_version_for_testing(constants::version!() - 1);
+
+    otw::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    version.assert_current(constants::version!());
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::ENotNextVersion,
+    location = blast_admin::package_version,
+)]
+/// Bytecode that kept the live version cannot take over.
+fun the_presale_cannot_activate_the_live_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let package_admin = otw::package_admin_for_testing(ctx);
+
+    otw::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    abort
+}
+
+#[test]
 /// After its delay, the presale's own make_immutable on the live version destroys the cap.
 fun the_presale_makes_itself_immutable_after_the_delay() {
     let ctx = &mut tx_context::dummy();

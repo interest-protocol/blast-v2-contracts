@@ -156,6 +156,7 @@ package_surface="$(for source in "${source_files[@]}"; do
 done | LC_ALL=C sort)"
 require_text "$package_surface" \
     "the package's public, package and entry functions must have exactly the pinned signatures" <<'EOF'
+blast_migrators:public:fun activate_upgrade( package_admin: &PackageAdmin<BLAST_MIGRATORS>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_MIGRATORS>>, package_version: &mut PackageVersion<BLAST_MIGRATORS>, )
 bluefin:private:fun compound_auto_lp<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, bluefin_config: &GlobalConfig, mut pool: Pool<Meme, Quote>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, _: &mut TxContext, )
 bluefin:public:fun buyback_and_burn<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, quote_in: u64, min_meme_out: u64, clock: &Clock, ctx: &mut TxContext, )
 bluefin:public:fun collect_fees<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, clock: &Clock, ctx: &mut TxContext, )
@@ -874,13 +875,15 @@ otw_facts="$(move_facts "$SOURCE_DIR/blast_migrators.move")"
 [[ "$otw_facts" != *MALFORMED* ]] || fail "the Move reader rejected blast_migrators.move"
 [[ "$(awk -F'\t' '$1 == "TYPE" && $5 == 0 { print $8 }' <<<"$otw_facts" | LC_ALL=C sort | tr '\n' ';')" \
     == 'struct BLAST_MIGRATORS() has drop;;struct PackageWitness() has drop;;' ]] \
-    && [[ "$(awk -F'\t' '$1 == "FN" && $6 == 0 { print $2 ":" $3 }' <<<"$otw_facts" | tr '\n' ' ')" == 'init:private ' ]] \
+    && [[ "$(awk -F'\t' '$1 == "FN" && $6 == 0 { print $2 ":" $3 }' <<<"$otw_facts" | tr '\n' ' ')" == 'init:private activate_upgrade:public ' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $2 == "init" { print $10 }' <<<"$otw_facts" | tr -d '[:space:]')" \
-        == 'package_version::new_publication<_,PackageWitness>(otw,0,ctx).keep(ctx);' ]] || \
-    fail "blast_migrators must declare only its one-time witness (OTW) and an unconstructed package witness, and init must keep a zero-bit publication"
+        == 'package_version::new_publication<_,PackageWitness>(otw,0,ctx).keep(ctx);' ]] \
+    && [[ "$(awk -F'\t' '$1 == "FN" && $2 == "activate_upgrade" { print $10 }' <<<"$otw_facts" | tr -d '[:space:]')" \
+        == 'package_admin.activate_upgrade(upgrade_admin,PackageWitness(),package_version,blast_migrators::constants::version!(),);' ]] || \
+    fail "blast_migrators must declare only its one-time witness (OTW) and package witness, init must keep a zero-bit publication, and activate_upgrade must pass its own compiled version"
 if rg -q 'PackageWitness\(\)' "$SOURCE_DIR" --glob '!blast_migrators.move' \
-    || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 1 ]]; then
-    fail "nothing may construct the package witness; the package defines no pause bits"
+    || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 2 ]]; then
+    fail "only activate_upgrade may construct the package witness; the package defines no pause bits"
 fi
 [[ "$(constant_body version)" == '2' ]] || fail "Migrators must compile version two"
 
@@ -892,10 +895,11 @@ if rg -n "^public struct (${CORE_ROLES})\\b" "$SOURCE_DIR"; then
     fail "Migrators must take core's roles, never declare a same-named copy"
 fi
 # The witness type is each witness-taking action's role check, so every witness a source names is
-# borrowed and names one concrete core role; a generic or foreign role fails here.
+# borrowed and names one concrete core role, or this package's own UpgradeAdmin; a generic or
+# foreign role fails here.
 admin_witness_violations="$(for source in "${source_files[@]}"; do
     move_norm "$source" | { rg -o '&?AdminWitness<[^>]*>' || true; } \
-        | { rg -v -x "&AdminWitness<(${CORE_ROLES})>" || true; } \
+        | { rg -v -x "&AdminWitness<(${CORE_ROLES}|UpgradeAdmin<BLAST_MIGRATORS)>" || true; } \
         | sed "s|^|$(basename "$source"): |"
 done)"
 [[ -z "$admin_witness_violations" ]] || \
@@ -921,6 +925,7 @@ admin_roles="$(for source in "${source_files[@]}"; do
 done | LC_ALL=C sort)"
 require_text "$admin_roles" \
     "every witness-taking action must take exactly its pinned role witness" <<'ROLES'
+blast_migrators:activate_upgrade:UpgradeAdmin<BLAST_MIGRATORS
 bluefin:buyback_and_burn:BuybackAdmin
 cetus:buyback_and_burn:BuybackAdmin
 ROLES

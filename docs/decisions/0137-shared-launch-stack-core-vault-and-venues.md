@@ -329,8 +329,8 @@ constant is corrected by scheduling the next upgrade under the same notice. A se
 would be a second way to install code, with its own notice to audit.
 
 **No upgrade-policy narrowing.** The additive and dependency-only restrictions are removed. Under
-either policy a release cannot change existing modules, so it cannot compile the next version,
-and after the next `commit_upgrade_and_advance` every version-gated call would abort forever.
+either policy a release cannot change existing modules, so it cannot compile the next version
+and could never activate.
 `make_immutable` is the one terminal action, behind the upgrade notice.
 
 **`make_immutable` is guarded by the package itself** (owner, 2026-11-05).
@@ -363,9 +363,9 @@ that reason, although it has no consumer and was first slated for deletion. `Own
 **The vault is upgradeable now and made immutable after audit** (#195). It publishes
 compatible-upgradeable so an audit finding can still be fixed, and schedules `make_immutable` after
 the audit and a quiet period, executed through its own wrapper. Until then a vault upgrade forces a migrators relink in the same release window: a compatible
-`blast_migrators` upgrade that rebinds the vault address and bumps `constants::version`, since
-every `commit_upgrade_and_advance` advances the stored version. The venues call version-gated
-vault functions, so migration and fee collection abort until the relink lands.
+`blast_migrators` upgrade that rebinds the vault address and bumps `constants::version`. The venues
+call version-gated vault functions, so both activate in one transaction
+([ADR 0149](0149-upgrades-activate-from-new-bytecode.md)).
 
 `blast_sui` and boosts are outside this stack and adopt the generic administration separately
 (#191, #205).

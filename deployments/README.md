@@ -145,21 +145,17 @@ reductions wait the old notice.
 
 ### Releases
 
-- A vault upgrade forces a migrators relink in the same window. The venues call
-  version-gated vault functions, so after `commit_upgrade_and_advance` on the
-  vault, migration and fee collection abort until the relink lands. The relink
-  is a normal migrators release: a compatible upgrade that rebinds the vault
-  address and bumps `constants::version`. Its digest covers the new vault's
-  package ID, which exists only after the vault upgrade executes. To execute both
-  back to back, fix that ID in advance and schedule both together; see
-  [Closing the gap between vault and migrators](#closing-the-gap-between-vault-and-migrators).
+- A vault activation needs a migrators release that links the new vault, activated in the same
+  transaction: the venues call version-gated vault functions, so migrators that link the old vault
+  abort once the vault activates. The migrators digest covers the new vault's package ID, so commit the
+  vault first and leave it inactive. Nothing is closed while the migrators wait their notice.
 - A migrators (DEX bump), product or vendor release forces no other package to
   relink: products and venues meet only through the `Migration` passed in the
   PTB.
-- Every release bumps the package's `constants::version`;
-  `commit_upgrade_and_advance` advances the stored version in the same call and
-  never reads the new bytecode. Run the [release version check](#release-version-check)
-  before and after scheduling.
+- Every release bumps the package's `constants::version`. `commit_upgrade` installs it without moving
+  the stored version. The new bytecode then calls `activate_upgrade` with its own compiled version,
+  which must be the stored one plus one. Run the [release version check](#release-version-check) before
+  and after scheduling.
 - The shared UpgradeCap manager can destroy an enrolled cap after its
   immutability request matures. The vault uses its own witness and live
   `PackageVersion` to destroy its cap through its PackageAdmin (see
@@ -167,9 +163,9 @@ reductions wait the old notice.
 
 ## Upgrading the live launch stack
 
-This is the order for releasing the audited partners, core, vault, launchpad, presale and
-migrators over the 2026-11-06 publication. `blast_admin` stays at its published version: no step
-upgrades it. State below was read from mainnet on 2026-12-17; read it again before each step.
+This is the order for releasing the audited admin, partners, core, vault, launchpad, presale and
+migrators over the 2026-11-06 publication. State below was read from mainnet on 2026-12-17; read it
+again before each step.
 
 - Every package is at native version 1. Vault, launchpad, presale and migrators have a live counter
   of 1, nothing paused, a 48-hour notice, and no pending action.
@@ -184,25 +180,27 @@ A package calls the exact dependency version it was built against, and its upgra
 those package IDs. Sui's digest hashes each module with each dependency ID, so a release cannot be
 scheduled before the IDs it links are known, and an upgrade's package ID is known only once its
 transaction is fixed. Each group below therefore starts its 48 hours after the previous one commits,
-except where the next section fixes an ID in advance.
+except where the optional section below fixes an ID in advance. Nothing closes while a later group waits: a
+committed product keeps serving its old version until step 6.
 
 | Step | Upgrade | Authority and notice | Must link | Breaks until a later step |
 | --- | --- | --- | --- | --- |
 | 0 | none: grant roles | root (`SuperAdminCap`), immediate | none | nothing |
-| 1 | `blast_partners` | ManagerCap, 48 hours fixed, then anyone executes | admin | nothing: consumers keep calling partners version 1 |
-| 2 | `blast_core` | ManagerCap, 48 hours fixed, then anyone executes | admin, partners from step 1, vesting | nothing: core has no version gate, and products keep calling core version 1 |
-| 3 | `blast_fun`, `blast_presale`, in any order | each PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | admin, partners from step 1, core from step 2, vesting | clients that still call the old package ID: every gated call aborts with `EVersionMismatch` (9) |
-| 4 | `blast_vault` | its PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | admin, partners from step 1, core from step 2, vesting | migrators version 1: migration, fee collection, fee-split application, buyback and auto-LP abort until step 5 |
-| 5 | `blast_migrators` | its PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | admin, partners from step 1, core from step 2, vesting, **vault from step 4**, the reviewed Cetus and Bluefin versions | closes the gap from step 4 |
-| 6 | vendor `blast_aftermath_dao_presale`, only if its source changed | ManagerCap, 48 hours fixed | admin, partners from step 1, core from step 2 | nothing |
+| 1 | `blast_admin` | ManagerCap, 48 hours fixed, then anyone executes | none | nothing: every package keeps calling admin version 1 |
+| 2 | `blast_partners` | ManagerCap, 48 hours fixed, then anyone executes | admin from step 1 | nothing: consumers keep calling partners version 1 |
+| 3 | `blast_core` | ManagerCap, 48 hours fixed, then anyone executes | admin from step 1, partners from step 2, vesting | nothing: core has no version gate, and products keep calling core version 1 |
+| 4 | `blast_fun`, `blast_presale`, `blast_vault`, in any order | each PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | admin from step 1, partners from step 2, core from step 3, vesting | nothing: committed, not active |
+| 5 | `blast_migrators` | its PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | the same as step 4, **vault from step 4**, the reviewed Cetus and Bluefin versions | nothing: committed, not active |
+| 6 | activate steps 4 and 5 in one transaction | `UpgradeAdmin<OTW>` of each, immediate | none | clients that still call an old package ID: every gated call aborts with `EVersionMismatch` (9) |
+| 7 | vendor `blast_aftermath_dao_presale`, only if its source changed | ManagerCap, 48 hours fixed | admin from step 1, partners from step 2, core from step 3 | nothing |
 
-Boosts also links partners, core and admin. Publish its fresh adapter after step 2, so it binds the
-new partners and core IDs. Published earlier, it would keep calling version 1 of both until its own
-next upgrade. Nothing in this stack depends on Boosts.
+Boosts also links partners, core and admin. Publish its fresh adapter after step 3, so it binds the
+new admin, partners and core IDs. Published earlier, it would keep calling version 1 of them until its
+own next upgrade. Nothing in this stack depends on Boosts.
 
 The OTC package (`sui/utilities/otc`, ADR 0145) links core and admin, and partners and vesting through
 core. It reads core's `Treasury` for the fee destination and takes the core `FeeAdmin` and
-`ListingAdmin` roles. The repository holds no publication record for it. Publish it after step 2 as well,
+`ListingAdmin` roles. The repository holds no publication record for it. Publish it after step 3 as well,
 so it binds the new core. A copy that binds core version 1 keeps working through every step, because core
 keeps its original types and has no version gate; it moves to the new core only with its own upgrade.
 Two things differ from the launch packages. Its UpgradeCap goes straight to the Blast multisig, with no
@@ -219,36 +217,42 @@ settings abort; makers can still cancel.
    `blast_presale_package::BLAST_PRESALE_PACKAGE` and `blast_migrators::BLAST_MIGRATORS`, each under
    its original package ID. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
    holder first (see [Moving an authority](#moving-an-authority)).
-1. **Partners.** Build, and call `blast_upgrade_cap_manager::request_upgrade` with its UpgradeCap ID
-   and the exact digest. After 48 hours execute `authorize_upgrade`, the native upgrade and
-   `commit_upgrade` in one transaction. Put the new ID in `published-at` of
-   `sui/launch/partners/Published.toml`, keep `original-id`, and commit it. Then point the admin
+1. **Admin.** Build, and call `blast_upgrade_cap_manager::request_upgrade` with its UpgradeCap ID and the
+   exact digest. After 48 hours execute `authorize_upgrade`, the native upgrade and `commit_upgrade` in
+   one transaction. Put the new ID in `published-at` of `sui/governance/admin/Published.toml`, keep
+   `original-id`, and record its source digest. The ACL, roles, caps and package administrations are
+   unchanged. From here, call `package_admin` at the new ID for every upgrade. Version 1's
+   `commit_upgrade_and_advance` stays callable and still moves the version with no check, so never build a
+   transaction with it; in the new package it is deprecated and always aborts.
+2. **Partners.** Rebuild against the committed admin ID and repeat the same manager steps. Put the new ID
+   in `published-at` of `sui/launch/partners/Published.toml`, keep `original-id`, and commit it. Then point the admin
    console, the SDK and every script at the new partners package ID: version 1 of `register` and
    `schedule_cap` stays callable and skips the cap confirmation. In the new package both
    are deprecated and always abort, so first switch their callers to `register_with_holder` and
    `nominate_cap`. The three live partners need no
    migration. Check that each one's share, recipient and cap read the same as before, and that
    `cap_nomination` exists in the new package.
-2. **Core.** Rebuild core against the committed partners ID, and repeat the same manager steps. Check
-   that the build links the partners ID from step 1. Update its `Published.toml`.
-3. **Launchpad and presale.** Rebuild both, run the release version check, and schedule each digest.
-   Prepare the client release that calls the new IDs, to go live with the commits. After the notice, one transaction signs in, calls `authorize_upgrade`, upgrades, and calls
-   `commit_upgrade_and_advance`.
-4. **Vault, and 5. migrators.** Schedule both as described below. Pause the migration bit of the
-   launchpad and the presale with `PauseAdmin` just before the vault commit, so nobody prepares a
-   migration that cannot finish. Commit the vault, then the migrators, then switch clients to both new
-   IDs and clear the migration bits with `UnpauseAdmin`: `launch_config::unpause` for the launchpad,
-   `creation_policy::reopen` for the presale, whose `unpause` refuses that bit. The migrators have no
-   pause bit of their own.
-   An aborted migration reverts whole: the launch or sale stays as it was.
-
-6. **Settings the new code needs.** None of them blocks a migration while it waits.
-   - Right after the vault commit, `VenueAdmin` calls `blast_vault_package::separate_issuers` with the
+3. **Core.** Rebuild core against the committed partners ID, and repeat the same manager steps. Check
+   that the build links the admin and partners IDs from steps 1 and 2. Update its `Published.toml`.
+4. **Launchpad, presale and vault.** Rebuild each, run the release version check, and schedule each digest.
+   After the notice, one transaction per package signs in, calls `authorize_upgrade`, upgrades, and calls
+   `commit_upgrade`. Do not activate yet. Put the vault's new ID in its `Published.toml`.
+5. **Migrators.** Rebuild against the committed vault, run the release version check, schedule, and commit
+   the same way.
+6. **Activate.** Prepare the client release that calls the new IDs, of admin too: Sui can refuse a
+   transaction that mixes two versions of one package with `InvalidLinkage`. Then, in one transaction,
+   sign in as each `UpgradeAdmin<OTW>` and call `activate_upgrade` in each new package:
+   `blast_fun::blast_fun`, `blast_presale::blast_presale_package`, `blast_vault::blast_vault_package` and
+   `blast_migrators::blast_migrators`. All four switch together or none does, so no migration or fee
+   collection meets a half-upgraded stack. If one aborts with `ENotNextVersion` (27), the old versions keep
+   serving; schedule a repair for that package and activate all four afterwards. Switch the clients at once.
+7. **Settings the new code needs.** None of them blocks a migration while it waits.
+   - Right after the activation, `VenueAdmin` calls `blast_vault_package::separate_issuers` with the
      launchpad's and the presale's `PackageWitness` types. Until then the first release's single list
      answers for both roles.
-   - After the presale commit, `VenueAdmin` calls `creation_policy::set_venue_creates_vault` with `false`
+   - After the activation, `VenueAdmin` calls `creation_policy::set_venue_creates_vault` with `false`
      for the Aftermath vendor's `Venue`. Its sale flow then leaves out `set_fee_split` and `set_partner`.
-   - The rewards backend switches to `schedule_proven_round` and its sum tree with the vault commit. A
+   - The rewards backend switches to `schedule_proven_round` and its sum tree with the activation. A
      round scheduled but not published before it must be scheduled again; published rounds keep paying.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
      launchpad Quote with `allow_quote`. Check once that every Quote admitted earlier has a symbol of at
@@ -256,15 +260,10 @@ settings abort; makers can still cancel.
    - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting, and
      `blast_presale::retire_cancelled_supply` on cancelled presales.
 
-Steps 3 to 5 can share one notice. They change nothing for each other except vault before migrators.
-With the IDs of steps 1 and 2 taken as they commit, the whole release takes three notices, six days.
-Fixing the partners and core IDs in advance the same way would shorten it, but each ID that does not come
-true invalidates every digest built on it, and nothing breaks while those two wait.
+Taken one after the other, the release waits five notices, ten days, with the live stack serving
+throughout. Fixing the vault's ID in advance, as below, lets steps 4 and 5 share a notice.
 
-### Closing the gap between vault and migrators
-
-Scheduling the migrators only after the vault commits would stop migrations and fee collection for
-the full 48 hours. Fix the vault's next package ID instead:
+### Optional: scheduling the migrators before the vault commits
 
 1. Reserve an AdminCap with `UpgradeAdmin` for the vault and a gas coin, at the sending address, for
    this one transaction. Any other use changes their object versions and the ID.
@@ -281,26 +280,26 @@ the full 48 hours. Fix the vault's next package ID instead:
    `check_release_version.py upgrade migrators --scheduled`, which rebuilds against the live vault and
    compares the digest. Then execute the migrators upgrade.
 
-If the stored transaction can no longer execute, do not commit the vault with another one: its ID
-would differ and the migrators digest would be useless. Build a new transaction, reschedule the
-migrators against its ID, and wait its notice with the vault still at its old version.
+If the stored transaction can no longer execute, the migrators digest is useless: commit the vault with a
+new transaction and schedule the migrators against the ID it creates. Nothing closes meanwhile.
 
 ### After each commit
 
 - Run `sui client verify-source` on the new package, and read its linkage: every Blast dependency must
   be the ID this release intended.
-- Read the PackageVersion: it must equal the version the new bytecode compiles.
-- Call one gated function through the new ID and one through the old: the first succeeds, the second
-  aborts with code 9.
+- Read the PackageVersion. A commit leaves it unchanged; after the activation it must equal the version
+  the new bytecode compiles.
+- After the activation, call one gated function through the new ID and one through the old: the first
+  succeeds, the second aborts with code 9.
 - Record the digest, transaction, package ID, linkage and counter in a new deployment record.
 
 ## Release version check
 
-`commit_upgrade_and_advance` adds one to the shared counter without reading the bytecode it commits,
-and `wrap` starts the counter at 1. Every gated call compares that counter with the
-`constants::version!()` compiled into it. A release that compiles the wrong number closes every gated
-call in the old and the new bytecode, exits included, until a repair waits the whole notice. Nothing
-on chain can refuse it, so the release does:
+Every gated call compares the shared counter with the `constants::version!()` compiled into it. Only the
+new bytecode moves the counter: it calls `activate_upgrade` with its own number, which must be the counter
+plus one. A release that compiles the wrong number can never activate, and the old version keeps serving,
+but its repair waits a whole notice. Find the mistake before that. `wrap` still starts the counter at 1, so
+a fresh publication that compiles another number is closed until a repair activates:
 
 ```
 python3 scripts/check_release_version.py upgrade <package>               # before scheduling
@@ -315,19 +314,20 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 
 - **No pass, no schedule.** Whoever schedules, and whoever holds the veto, each run it on the reviewed
   commit. A veto holder who sees a failure cancels.
-- **Run it again before the commit.** Another upgrade that landed meanwhile moved the counter.
+- **Run it again before the commit.** Another upgrade that activated meanwhile moved the counter.
 - **Schedule the digest it prints**, and compare the dependency IDs it prints with the step's table.
 - **A fresh publication compiles version 1.** The launch packages compile 2 today, for the upgrade of the
   live lineage. Set them to 1 before publishing a new lineage.
-- **Repair rule.** A repair compiles the *next* value of the live counter, not the value the broken
-  release missed. If a release that still compiled 1 moved the counter from 1 to 2, a repair compiling 2
-  commits at 3 and stays closed; the repair must compile 3. The script applies this rule, since it
-  always asks for the live counter plus one. Schedule the repair at once: the upgrade calls are not
-  version-gated, but the repair waits the full notice.
+- **Repair rule.** A repair compiles the live counter plus one, the same number the broken release should
+  have compiled, since that release moved nothing.
+- **Activate only the reviewed package ID**, and record every rejected one. A build that skipped ahead can
+  activate once a later release brings the counter to one below it. A build that kept the live number is
+  callable beside the live version until the next activation.
+- **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
+  release that is not active by then can never activate.
 
 OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
-activates a new generation in a separate call that checks its own
-compiled value, so a wrong build leaves the old version serving.
+activates its own Protocol generation the same way, in a separate call that checks its own compiled value.
 
 ## Moving an authority
 
@@ -387,7 +387,7 @@ Record the verified package IDs with the release evidence.
 2. For an upgrade, compile the successor with the active Protocol generation plus one.
    Schedule its exact digest through the shared PackageAdmin. Once ready, the
    scoped UpgradeAdmin authorizes the digest, upgrades, and calls
-   `commit_upgrade_and_advance` with the receipt and PackageVersion. The
+   `commit_upgrade` with the receipt. The
    native count advances while the active Protocol generation stays the same.
 3. From the newly installed package ID, in a **second transaction**, sign in
    again and call `package_admin::activate_upgrade(protocol, witness)`. It checks

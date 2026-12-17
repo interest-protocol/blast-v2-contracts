@@ -651,12 +651,11 @@ fn mixed_version_creation_rejects_each_stale_step_after_native_upgrade() -> Resu
     let cap = b.obj(w.h.owned(w.admin_cap))?;
     let witness = call(&mut b, w.admin, "blast_acl", "sign_in", vec![role], vec![acl, cap]);
     let package_admin_arg = b.obj(w.h.shared(package_admin, true))?;
-    let version = b.obj(w.h.shared(w.version, true))?;
     let digest = b.pure(digest.to_vec())?;
     let clock = b.obj(w.h.shared(SUI_CLOCK_OBJECT_ID, false))?;
     let upgrade_ticket = call(&mut b, w.admin, "package_admin", "authorize_upgrade", vec![otw.clone()], vec![package_admin_arg, witness, digest, clock]);
     let receipt = b.upgrade(original, upgrade_ticket, code.dependencies, code.modules);
-    call(&mut b, w.admin, "package_admin", "commit_upgrade_and_advance", vec![otw], vec![package_admin_arg, witness, version, receipt]);
+    call(&mut b, w.admin, "package_admin", "commit_upgrade", vec![otw], vec![package_admin_arg, witness, receipt]);
     let upgrade = b.finish();
     w.h.assert_rolled_back(
         upgrade.clone(),
@@ -678,8 +677,21 @@ fn mixed_version_creation_rejects_each_stale_step_after_native_upgrade() -> Resu
     upgraded.assert_success();
     w.blast = upgraded.effects.created().into_iter()
         .map(|(reference, _)| reference.0).find(|id| w.h.object(*id).is_package()).unwrap();
-    let (_, _, version) = w.pause_state()?;
-    assert_eq!(version, 2);
+    // The commit installs the new bytecode without moving the version, so the old one still serves.
+    assert_eq!(w.pause_state()?.2, 1);
+    let activation = |w: &World, package: ObjectID| -> Result<ProgrammableTransaction> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let witness = w.sign_in(&mut b, "UpgradeAdmin")?;
+        let package_admin_arg = b.obj(w.h.shared(package_admin, false))?;
+        let version = b.obj(w.h.shared(w.version, true))?;
+        call(&mut b, package, "blast_fun", "activate_upgrade", vec![], vec![package_admin_arg, witness, version]);
+        Ok(b.finish())
+    };
+    let not_next = Expected::Abort { package: admin, module: "package_version", code: 27 };
+    // The new bytecode compiles the next version, so it can activate exactly once.
+    w.h.execute(activation(&w, w.blast)?)?.assert_success();
+    assert_eq!(w.pause_state()?.2, 2);
+    w.h.assert_rolled_back(activation(&w, w.blast)?, not_next, &[package_admin, w.version, w.admin_cap], &[w.h.sender])?;
 
     // A fresh adapter links to the active dependency while preserving core type origins.
     let mut adapter = w.adapter_code.clone();

@@ -36,6 +36,21 @@ fun init(otw: BLAST_PRESALE_PACKAGE, ctx: &mut TxContext) {
 
 // === Public Functions ===
 
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &PackageAdmin<BLAST_PRESALE_PACKAGE>,
+    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_PRESALE_PACKAGE>>,
+    package_version: &mut PackageVersion<BLAST_PRESALE_PACKAGE>,
+) {
+    package_admin.activate_upgrade(
+        upgrade_admin,
+        package_witness(),
+        package_version,
+        constants::version!(),
+    );
+}
+
 /// Ends the presale package's upgrades once its scheduled immutability action is ready. It runs
 /// only on the live version; the generic administration then checks the package witness, consumes
 /// the action and destroys the upgrade capability.

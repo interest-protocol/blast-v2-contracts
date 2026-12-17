@@ -225,7 +225,7 @@ package's one-time witness and the type argument of its version, administration 
 Routine state-changing public calls below take `&PackageVersion<BLAST_PRESALE_PACKAGE>` immediately
 after their first object argument, including initializer setters, policy administration,
 migration, payouts, and `blast_presale::blast_presale::prove_owner`. It is a read-only shared input
-except during pause, unpause and upgrade commit-and-advance. A stale or future version aborts in
+except during pause, unpause and upgrade activation. A stale or future version aborts in
 `blast_admin::package_version` before effects. Pure value constructors, the initializer's
 `blast_presale::blast_presale::venue` getter and `blast_presale::blast_presale::destroy_cap` do not
 take it. Venue and vault calls take their own packages' versions, because each package checks only
@@ -296,7 +296,7 @@ signature:
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::pause` |
 | `blast_admin::package_admin::UnpauseAdmin<BLAST_PRESALE_PACKAGE>` | `creation_policy::unpause`, `creation_policy::reopen` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance`, `blast_presale::blast_presale_package::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade`, `blast_presale::blast_presale_package::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
@@ -782,11 +782,11 @@ Integrators cannot call these; they explain state changes. Each takes the
 | `creation_policy::schedule_venue` | Schedules admission of a venue witness; rejects primitives, vectors, and `0x1`/`0x2` types (`blast_presale::errors::EInvalidVenue`). Anyone applies it once ready with `creation_policy::apply_venue`, which emits `delayed_set::SetApplied<creation_policy::VenueKey, TypeName>`. `creation_policy::remove_venue` removes immediately (emitting `delayed_set::MemberRemoved` for an admitted venue) and cancels a pending admission. |
 | `creation_policy::add_partner` | Lets new sales name a partner at once (also cancels a pending removal). Emits `blast_partners::partner_list::PartnerAdded` with the policy's ID as `parent`. |
 | `creation_policy::remove_partner` | New sales may still name the partner for `blast_partners::blast_partners::delay_ms` (7 days). Sales that already name it keep paying it. Emits `blast_partners::partner_list::PartnerRemoved`. |
-| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance` | Compatible upgrades with atomic version cutover, typed `<BLAST_PRESALE_PACKAGE>` (admin guide). |
+| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade` | Compatible upgrades; the new package activates itself, typed `<BLAST_PRESALE_PACKAGE>` (admin guide). |
 
 `blast_admin::package_admin::wrap` consumes the Publication and the never-upgraded matching cap
-once. Each upgrade raises the compiled version and commits and advances the version in one
-PTB; old bytecode then rejects the advanced version.
+once. Each upgrade raises the compiled version. Its commit leaves the old bytecode serving; the new
+bytecode's activation advances the version, which old bytecode then rejects.
 
 ### Delayed administration
 
@@ -1465,7 +1465,7 @@ vaults), which must also list each product's package witness, for launches
 | `blast_migrators::cetus::settle_and_apply_fee_split`, `blast_migrators::bluefin::settle_and_apply_fee_split` | anyone, once the vault's proposed split is ready |
 | `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin` |
 | `blast_migrators::cetus::buyback_and_burn`, `blast_migrators::bluefin::buyback_and_burn` | Blast admin: `blast_core::blast_domain::BuybackAdmin` |
-| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
+| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_migrators::blast_migrators::activate_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::cancel_upgrade_action<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::CancelAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::wrap<BLAST_MIGRATORS>` | holder of the package's `blast_admin::package_version::Publication` and native `UpgradeCap` (once, at deployment) |
 
@@ -1752,12 +1752,12 @@ off-chain price, because anyone can move the pool price inside a transaction.
 The package uses Blast's generic package administration, typed by
 `blast_migrators::blast_migrators::BLAST_MIGRATORS`. `blast_admin::package_admin::schedule_upgrade`
 announces an exact 32-byte digest. After the notice, `blast_admin::package_admin::authorize_upgrade`
-returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade_and_advance` commits the
-receipt and moves `PackageVersion<BLAST_MIGRATORS>` to the next version in the same transaction.
-From then on every call to the old package's code aborts the version check, so integrators must
+returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade` commits the
+receipt while the old package keeps serving. `blast_migrators::blast_migrators::activate_upgrade` in the
+new package then moves `PackageVersion<BLAST_MIGRATORS>` to the next version. From then on every call to the old package's code aborts the version check, so integrators must
 call the current package address; type names keep the original address. Upgrading this package
 leaves the products and the vault on their own versions; an upgrade of the vault requires a
-relink of this package. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
+relink of this package, activated in the same transaction. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
 `blast_admin::package_admin::make_immutable` executes only from this package's own code (a later
 upgrade must add that wrapper);
 `blast_admin::package_admin::schedule_upgrade_delay` changes the notice. The package defines no
@@ -3610,6 +3610,14 @@ public struct PackageWitness() has drop;
 #### Functions
 
 ```move
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_PRESALE_PACKAGE>,
+    upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>>,
+    package_version: &mut blast_admin::package_version::PackageVersion<BLAST_PRESALE_PACKAGE>,
+)
+
 /// Ends the presale package's upgrades once its scheduled immutability action is ready. It runs
 /// only on the live version; the generic administration then checks the package witness, consumes
 /// the action and destroys the upgrade capability.
@@ -4061,7 +4069,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 
 ### `blast_migrators::blast_migrators`
 
-The migrators package's publication.  `init` turns the one-time witness into `blast_admin`'s owned `Publication`, which the publisher wraps with the package's `UpgradeCap` through `blast_admin::package_admin::wrap`; that shares `PackageVersion<BLAST_MIGRATORS>` and `PackageAdmin<BLAST_MIGRATORS>`. Venues define no pause bits, so the version starts unpaused and the package has no unpause. Residual risk: the package has no emergency stop of its own. Migration stops with each product's migration pause bit and collection, settlement and buyback with the vault admin bit. Preparation requires retiring this package's version through a delayed upgrade, which retires every call to the old bytecode. Upgrades are scheduled, authorized and committed through the generic `package_admin` under this package's own `UpgradeAdmin<BLAST_MIGRATORS>` role. The products never import this package: each venue redeems the `Migration` its product's own `migrate` returned earlier in the transaction.
+The migrators package's publication.  `init` turns the one-time witness into `blast_admin`'s owned `Publication`, which the publisher wraps with the package's `UpgradeCap` through `blast_admin::package_admin::wrap`; that shares `PackageVersion<BLAST_MIGRATORS>` and `PackageAdmin<BLAST_MIGRATORS>`. Venues define no pause bits, so the version starts unpaused and the package has no unpause. Residual risk: the package has no emergency stop of its own. Migration stops with each product's migration pause bit and collection, settlement and buyback with the vault admin bit. Preparation requires retiring this package's version through a delayed upgrade, whose activation retires every call to the old bytecode. Upgrades are scheduled, authorized and committed through the generic `package_admin` under this package's own `UpgradeAdmin<BLAST_MIGRATORS>` role, then activated here by the new bytecode. The products never import this package: each venue redeems the `Migration` its product's own `migrate` returned earlier in the transaction.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/migrators/sources/blast_migrators.move
 
@@ -4072,9 +4080,21 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 public struct BLAST_MIGRATORS() has drop;
 
 /// The package witness `blast_admin` pins at publication, the one type that authorizes this
-/// package's own administration calls such as unpause. Only this module could construct it, and it
-/// is never stored or returned; the package defines no pause bits, so nothing constructs it.
+/// package's own administration calls. Only this module constructs it, to activate an upgrade, and
+/// it is never stored or returned.
 public struct PackageWitness() has drop;
+```
+
+#### Functions
+
+```move
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_MIGRATORS>,
+    upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>>,
+    package_version: &mut blast_admin::package_version::PackageVersion<BLAST_MIGRATORS>,
+)
 ```
 
 ### `blast_migrators::bluefin`
@@ -5751,6 +5771,14 @@ public fun unpause(
     bits: u8,
 )
 
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_VAULT_PACKAGE>,
+    upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_VAULT_PACKAGE>>,
+    package_version: &mut blast_admin::package_version::PackageVersion<BLAST_VAULT_PACKAGE>,
+)
+
 /// Ends the vault package's upgrades once its scheduled immutability action is ready (#195,
 /// after the audit). It runs only on the live version; the generic administration then checks
 /// the package witness, consumes the action and destroys the UpgradeCap.
@@ -6719,6 +6747,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 24 | `EInvalidPackageWitness` |  |
 | 25 | `EWrongUnpauseWitness` |  |
 | 26 | `EWrongPackageWitness` |  |
+| 27 | `ENotNextVersion` |  |
+| 28 | `EDeprecatedFunction` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -7848,15 +7878,33 @@ public fun authorize_upgrade<OTW: drop>(
     clock: &Clock,
 ): UpgradeTicket
 
-/// Commits the native receipt into the sealed cap that authorized it, then advances the package
-/// version by one in the same call. The new bytecode must compile that version; bytecode
-/// compiling any other fails every `assert_current`, while these calls stay available to schedule
-/// a repair.
+/// Deprecated: always aborts. It advanced the version without proof that the new bytecode compiles
+/// it, so a release with the wrong version closed every version-gated call.
 public fun commit_upgrade_and_advance<OTW: drop>(
+    _: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: &mut package_version::PackageVersion<OTW>,
+    _: UpgradeReceipt,
+)
+
+/// Commits the native receipt into the sealed cap that authorized it. The version does not move:
+/// the old bytecode keeps serving until the new bytecode activates itself.
+public fun commit_upgrade<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
-    package_version: &mut package_version::PackageVersion<OTW>,
     receipt: UpgradeReceipt,
+)
+
+/// Advances the version by one for the new bytecode, which passes its own compiled version and
+/// its package witness from a thin function of its own. Aborts unless that version is the next
+/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
+/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: PackageWitness,
+    package_version: &mut package_version::PackageVersion<OTW>,
+    compiled_version: u64,
 )
 
 /// Consumes the ready immutability action and irreversibly destroys native upgrade authority;

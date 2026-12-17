@@ -1,10 +1,11 @@
 """Refuse a release whose bytecode compiles the wrong package version.
 
-`commit_upgrade_and_advance` adds one to the shared PackageVersion without reading the new bytecode.
-A release that compiles any other version closes every version-gated call, exits included, until a
-repair waits the whole upgrade notice. Run this before and after scheduling:
+A committed upgrade takes over only when the new bytecode activates itself, and activation refuses any
+version but the live one plus one. A wrong build therefore changes nothing, but its repair waits the
+whole upgrade notice. This finds the mistake first. Run it before and after scheduling:
 
-  upgrade <package>              the build must compile the live version plus one; prints its digest
+  upgrade <package>              the build must compile the live version plus one and be able to
+                                 activate itself; prints its digest
   upgrade <package> --scheduled  and the digest scheduled on mainnet must be this build's
   upgrade <package> --relink LIVE=NEXT
                                  the digest this build will have once the dependency at LIVE is
@@ -14,8 +15,7 @@ repair waits the whole upgrade notice. Run this before and after scheduling:
   wrap <package> --package-id ID --upgrade-cap ID --publication ID
                                  the published bytecode, native cap and package witness must match
 
-A repair is an ordinary upgrade here: it compiles the live counter plus one, not the version the
-broken release missed. Needs Python 3.11+ and the pinned Sui CLI. Reads mainnet; sends nothing.
+A repair is an ordinary upgrade here: it compiles the live counter plus one. Needs Python 3.11+ and the pinned Sui CLI. Reads mainnet; sends nothing.
 """
 
 import argparse
@@ -44,7 +44,8 @@ PACKAGES = {
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 FRESH_VERSION = 1
 COMPATIBLE = 0
-GATE = re.compile(r"\bCall (?:\w+::)*\w*package_version::assert_current<")
+GATE = re.compile(r"\bCall (?:\w+::)*\w*package_(?:version::assert_current|admin::activate_upgrade)<")
+ACTIVATION = re.compile(r"\bCall (?:\w+::)*\w*package_admin::activate_upgrade<")
 LITERAL = re.compile(r"\bLdU64\((\d+)\)")
 OBJECTS = """
 query Objects($keys: [ObjectKey!]!) {
@@ -88,9 +89,15 @@ def compiled_version(listings):
 def check_upgrade(compiled, stored):
     if compiled != stored + 1:
         raise ValueError(
-            f"the build compiles version {compiled}, but the live counter is {stored} and the commit "
-            f"advances it to {stored + 1}: set constants::version!() to {stored + 1} and rebuild"
+            f"the build compiles version {compiled}, but the live counter is {stored} and only version "
+            f"{stored + 1} can activate: set constants::version!() to {stored + 1} and rebuild"
         )
+
+
+def check_activation(listings):
+    """An upgrade that cannot call `activate_upgrade` would install and never take over."""
+    if not any(ACTIVATION.search(listing) for listing in listings):
+        raise ValueError("the build never calls package_admin::activate_upgrade, so it can never go live")
 
 
 def check_fresh(compiled):
@@ -268,8 +275,10 @@ def upgrade(args):
     modules, dependencies, digest = build(path)
     if args.relink:
         dependencies, digest = relink(modules, dependencies, digest, args.relink)
-    compiled, stored = compiled_version(disassemble(modules)), int(version["version"])
+    listings = list(disassemble(modules))
+    compiled, stored = compiled_version(listings), int(version["version"])
     check_upgrade(compiled, stored)
+    check_activation(listings)
     if args.scheduled:
         check_scheduled(scheduled_digest(package_admin), digest)
     print(f"{args.package}: compiles version {compiled}; the live counter is {stored}")

@@ -158,14 +158,23 @@ public fun authorize_upgrade<OTW: drop>(
     ticket
 }
 
-/// Commits the native receipt into the sealed cap that authorized it, then advances the package
-/// version by one in the same call. The new bytecode must compile that version; bytecode
-/// compiling any other fails every `assert_current`, while these calls stay available to schedule
-/// a repair.
+/// Deprecated: always aborts. It advanced the version without proof that the new bytecode compiles
+/// it, so a release with the wrong version closed every version-gated call.
+#[deprecated(note = b"Use `commit_upgrade`, then activate from the new bytecode.")]
 public fun commit_upgrade_and_advance<OTW: drop>(
+    _: &mut PackageAdmin<OTW>,
+    _: &AdminWitness<UpgradeAdmin<OTW>>,
+    _: &mut PackageVersion<OTW>,
+    _: UpgradeReceipt,
+) {
+    abort blast_admin::errors::deprecated_function!()
+}
+
+/// Commits the native receipt into the sealed cap that authorized it. The version does not move:
+/// the old bytecode keeps serving until the new bytecode activates itself.
+public fun commit_upgrade<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
-    package_version: &mut PackageVersion<OTW>,
     receipt: UpgradeReceipt,
 ) {
     assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
@@ -186,8 +195,23 @@ public fun commit_upgrade_and_advance<OTW: drop>(
         previous_upgrade_cap_version,
         upgrade_cap.version(),
     );
+}
 
-    package_version.advance();
+/// Advances the version by one for the new bytecode, which passes its own compiled version and
+/// its package witness from a thin function of its own. Aborts unless that version is the next
+/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
+/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &AdminWitness<UpgradeAdmin<OTW>>,
+    _: PackageWitness,
+    package_version: &mut PackageVersion<OTW>,
+    compiled_version: u64,
+) {
+    package_version.assert_package_witness<_, PackageWitness>();
+    assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
+
+    package_version.advance(compiled_version);
 }
 
 /// Consumes the ready immutability action and irreversibly destroys native upgrade authority;

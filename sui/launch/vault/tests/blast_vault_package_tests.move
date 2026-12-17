@@ -415,6 +415,37 @@ fun a_cancelled_admission_delay_change_cannot_apply() {
 }
 
 #[test]
+/// The new bytecode takes over from the version before its own.
+fun the_vault_activates_its_own_next_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = blast_vault_package::version_for_testing(ctx);
+    let package_admin = new_package_admin(ctx);
+    version.set_version_for_testing(constants::version!() - 1);
+
+    blast_vault_package::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    version.assert_current(constants::version!());
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::ENotNextVersion,
+    location = blast_admin::package_version,
+)]
+/// Bytecode that kept the live version cannot take over.
+fun the_vault_cannot_activate_the_live_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = blast_vault_package::version_for_testing(ctx);
+    let package_admin = new_package_admin(ctx);
+
+    blast_vault_package::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    abort
+}
+
+#[test]
 /// After its delay, the vault's own make_immutable on the live version destroys the cap.
 fun the_vault_makes_itself_immutable_after_the_delay() {
     let mut scenario = vault_fixture::begin();

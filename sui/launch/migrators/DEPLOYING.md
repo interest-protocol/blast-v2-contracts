@@ -97,7 +97,7 @@ offer it, and in the vault:
    later waits the 48-hour notice.
 
    **Upgrading the live registry from version 1.** It holds one list for both
-   roles. As soon as the vault upgrade commits, the `VenueAdmin` calls
+   roles. As soon as the vault upgrade is active, the `VenueAdmin` calls
    `blast_vault_package::separate_issuers<LaunchpadIssuer, PresaleIssuer>` once,
    with `blast_fun::blast_fun::PackageWitness` and
    `blast_presale::blast_presale_package::PackageWitness` at their original
@@ -111,16 +111,15 @@ Record the publication, source verification, the IDs above, transaction
 digests and the ABI check output. For later upgrades, increment
 `constants::version`, schedule the digest with
 `UpgradeAdmin<BLAST_MIGRATORS>`, wait the applied notice, authorize, upgrade
-natively and call `package_admin::commit_upgrade_and_advance` in the same PTB.
+natively and call `package_admin::commit_upgrade` in the same PTB. Then call
+`blast_migrators::activate_upgrade` in the new package.
 
-The commit raises the shared version by one without reading the new bytecode. A
-release that compiles any other number closes every venue entry, in the old and
-the new code, until a repair waits a whole notice. Run the
+The activation refuses a release that compiles any number but the next one, and
+the old code keeps serving while a repair waits a whole notice. Run the
 [release version check](../../../deployments/README.md#release-version-check)
 before scheduling and again before the commit, and stop if it does not pass.
 
-A vault upgrade requires a dependency-only relink of this package in the same
-release window, because the venues call version-gated vault functions; script
-both as one step. A delayed `UpgradeAdmin` action can instead make the package
+A vault upgrade requires a relink of this package, because the venues call
+version-gated vault functions; activate both in one transaction. A delayed `UpgradeAdmin` action can instead make the package
 immutable, which ends venue relinking for good
 ([ADR 0088](../../../docs/decisions/0088-reusable-launch-accounting-and-atomic-migration.md)).
