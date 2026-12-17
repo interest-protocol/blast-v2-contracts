@@ -31,6 +31,18 @@ const EPartnerNotAccepted: u64 = 4;
 /// The credit owner is restricted or the issuer has paused this asset.
 const EWithdrawalRestricted: u64 = 5;
 
+#[test_only]
+/// The partner has no nominated cap to confirm.
+const ENoCapNomination: u64 = 6;
+
+#[test_only]
+/// Only the nominated cap confirms the nomination.
+const ENotNominatedCap: u64 = 7;
+
+#[test_only]
+/// Only the address Blast named as the cap's holder may confirm it.
+const ENotNominatedHolder: u64 = 8;
+
 macro public(package) fun invalid_recipient(): u64 { 0 }
 
 macro public(package) fun share_above_max(): u64 { 1 }
@@ -42,3 +54,9 @@ macro public(package) fun not_live_cap(): u64 { 3 }
 macro public(package) fun partner_not_accepted(): u64 { 4 }
 
 macro public(package) fun withdrawal_restricted(): u64 { 5 }
+
+macro public(package) fun no_cap_nomination(): u64 { 6 }
+
+macro public(package) fun not_nominated_cap(): u64 { 7 }
+
+macro public(package) fun not_nominated_holder(): u64 { 8 }

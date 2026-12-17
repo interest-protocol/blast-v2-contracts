@@ -528,18 +528,37 @@ partners_production = partners_source.split('// === Test-Only Functions ===')[0]
 require(partners_source, 'share_bps: Delayed<ShareKey, u64>,', 'cap_id: Delayed<CapKey, ID>,',
         'public struct ShareKey() has copy, drop, store;', 'public struct CapKey() has copy, drop, store;',
         'const PARTNER_CHANGE_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1_000;')
-for forbidden in (r'\bschedule_delay\b', r'\.schedule\(', r'\bdelayed::schedule\b', r'\bapply_delay\b',
+for forbidden in (r'\bschedule_delay\b', r'\bdelayed::schedule\b', r'\bapply_delay\b',
                   r'\bcancel_delay\b', r'\bTimelocked\b', r'\bblast_fun_timelock\b'):
     assert not re.search(forbidden, partners_production), ('blast_partners', forbidden)
 assert 'timelock' not in (ROOT / 'sui/launch/partners/Move.toml').read_text()
 partner_fs = functions('partners', 'blast_partners')
 require(partner_fs['new'][1], 'delayed::new(ShareKey(), &id, share_bps, PARTNER_CHANGE_DELAY_MS)',
-        'delayed::new(CapKey(), &id, cap_id, PARTNER_CHANGE_DELAY_MS)')
+        # No cap manages a partner until the nominated holder confirms one, so the term starts on the
+        # zero ID under a zero delay. Version one's `set_recipient` reads the same field.
+        'delayed::new(CapKey(), &id, object::id_from_address(@0x0), 0)')
+signature, body = partner_fs['schedule_share']
+require(signature, '_: &AdminWitness<PartnerAdmin>', 'clock: &Clock')
+assert 'delay_ms' not in signature
+require(body, 'self.share_bps.schedule_value(')
+# Only the confirmation, signed by the nominated holder with the cap itself, reaches the cap term. The
+# first one installs the fixed delay; it is the module's one call that names a delay.
+cap_schedule = 'self.cap_id.schedule(cap_id, PARTNER_CHANGE_DELAY_MS, clock);'
+assert re.findall(r'[\w.]+\.schedule\([^;]*;', partners_production) == [cap_schedule]
+signature, body = partner_fs['confirm_cap']
+require(signature, 'cap: &PartnerCap', 'clock: &Clock', 'ctx: &TxContext')
+assert 'AdminWitness' not in signature
+checks = ('assert!(cap.id.to_inner() == cap_id,', 'assert!(ctx.sender() == holder,',
+          'dynamic_field::remove(&mut self.id, CapNominationKey())', 'if (self.awaits_first_cap())',
+          cap_schedule, 'self.cap_id.schedule_value(cap_id, clock)')
+require(body, *checks)
+assert [body.index(check) for check in checks] == sorted(body.index(check) for check in checks)
+assert partners_production.count('self.cap_id.schedule_value(') == 1
+for name in ('register', 'register_with_holder', 'schedule_cap', 'nominate_cap'):
+    signature, body = partner_fs[name]
+    require(signature, '&AdminWitness<PartnerAdmin>')
+    assert 'delayed::' not in body and 'self.cap_id.schedule' not in body, name
 for field, store in (('share', 'share_bps'), ('cap', 'cap_id')):
-    signature, body = partner_fs[f'schedule_{field}']
-    require(signature, '_: &AdminWitness<PartnerAdmin>', 'clock: &Clock')
-    assert 'delay_ms' not in signature, field
-    require(body, f'self.{store}.schedule_value(')
     signature, body = partner_fs[f'apply_{field}']
     assert 'AdminWitness' not in signature, field
     require(signature, 'clock: &Clock')
@@ -547,7 +566,7 @@ for field, store in (('share', 'share_bps'), ('cap', 'cap_id')):
     signature, body = partner_fs[f'cancel_{field}']
     require(signature, '_: &AdminWitness<PartnerAdmin>')
     require(body, f'self.{store}.cancel()')
-for name in ('pay', 'set_recipient', 'register'):
+for name in ('pay', 'credit_partner', 'set_recipient', 'register', 'register_with_holder'):
     assert 'Clock' not in partner_fs[name][0], name
 require(partner_fs['pay'][1], 'self.share_bps.value()')
 require(partner_fs['set_recipient'][1], 'self.cap_id.value()')
