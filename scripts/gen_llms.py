@@ -35,6 +35,7 @@ REPO_URL = "https://github.com/interest-protocol/blast-v2-contracts/blob/main"
 # Reference order: what an integrator reaches for first.
 PACKAGES = [
     ("sui/utilities/otc", "OTC"),
+    ("sui/utilities/orders", "Orders"),
     ("sui/launch/presale", "Presale"),
     ("sui/launch/launchpad", "Launchpad"),
     ("sui/launch/migrators", "Cetus and Bluefin venues"),
@@ -55,6 +56,7 @@ FROZEN: dict[str, str] = {}
 GUIDES = [
     ("basics.md", []),
     ("otc.md", ["sui/utilities/otc"]),
+    ("orders.md", ["sui/utilities/orders"]),
     ("presale.md", ["sui/launch/presale", "sui/launch/vendors/aftermath_dao_presale"]),
     ("launchpad.md", ["sui/launch/launchpad"]),
     ("migrators.md", ["sui/launch/migrators"]),
@@ -87,6 +89,14 @@ PRODUCTS = [
         "fixed-price escrow with optional named buyers and a seller fee",
         ["otc.md"],
         ["sui/utilities/otc"],
+        ["sui/governance/admin", "sui/launch/core"],
+    ),
+    Product(
+        "orders",
+        "Orders",
+        "keeper-filled limit, take-profit, stop-loss, trailing-stop and DCA orders with on-chain price floors",
+        ["orders.md"],
+        ["sui/utilities/orders"],
         ["sui/governance/admin", "sui/launch/core"],
     ),
     Product(
