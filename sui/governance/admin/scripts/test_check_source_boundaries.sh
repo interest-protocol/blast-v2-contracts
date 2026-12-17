@@ -117,6 +117,24 @@ case_dir="$(new_case publication_with_matching_record)"
 publish_record "$case_dir" "$(bash "$package_dir/scripts/source_digest.sh" "$case_dir")"
 expect_accepted "$case_dir"
 
+publish_code_record() {
+  publish_record "$1" "sha256:published"
+  local code_digest
+  code_digest="$(bash "$package_dir/scripts/source_digest.sh" --code "$1")"
+  edit "s|\"sourceDigest\"|\"codeDigest\":\"$code_digest\",\"sourceDigest\"|" \
+    "$1/deployments/sui/mainnet/record.json"
+}
+
+case_dir="$(new_case publication_with_corrected_comment)"
+publish_code_record "$case_dir"
+edit 's|^/// One package|/// A corrected comment: one package|' "$case_dir/sources/package/package_admin.move"
+expect_accepted "$case_dir"
+
+case_dir="$(new_case publication_with_changed_code)"
+publish_code_record "$case_dir"
+edit 's|48 \* 60 \* 60|47 * 60 * 60|' "$case_dir/sources/package/package_admin.move"
+expect_rejected "$case_dir"
+
 case_dir="$(new_case publication_with_matching_record_and_bare_reference)"
 publish_record "$case_dir" "$(bash "$package_dir/scripts/source_digest.sh" "$case_dir")"
 # A later custody record may name the same packageId without recording a source digest (an

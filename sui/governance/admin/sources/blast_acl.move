@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Copyright (c) 2026 Jose Manuel Vasconcelos Cerqueira
 
-// `blast_admin::errors` centralizes the immutable package's shared abort codes through
+// `blast_admin::errors` centralizes the package's shared abort codes through
 // zero-cost macros. W04005 observes expanded literals, so suppress it at the raising module.
 #[allow(lint(abort_without_constant))]
 /// The one access-control list for every Blast package: one cold root and role-typed admins.

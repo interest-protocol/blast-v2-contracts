@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
-# Prints the source digest a publication record must carry for this immutable package:
-# sha256 over Move.toml and every sources/*.move, each preceded by its path.
+# Prints a digest of this package's source: sha256 over Move.toml and every sources/*.move, each
+# preceded by its path. A publication record carries it as `sourceDigest`. With --code, whole-line
+# `//` comments in the Move files count as blank lines, so a corrected comment keeps the digest while
+# any change to code, to the manifest or to a line number alters it. A record carries that one as
+# `codeDigest`.
 set -euo pipefail
 
+filter=cat
+if [[ "${1:-}" == "--code" ]]; then
+  filter="sed -E s|^[[:space:]]*//.*$||"
+  shift
+fi
 package_dir="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
 sha256() {
@@ -20,7 +28,7 @@ digest="$(
     cat Move.toml
     find sources -type f -name '*.move' | LC_ALL=C sort | while IFS= read -r file; do
       printf '%s\n' "$file"
-      cat "$file"
+      $filter "$file"
     done
   } | sha256
 )"
