@@ -21,7 +21,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 | Package | Product | Status | Package ID (`published-at`) | Type origin (`original-id`) |
 | --- | --- | --- | --- | --- |
 | `blast_fun_otc` | OTC | not yet published | — | — |
-| `blast_admin` | Administration | live | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` |
+| `blast_admin` | Administration | live; source has changed since | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` |
 | `blast_core` | Shared core | live; source has changed since | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` |
 
 ## Calling Blast contracts
@@ -437,7 +437,7 @@ public struct OfferCanceled has copy, drop {
 
 ## API reference: `blast_admin` (Administration)
 
-Live on mainnet. This reference matches the published source.
+Live on mainnet, published from an earlier revision. The source documented here has changed since; until it is republished, confirm signatures against the live package.
 
 Events: payload structs are emitted directly, each under its own type.
 
@@ -1515,7 +1515,7 @@ public struct SetDestroyed<K: copy + drop + store, phantom E: copy + drop + stor
 
 ### `blast_admin::package_admin`
 
-One package's sealed Publisher and UpgradeCap, its delayed upgrade decisions, and the role-gated pause controls of its `PackageVersion`, typed by the package's one-time witness.  The native capabilities never leave the shared `PackageAdmin`: only the package itself, with its package witness, borrows the Publisher by immutable reference, nothing lends the UpgradeCap, and the cap acts only through a scheduled upgrade or the one terminal `make_immutable`. Each role is generic over the package's OTW, so the ACL stores `UpgradeAdmin<A>` and `UpgradeAdmin<B>` as distinct grants and one package's administrator never reaches another's PackageAdmin. This package is immutable: no consumer bytecode version gates these calls, and a consumer whose new bytecode compiles the wrong version can still schedule a repair.
+One package's sealed Publisher and UpgradeCap, its delayed upgrade decisions, and the role-gated pause controls of its `PackageVersion`, typed by the package's one-time witness.  The native capabilities never leave the shared `PackageAdmin`: only the package itself, with its package witness, borrows the Publisher by immutable reference, nothing lends the UpgradeCap, and the cap acts only through a scheduled upgrade or the one terminal `make_immutable`. Each role is generic over the package's OTW, so the ACL stores `UpgradeAdmin<A>` and `UpgradeAdmin<B>` as distinct grants and one package's administrator never reaches another's PackageAdmin. This package is upgradeable under the UpgradeCap manager's 48-hour notice. No version gates these calls, so superseded entries stay callable, and a consumer whose new bytecode compiles the wrong version can still schedule a repair.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/package/package_admin.move
 
@@ -1834,6 +1834,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 12 | `EInvalidRecipient` | A payout recipient must be a nonzero address. |
 | 13 | `ELedgerNotEmpty` | A ledger must hold no fees to be destroyed. |
 | 14 | `EVenueNotAdmitted` | A venue borrows a sealed treasury cap only with the sealing product's admission of that venue. |
+| 15 | `EDestinationNotAccepted` | A new treasury destination must first sign `accept_destination`. |
+| 16 | `EAlreadyAccepted` | The sender already holds an unused acceptance of the treasury role. |
 
 ### `blast_core::blast_core_events`
 
@@ -1857,6 +1859,13 @@ public struct ProtocolFeesPaid<phantom Meme, phantom Quote> has copy, drop {
     partner_meme_amount: u64,
     partner_quote_amount: u64,
     partner_sui_amount: u64,
+}
+
+/// `destination` signed that it can act as the treasury; the treasury still pays its current address
+/// until an administrator schedules the change and it applies.
+public struct TreasuryDestinationAccepted has copy, drop {
+    treasury_id: ID,
+    destination: address,
 }
 ```
 
@@ -1902,7 +1911,7 @@ public struct CancelAdmin {}
 
 ### `blast_core::blast_treasury`
 
-The one address every Blast fee is paid to, for every product and vault. A `TreasuryAdmin` schedules a change behind the applied delay, a `CancelAdmin` cancels it, and anyone applies a ready one.
+The one address every Blast fee is paid to, for every product and vault. The new address first accepts by signing, then a `TreasuryAdmin` schedules the change behind the applied delay, a `CancelAdmin` cancels it, and anyone applies a ready one.  Acceptance comes before scheduling, so every scheduled change already names an address someone can sign for. `apply_destination` needs no check of its own, and this package has no version gate that could stop a caller of an earlier `apply_destination`.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/blast_treasury.move
 
@@ -1918,12 +1927,26 @@ public struct Treasury has key {
 
 /// Keys the destination's delayed lifecycle.
 public struct DestinationKey() has copy, drop, store;
+
+/// Keys one address's signed acceptance on the treasury's UID; scheduling that address consumes it.
+public struct DestinationAcceptanceKey has copy, drop, store {
+    destination: address,
+}
 ```
 
 #### Functions
 
 ```move
-/// Schedules a new nonzero destination and next delay, ready after the applied delay.
+/// Accepts the treasury role for the transaction's sender, so a `TreasuryAdmin` may schedule it as
+/// the destination. Only an account can sign this, and Quote fees arrive as a `PayoutCredit` its
+/// owner must sign for, so an object address or a mistyped address never becomes the destination.
+/// Accepting grants nothing by itself; accepting twice aborts.
+public fun accept_destination(self: &mut Treasury, ctx: &mut TxContext)
+
+/// Schedules a new nonzero destination and next delay, ready after the applied delay. A destination
+/// other than the current one must be a signing account that called `accept_destination`; each
+/// acceptance serves one call, so replacing or repeating a proposal needs a new one. A change of
+/// only the delay keeps the current destination and needs no acceptance.
 public fun schedule_destination(
     self: &mut Treasury,
     _: &blast_admin::blast_acl::AdminWitness<blast_domain::TreasuryAdmin>,
@@ -1943,6 +1966,9 @@ public fun cancel_destination(
 
 /// The address Blast's fees are paid to now.
 public fun destination(self: &Treasury): address
+
+/// Whether `destination` has signed an acceptance that no schedule has consumed.
+public fun is_destination_accepted(self: &Treasury, destination: address): bool
 
 /// The delay the next change waits, in milliseconds.
 public fun delay_ms(self: &Treasury): u64
@@ -2058,7 +2084,9 @@ public struct FeeSplit has copy, drop, store {
 #### Functions
 
 ```move
-/// A route to `destination`; aborts for the zero address.
+/// A route to `destination`; aborts for the zero address. `destination` must be a signing account:
+/// the vault pays its Quote as a `PayoutCredit` that only the owning account withdraws, and the
+/// chain cannot tell an account from an object address, so this is a warning, not a check.
 public fun address_destination(destination: address): Destination
 
 /// A route to the vault's owner, who claims its part with an owner proof.
@@ -2133,6 +2161,18 @@ public fun verify(
     leaf_count: u64,
     proof: &vector<vector<u8>>,
 ): bool
+
+/// Proves that the tree under `root` has exactly `leaf_count` leaves, by opening its last leaf
+/// `digest`: at each level the last node is its own sibling when the level's width is odd, and has
+/// a different left sibling when it is even. A consumer that stores a root beside a leaf count
+/// calls this first, with a `digest` it hashed itself through `leaf`. A root that is no tree's
+/// digest, such as all zeroes, has no leaf to open. Returns false for any input `verify` rejects.
+public fun commits_to_width(
+    root: vector<u8>,
+    digest: vector<u8>,
+    leaf_count: u64,
+    proof: &vector<vector<u8>>,
+): bool
 ```
 
 ### `blast_core::migration`
@@ -2175,6 +2215,13 @@ public struct VenueTicket<phantom Meme, phantom Quote> {
     venue: TypeName,
 }
 
+/// A venue's statement, sealed by its witness, that it can migrate a sale of `Meme` in `Quote` now.
+/// A product asks for it before it sends an existing sale to another venue. It starts no sale:
+/// only a `VenueTicket` does. It lasts one transaction, because the venue can change later.
+public struct VenueReadiness<phantom Meme, phantom Quote> has drop {
+    venue: TypeName,
+}
+
 /// One sale's pool balances and vault terms, redeemable only by `venue`.
 public struct Migration<phantom Meme, phantom Quote> {
     meme: Balance<Meme>,
@@ -2203,6 +2250,13 @@ public fun redeem_ticket<Meme, Quote>(self: VenueTicket<Meme, Quote>): TypeName
 /// The original type of the venue witness that issued the ticket. Called as `ticket.venue()`;
 /// `redeem_ticket` stays the ticket's one consuming path.
 public fun ticket_venue<Meme, Quote>(self: &VenueTicket<Meme, Quote>): TypeName
+
+/// States under its witness `Venue` that the venue can migrate a sale of `Meme` in `Quote` now.
+public fun venue_ready<Meme, Quote, Venue: drop>(_: Venue): VenueReadiness<Meme, Quote>
+
+/// The original type of the venue witness that stated its readiness. Called as
+/// `readiness.venue()`.
+public fun ready_venue<Meme, Quote>(self: &VenueReadiness<Meme, Quote>): TypeName
 
 /// A vault's terms, sealed under the sale product's `PackageWitness` by borrowing the sale's
 /// `origin` UID; owner proofs for the vault must come from the same witness. Each Blast share is at
@@ -2355,7 +2409,9 @@ public struct Recipient has copy, drop, store {
 public fun vesting_terms(cliff_delay_ms: u64, period_duration_ms: u64, periods: u64): VestingTerms
 
 /// A recipient at the nonzero `destination`, paid outright without `vesting_terms` and locked
-/// under them otherwise.
+/// under them otherwise. `destination` must be a signing account: outright Quote arrives as a
+/// `PayoutCredit` that only the owning account withdraws, and the chain cannot tell an account from
+/// an object address, so this is a warning, not a check.
 public fun recipient(destination: address, vesting_terms: Option<VestingTerms>): Recipient
 
 /// The address the recipient's payouts go to, or vest for.
@@ -2469,9 +2525,13 @@ public fun pay<Meme, Quote>(
     ctx: &mut TxContext,
 )
 
-/// Uses the applied share at settlement, flooring each asset per call. Quote legs issue credits.
 /// Pays the bound partner its cut of each asset, then the treasury the rest; an empty ledger sends
 /// and emits nothing. Aborts unless `partner` is the ledger's partner.
+///
+/// The partner is paid here, at settlement, not when each fee accrues. The cut is the share applied
+/// now, floored per asset per call, of everything held, so a share change re-prices every unpaid
+/// fee, including those earned under the earlier share. This is the intended product: settle a
+/// ledger before a scheduled share applies to pay it at the current one. Quote legs issue credits.
 public fun pay_with_partner<Meme, Quote>(
     self: &mut Ledger<Meme, Quote>,
     treasury: &blast_treasury::Treasury,

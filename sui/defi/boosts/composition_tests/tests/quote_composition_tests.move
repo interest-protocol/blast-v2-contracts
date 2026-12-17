@@ -87,9 +87,9 @@ fun quote_round_trip<Quote>(admit_exact: bool) {
     let clock = clock::create_for_testing(scenario.ctx());
     let mut config = scenario.take_shared<LaunchConfig>();
     if (admit_exact) {
-        config.set_quote_allowed<Quote>(&version, &listing_admin, true);
+        config.set_quote_allowed_for_testing<Quote>(&version, &listing_admin, true);
     } else {
-        config.set_quote_allowed<BlastBoost<Long2x>>(&version, &listing_admin, true);
+        config.set_quote_allowed_for_testing<BlastBoost<Long2x>>(&version, &listing_admin, true);
     };
     config.set_venue_allowed_for_testing<TestVenue>(&version, &adapter_admin, true, scenario.ctx());
     let runtime = runtime_config::new_zero_fee_share_for_testing(scenario.ctx());

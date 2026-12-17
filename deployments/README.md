@@ -33,7 +33,8 @@ scripts.
 
 ## Records
 
-The canonical launch stack was published on 2026-11-06 and remains paused:
+The canonical launch stack was published on 2026-11-06, paused. A mainnet read on
+2026-12-17 found the vault, launchpad, presale and migrators unpaused:
 [`2026-11-06-canonical-launch-stack.json`](sui/mainnet/2026-11-06-canonical-launch-stack.json).
 That record owns the package IDs, source verification, genesis objects and
 custody at publication. Bootstrap administrators, quote coins, Cetus and Bluefin
@@ -113,24 +114,25 @@ starts unpaused.
 Admissions ignore the pause, and every publication-owned notice starts at zero,
 so Blast configures the stack before any release:
 
-1. The vault registry admits, at notice zero, the launchpad's
-   `blast_fun::blast_fun::PackageWitness`, the presale's
-   `blast_presale::blast_presale_package::PackageWitness`, and the venue
-   witnesses `blast_migrators::cetus::Venue` and `blast_migrators::bluefin::Venue`
-   (`schedule_witness`, then `apply_witness`). The vendor's venue is never listed
+1. The vault registry keeps two lists, each at notice zero. The issuer list admits the
+   launchpad's `blast_fun::blast_fun::PackageWitness` and the presale's
+   `blast_presale::blast_presale_package::PackageWitness` (`schedule_issuer`, then
+   `apply_issuer`). The venue list admits `blast_migrators::cetus::Venue` and
+   `blast_migrators::bluefin::Venue` (`schedule_witness`, then `apply_witness`). The vendor's venue is never listed
    here: it creates no vault.
 2. Each product admits its venues at notice zero: the launchpad's
    `launch_config` lists the two migrators venues, and the presale's
    `creation_policy` lists them and the vendor's `Venue`. Then set fees, Quote
    types, partners, the launchpad claim signer and allocation.
 3. Apply or cancel every outstanding zero-notice proposal, then raise every
-   notice: the vault's witness notice and each product configuration notice
+   notice: the vault's venue and issuer notices and each product configuration notice
    (48 hours for this rollout). Raising a notice does not rewrite older
    proposals. The vault's fee-split and Blast-share notices are compiled at
    48 hours and have no setter. `blast_core`'s treasury notice and each
    package's `PackageAdmin` upgrade notice start at 48 hours and need no raise.
 4. Unpause the vault (`blast_vault_package::unpause`), then the products
-   (`launch_config::unpause`, `creation_policy::unpause`). Each takes the core
+   (`launch_config::unpause`, `creation_policy::reopen`, which also clears the presale's
+   migration bit). Each takes the core
    `Treasury` and refuses while one of its notices, or the treasury's, is
    unguarded.
 
@@ -233,8 +235,24 @@ settings abort; makers can still cancel.
 4. **Vault, and 5. migrators.** Schedule both as described below. Pause the migration bit of the
    launchpad and the presale with `PauseAdmin` just before the vault commit, so nobody prepares a
    migration that cannot finish. Commit the vault, then the migrators, then switch clients to both new
-   IDs and clear the migration bits with `UnpauseAdmin`. The migrators have no pause bit of their own.
+   IDs and clear the migration bits with `UnpauseAdmin`: `launch_config::unpause` for the launchpad,
+   `creation_policy::reopen` for the presale, whose `unpause` refuses that bit. The migrators have no
+   pause bit of their own.
    An aborted migration reverts whole: the launch or sale stays as it was.
+
+6. **Settings the new code needs.** None of them blocks a migration while it waits.
+   - Right after the vault commit, `VenueAdmin` calls `blast_vault_package::separate_issuers` with the
+     launchpad's and the presale's `PackageWitness` types. Until then the first release's single list
+     answers for both roles.
+   - After the presale commit, `VenueAdmin` calls `creation_policy::set_venue_creates_vault` with `false`
+     for the Aftermath vendor's `Venue`. Its sale flow then leaves out `set_fee_split` and `set_partner`.
+   - The rewards backend switches to `schedule_proven_round` and its sum tree with the vault commit. A
+     round scheduled but not published before it must be scheduled again; published rounds keep paying.
+   - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
+     launchpad Quote with `allow_quote`. Check once that every Quote admitted earlier has a symbol of at
+     most 32 bytes.
+   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting, and
+     `blast_presale::retire_cancelled_supply` on cancelled presales.
 
 Steps 3 to 5 can share one notice. They change nothing for each other except vault before migrators.
 With the IDs of steps 1 and 2 taken as they commit, the whole release takes three notices, six days.
@@ -436,7 +454,9 @@ upgrade, or replace an on-chain package.
   sign, or is an object whose module calls `receive_credit`.
 - Before scheduling or applying a treasury destination, obtain proof of signing
   control over the exact address and network. Check it again before withdrawal.
-  The treasury accepts a nonzero address without a recipient handshake.
+  The new address must first sign `blast_treasury::accept_destination`. Core has no
+  version gate, so version 1 of `schedule_destination` stays callable and skips that
+  step: schedule only through the new core package ID.
 
 ## Release checks for the proposed launch recovery changes
 
