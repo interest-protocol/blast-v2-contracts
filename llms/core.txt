@@ -1294,12 +1294,13 @@ public fun withdraw_credit<Asset>(
     ctx: &mut TxContext,
 ): Coin<Asset>
 
-/// Redeems a credit sent to the object that owns `parent` and returns the coin to that object's
-/// module. Only a module that lends its object's UID can call this, so that module decides who may
-/// redeem and where the coin goes. Applies the checks of `withdraw_credit` to the parent's address.
+/// Redeems every credit in `receiving`, all sent to the object that owns `parent`, and returns their
+/// sum as one coin to that object's module; an empty vector returns a zero coin. Only a module that
+/// lends its object's UID can call this, so that module decides who may redeem and where the coin
+/// goes. Applies the checks of `withdraw_credit` once, to the parent's address.
 public fun receive_credit<Asset>(
     parent: &mut UID,
-    receiving: transfer::Receiving<PayoutCredit<Asset>>,
+    receiving: vector<transfer::Receiving<PayoutCredit<Asset>>>,
     deny_list: &deny_list::DenyList,
     ctx: &mut TxContext,
 ): Coin<Asset>

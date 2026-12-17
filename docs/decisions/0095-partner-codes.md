@@ -341,8 +341,9 @@ version 1 gave it, so their caps, proposals and payments keep working.
 must use the upgraded package ID. Naming a stranger's cap together with that stranger as holder
 passes. The holder can transfer or destroy the cap after confirming it.
 
-**Objects can be payees.** `receive_credit` lets the module that owns an object redeem credits sent
-to the object, under the same deny-list and pause checks, applied to the object's address. The chain
+**Objects can be payees.** `receive_credit` lets the module that owns an object redeem any number
+of credits sent to the object in one call, as one coin, under the same deny-list and pause checks,
+applied to the object's address. The chain
 cannot tell an object that implements this from one that does not, so every entry point that sets a
 payee carries the warning instead of a check.
 

@@ -103,23 +103,29 @@ public fun withdraw_credit<Asset>(
     deny_list: &DenyList,
     ctx: &mut TxContext,
 ): Coin<Asset> {
-    let owner = ctx.sender();
+    assert_can_receive<Asset>(ctx.sender(), deny_list, ctx);
 
-    self.redeem(owner, deny_list, ctx)
+    self.into_balance().into_coin(ctx)
 }
 
-/// Redeems a credit sent to the object that owns `parent` and returns the coin to that object's
-/// module. Only a module that lends its object's UID can call this, so that module decides who may
-/// redeem and where the coin goes. Applies the checks of `withdraw_credit` to the parent's address.
+/// Redeems every credit in `receiving`, all sent to the object that owns `parent`, and returns their
+/// sum as one coin to that object's module; an empty vector returns a zero coin. Only a module that
+/// lends its object's UID can call this, so that module decides who may redeem and where the coin
+/// goes. Applies the checks of `withdraw_credit` once, to the parent's address.
 public fun receive_credit<Asset>(
     parent: &mut UID,
-    receiving: Receiving<PayoutCredit<Asset>>,
+    receiving: vector<Receiving<PayoutCredit<Asset>>>,
     deny_list: &DenyList,
     ctx: &mut TxContext,
 ): Coin<Asset> {
-    let owner = parent.to_address();
+    assert_can_receive<Asset>(parent.to_address(), deny_list, ctx);
 
-    transfer::receive(parent, receiving).redeem(owner, deny_list, ctx)
+    receiving
+        .fold!(balance::zero<Asset>(), |mut total, credit| {
+            total.join(transfer::receive(parent, credit).into_balance());
+            total
+        })
+        .into_coin(ctx)
 }
 
 /// `pay` for an asset whose issuer may deny the recipient: sends the share as a `PayoutCredit`
@@ -395,16 +401,12 @@ public fun is_cap_ready(self: &Partner, clock: &Clock): bool {
 
 // === Private Functions ===
 
-/// Releases a credit's balance as a coin once `owner` may receive the asset. The check precedes the
-/// release because a later command may spend the coin without sending it to the owner. It includes
-/// the legacy list for coins whose issuers have yet to migrate their deny cap.
+/// Aborts unless `owner` may receive the asset. Runs before a credit is released because a later
+/// command may spend the coin without sending it to the owner. The deprecated
+/// `coin::deny_list_contains` stays: it alone reads the legacy list, which still holds the
+/// restrictions of coins whose issuers have yet to migrate their deny cap.
 #[allow(deprecated_usage)]
-fun redeem<Asset>(
-    self: PayoutCredit<Asset>,
-    owner: address,
-    deny_list: &DenyList,
-    ctx: &mut TxContext,
-): Coin<Asset> {
+fun assert_can_receive<Asset>(owner: address, deny_list: &DenyList, ctx: &TxContext) {
     assert!(
         !coin::deny_list_contains<Asset>(deny_list, owner)
             && !coin::deny_list_v2_contains_next_epoch<Asset>(deny_list, owner)
@@ -413,11 +415,13 @@ fun redeem<Asset>(
             && !coin::deny_list_v2_is_global_pause_enabled_current_epoch<Asset>(deny_list, ctx),
         blast_partners::errors::withdrawal_restricted!(),
     );
+}
 
+fun into_balance<Asset>(self: PayoutCredit<Asset>): Balance<Asset> {
     let PayoutCredit { id, balance } = self;
     id.delete();
 
-    balance.into_coin(ctx)
+    balance
 }
 
 /// A partner with `share_bps` applied at once under the fixed delay and no managing cap yet.
@@ -573,7 +577,7 @@ const BASIS_POINTS: u64 = 10_000;
 use blast_admin::{blast_acl::AdminWitness, delayed::{Self, Delayed, Proposal}};
 
 use sui::{
-    balance::Balance,
+    balance::{Self, Balance},
     clock::Clock,
     coin::{Self, Coin},
     deny_list::DenyList,
