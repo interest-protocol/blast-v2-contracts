@@ -36,6 +36,12 @@ macro public(package) fun max_asset_decimals(): u8 {
     18
 }
 
+/// Highest price a venue accepts on a limit order. Venue order keys reserve the
+/// top bit of a `u64`, so an order priced at 2^63 or above is never placeable.
+macro public(package) fun max_limit_price(): u64 {
+    9_223_372_036_854_775_807
+}
+
 /// Maximum orders per atomic mint or redemption.
 macro public(package) fun max_active_orders(): u64 {
     16

@@ -219,6 +219,11 @@ public fun deposit(self: &mut Venue, amount: u64) { self.equity = self.equity + 
 
 public fun withdraw(self: &mut Venue, amount: u64) { self.equity = self.equity - amount; }
 
+/// Whether an order in this direction sells base: opening a short, or closing a long.
+public fun is_ask(self: &Venue, increase: bool): bool {
+    increase == (self.side == policy::short())
+}
+
 /// Fills a whole-lot order at the oracle plus adverse slippage, charging the taker fee.
 ///
 /// Returns the execution price the adapter proves against the oracle and the
@@ -232,14 +237,14 @@ public fun fill(self: &mut Venue, base: u64, increase: bool): (u64, u64, u64) {
 
     self.equity = self.equity - adverse - fee;
     self.base = if (increase) { self.base + filled } else { self.base - filled };
-    let opens = increase == (self.side == policy::long());
-    let executed = if (opens) {
+    let is_bid = !self.is_ask(increase);
+    let executed = if (is_bid) {
         self.base_price.mul_div(BPS + self.slippage_bps, BPS)
     } else {
         self.base_price.mul_div(BPS - self.slippage_bps, BPS)
     };
 
-    let price_bps = if (opens) { BPS + self.slippage_bps } else { BPS - self.slippage_bps };
+    let price_bps = if (is_bid) { BPS + self.slippage_bps } else { BPS - self.slippage_bps };
     let quote = (filled as u256) * (self.base_price as u256) * (COLLATERAL_UNIT as u256) * (price_bps as u256);
     let denominator = (BASE_UNIT as u256) * (self.collateral_price as u256) * (BPS as u256);
     let actual_notional = quote.div_ceil(denominator) as u64;
@@ -348,7 +353,7 @@ public fun activate(self: Issued, seed: u64, seed_reserve: u64): Vault {
 
     while (remaining > 0) {
         let (executed, filled, actual_notional) = venue.fill(remaining.min(max_order_base), true);
-        issuance.seed_execution_bound().assert_execution(seed_position.base_price(), executed);
+        issuance.seed_execution_bound().assert_order_execution(seed_position.base_price(), executed, venue.is_ask(true));
         issuance.assert_seed_order_notional_allowed(actual_notional);
         remaining = remaining - filled;
     };
@@ -395,7 +400,7 @@ public fun mint(self: &mut Vault, deposit: u64, minimum_shares: u64): u64 {
         assert!(orders < MAX_ORDERS, EOrderLimitExceeded);
         let order = remaining.min(cap_base);
         let (executed, filled, actual_notional) = self.venue.fill(order, true);
-        self.state.execution_bound().assert_execution(base_price, executed);
+        self.state.execution_bound().assert_order_execution(base_price, executed, self.venue.is_ask(true));
         self
             .state
             .assert_order_notional_allowed(actual_notional, filled, self.venue.lot_size, false);
@@ -435,7 +440,7 @@ public fun redeem(self: &mut Vault, shares: u64, minimum_output: u64): u64 {
         assert!(orders < MAX_ORDERS, EOrderLimitExceeded);
         let order = remaining.min(cap_base);
         let (executed, filled, actual_notional) = self.venue.fill(order, false);
-        self.state.execution_bound().assert_execution(base_price, executed);
+        self.state.execution_bound().assert_order_execution(base_price, executed, self.venue.is_ask(false));
         self.state.assert_order_notional_allowed(actual_notional, filled, self.venue.lot_size, true);
         remaining = remaining - filled;
         orders = orders + 1;
@@ -476,7 +481,7 @@ public fun rebalance(self: &mut Vault): u64 {
         let order = self.state.next_rebalance_order(&plan);
         if (order.order_base() == 0) break;
         let (executed, filled, actual_notional) = self.venue.fill(order.order_base(), order.is_increase());
-        order.bound().assert_execution(base_price, executed);
+        order.bound().assert_order_execution(base_price, executed, self.venue.is_ask(order.is_increase()));
         self.state.assert_order_notional_allowed(actual_notional, filled, self.venue.lot_size, !order.is_increase());
         self.state.accept_rebalance_fill(&mut plan, order, self.venue.observe(), filled, now_at_ms);
         orders = orders + 1;
@@ -557,7 +562,7 @@ public fun unwind(self: &mut Vault, max_orders: u64): u64 {
         let order = self.venue.base.min(max_order_base);
         let (executed, filled, actual_notional) = self.venue.fill(order, false);
         self.state.assert_order_notional_allowed(actual_notional, filled, self.venue.lot_size, true);
-        bound.assert_execution(base_price, executed);
+        bound.assert_order_execution(base_price, executed, self.venue.is_ask(false));
         orders = orders + 1;
     };
     self.last_orders = orders;

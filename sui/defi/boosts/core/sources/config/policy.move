@@ -279,8 +279,9 @@ public fun slippage_bps(self: &ExecutionBound): u64 {
 /// then rounded to a multiple of `tick_size` back toward the reference.
 ///
 /// A coarse tick may improve the price beyond the opposite edge. Never
-/// cross the adverse edge or send a zero bid. A bid above the integer range
-/// uses the largest representable multiple of the tick.
+/// cross the adverse edge or send a zero bid. Venues place prices strictly
+/// between 0 and 2^63: a bid above that range uses the largest tick multiple
+/// inside it, and an ask at or above 2^63 aborts with `arithmetic_overflow`.
 public fun limit_price(
     self: &ExecutionBound,
     reference_price: u64,
@@ -300,10 +301,10 @@ public fun limit_price(
         (reference * (denominator - slippage)).div_ceil(denominator).div_ceil(tick) * tick
     } else {
         (reference * (denominator + slippage) / denominator)
-            .min(std::u64::max_value!() as u128) / tick * tick
+            .min(constants::max_limit_price!() as u128) / tick * tick
     };
     assert!(
-        limit <= std::u64::max_value!() as u128,
+        limit <= constants::max_limit_price!() as u128,
         blast_boosts_core::errors::arithmetic_overflow!()
     );
     assert!(
@@ -315,33 +316,40 @@ public fun limit_price(
 }
 
 /// Proves the adverse edge for a directed fill. Price improvement is unlimited.
+/// A zero executed price aborts with `invalid_price` in either direction.
 public fun assert_order_execution(
     self: &ExecutionBound,
     reference_price: u64,
     executed_price: u64,
     is_ask: bool,
 ) {
+    assert!(executed_price > 0, blast_boosts_core::errors::invalid_price!());
     let adverse_price = if (is_ask) {
         executed_price.min(reference_price)
     } else {
         executed_price.max(reference_price)
     };
     self.assert_execution(reference_price, adverse_price);
-    assert!(executed_price > 0, blast_boosts_core::errors::invalid_price!());
 }
+
+// === Package Functions ===
 
 /// Rejects a price outside this bound of the reference; a zero reference
 /// price aborts first. Inclusive:
 /// `|executed_price - reference_price| * 10_000 <= slippage_bps * reference_price`.
-public fun assert_execution(self: &ExecutionBound, reference_price: u64, executed_price: u64) {
+/// Symmetric, so it also refuses improvement past the band. Adapters prove
+/// fills with the directed `assert_order_execution` instead.
+public(package) fun assert_execution(
+    self: &ExecutionBound,
+    reference_price: u64,
+    executed_price: u64
+) {
     assert!(reference_price > 0, blast_boosts_core::errors::invalid_price!());
     assert!(
         is_within_relative_tolerance(self.slippage_bps, reference_price, executed_price),
         blast_boosts_core::errors::execution_outside_max_slippage!(),
     );
 }
-
-// === Package Functions ===
 
 /// Configuration budget at the hard cap, assuming fully realized and allocated
 /// equity and no reserve credit. Charge full-notional emergency execution costs,

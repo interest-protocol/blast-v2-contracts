@@ -60,7 +60,7 @@ fun stopping_after_two_partial_recovery_sessions_cannot_mint_shares() {
     vault.venue_mut().deposit(50_000);
     2u64.do!(|_| {
         let (executed, filled, _) = vault.venue_mut().fill(remaining, true);
-        vault.state().execution_bound().assert_execution(price, executed);
+        vault.state().execution_bound().assert_order_execution(price, executed, vault.venue().is_ask(true));
         remaining = remaining - filled;
     });
     assert!(remaining > 0);

@@ -216,7 +216,6 @@ actual_policy_public="$(
 )"
 expected_policy_public="$(printf '%s\n' \
   assert_order_execution \
-  assert_execution \
   limit_price \
   long \
   new_price_policy \

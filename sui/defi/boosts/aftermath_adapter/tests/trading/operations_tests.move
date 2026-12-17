@@ -2487,7 +2487,7 @@ fun completed_rebalance_changes_only_holder_equity_and_the_accepted_checkpoint()
     let base = order.order_base();
     assert_eq!(base, 238_095);
     assert!(!order.is_increase() && order.is_emergency());
-    order.bound().assert_execution(PRICE, PRICE);
+    order.bound().assert_order_execution(PRICE, PRICE, true);
     let after = observation::new_position(
         999,
         2_761_905,
@@ -3245,7 +3245,7 @@ fun completed_mint_returns_native_shares_and_updates_the_same_treasury_supply() 
     assert_eq!(lot, LOT_SIZE);
     assert_eq!(vault.state().side(), policy::long());
     assert!(vault.max_order_notional_for_testing() > 0);
-    vault.state().execution_bound().assert_execution(PRICE, PRICE);
+    vault.state().execution_bound().assert_order_execution(PRICE, PRICE, false);
     let after = observation::new_position(
         1_998,
         3_798 * BASE_PER_NOTIONAL,
