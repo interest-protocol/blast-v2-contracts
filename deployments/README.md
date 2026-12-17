@@ -198,6 +198,16 @@ Boosts also links partners, core and admin. Publish its fresh adapter after step
 new partners and core IDs. Published earlier, it would keep calling version 1 of both until its own
 next upgrade. Nothing in this stack depends on Boosts.
 
+The OTC package (`sui/utilities/otc`, ADR 0145) links core and admin, and partners and vesting through
+core. It reads core's `Treasury` for the fee destination and takes the core `FeeAdmin` and
+`ListingAdmin` roles. The repository holds no publication record for it. Publish it after step 2 as well,
+so it binds the new core. A copy that binds core version 1 keeps working through every step, because core
+keeps its original types and has no version gate; it moves to the new core only with its own upgrade.
+Two things differ from the launch packages. Its UpgradeCap goes straight to the Blast multisig, with no
+notice and no veto. Its shared `Policy` holds its own generation instead of a `PackageVersion`, so an OTC
+release that changes its compiled generation needs its own transition call, or creation, fills and
+settings abort; makers can still cancel.
+
 ### Steps
 
 0. **Grant the missing roles.** Root grants `blast_admin::package_admin::UpgradeAdmin<OTW>` for each
@@ -295,7 +305,8 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   always asks for the live counter plus one. Schedule the repair at once: the upgrade calls are not
   version-gated, but the repair waits the full notice.
 
-The Boosts adapter is not covered. It activates a new generation in a separate call that checks its own
+OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
+activates a new generation in a separate call that checks its own
 compiled value, so a wrong build leaves the old version serving.
 
 ## Moving an authority
