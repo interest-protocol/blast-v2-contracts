@@ -15,9 +15,12 @@ Every record must contain at least:
   and its `SuperAdminCap`; each `AdminCap` granted with its holder and roles;
 - constructor/init parameters and post-deploy verification results;
 - for `blast_admin`, the `sourceDigest` printed by
-  `scripts/source_digest.sh` in the admin package at the published commit, beside the
-  package's `packageId`; its boundary gate refuses a `Published.toml` entry that
-  no record carries or whose recorded digest differs from the current source.
+  `scripts/source_digest.sh` in the admin package at the published commit, and the
+  `codeDigest` printed by `scripts/source_digest.sh --code`, beside the package's
+  `packageId`; its boundary gate refuses a `Published.toml` entry that no record
+  carries or whose recorded digests both differ from the current source. The
+  `codeDigest` ignores whole-line comments, so a wrong comment can be corrected
+  while the deployed bytecode stays bound.
 
 Raw simulator or broadcast output stays generated and ignored. Public
 normalized records must not contain secrets.
@@ -144,18 +147,210 @@ reductions wait the old notice.
   version-gated vault functions, so after `commit_upgrade_and_advance` on the
   vault, migration and fee collection abort until the relink lands. The relink
   is a normal migrators release: a compatible upgrade that rebinds the vault
-  address and bumps `constants::version`. Prepare, review and schedule both
-  upgrades together, then execute the vault upgrade and the migrators upgrade
-  back to back.
+  address and bumps `constants::version`. Its digest covers the new vault's
+  package ID, which exists only after the vault upgrade executes. To execute both
+  back to back, fix that ID in advance and schedule both together; see
+  [Closing the gap between vault and migrators](#closing-the-gap-between-vault-and-migrators).
 - A migrators (DEX bump), product or vendor release forces no other package to
   relink: products and venues meet only through the `Migration` passed in the
   PTB.
 - Every release bumps the package's `constants::version`;
-  `commit_upgrade_and_advance` advances the stored version in the same call.
+  `commit_upgrade_and_advance` advances the stored version in the same call and
+  never reads the new bytecode. Run the [release version check](#release-version-check)
+  before and after scheduling.
 - The shared UpgradeCap manager can destroy an enrolled cap after its
   immutability request matures. The vault uses its own witness and live
   `PackageVersion` to destroy its cap through its PackageAdmin (see
   [Vault immutability](#vault-immutability)).
+
+## Upgrading the live launch stack
+
+This is the order for releasing the audited partners, core, vault, launchpad, presale and
+migrators over the 2026-11-06 publication. `blast_admin` stays at its published version: no step
+upgrades it. State below was read from mainnet on 2026-12-17; read it again before each step.
+
+- Every package is at native version 1. Vault, launchpad, presale and migrators have a live counter
+  of 1, nothing paused, a 48-hour notice, and no pending action.
+- No admin cap holds `UpgradeAdmin` or `CancelAdmin` for those four packages, so nobody can
+  schedule their upgrades yet.
+- The UpgradeCap manager holds the partners, core, admin and vendor caps. Only its ManagerCap, at the
+  Blast multisig, requests or cancels, so these upgrades have no independent veto.
+
+### Why the order is fixed
+
+A package calls the exact dependency version it was built against, and its upgrade digest covers
+those package IDs. Sui's digest hashes each module with each dependency ID, so a release cannot be
+scheduled before the IDs it links are known, and an upgrade's package ID is known only once its
+transaction is fixed. Each group below therefore starts its 48 hours after the previous one commits,
+except where the next section fixes an ID in advance.
+
+| Step | Upgrade | Authority and notice | Must link | Breaks until a later step |
+| --- | --- | --- | --- | --- |
+| 0 | none: grant roles | root (`SuperAdminCap`), immediate | none | nothing |
+| 1 | `blast_partners` | ManagerCap, 48 hours fixed, then anyone executes | admin | nothing: consumers keep calling partners version 1 |
+| 2 | `blast_core` | ManagerCap, 48 hours fixed, then anyone executes | admin, partners from step 1, vesting | nothing: core has no version gate, and products keep calling core version 1 |
+| 3 | `blast_fun`, `blast_presale`, in any order | each PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | admin, partners from step 1, core from step 2, vesting | clients that still call the old package ID: every gated call aborts with `EVersionMismatch` (9) |
+| 4 | `blast_vault` | its PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | admin, partners from step 1, core from step 2, vesting | migrators version 1: migration, fee collection, fee-split application, buyback and auto-LP abort until step 5 |
+| 5 | `blast_migrators` | its PackageAdmin: `UpgradeAdmin<OTW>`, 48 hours | admin, partners from step 1, core from step 2, vesting, **vault from step 4**, the reviewed Cetus and Bluefin versions | closes the gap from step 4 |
+| 6 | vendor `blast_aftermath_dao_presale`, only if its source changed | ManagerCap, 48 hours fixed | admin, partners from step 1, core from step 2 | nothing |
+
+Boosts also links partners, core and admin. Publish its fresh adapter after step 2, so it binds the
+new partners and core IDs. Published earlier, it would keep calling version 1 of both until its own
+next upgrade. Nothing in this stack depends on Boosts.
+
+The OTC package (`sui/utilities/otc`, ADR 0145) links core and admin, and partners and vesting through
+core. It reads core's `Treasury` for the fee destination and takes the core `FeeAdmin` and
+`ListingAdmin` roles. The repository holds no publication record for it. Publish it after step 2 as well,
+so it binds the new core. A copy that binds core version 1 keeps working through every step, because core
+keeps its original types and has no version gate; it moves to the new core only with its own upgrade.
+Two things differ from the launch packages. Its UpgradeCap goes straight to the Blast multisig, with no
+notice and no veto. Its shared `Policy` holds its own generation instead of a `PackageVersion`, so an OTC
+release that changes its compiled generation needs its own transition call, or creation, fills and
+settings abort; makers can still cancel.
+
+### Steps
+
+0. **Grant the missing roles.** Root grants `blast_admin::package_admin::UpgradeAdmin<OTW>` for each
+   of the four packages to an admin cap held by the release signers, and `CancelAdmin<OTW>` to a cap
+   held by a *different* signer set, so a scheduled upgrade has an independent veto. The OTW types
+   are `blast_vault_package::BLAST_VAULT_PACKAGE`, `blast_fun::BLAST_FUN`,
+   `blast_presale_package::BLAST_PRESALE_PACKAGE` and `blast_migrators::BLAST_MIGRATORS`, each under
+   its original package ID. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
+   holder first (see [Moving an authority](#moving-an-authority)).
+1. **Partners.** Build, and call `blast_upgrade_cap_manager::request_upgrade` with its UpgradeCap ID
+   and the exact digest. After 48 hours execute `authorize_upgrade`, the native upgrade and
+   `commit_upgrade` in one transaction. Put the new ID in `published-at` of
+   `sui/launch/partners/Published.toml`, keep `original-id`, and commit it. Then point the admin
+   console, the SDK and every script at the new partners package ID: version 1 of `register` and
+   `schedule_cap` stays callable and skips the cap confirmation. The three live partners need no
+   migration. Check that each one's share, recipient and cap read the same as before, and that
+   `cap_nomination` exists in the new package.
+2. **Core.** Rebuild core against the committed partners ID, and repeat the same manager steps. Check
+   that the build links the partners ID from step 1. Update its `Published.toml`.
+3. **Launchpad and presale.** Rebuild both, run the release version check, and schedule each digest.
+   Prepare the client release that calls the new IDs, to go live with the commits. After the notice, one transaction signs in, calls `authorize_upgrade`, upgrades, and calls
+   `commit_upgrade_and_advance`.
+4. **Vault, and 5. migrators.** Schedule both as described below. Pause the migration bit of the
+   launchpad and the presale with `PauseAdmin` just before the vault commit, so nobody prepares a
+   migration that cannot finish. Commit the vault, then the migrators, then switch clients to both new
+   IDs and clear the migration bits with `UnpauseAdmin`. The migrators have no pause bit of their own.
+   An aborted migration reverts whole: the launch or sale stays as it was.
+
+Steps 3 to 5 can share one notice. They change nothing for each other except vault before migrators.
+With the IDs of steps 1 and 2 taken as they commit, the whole release takes three notices, six days.
+Fixing the partners and core IDs in advance the same way would shorten it, but each ID that does not come
+true invalidates every digest built on it, and nothing breaks while those two wait.
+
+### Closing the gap between vault and migrators
+
+Scheduling the migrators only after the vault commits would stop migrations and fee collection for
+the full 48 hours. Fix the vault's next package ID instead:
+
+1. Reserve an AdminCap with `UpgradeAdmin` for the vault and a gas coin, at the sending address, for
+   this one transaction. Any other use changes their object versions and the ID.
+2. Once the vault digest is scheduled, build the vault's complete upgrade transaction with that cap and
+   coin, no expiration, and a gas price with headroom over the reference price. Keep its exact bytes
+   and do not sign yet. A package ID follows from the transaction digest alone:
+   `python3 scripts/check_release_version.py package-id <transaction digest>` prints it. The package must be
+   the first object the transaction creates, so create nothing before the upgrade command. Before the
+   notice ends a dry run stops at `authorize_upgrade`; run one once the notice has passed, and compare.
+3. Compute the migrators digest with that ID and schedule it:
+   `python3 scripts/check_release_version.py upgrade migrators --relink <live vault ID>=<next vault ID>`.
+4. When both notices have passed, sign and execute the stored vault bytes. Confirm the created package ID
+   is the predicted one, commit it to the vault's `Published.toml`, and run
+   `check_release_version.py upgrade migrators --scheduled`, which rebuilds against the live vault and
+   compares the digest. Then execute the migrators upgrade.
+
+If the stored transaction can no longer execute, do not commit the vault with another one: its ID
+would differ and the migrators digest would be useless. Build a new transaction, reschedule the
+migrators against its ID, and wait its notice with the vault still at its old version.
+
+### After each commit
+
+- Run `sui client verify-source` on the new package, and read its linkage: every Blast dependency must
+  be the ID this release intended.
+- Read the PackageVersion: it must equal the version the new bytecode compiles.
+- Call one gated function through the new ID and one through the old: the first succeeds, the second
+  aborts with code 9.
+- Record the digest, transaction, package ID, linkage and counter in a new deployment record.
+
+## Release version check
+
+`commit_upgrade_and_advance` adds one to the shared counter without reading the bytecode it commits,
+and `wrap` starts the counter at 1. Every gated call compares that counter with the
+`constants::version!()` compiled into it. A release that compiles the wrong number closes every gated
+call in the old and the new bytecode, exits included, until a repair waits the whole notice. Nothing
+on chain can refuse it, so the release does:
+
+```
+python3 scripts/check_release_version.py upgrade <package>               # before scheduling
+python3 scripts/check_release_version.py upgrade <package> --scheduled   # after scheduling, and again before the commit
+python3 scripts/check_release_version.py publish <package>               # before a fresh publish
+python3 scripts/check_release_version.py wrap <package> --package-id <id> --upgrade-cap <id> --publication <id>
+```
+
+`<package>` is `launchpad`, `presale`, `vault`, `migrators` or `blast_sui`. The script builds the
+checked-out source, reads the constant at every version gate of the bytecode, and reads the live
+counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
+
+- **No pass, no schedule.** Whoever schedules, and whoever holds the veto, each run it on the reviewed
+  commit. A veto holder who sees a failure cancels.
+- **Run it again before the commit.** Another upgrade that landed meanwhile moved the counter.
+- **Schedule the digest it prints**, and compare the dependency IDs it prints with the step's table.
+- **A fresh publication compiles version 1.** The launch packages compile 2 today, for the upgrade of the
+  live lineage. Set them to 1 before publishing a new lineage.
+- **Repair rule.** A repair compiles the *next* value of the live counter, not the value the broken
+  release missed. If a release that still compiled 1 moved the counter from 1 to 2, a repair compiling 2
+  commits at 3 and stays closed; the repair must compile 3. The script applies this rule, since it
+  always asks for the live counter plus one. Schedule the repair at once: the upgrade calls are not
+  version-gated, but the repair waits the full notice.
+
+OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
+activates a new generation in a separate call that checks its own
+compiled value, so a wrong build leaves the old version serving.
+
+## Moving an authority
+
+Three transfers take effect in one step, with no acceptance by the recipient:
+`blast_upgrade_cap_manager::transfer_cap` for the ManagerCap, a transfer of an `AdminCap`, and
+`blast_acl::grant_admin`, which sends a new one. A ManagerCap sent to a wrong address is lost for good,
+and with it every upgrade, cancellation and immutability request for admin, partners, core and the
+vendor. Only root is handed over in two steps.
+
+1. **Prove the recipient first.** Agree the address over a second channel. Have the recipient sign a fresh
+   challenge with it, or send a small transaction from it that you can read on chain. For a multisig,
+   collect the threshold of signatures, not one member's.
+2. **Copy the address from that proof**, never from a chat message, and have a second signer compare every
+   character in the transaction to be signed.
+3. **Dry-run the transfer** and read the new owner in its effects. Then execute, and read the object's owner
+   on chain before you revoke or retire anything.
+4. **Move an AdminCap by replacing it.** Grant a new cap to the proven address, grant its roles, have the
+   holder sign in once, then revoke the old one. A wrong grant can be revoked; a wrong transfer cannot be
+   called back, though root can still revoke the cap.
+5. **Never freeze, share or wrap an AdminCap.** It has `store`, and `sign_in` checks the cap, not the sender.
+   Anyone could pass a frozen cap and use every role it holds. If it happens, root revokes the cap at once.
+6. **Keep the root cap in a multisig**, separate from the signers who hold day-to-day roles. Root grants any
+   role immediately, and nothing recovers a lost root. Where the ManagerCap and root sit at one address, as
+   on mainnet today, that address is one point of failure for both; prefer separate multisigs.
+
+## Before wrapping a package
+
+`wrap` is one-way: it seals the UpgradeCap and the Publisher for good. It checks the cap's package and its
+version, not its policy, and it cannot check the witness.
+
+1. Run `check_release_version.py wrap`. It refuses a narrowed cap, a used cap, a foreign publication, or
+   published bytecode that does not compile version 1.
+2. Confirm in the source that the package itself constructs the `PackageWitness` the Publication names. A
+   witness nobody can construct means the package can never be unpaused, use its Publisher, or be made
+   immutable.
+3. Wrap in the transaction right after publication. Do not upgrade the raw cap first.
+
+## After making a package immutable
+
+Never schedule or apply an upgrade-delay change for that package again. The scheduler still accepts one
+after its cap is destroyed, and while a zero delay is applied every `unpause` aborts, so a paused package
+would stay paused. Before destroying the cap, confirm the applied notice is nonzero and no delay change is
+pending. Destroy it, then revoke `UpgradeAdmin` for that package from every cap.
 
 ## Boosts adapter upgrades
 
@@ -229,14 +424,16 @@ upgrade, or replace an on-chain package.
   initialization. Check the native cap's package, initial version and compatible
   policy before wrapping. Keep a nonzero upgrade notice and confirm no pending
   reduction before releasing deposits or retiring authority.
-- Rehearse the exact next compiled version against the version advanced by
-  commit. Disclose the controlling multisigs and upgrade notice before issuance.
+- Run the [release version check](#release-version-check) on the exact release
+  source. Disclose the controlling multisigs and upgrade notice before issuance.
 - When destroying a managed cap, revoke the corresponding upgrade grant and
   test pause release. Keep the delay guarded even after destruction. The shared
   scheduler can still accept delay changes for a capless slot.
-- Confirm the partner company's control of the typed `PartnerCap` and receive
-  signed approval of its payout destination before registration or a change.
-  Recheck the applied values before product admission.
+- Agree the cap ID, the address that holds it and the payout destination with
+  the partner company over a trusted channel before nominating. Its
+  `confirm_cap` then proves the cap. Check the applied cap, the recipient and
+  the share before product admission, and confirm that the payout address can
+  sign, or is an object whose module calls `receive_credit`.
 - Before scheduling or applying a treasury destination, obtain proof of signing
   control over the exact address and network. Check it again before withdrawal.
   The treasury accepts a nonzero address without a recipient handshake.
@@ -247,14 +444,14 @@ upgrade, or replace an on-chain package.
    Reconcile the live native UpgradeCaps, pending digests, operational versions,
    pause masks and dependency IDs against the records before scheduling anything.
    Reject any artifact whose guarded version will differ from the committed version
-   after the upgrade. Rebuild and re-review if another upgrade lands first.
+   after the upgrade; `check_release_version.py` does this. Rebuild and re-review if
+   another upgrade lands first.
 2. For a fresh publication start with version one. Keep the publisher under approved
    custody. Wrap the pristine cap immediately with its matching Publication.
    Verify the shared admin, version and native cap ID before admission. Do not upgrade
    a raw cap between publishing and wrapping. Quarantine a mismatched lineage.
-3. For an existing lineage pause affected paths, upgrade partners before core, then
-   relink the vault and both products against the reviewed dependencies. Relink the
-   migrators to that vault and the verified venue packages. Recheck all package
+3. For an existing lineage follow [the live upgrade order](#upgrading-the-live-launch-stack):
+   partners, core, then the products, vault and migrators. Recheck all package
    versions and active linkage before unpausing. Keep original type addresses.
    Never reuse pre-review upgrade bytes or a pending digest built for earlier code.
 4. Require the fork checks in [ADR 0143](../docs/decisions/0143-launch-recovery-and-payouts.md).
@@ -265,8 +462,10 @@ upgrade, or replace an on-chain package.
    entries and update admin clients to pass the matching Currency to `allow_quote`.
    Confirm there are no abandoned legacy reservations. A missing pair marker
    blocks ticket reissue and leaves normal migration unchanged.
-6. Before partner registration, cap scheduling and application run
+6. Before partner registration or a cap nomination run
    `python3 scripts/check_partner_cap.py <cap_id> <expected_owner>` with Python 3.11+
-   using the managing address agreed independently with the partner. Check the ID
-   against the actual transaction or pending proposal. This reads mainnet and
-   rejects wrapped caps. Recheck after settlement because ownership can change.
+   using the managing address agreed independently with the partner, and pass that
+   address as the holder. Call the upgraded partners package ID; version 1 binds a cap
+   without confirmation. The holder then calls `confirm_cap`. The script reads mainnet
+   and rejects wrapped caps. Recheck ownership before applying a replacement, since a
+   cap can move after its confirmation.

@@ -96,7 +96,7 @@ records below it decide what 0137 does not restate.
 | [0091](0091-fee-split-buyback-and-burn.md) | A burn part in the LP-fee split, bought back by a buyback administrator | **accepted; amended by 0100; amended in place 2026-10-27: buybacks spend an administrator-chosen amount** |
 | [0092](0092-creator-picks-the-virtual-quote.md) | The creator picks the virtual Quote reserve; launch config only admits Quotes | **accepted** |
 | [0093](0093-optional-opening-round.md) | An optional opening round replaces purchase protection | **accepted** |
-| [0095](0095-partner-codes.md) | Partner codes in one immutable package: a share of Blast's fee paid to the named partner on every trade, with a forced seven-day delay on Blast's powers | accepted; amended by 0098, 0106, 0134, and 0137 |
+| [0095](0095-partner-codes.md) | Partner codes in one shared package: a share of Blast's fee paid to the named partner on every trade, with a forced seven-day delay on Blast's powers | accepted; amended 2026-12-17 (audit) and by 0098, 0106, 0134, and 0137 |
 | [0097](0097-one-singleton-acl-with-typed-roles.md) | One singleton ACL with typed roles | **accepted; amended in place 2026-10-02: Publisher read, witness-seeded versions, publication-record gate; amended by 0137** |
 | [0098](0098-launch-creation-fee-and-partners.md) | One partner per launch shares the launch's creation, curve, and one-time Meme/Quote migration fees | **accepted; amended by 0105 and 0137** |
 | [0099](0099-standalone-overflow-presale.md) | Standalone overflow presales with per-sale caps, proportional fills, LP-gated claims, and refund liveness | **accepted; amended by 0102, 0104, 0110, and 0137** |

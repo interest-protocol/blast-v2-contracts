@@ -11,9 +11,9 @@
 /// UpgradeCap, and the cap acts only through a scheduled upgrade or the one terminal
 /// `make_immutable`. Each role is generic over the package's OTW, so the ACL stores
 /// `UpgradeAdmin<A>` and `UpgradeAdmin<B>` as distinct grants and one package's administrator
-/// never reaches another's PackageAdmin. This package is immutable: no consumer bytecode version
-/// gates these calls, and a consumer whose new bytecode compiles the wrong version can still
-/// schedule a repair.
+/// never reaches another's PackageAdmin. This package is upgradeable under the UpgradeCap manager's
+/// 48-hour notice. No version gates these calls, so superseded entries stay callable, and a consumer
+/// whose new bytecode compiles the wrong version can still schedule a repair.
 module blast_admin::package_admin;
 
 // === Constants ===

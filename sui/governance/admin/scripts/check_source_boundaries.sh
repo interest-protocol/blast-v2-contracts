@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Mechanical boundary gate for the immutable shared administration package.
+# Mechanical boundary gate for the shared administration package. It is upgradeable today: the
+# UpgradeCap manager holds its compatible cap under a 48-hour notice, and immutability is deferred.
+# No call checks a version, so every published entry stays callable after an upgrade. The gate
+# therefore holds the source to what an immutable package needs: no release may rely on an upgrade.
 set -euo pipefail
 
 # Pipe consumers must read to EOF so a match cannot SIGPIPE the producer.
@@ -87,16 +90,19 @@ if grep -qE '^\[dev-dependencies(\]|[.])' "$package_dir/Move.toml"; then
   fail "blast_admin may not add dev-only dependencies."
 fi
 
-# An immutable package is published once per lineage: every Published.toml entry must name a
-# deployment record whose recorded source digest is this source, or the entry is stale.
+# The deployed source is frozen until a reviewed upgrade replaces its record: every Published.toml
+# entry must name a deployment record whose recorded digest is this source, or the entry is stale. A
+# record that also carries a codeDigest admits corrected comments, which cannot change the bytecode.
 published_manifest="$package_dir/Published.toml"
 deployments_dir="${BLAST_DEPLOYMENTS_DIR:-$package_dir/../../../deployments}"
 if [[ -f "$published_manifest" ]]; then
   source_digest="$(bash "$(dirname "${BASH_SOURCE[0]}")/source_digest.sh" "$package_dir")"
-  python3 - "$published_manifest" "$deployments_dir" "$source_digest" <<'PY' || exit 1
+  code_digest="$(bash "$(dirname "${BASH_SOURCE[0]}")/source_digest.sh" --code "$package_dir")"
+  python3 - "$published_manifest" "$deployments_dir" "$source_digest" "$code_digest" <<'PY' || exit 1
 import json, pathlib, sys
 
-manifest, deployments, digest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+manifest, deployments = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+digest, code_digest = sys.argv[3:]
 
 environment, entries = None, []
 for line in manifest.read_text().splitlines():
@@ -134,11 +140,12 @@ for environment, address in entries:
             "(deployments/README.md) or remove the stale entry."
         )
     digests = {package["sourceDigest"] for package in recorded}
-    if digests != {digest}:
+    code_digests = {package.get("codeDigest") for package in recorded}
+    if digests != {digest} and code_digests != {code_digest}:
         sys.exit(
             f"Published.toml names {address} on {environment}, whose recorded sourceDigest "
-            f"{sorted(map(str, digests))} is not this source's {digest}; an immutable package cannot be "
-            "upgraded, so remove the stale entry and publish a new lineage."
+            f"{sorted(map(str, digests))} is not this source's {digest}; restore the "
+            "published source, or record the reviewed upgrade that replaced it."
         )
 PY
 fi
@@ -296,7 +303,7 @@ expect_delayed_surface() {
   expected="$(printf '%s\n' "$@" | sort)"
   [[ "$actual" == "$expected" ]] || fail "The production $module surface changed without boundary review."
 }
-# blast_admin is immutable and future packages may hold its types in other ways, so every delayed
+# blast_admin is meant to become immutable and future packages may hold its types in other ways, so every delayed
 # type keeps a complete API: its destructor and read-only readers, pinned here.
 expect_delayed_surface delayed apply assert_ready cancel delay_ms destroy is_guarded is_ready key \
   deadline_delay_ms deadline_ready_at_ms max_delay_ms new pending_delay_ms pending_delay_ready_at_ms parent pending proposal_delay_ms proposal_ready_at_ms \

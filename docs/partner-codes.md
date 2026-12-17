@@ -1,10 +1,11 @@
 # Partner codes
 
 Partner codes let apps that build on Blast earn from the flow they bring. A
-partner is paid a share of the fee Blast charges on each trade that names it,
-straight to its address. Holders never pay for it. Boosts, the launchpad and
-presales support it; on the launchpad and on presales a partner is chosen once,
-when the coin or the sale is created.
+partner is paid a share of the fees Blast charges on the flow that names it,
+straight to its address, when the product settles those fees. Boosts settles in
+each trade's own transaction. The launchpad, presales and LP vaults hold Blast's
+fees until anyone calls their payout. Holders never pay for it. On the launchpad
+and on presales a partner is chosen once, when the coin or the sale is created.
 
 The decisions and their alternatives are recorded in
 [ADR 0095](decisions/0095-partner-codes.md), for the launchpad in
@@ -32,7 +33,7 @@ and Blast's admin share is 50%.
 | Blast keeps | 9.00 USDC | the rest of the admin fee |
 
 The partner's share rounds down, so any leftover fraction of an atom stays with
-Blast. The rates above are an illustration; Blast sets each vault's live rates
+Blast. [Rounding](#rounding-and-repricing) applies to each payout separately. The rates above are an illustration; Blast sets each vault's live rates
 within the caps fixed at issuance.
 
 ## What each side gets
@@ -40,8 +41,10 @@ within the caps fixed at issuance.
 **Users** pay the vault's normal fee. Their shares, their redemption amount and
 their price are identical with or without a partner.
 
-**Partners** are paid in the vault's collateral (USDC at launch) as each trade
-they bring happens. Nothing accrues on Blast's side and there is nothing to claim.
+**Partners** are paid on Boosts in the vault's collateral (USDC at launch) as each
+trade they bring happens: nothing accrues on Blast's side and there is nothing to
+claim. On the launchpad and presales the fees accrue first and are paid at
+settlement, in a call anyone can make.
 A partner that wants to charge its users more, or give them something back, does
 that in its own transaction.
 
@@ -76,38 +79,76 @@ on Boosts and 8% on another product.
 | Term | Set by | When it takes effect |
 | --- | --- | --- |
 | Share of Blast's fee, 0% to 80%, per deal | Blast | at registration; each later change once applied, at least seven days after Blast proposes it |
-| Recipient address, per deal | you, with your cap | immediately |
-| Which cap manages a deal | Blast | once applied, at least seven days after Blast proposes it |
+| Recipient address, per deal | you, with your cap | immediately, for every later settlement |
+| Which cap manages a deal | Blast names the cap and its holder; the holder confirms | the first cap as soon as you confirm it; a replacement once applied, at least seven days after you confirm it |
 | Which products accept a deal | Blast, per product | added at once; removed seven days after Blast removes it |
 
 - You can mint your own cap with `new_cap` (for example straight into your
-  multisig) and give Blast its ID; Blast registers each deal under it. Each
-  deal earns its agreed share from registration.
+  multisig) and give Blast its ID and the address that holds it. Blast registers
+  each deal and nominates that cap. Each deal earns its agreed share from
+  registration.
+- Confirm each deal with `confirm_cap`, signed by the holding address and passing
+  the cap. Until you do, no cap manages the deal: it is paid at the recipient
+  Blast registered, and nobody can change that recipient. Confirming proves that
+  the cap exists and that you hold it, so a mistyped ID can never take your deal.
 - Change where a deal pays you with `set_recipient`, holding your cap. It applies
   at once. Whoever holds the cap controls where every deal under it pays, so keep
   it somewhere safe.
+- Pay to an address that can sign. Quote payouts on the launchpad and presales
+  arrive as a `PayoutCredit`, which a signing address redeems with
+  `withdraw_credit`. An object address works only if that object's own module
+  calls `receive_credit` for credits and receives ordinary coins itself; at any
+  other object address the payout is lost for good.
 - Blast cannot change your share or your cap without seven days' notice, which
   anyone can read on chain. After the notice anyone, you included, applies the
   change; Blast may cancel it instead. The notice is fixed in the published code.
 - A deal pays only on the products that accept it: Boosts accepts a deal once
   Blast adds it there. If Blast removes it, it stays accepted, and paid, for
   seven more days.
-- If you lose your cap, mint a new one and ask Blast to move your deals to it;
-  each move can be applied seven days later, and until then the old cap still works.
+- If you lose your cap, mint a new one and ask Blast to nominate it for your
+  deals. Confirm each one; each move can be applied seven days after you confirm,
+  and until then the old cap still works.
 - Every payment emits `PartnerPaid` with your partner ID and the amount you
   received, and the product records the trade in its own event (for Boosts,
   `PartnerFeePaid`), so you can reconcile your income from events alone.
 - Your code is a public object, and any app can name it on a product that
   accepts it. If another app does, you still earn on that flow.
 
+### Rounding and repricing
+
+- **Each payout rounds down on its own.** A payout gives you
+  `floor(balance × share / 10,000)` of each asset it settles. If the same fees are
+  settled in two calls instead of one, you can receive one atomic unit less per
+  asset, and Blast keeps it. With a 33% share, 10 units settled at once pay 3;
+  settled as 5 and 5 they pay 1 and 1. On a coin with six decimals, one unit is
+  0.000001. You are owed the sum of the rounded payouts, not the rounded share of
+  the total.
+- **A share change reprices every unclaimed balance.** Held fees carry no record
+  of the share in force when they were earned. Say a launch holds 1,000 USDC of
+  Blast fees earned while your share was 40%. Settled now, they pay you 400 USDC.
+  Settled after a change to 20% is applied, they pay 200 USDC; after a change to
+  60%, 600 USDC. Only Blast's own fees move, and every change is public for seven
+  days first. Anyone can settle any balance during those days, so claim before a
+  cut can be applied if you want the old share on what you already earned.
+
 ## For Blast's operators
 
 - **Registering a deal.** The partner administrator (the
-  `blast_partners::PartnerAdmin` role in the Blast ACL) calls `register` with the company's cap ID, the recipient and the
-  share. For a new company, mint a cap with `new_cap` and send it to them, or
-  use a cap they minted. `register` accepts any ID, so first check on chain that
-  the ID is a `PartnerCap` the company holds: a wrong ID leaves the deal without
-  a working cap until a `schedule_cap` proposal is applied seven days later.
+  `blast_partners::PartnerAdmin` role in the Blast ACL) calls `register_with_holder`
+  with the company's cap ID, the address that holds it, the recipient and the
+  share. `register` does the same for a company whose cap sits at its recipient
+  address. For a new company, mint a cap with `new_cap` and send it to them, or
+  use a cap they minted. Run `scripts/check_partner_cap.py` on the cap and holder
+  first. The deal earns at once; its cap manages it once the holder calls
+  `confirm_cap`. A wrong cap ID or holder can never be confirmed by the wrong
+  party and is corrected with `nominate_cap`, without a delay. The one mistake the
+  chain cannot see is naming a stranger's cap together with that same stranger as
+  holder, so agree the holding address over a channel you trust.
+- **Use the current package ID.** Version 1 of `register` and `schedule_cap` stays
+  callable after the upgrade and still binds any cap ID without confirmation.
+  Only a `PartnerAdmin` can call it, so point the console, the SDK and every
+  script at the upgraded package ID, and check that each new partner's
+  `cap_nomination` is present.
 - **Accepting a deal on Boosts.** After registering it, the Boosts risk
   administrator calls `operations::add_partner` with the `Partner`; it applies
   at once. Accept each deal only on the product it was priced for.
@@ -118,15 +159,20 @@ on Boosts and 8% on another product.
 - **Changing a tier.** `schedule_share` proposes the new share; anyone calls
   `apply_share` once seven days have passed. A different proposal replaces a
   pending one and restarts the seven days; `cancel_share` discards one, even
-  after it is ready. Tiers are
+  after it is ready. It reprices every unsettled balance of that partner, so
+  settle held fees first if the old share should apply to them. Tiers are
   reviewed off chain from the Blast fee kept on each partner's flow, which wash
   volume and free-riding lower rather than raise.
 - **Switching a deal off everywhere.** Schedule and apply a zero share. Apps that
   still name it keep working and pay the normal fee to Blast.
-- **Replacing a lost or stolen cap.** `schedule_cap` proposes a new cap, one call
-  per deal, and `apply_cap` moves the deal once seven days have passed. A thief
-  holding the old cap can redirect payouts until then, so tell integrators to stop
-  naming those deals meanwhile.
+- **Replacing a lost or stolen cap.** `nominate_cap` names the new cap and its
+  holder, one call per deal (`schedule_cap` does it for a cap held at the current
+  recipient; do not use it after a theft, when the recipient may be the thief's).
+  The holder calls `confirm_cap`, and `apply_cap` moves the deal once seven days
+  have passed from that confirmation. A thief holding the old cap can redirect
+  payouts until then, so have the company confirm the same day and tell
+  integrators to stop naming those deals meanwhile. `cancel_cap` discards a
+  nomination or a confirmed cap that has not been applied.
 - **At launch,** bind the canonical `blast_partners` and `blast_admin`
   publication records. Their immutability is deferred until final audit; native
   compatible UpgradeCaps are held by the shared manager with a 48-hour wait
@@ -139,6 +185,25 @@ on Boosts and 8% on another product.
   naming that deal are expected to fail; the release rehearsal confirms it. The
   partner fixes it at once by setting a new recipient; until then integrators
   can call the plain entry points.
+
+### Halting payments
+
+`blast_partners` has no shared version and no pause. `pay`, `credit` and
+`credit_partner` are public and spend only the balance their caller passes in,
+and every published version of them stays callable after an upgrade. A pause in
+this package would therefore stop nothing: a caller could use the original `pay`.
+Payments stop in the products that hold Blast's fees:
+
+| To stop | Do this | Takes effect |
+| --- | --- | --- |
+| New Boosts trades for one deal | `operations::remove_partner` | after seven days |
+| Boosts partner mints | pause Boosts deposits, which stops every mint | at once; redemptions stay open and still pay the partner |
+| New launches or sales naming a deal | `launch_config::remove_partner`, `creation_policy::remove_partner` | after seven days; existing ones keep paying |
+| One deal everywhere | schedule and apply a zero share | after seven days |
+| Launch, presale and vault payouts | upgrade that product: the payouts check its package version and have no pause bit | after its upgrade notice, 48 hours |
+
+Revoking `PartnerAdmin` stops new registrations and changes at once, in every
+version. It does not stop payments.
 
 ## On the launchpad
 
@@ -248,12 +313,15 @@ also rests on how each package is published:
 3. Minting and redeeming through your own code always costs at least as much as
    it pays back: the reserve fee and at least a fifth of Blast's fee are still
    charged.
-4. Nothing Blast schedules for a partner takes effect sooner than seven days
-   after it was last scheduled under the published code. Canonical partner
-   immutability is deferred, so upgrades remain a trust assumption; the Boosts removal notice holds as
+4. No change of share, and no replacement of a confirmed cap, takes effect sooner
+   than seven days after it was last proposed or confirmed, under the published
+   code. The partner package is upgradeable, so upgrades remain a trust
+   assumption; the Boosts removal notice holds as
    long as the Boosts adapter, which is upgradeable, keeps it.
-5. Only the cap managing a deal can change its recipient; only Blast's partner
-   administrator can register deals, schedule shares and move deals between caps;
+5. Only the cap managing a deal can change its recipient, and under the current
+   version a cap manages a deal only after the holder Blast named presented it;
+   only Blast's partner
+   administrator can register deals, schedule shares and nominate caps;
    only the Boosts risk administrator can add or remove deals on Boosts, only
    the launchpad fee administrator on the launchpad, and only the presale
    fee administrator on presales. A launch's or a sale's partner never changes.

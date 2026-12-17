@@ -14,9 +14,16 @@ package's pause bits, and a shared `PackageAdmin<OTW>` that seals the package's
 `Publisher` and `UpgradeCap` so upgrades happen only through role-gated,
 48-hour-notice calls and only the package itself can borrow its `Publisher`. No package can build a second version or PackageAdmin:
 both are created only by `blast_admin::package_admin::wrap` from the package's
-own publication. The shared UpgradeCap manager holds admin's compatible cap
-and enforces a 48-hour wait for each request. The canonical deployment defers
-admin immutability until the final audit.
+own publication.
+
+`blast_admin` is itself upgradeable. The shared UpgradeCap manager holds its
+compatible cap and enforces a 48-hour wait for each request, which only the
+requester's own ManagerCap can cancel. An upgrade could add a function that
+replaces root, grants any role, or moves a sealed `Publisher` or `UpgradeCap`,
+so every guarantee below holds for the published code and is as strong as the
+custody of that cap. No call in `blast_admin` checks a version, so every
+published entry stays callable after an upgrade. Immutability is deferred until
+the final audit.
 
 ### Objects and authority
 
@@ -98,7 +105,10 @@ would abort forever.
 
 The root recipient must prove control before publication. Loss of the live
 root has no independent recovery path. Use separately controlled multisigs
-for administration and veto. An embedder of `delayed_map` must bound distinct
+for administration and veto. An `AdminCap` moves in one step with no acceptance
+by the recipient, and `sign_in` checks the cap, not the sender: whoever can pass
+the cap uses its roles, so a frozen cap would serve everyone. Root can revoke
+any cap at once. An embedder of `delayed_map` must bound distinct
 pending keys. Index events by the trusted parent object ID and package as
 well as key type. A generic key type alone cannot authenticate its emitter.
 
@@ -376,7 +386,9 @@ revocations are immediate. ACL administrator and role grants remain immediate.
 
 ### Time rules
 
-- Root transfer delay: 604,800,000 ms (seven days), fixed in the published code. The
+- Root transfer delay: 604,800,000 ms (seven days), fixed in the published code. It
+  bounds only this call. Root could also change through an upgrade of `blast_admin`,
+  after the UpgradeCap manager's 48-hour notice (its `UpgradeRequested` event). The
   nominee may accept from the first transaction whose `Clock` reads
   `ready_at_ms` or later.
 - The root transfer is a `DelayedAction` with no notice-change path. Accepting
@@ -384,7 +396,8 @@ revocations are immediate. ACL administrator and role grants remain immediate.
   so a replaced, cancelled, or already accepted nominee can never accept.
 - Upgrade and immutability actions wait the package's upgrade notice, 172,800,000
   ms (48 hours) from wrap until an applied notice change.
-- Grants, revocations, role changes and pauses take effect in the same transaction.
+- Grants, revocations, role changes and pauses take effect in the same transaction,
+  with no notice: root can give any role to any cap at once.
 
 ### Reading state
 
@@ -545,7 +558,9 @@ multisig until final audit; immutability is deferred.
 key of `admins` is a live `AdminCap` ID and each value lists its roles. Replay
 `blast_admin_events` for the full history.
 
-**How much notice is there before root changes hands?** Seven days, fixed. The
+**How much notice is there before root changes hands?** Seven days through a root
+transfer, and 48 hours through an upgrade of `blast_admin`, so count on 48 hours.
+Watch both the nomination and the UpgradeCap manager's `UpgradeRequested` event. The
 nomination emits `delayed_action::ActionScheduled` and is visible in
 `super_admin_transfer`, and root can cancel it at any time before acceptance.
 
