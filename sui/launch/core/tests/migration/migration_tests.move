@@ -37,6 +37,13 @@ fun a_ticket_reads_its_venue_before_redemption() {
 }
 
 #[test]
+fun a_readiness_names_the_venue_that_stated_it() {
+    let readiness = migration::venue_ready<MEME, QUOTE, _>(VenueWitness());
+
+    assert_eq!(readiness.venue(), type_name::with_original_ids<VenueWitness>());
+}
+
+#[test]
 /// A migration's readers return its venue, amounts, and terms; only `redeem` releases the
 /// balances.
 fun a_migration_reads_its_venue_amounts_and_terms_before_redemption() {
