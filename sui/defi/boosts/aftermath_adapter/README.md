@@ -12,8 +12,8 @@ are validated once and sealed inside `blast_admin` custody, from which no call
 returns them. An upgrade commits its receipt without changing the active
 operational generation. In a follow-up transaction the successor activates its
 own compiled generation, which must be exactly next. Each build, including
-a repair, must introduce a fresh marker type. Only the activated marker
-and generation can serve requests. A wrong generation leaves the previous
+a repair, must introduce a fresh marker type. Activation refuses a build that
+kept the active marker. Only the activated marker and generation can serve requests. A wrong generation leaves the previous
 build usable. Destroying upgrade authority requires matching active code
 and a guarded delay. Revoke upgrade grants when destroying the cap. See [ADR 0123](../../../../docs/decisions/0123-successor-activated-boosts-upgrades.md)
 and the [upgrade procedure](../../../../deployments/README.md#boosts-adapter-upgrades).
@@ -77,6 +77,27 @@ Health synchronization still reads venue prices for funding and reconciliation.
 Stale feeds or collateral index/TWAP divergence abort the whole transaction,
 with no committed synchronization state changes or events. Raw reads through
 `snapshot::capture_checkpoint` require no live prices and do not settle funding.
+Aftermath feeds publish no confidence interval, so the policy's
+`max_confidence_bps` has no effect here: base and collateral prices are admitted
+without an uncertainty bound of our own.
+
+`redeem` pays out of unrealized profit too. The venue releases cash, not profit,
+so after the proportional close it closes and reopens the same base, up to eight
+rounds, until the payout is releasable. The redeemer bears the cost, bounded by
+`minimum_collateral`, and `Redeemed.base_realized` reports the base.
+`realize_profit` remains as shared maintenance
+([ADR 0122](../../../../docs/decisions/0122-bounded-profit-realization-before-redemption.md)).
+
+Each order obeys the live notional cap. A buy is charged its actual quote, a
+sell at most its base at the reserved price. The orders of a mint or redemption
+may also fill a guaranteed minimum slice above the cap, so a minimum-size mint or
+exit works at any cap.
+
+After a forced venue reduction, or a venue lot change, RiskAdmin reviews both
+checkpoints and calls `operations::rebaseline` with the digest, the cap on the
+collateral movement and the funding settled before the reduction, in raw IFixed.
+The contract clamps that funding to the range the rates allow and books it
+through the reserve.
 
 Activation mints the locked seed shares to the burn address; they are never
 redeemable. `vault::begin_shutdown` requires a shutdown-role witness and no venue or oracle
@@ -106,7 +127,9 @@ write-off, and free collateral must be zero.
 It seals Settled once; no terminal path reopens leverage.
 
 For a proven size lock, anyone may start a notice with
-`operations::begin_protected_shutdown`. Repeat the call after 48 hours.
+`operations::begin_protected_shutdown`. Repeat the call after 48 hours. An exit
+may leave such a lock behind; a mint may not create one. `ClosureNoticeStarted`
+and `ClosureNoticeCleared` announce the clock.
 At both observations the bound raw checkpoint and native supply must
 show that burning every circulating share would fail the ordinary
 minimum-order guard. Supply changes, rebalance changes to base and

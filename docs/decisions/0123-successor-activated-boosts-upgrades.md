@@ -1,6 +1,8 @@
 # Successor-activated Boosts upgrades
 
-Status: accepted. Date: 2026-10-24.
+Status: accepted. Date: 2026-10-24. Amended by [0148](0148-boosts-closure-and-venue-recovery.md): each build
+carries its own marker type, and activation refuses a successor whose marker is
+the active one.
 
 ## Problem and audit recommendation
 

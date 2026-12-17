@@ -132,8 +132,8 @@ trade size exists anywhere.
   against the order and rounded to the market tick back toward the oracle, so
   no fill can cross the bound; the fill's average price is then checked against
   the same adverse bound. Better prices may cross the opposite edge.
-  Bid limits saturate at the largest representable tick. A zero bid or
-  unrepresentable ask still aborts. Check both directions at issuance.
+  Bid limits saturate at the largest tick below 2^63, the venue's price range.
+  A zero bid or an ask at or above 2^63 still aborts. Check both directions at issuance.
   Each active or unwind market-order fill also creates an internal receipt
   with no abilities. Its checkpoint proof consumes the receipt before the
   operation can finish and returns the checked amounts used for progress.
@@ -141,8 +141,10 @@ trade size exists anywhere.
 - `price_policy` (`policy::PricePolicy`): `max_price_age_ms > 0`,
   `max_price_ahead_ms <= max_price_age_ms`, `max_confidence_bps < 10,000`,
   `0 < max_mark_divergence_bps < 10,000`. Confidence bounds constrain only
-  reported intervals. Aftermath reports none, so the zero confidence input
-  cannot enforce a feed confidence threshold. Check source quality at admission.
+  reported intervals. Aftermath reports none, for the base asset or the
+  collateral, so `max_confidence_bps` has no effect on an Aftermath Vault: no
+  price is refused as uncertain. Age and, for the base price, divergence from
+  the venue mark are the live checks. Judge feed quality before issuance.
 - Fees: `initial_mint_fee_bps <= mint_fee_cap_bps < 10,000`,
   `initial_redeem_fee_bps <= redeem_fee_cap_bps < 10,000`,
   `admin_share_cap_bps <= 10,000`.
@@ -280,9 +282,10 @@ What happens, in order, all atomic:
    the oracle moved by `max_slippage_bps` against the order, until exactly
    `base_to_buy` is filled: each order at most the whole-lot base worth
    `max_order_notional` at the highest admitted execution price (with one
-   extra normalized price atom for sell rounding), at most 16 orders, each fill
-   checked for no resting order, no liquidation, whole lots, actual collateral
-   notional at or under `max_order_notional`, and adverse execution within
+   extra normalized price atom for sell rounding) or the holder minimum slice
+   when that is larger (see Caps), at most 16 orders, each fill
+   checked for no resting order, no liquidation, whole lots, collateral
+   notional charged against `max_order_notional` (see Caps), and adverse execution within
    `max_slippage_bps` of the oracle price. A thin book fills part of an order
    and the next order carries the rest; an order that fills nothing aborts
    inside Aftermath.
@@ -291,7 +294,9 @@ What happens, in order, all atomic:
    leverage inside both inclusive rebalance-band edges, using final equity and
    the final reserve after fee credit and clamping, and
    that existing holders' NAV per share did not fall.
-10. Mint shares, store the new checkpoint, emit `Minted`.
+10. Mint shares, store the new checkpoint, emit `Minted`. A mint also aborts
+    (adapter code 39) if every circulating share would still be too small to
+    redeem afterwards.
 
 #### Redeem (anyone)
 
@@ -312,13 +317,26 @@ sells the proportional position reduce-only:
 `required = base - max_final_base` (at least `lot_size * min_order_lots`
 unless `max_final_base` is 0), and `base_to_sell = min(required rounded up to
 whole lots, base)`. Orders are limit orders priced inside the ordinary bound
-and face the order cap, with an exception for exactly one live venue lot
-when closing (see Caps).
+and face the order cap or the holder minimum slice, whichever is larger (see Caps).
+
+Aftermath counts unrealized profit in equity but not in the cash it releases.
+If the payout exceeds releasable cash, the same transaction closes and reopens
+just enough of the kept position to turn profit into cash: at most 8 rounds of
+two orders, each at most one holder-sized order. Kept exposure is unchanged.
+The trading cost lowers only this redeemer's payout, so `minimum_collateral`
+bounds it; holders who stay keep their full claim. `Redeemed.base_realized`
+reports the base closed and reopened, zero in the ordinary case.
+
 It then prices the payout (see Economics), checks `net >= minimum_collateral`
-and that the venue can release `net + admin_fee` (adapter code 36 otherwise),
+and that the venue can release `net + admin_fee` (adapter code 36 otherwise:
+no profit left to realize, or more than 8 rounds needed),
 withdraws `net + admin_fee` from the venue (free collateral first, then
 deallocation), keeps `admin_fee` as admin cash, burns the shares, emits
 `Redeemed`, and returns `net`.
+
+A full exit may leave other circulating shares below the minimum redemption.
+Those holders are paid through the 48-hour protected shutdown, unless a new
+mint restores the minimum first (see Shutdown).
 
 #### Mint or redeem with a partner code (anyone)
 
@@ -344,7 +362,7 @@ while the field exists and `now_ms < value` (the value is `u64::MAX` until
 Blast removes the partner). Otherwise use the plain calls. While a Vault's
 `admin_share_bps` is 0 the partner earns nothing.
 
-#### Realize profit before redemption (anyone; keepers)
+#### Realize profit for all holders (anyone; keepers)
 
 `operations::realize_profit<Product, Collateral>(vault, protocol, account,
 registry, clearing_house, base_oracle, collateral_oracle, clock)` is a private
@@ -367,13 +385,15 @@ an allocated-cash gain greater than actual cost, unchanged position size and
 side, and final leverage at or below the hard cap. Supply, reserve, funding
 deficit, admin cash and lifecycle are unchanged after initial funding settlement.
 Actual costs reduce share value for all holders before a fresh redemption quote.
+Redemptions realize the cash they need themselves, so this call is maintenance:
+run it when the shortfall belongs to the whole Vault. It matters most to a very
+small redemption, which would otherwise pay to refill the whole margin
+shortfall and abort (core code 7) when that cost exceeds its claim.
 
 Repeat in separate transactions if the cap requires several steps. Each step
 spends cost headroom; a later code 65 stops the sequence until cash, prices or
 exposure improve, and raising the cap alone does not remove that check. Quote and
-submit redemption afterward with a fresh minimum payout; it still closes exactly
-the holder's proportional position and pays the full agreed amount. The cash
-check never silently reduces that payout. Recovery may fail for insufficient
+submit redemption afterward with a fresh minimum payout. Recovery may fail for insufficient
 two-sided depth, uneconomic profit, inadequate opening margin, emergency leverage
 or stale prices. Prices, funding and cash requirements can change before the
 later redemption. Reducing maintenance and initial-margin admission are separate from this round trip;
@@ -545,20 +565,28 @@ earlier in the same PTB, then calls this function. Recovery is Active-only.
 The call refreshes funding and captures immediately before and after settlement.
 For a reduction the final position must be strictly smaller on the same side or exactly flat
 with zero entry quote. Allocated collateral may reflect realized profit or loss;
-free cash, lot size and position IMR cannot change; stored and final checkpoints
-must have no orders. Final funding snapshots must be current. Fresh-price,
+free cash and position IMR cannot change; stored and final checkpoints
+must have no orders. If the lot size changed in the same interval, the reduced
+base must be a whole number of the new lots. Final funding snapshots must be current. Fresh-price,
 representation, correct-side, operational-venue and positive shareholder-NAV
 checks apply. Recording recovery needs no opening-margin headroom; normal
 increasing trades retain their opening-margin checks; reducing rebalances use
 the recovery admission described above.
 
-The administrator supplies no replacement numbers and must review venue history:
-the shape alone does not prove liquidation. `CheckpointRebaselined` records
-stored state to the capture before local funding. Any local settlement must
-match the ordinary funding calculation exactly; it is booked under normal
+The administrator must review venue history: the shape alone does not prove
+liquidation. Balances, prices and positions come from the venue. The one
+reviewed amount is `historical_funding`: the raw IFixed magnitude of funding
+the venue settled between the stored checkpoint and this call, read from the
+venue's events. The change in the position's funding snapshot fixes its
+direction and bounds its size: the call clamps the number between that change
+on the remaining base and on the stored base. Zero books the lower bound, so a
+full close with zero books nothing. `CheckpointRebaselined` records stored state
+to the capture before local funding, the whole collateral change, and the
+funding part that was booked. Any local settlement must match the ordinary
+funding calculation exactly. Both parts are netted, booked under normal
 reserve/deficit rules and emitted as a following `FundingSettled` to the final
-checkpoint. Process both events in transaction order. Historical mixed PnL,
-fees and funding remain in holder NAV without inventing a reserve entitlement.
+checkpoint. Process both events in transaction order. The rest of the historical
+change, realized PnL and fees, stays in holder NAV.
 Supply, admin cash, fee settings and lifecycle stay unchanged. Subsequent
 operations price the actual remaining position. An identical retry aborts.
 
@@ -573,7 +601,7 @@ again. For reductions, cap the absolute change in allocated collateral in raw
 IFixed units. The event reports its direction, magnitude and signed limit.
 This caps net movement. Offsetting historical gains and costs can still cancel.
 
-A free-cash change, simultaneous lot and base change, changed position IMR, unexplained orders or a loss
+A free-cash change, a reduction that leaves part of a new lot, changed position IMR, unexplained orders or a loss
 without a position reduction is outside this recovery path. Insolvency, stale
 prices and paused/frozen markets still block recovery. The independently
 authorized shutdown path remains available. See ADR 0121 for the auditor
@@ -610,8 +638,10 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    48 hours. Early retries leave the timer intact. The second observation
    must match base and lot size and still prove the lock. Only then does
    `ProtectedShutdownBegun` mark closure. Supply changes, rebalance fills
-   changing base, and rebaseline clear the notice. Ordinary mint and redeem
-   reject results that lock every circulating share. Flat,
+   changing base, and rebaseline clear the notice. `ClosureNoticeStarted` and
+   `ClosureNoticeCleared` announce both. A mint cannot end with every
+   circulating share locked; a redemption can, when a larger holder leaves
+   others below the minimum. Flat,
    seed-only and ordinary-exitable positions are rejected. It reads no live
    prices and requires neither positive NAV nor opening margin; unexplained
    account drift must first be reconciled. Market pause/freeze, margin policy
@@ -824,10 +854,15 @@ refuses an account whose equity does not exceed the admitted reserve.
   a large desired position does not relax the NAV cap on completed mints.
 - Order cap: each order reserves the highest price allowed by its execution
   bound plus one normalized price atom to cover sell rounding, then rounds
-  size down to whole lots. Each fill checks actual collateral notional
-  (excluding fees) against `max_order_notional`. Opening orders obey the cap
-  strictly. A reduce-only fill of exactly one live venue lot may exceed it;
-  that fill must still pass the same execution-price check. With 16 orders per call,
+  size down to whole lots. Each fill is charged against `max_order_notional`
+  excluding fees: a buy at the quote it paid, a sell at its quote or at the
+  reserved price, whichever is lower, so a better sell price never reverts it.
+- Holder minimum: a mint or redemption order may always carry
+  `ceil(2 * min_order_lots / 16)` live lots, even above the cap. A holding worth
+  up to two minimum operations therefore always fits 16 orders, however far
+  price or lot size has moved. Other opening orders obey the cap strictly; a
+  reduce-only maintenance fill of exactly one live lot may exceed it. Every such
+  fill must still pass the execution-price check. With 16 orders per call,
   one mint can add at most about `16 * max_order_notional` of notional, so the
   largest single mint is roughly `16 * max_order_notional / leverage`.
 - Rebalance progress: issuance and both cap setters reject a configured
@@ -839,12 +874,10 @@ refuses an account whose equity does not exceed the admitted reserve.
   liquidity. A final lot that cannot retain the full reserve may need shutdown.
 - Minimum size: a mint or a non-flat redemption must move at least
   `lot_size * min_order_lots` of base. At initialization and each cap change,
-  the cap must cover that minimum in one order at current prices. Before a
-  mint or non-flat redemption, core verifies that the minimum fits in 16
-  orders at the live lot and prices. Code 63 means a smaller request cannot
-  fix the minimum. The adapter checks the whole request separately, so a
-  smaller trade may fit after adapter code 24. RiskAdmin can raise the cap.
-  ShutdownAdmin can
+  the cap must cover that minimum in one order at current prices. Later price
+  or lot changes cannot push a minimum operation past 16 orders (see Holder
+  minimum). The adapter checks the whole request, so a smaller trade may fit
+  after adapter code 24. RiskAdmin can raise the cap. ShutdownAdmin can
   instead begin shutdown, after which anyone can repeat unwind calls in
   separate transactions. Closing still needs fresh prices and executable
   liquidity inside the bound; a venue freeze or other venue restriction can
@@ -893,8 +926,9 @@ all recovered cash, including seed-backed cash. Admin cash stays separate.
   inclusive; `Clock` time greater than it aborts (adapter code 25).
 - Price freshness: each oracle's publish time must lie in
   `[now - max_price_age_ms, now + max_price_ahead_ms]`, inclusive. Older aborts
-  with core code 27; further ahead aborts with core code 28. The confidence
-  gate always passes because Aftermath feeds carry no confidence interval. The
+  with core code 27; further ahead aborts with core code 28. Both oracle legs,
+  base and collateral, are admitted without an uncertainty bound because
+  Aftermath feeds carry no confidence interval. The
   venue mark must be within `max_mark_divergence_bps` of the base oracle price
   (core code 31) for priced operations except emergency rebalance reductions.
   That exception lasts through the final cap-restoring fill; unwind also skips
@@ -959,16 +993,18 @@ types below from the adapter's `events` module (for example
 | `VaultInitialized` | `initialize` | Vault ID, binding, seed amount, seed equity, reserve and NAV, locked shares, opening base and lot, side, IMR, first checkpoint. |
 | `OrderFilled` | every Aftermath order (seed, mint, redeem, profit realization, rebalance, unwind) | `account_object_id` (map to the Vault through the binding), side, reduce-only, requested and filled base, raw quote, 9-decimal reference price, limit price and executed price. The limit sits inside the bound the order ran under. |
 | `Minted` | `mint` | deposit, shares, contribution, fee, admin and reserve fee, reserve, admin cash and supply after, checkpoint. |
-| `Redeemed` | `redeem` | shares burned, net paid, fee split, reserve, admin cash and supply after, checkpoint. |
+| `Redeemed` | `redeem` | shares burned, net paid, fee split, reserve, admin cash and supply after, base closed and reopened to free the payout, checkpoint. |
 | `PartnerFeePaid` | partner variants, after `Minted` or `Redeemed` | partner ID, the operation's admin fee, the partner's cut. `admin_cash_after` in the preceding event still includes the cut. |
 | `PartnerAdded`, `PartnerRemoved` | partner list changes | `accepted_until_ms` on removal. |
 | `ProfitRealized` | `realize_profit` | vault ID, equity before/after, base closed and reopened, cash shortfall before/after, previous and new raw checkpoint. |
 | `Rebalanced` | `rebalance` | equity and base before and after, direction. Equity change is the execution cost (or gain) at the fixed pair. |
 | `FundingSettled` | synchronization or direct settlement unwind that adopts a changed checkpoint | cost or credit, raw IFixed and atom amounts (both may be 0), absorbed, uncovered, restored, reserve after, previous and new checkpoint. In a direct close the new checkpoint includes the close, but only explicit funding amounts affect reserves. Following terminal `CheckpointDrifted`, the previous checkpoint is that live baseline; unknown history is excluded. |
-| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint, capture before local funding, historical loss flag, raw delta and maximum. A following `FundingSettled` carries the attributable net settlement to the final checkpoint and reserve. |
+| `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint, capture before local funding, historical loss flag, raw delta and maximum, then the funding part booked from it (cost flag and raw amount). A following `FundingSettled` carries that funding netted with the local settlement to the final checkpoint and reserve. |
 | `CheckpointDrifted` | `sync_health` or `unwind` that finds unexplained venue state | After `sync_health` the accepted checkpoint stands and priced operations abort until ordinary synchronization or RiskAdmin recovery accepts it; `unwind` adopts the live state and closes it. |
 | `Donated` | `donate` | amount, reserve after. |
 | `ShutdownBegun` | `begin_shutdown` | declared reason. |
+| `ClosureNoticeStarted` | first `begin_protected_shutdown`, or one that replaces a stale notice | vault ID, locked base, lot size, time the second call becomes possible. Alert holders: they have 48 hours to react. |
+| `ClosureNoticeCleared` | mint, redeem, rebalance, rebaseline, a replacement notice or protected shutdown | vault ID and the removed notice's base, lot size and ready time. |
 | `ProtectedShutdownBegun` | `begin_protected_shutdown` | accepted raw checkpoint, total supply and locked shares. |
 | `UnwindProgress` | `unwind` | live pre-close capture, after checkpoint, orders placed (`market_orders`), filled quote (`none` for settlement-price closes). For a direct settlement, the preceding `FundingSettled` already advances the reducer to the after checkpoint; the pre-close capture may differ from the previously stored checkpoint. |
 | `ShutdownFinalized` | `finalize_shutdown` | total recovered cash, eligible supply, final checkpoint, raw unrecoverable remainder (below one atom), protected reserve and seed cash (only seed protection is always zero for admin shutdown). Subtract protected cash to replay the holder pool. |
@@ -990,8 +1026,9 @@ Codes repeat across packages. Decode by the aborting module: modules
 `state`, `accounting_math`, `rebalance_math`, `policy`, `lifecycle`,
 `observation` belong to `blast_boosts_core`; `operations`, `vault`, `orders`,
 `checkpoint`, `snapshot`, `venue_account`, `blast_boosts_aftermath`,
-`package_admin` belong to `blast_boosts_aftermath`. A call through an
+`package_admin` belong to `blast_boosts_aftermath`. A call through a
 stale serving generation aborts in the adapter marker module with code 0.
+Activating a successor that kept the active build marker aborts there with code 2.
 
 #### Adapter (`blast_boosts_aftermath`)
 
@@ -1017,11 +1054,12 @@ stale serving generation aborts in the adapter marker module with code 0.
 | 32 | Venue not ready: resting orders, paused/frozen market, or insufficient opening margin on a strict path | Reductions and donations need no opening margin; other guards still apply. |
 | 33 | Metadata update changes nothing | Admin only. |
 | 34 | Ordinary rebalance or profit realization above the reference gas price | Submit at the reference gas price. |
-| 35 | Recovery does not match the admitted forced-reduction shape | RiskAdmin must review the venue event; recovery cannot accept arbitrary drift. |
-| 36 | Redemption payout exceeds cash the venue can release | Realize profit first when eligible, then obtain a fresh quote; never discount the agreed payout. |
+| 35 | Recovery does not match the admitted forced-reduction or lot-change shape | RiskAdmin must review the venue event; recovery cannot accept arbitrary drift. |
+| 36 | Redemption payout exceeds cash the venue can release even after realizing profit | With an unrealized loss, rebalance first. With profit, the shortfall needs more than 8 rounds: run `operations::realize_profit` until it clears, or redeem less, then quote again. |
 | 37 | Profit realization did not sufficiently improve cash | Wait for better execution or cash conditions. |
 | 38 | The other capacity setting has a pending change | Apply or cancel it first. |
-| 39 | Completing this trade would lock all circulating shares | Re-quote with a different size or combine shares. |
+| 39 | This mint would leave every circulating share too small to redeem | Mint more. |
+| 40 | Protected shutdown: circulating shares can still redeem together | Redeem instead; seed-only Vaults are ineligible. |
 
 #### Core (`blast_boosts_core`)
 
@@ -1040,19 +1078,20 @@ stale serving generation aborts in the adapter marker module with code 0.
 | 31 | Venue mark too far from the oracle for an operation requiring that check | Retry later; emergency reductions and shutdown closes are exempt from this check only. |
 | 35 | Fewer shares than `minimum_shares` | Re-quote; raise slippage tolerance. |
 | 36 | Post-mint NAV above `nav_cap` | Mint less or wait. |
+| 29 | An oracle price or a reported fill price is zero | Retry; the venue value is unusable. |
 | 37 | A fill's price outside the execution bound, or no tick inside it | Trade smaller or wait for depth. |
-| 43 | A fill's actual notional above `max_order_notional`, outside the one-lot reduce-only exception | Trade smaller. |
+| 43 | A fill's charged notional above `max_order_notional`, outside the holder minimum and the one-lot reduce-only exception | Trade smaller. |
 | 49 | Leverage before or after mint is outside the band | Dry-run another amount. Rebalance first only if the current position is outside the band. |
 | 50, 51 | Oracle pair or fills changed within the operation | Retry. |
 | 52 | A rebalance buy left leverage above target or at or above max | Retry later. |
 | 53 | Payout below `minimum_collateral` | Re-quote. |
 | 54 | Rebalance while inside the band | Nothing to do. |
 | 55 | Rebalance made no admissible progress | Wait for depth or a better price. |
-| 63 | Cap cannot cover the required lots at configuration or within the live order budget | RiskAdmin must raise the cap; shutdown closes retain the one-lot exception. |
+| 63 | Cap cannot cover the required lots at configuration, or not one lot of a maintenance increase | RiskAdmin must raise the cap. Mints, redemptions and closes do not hit this code. |
 | 64 | No positive cash shortfall or profit to realize | No recovery trade is needed or possible. |
 | 65 | Profit realization is uneconomic or exceeds its cost allowance | Wait for better prices or sufficient profit. |
 | 66 | Initial margin leaves no cushion under the issuance policy and live venue rates | Choose compatible issuance settings before activation; the venue minimum still applies. |
-| 71 | Permissionless shutdown found no exact redemption size lock | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. The adapter checks the lock first and rejects an invalid observation with code 31. |
+| 71 | Permissionless shutdown found no exact redemption size lock | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. The adapter checks first and reports code 40, or 31 for an invalid observation. |
 | 17, 23, 39, 40, 47, 48, 58 | Admin transition or setting rejected (wrong state, invalid, above cap, unchanged) | Admin only. |
 
 ### Pitfalls
@@ -1070,7 +1109,7 @@ stale serving generation aborts in the adapter marker module with code 0.
   shutdown claims that round to zero abort (8).
 - Large trades. More than 16 orders, a fill outside `max_slippage_bps`, an
   order that finds nothing to fill inside its limit (Aftermath aborts the empty
-  session), or a fill above the cap outside the one-lot closing exception
+  session), or a fill charged above the cap outside its exceptions
   aborts the whole transaction.
 - Submitting an ordinary `rebalance` with a priority gas price (34).
   Emergency rebalances and `unwind` permit it, and holders bear the extra
@@ -1137,6 +1176,12 @@ For an exact quote, dry-run the mint or redeem and read `Minted` or
 that share pricing excludes. Funding costs consume it before holders bear
 them, mint and redeem reserve fees refill it, and donations add to it. It is
 capped at `max_reserve_bps` of notional; anything above counts as holder NAV.
+
+**What if I hold too few shares to redeem?** Combine them with other shares, or
+start the protected shutdown once no circulating holder can redeem: call
+`operations::begin_protected_shutdown`, wait 48 hours, call it again, then
+unwind, finalize and claim your pro-rata cash. A large holder can always leave
+first, and a new mint that restores the minimum cancels the notice.
 
 **What happens on shutdown?** Blast's ShutdownAdmin calls `begin_shutdown`,
 or anyone proves a size lock through `begin_protected_shutdown`. Anyone then calls `operations::unwind` until flat and
