@@ -1028,9 +1028,11 @@ fun refresh_pool(
         let start = rate.checked_through_epoch();
         let end = start + now.saturating_sub(start).min(constants::rate_lookback_epochs!());
         let mut cursor = end;
+        // Finds the validator once: each native lookup scans the whole active set.
+        let rates = system_state.pool_exchange_rates(&pool_id);
         while (cursor > start) {
             if (cursor < now) {
-                let previous = system_state.exchange_rate_at(&pool_id, cursor);
+                let previous = rates.rate_entry(cursor);
                 if (is_usable_entry(&previous)) {
                     rate = previous.destroy_some();
                     break
