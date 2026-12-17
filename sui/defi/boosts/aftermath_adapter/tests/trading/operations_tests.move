@@ -829,6 +829,76 @@ fun short_rebaseline_books_local_funding_credit_from_the_short_rate() {
     recover_with_funding(false, 50, false, true);
 }
 
+/// The venue settled a 0.05 rate move on 1.8 of base (90 atoms), then reduced the
+/// position to 1.0. The reviewed 90 reaches the reserve; the rest of the drop is
+/// realized loss and stays in holder NAV.
+#[test]
+fun rebaseline_books_the_reviewed_historical_funding_through_the_reserve() {
+    recover_historical_funding(true, 90, 90);
+}
+
+#[test]
+fun rebaseline_credits_the_reviewed_historical_funding_through_the_reserve() {
+    recover_historical_funding(false, 90, 90);
+}
+
+/// Without a reviewed amount only the remaining 1.0 of base is charged: 50 atoms
+/// that no reduction timing can dispute.
+#[test]
+fun rebaseline_books_at_least_the_funding_of_the_remaining_base() {
+    recover_historical_funding(true, 0, 50);
+}
+
+#[test]
+fun rebaseline_credits_at_least_the_funding_of_the_remaining_base() {
+    recover_historical_funding(false, 0, 50);
+}
+
+/// A mistaken or hostile amount stops at what the stored base could have moved.
+#[test]
+fun rebaseline_books_at_most_the_funding_of_the_stored_base() {
+    recover_historical_funding(true, 1_000_000, 90);
+}
+
+#[test]
+fun rebaseline_credits_at_most_the_funding_of_the_stored_base() {
+    recover_historical_funding(false, 1_000_000, 90);
+}
+
+/// A full close leaves no remaining base, so only a reviewed amount can be booked.
+#[test]
+fun a_full_close_books_only_reviewed_funding_up_to_the_stored_base() {
+    vector[0u64, 40, 90, 91].zip_do!(vector[0u64, 40, 90, 90], |reviewed, booked| {
+        let stored = recovery_checkpoint(1_000, 1_800);
+        let rate = RATE + ONE_FIXED / 20;
+        let closed = checkpoint::checkpoint_for_testing(0, 550 * ATOM_FIXED, 0, 0,
+            rate, RATE, rate, RATE, LOT_SIZE, 0, 0, 0, 0, false, 1, 1, 1);
+        let change = stored.historical_funding(
+            &closed, ONE_FIXED, (reviewed as u256) * ATOM_FIXED,
+        );
+        assert_eq!(change.is_cost(), booked > 0);
+        assert_eq!(change.raw_amount(), (booked as u256) * ATOM_FIXED);
+    });
+}
+
+/// A liquidation and a venue lot change that land before one review are recovered
+/// together, and the vault can rebalance on the new grid.
+#[test]
+fun rebaseline_recovers_a_lot_change_combined_with_a_reduction() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    let live = checkpoint::checkpoint_for_testing(
+        0, 550 * ATOM_FIXED, 900 * ATOM_FIXED, 900 * ATOM_FIXED,
+        RATE, RATE, RATE, RATE, 1_000, 0, 0, 0, 0, false, 1, 1, 1,
+    );
+    fixture.recover(&mut vault, live, 550, 900, true, true, REFERENCE_AT_MS);
+    assert_eq!(*vault.venue().checkpoint(), live);
+    assert!(vault.state().is_active_for_testing());
+    vault.venue().checkpoint().assert_unchanged(&live);
+    destroy(vault);
+    fixture.end();
+}
+
 #[test]
 fun aligned_grid_recovery_books_a_previous_settlement_once_even_without_local_funding() {
     let mut fixture = start();
@@ -846,7 +916,7 @@ fun aligned_grid_recovery_books_a_previous_settlement_once_even_without_local_fu
     let after = snapshot::captured_position_for_testing(
         live, 910, 1_800 * BASE_PER_NOTIONAL, policy::long(), true, true,
     );
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, REFERENCE_AT_MS);
+    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
     replay.replay_rebaseline(events::collect_one<events::CheckpointRebaselined<Product>>(0));
     replay.replay_funding(events::collect_one<events::FundingSettled<Product>>(0));
     replay.assert_replay(&vault);
@@ -871,7 +941,7 @@ fun flat_rebaseline_replays_locally_refreshed_snapshots_with_zero_funding() {
         market_long, market_short, market_long, market_short, LOT_SIZE, 0, 0, 0, 0, false, 1, 1, 1);
     let before = snapshot::captured_position_for_testing(before_checkpoint, 550, 0, policy::long(), true, true);
     let after = snapshot::captured_position_for_testing(after_checkpoint, 550, 0, policy::long(), true, true);
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, REFERENCE_AT_MS);
+    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
 
     replay.replay_rebaseline(events::collect_one<events::CheckpointRebaselined<Product>>(0));
     assert_eq!(*replay.checkpoint.borrow(), before_checkpoint);
@@ -905,6 +975,7 @@ fun rebaseline_rejects_an_unexplained_change_during_its_own_funding_settlement()
         &risk_admin(),
         before,
         after,
+        0,
         REFERENCE_AT_MS
     );
     destroy(vault);
@@ -5597,6 +5668,40 @@ fun protected_exit<Tag: drop>(product: Tag, side: PositionSide, recovered: u64) 
     fixture.end();
 }
 
+/// Reduces a 1.8-base long to 1.0 after the venue settled a 0.05 rate move, then
+/// proves `booked` atoms, and nothing else, moved through the reserve.
+fun recover_historical_funding(is_cost: bool, reviewed: u64, booked: u64) {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    let mut replay = replay_issued(events::collect_one<events::VaultIssued<Product>>(0));
+    replay.replay_initialized(events::collect_one<events::VaultInitialized<Product>>(0));
+    let rate = if (is_cost) { RATE + ONE_FIXED / 20 } else { RATE - ONE_FIXED / 20 };
+    let before = funding_recovery_capture(550, rate, rate, false);
+    let live = before.checkpoint();
+    let after = funding_recovery_capture(550, rate, rate, false);
+    vault.rebaseline_from_captures_for_testing(
+        &fixture.protocol, &risk_admin(), before, after, (reviewed as u256) * ATOM_FIXED, REFERENCE_AT_MS,
+    );
+
+    let baseline = events::collect_one<events::CheckpointRebaselined<Product>>(0);
+    let (loss, delta, _) = baseline.historical_delta_fields();
+    assert!(loss);
+    assert_eq!(delta, 450 * ATOM_FIXED);
+    let (funding_is_cost, funding) = baseline.historical_funding_fields();
+    assert_eq!(funding_is_cost, is_cost);
+    assert_eq!(funding, (booked as u256) * ATOM_FIXED);
+    replay.replay_rebaseline(baseline);
+    replay.replay_funding(events::collect_one<events::FundingSettled<Product>>(0));
+    replay.assert_replay(&vault);
+
+    let reserve = if (is_cost) { SEED_RESERVE - booked } else { SEED_RESERVE + booked };
+    assert_eq!(vault.state().maintenance_reserve(), reserve);
+    assert_eq!(vault.state().uncovered_deficit(), 0);
+    assert_eq!(*vault.venue().checkpoint(), live);
+    destroy(vault);
+    fixture.end();
+}
+
 fun recover_with_funding(is_cost: bool, amount: u64, with_deficit: bool, short: bool) {
     let mut fixture = start();
     let side = if (short) { policy::short() } else { policy::long() };
@@ -5620,7 +5725,7 @@ fun recover_with_funding(is_cost: bool, amount: u64, with_deficit: bool, short: 
     let before_checkpoint = before.checkpoint();
     let after = funding_recovery_capture(equity, market, market, short);
     let after_checkpoint = after.checkpoint();
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, REFERENCE_AT_MS);
+    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before, after, 0, REFERENCE_AT_MS);
 
     let baseline = events::collect_one<events::CheckpointRebaselined<Product>>(0);
     let (_, event_previous, event_before) = baseline.checkpoint_rebaselined_fields();
@@ -5763,6 +5868,7 @@ fun recover_short(notional: u64) {
         &risk_admin(),
         before_funding,
         capture,
+        0,
         REFERENCE_AT_MS
     );
     assert_eq!(*vault.venue().checkpoint(), after);
@@ -5807,7 +5913,7 @@ fun recover(
     let before_funding = snapshot::captured_position_for_testing(
         checkpoint, equity, notional * BASE_PER_NOTIONAL, policy::long(), margin_safe, venue_operational,
     );
-    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before_funding, capture, now_at_ms);
+    vault.rebaseline_from_captures_for_testing(&fixture.protocol, &risk_admin(), before_funding, capture, 0, now_at_ms);
 }
 
 fun assert_rebalance_gas_at(side: PositionSide, notional: u64, gas_price: u64) {

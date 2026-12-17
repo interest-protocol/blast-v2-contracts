@@ -181,9 +181,12 @@ public struct CheckpointDrifted<phantom Product> has copy, drop {
 }
 
 /// RiskAdmin accepted a reviewed reduction. This records the historical edge
-/// up to the pre-funding capture; a following FundingSettled records any local
-/// settlement. Together they expose the final checkpoint and reserve. Native
-/// metadata identifies the administrator; supply and admin cash do not move.
+/// up to the pre-funding capture. `historical_delta` is the whole raw change in
+/// allocated collateral; `historical_funding` is the part booked as funding, and
+/// the rest is realized PnL and fees left in shareholder NAV. A following
+/// FundingSettled carries that funding netted with any local settlement and
+/// records the final checkpoint and reserve. Native metadata identifies the
+/// administrator; supply and admin cash do not move.
 public struct CheckpointRebaselined<phantom Product> has copy, drop {
     vault_id: ID,
     previous_checkpoint: Checkpoint,
@@ -191,6 +194,8 @@ public struct CheckpointRebaselined<phantom Product> has copy, drop {
     historical_loss: bool,
     historical_delta: u256,
     max_historical_delta: u256,
+    historical_funding_is_cost: bool,
+    historical_funding: u256,
 }
 
 /// Completed venue cash deposit allocated entirely to the funding buffer.
@@ -563,6 +568,8 @@ public(package) fun checkpoint_rebaselined<Product>(
     historical_loss: bool,
     historical_delta: u256,
     max_historical_delta: u256,
+    historical_funding_is_cost: bool,
+    historical_funding: u256,
 ) {
     emit_event(CheckpointRebaselined<Product> {
         vault_id,
@@ -571,6 +578,8 @@ public(package) fun checkpoint_rebaselined<Product>(
         historical_loss,
         historical_delta,
         max_historical_delta,
+        historical_funding_is_cost,
+        historical_funding,
     });
 }
 
@@ -926,6 +935,11 @@ public fun checkpoint_drifted_fields<Product>(self: &CheckpointDrifted<Product>)
 #[test_only]
 public fun historical_delta_fields<Product>(self: &CheckpointRebaselined<Product>): (bool, u256, u256) {
     (self.historical_loss, self.historical_delta, self.max_historical_delta)
+}
+
+#[test_only]
+public fun historical_funding_fields<Product>(self: &CheckpointRebaselined<Product>): (bool, u256) {
+    (self.historical_funding_is_cost, self.historical_funding)
 }
 
 #[test_only]

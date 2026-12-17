@@ -563,10 +563,15 @@ public fun donate<Product, Collateral>(
     vault.complete_donation(after, checkpoint, amount, clock.timestamp_ms());
 }
 
-/// Accepts a reviewed forced reduction or aligned lot change without shutting down the vault.
-/// Only RiskAdmin may acknowledge the change. Every number comes from the bound
-/// venue; the caller supplies no replacement accounting. Funding settled here
-/// is isolated from the historical change and booked normally. Recovery checks
+/// Accepts a reviewed forced reduction, an aligned lot change, or both in one
+/// interval, without shutting down the vault.
+/// Only RiskAdmin may acknowledge the change. Balances, prices and positions
+/// come from the bound venue. Funding settled here is booked normally, together
+/// with the funding the venue settled before the reduction. The checkpoints
+/// bound that earlier amount without fixing it: `historical_funding` is its raw
+/// IFixed magnitude from the venue's settlement events, clamped between the
+/// recorded rate move on the remaining base and on the stored base. Pass zero
+/// for the lower bound. A change of lot alone is exact and ignores it. Recovery checks
 /// prices and positive NAV without requiring margin for opening another trade.
 /// Sign the Blake2b-256 digest of BCS vault ID, accepted checkpoint and observed
 /// pre-settlement checkpoint concatenated in that order. The maximum absolute
@@ -578,6 +583,7 @@ public fun rebaseline<Product, Collateral>(
     witness: &AdminWitness<RiskAdmin>,
     reviewed_digest: vector<u8>,
     max_historical_delta: u256,
+    historical_funding: u256,
     account: &Account<Collateral>,
     registry: &Registry,
     clearing_house: &mut ClearingHouse<Collateral>,
@@ -608,7 +614,14 @@ public fun rebaseline<Product, Collateral>(
         clock
     );
 
-    vault.complete_rebaseline(before, after, reviewed_digest, max_historical_delta, clock.timestamp_ms());
+    vault.complete_rebaseline(
+        before,
+        after,
+        reviewed_digest,
+        max_historical_delta,
+        historical_funding,
+        clock.timestamp_ms(),
+    );
 }
 
 /// Settles due funding and reconciles the stored checkpoint with the venue,
@@ -1368,8 +1381,9 @@ fun assert_can_rebaseline<Product, Collateral>(
     vault.state().assert_active();
 }
 
-/// Records the reviewed interval separately from this call's proven funding
-/// settlement. The final NAV check uses the reserve after that settlement.
+/// Records the reviewed interval and the funding attributed to it, then nets
+/// that funding with this call's proven settlement under the ordinary reserve
+/// and deficit rules. The final NAV check uses the resulting reserve.
 /// Any rejection rolls back both checkpoint updates and their events.
 fun complete_rebaseline<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
@@ -1377,6 +1391,7 @@ fun complete_rebaseline<Product, Collateral>(
     after: CapturedSnapshot,
     reviewed_digest: vector<u8>,
     max_historical_delta: u256,
+    reviewed_funding: u256,
     now_at_ms: u64,
 ) {
     let previous = *vault.venue().checkpoint();
@@ -1384,13 +1399,18 @@ fun complete_rebaseline<Product, Collateral>(
     let (historical_loss, historical_delta) = previous.reviewed_delta(
         vault.id(), &before_checkpoint, reviewed_digest, max_historical_delta,
     );
-    let prior = if (previous.lot_size() != before_checkpoint.lot_size()) {
-        previous.assert_forced_reduction(&before_checkpoint)
+    let historical_funding = if (previous.is_lot_change_only(&before_checkpoint)) {
+        previous.lot_change_funding(&before_checkpoint)
     } else {
-        previous.assert_forced_reduction(&after.checkpoint())
+        previous.assert_forced_reduction(&after.checkpoint());
+        previous.historical_funding(&before_checkpoint, before.collateral_fixed(), reviewed_funding)
     };
+    let (funding_is_cost, funding_amount) = (
+        historical_funding.is_cost(),
+        historical_funding.raw_amount()
+    );
     let local = before_checkpoint.classify_change(&after.checkpoint(), before.collateral_fixed());
-    let funding = prior.net_funding(local);
+    let funding = historical_funding.net_funding(local);
     assert!(funding.is_clean(), blast_boosts_aftermath::errors::invalid_rebaseline!());
 
     let (observation, checkpoint) = after.into_recovery_observation();
@@ -1400,6 +1420,7 @@ fun complete_rebaseline<Product, Collateral>(
 
     events::checkpoint_rebaselined<Product>(
         vault.id(), previous, before_checkpoint, historical_loss, historical_delta, max_historical_delta,
+        funding_is_cost, funding_amount,
     );
 
     vault.apply_post_capture(checkpoint, funding);
@@ -1835,11 +1856,12 @@ public fun rebaseline_from_captures_for_testing<Product, Collateral>(
     witness: &AdminWitness<RiskAdmin>,
     before: CapturedSnapshot,
     after: CapturedSnapshot,
+    historical_funding: u256,
     now_at_ms: u64,
 ) {
     vault.assert_can_rebaseline(protocol, witness);
     let digest = vault.venue().checkpoint().review_digest(vault.id(), &before.checkpoint());
-    vault.complete_rebaseline(before, after, digest, std::u256::max_value!(), now_at_ms);
+    vault.complete_rebaseline(before, after, digest, std::u256::max_value!(), historical_funding, now_at_ms);
 }
 
 #[test_only]
