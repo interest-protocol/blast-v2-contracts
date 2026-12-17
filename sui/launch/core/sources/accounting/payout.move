@@ -42,7 +42,9 @@ public fun vesting_terms(cliff_delay_ms: u64, period_duration_ms: u64, periods: 
 }
 
 /// A recipient at the nonzero `destination`, paid outright without `vesting_terms` and locked
-/// under them otherwise.
+/// under them otherwise. `destination` must be a signing account: outright Quote arrives as a
+/// `PayoutCredit` that only the owning account withdraws, and the chain cannot tell an account from
+/// an object address, so this is a warning, not a check.
 public fun recipient(destination: address, vesting_terms: Option<VestingTerms>): Recipient {
     assert!(destination != @0x0, blast_core::errors::invalid_recipient!());
 

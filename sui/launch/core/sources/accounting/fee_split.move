@@ -35,7 +35,9 @@ public struct FeeSplit has copy, drop, store {
 
 // === Public Functions ===
 
-/// A route to `destination`; aborts for the zero address.
+/// A route to `destination`; aborts for the zero address. `destination` must be a signing account:
+/// the vault pays its Quote as a `PayoutCredit` that only the owning account withdraws, and the
+/// chain cannot tell an account from an object address, so this is a warning, not a check.
 public fun address_destination(destination: address): Destination {
     assert!(destination != @0x0, blast_core::errors::invalid_route!());
 

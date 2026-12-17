@@ -95,9 +95,13 @@ public fun pay<Meme, Quote>(
     self.pay_treasury(treasury, 0, 0, 0, ctx);
 }
 
-/// Uses the applied share at settlement, flooring each asset per call. Quote legs issue credits.
 /// Pays the bound partner its cut of each asset, then the treasury the rest; an empty ledger sends
 /// and emits nothing. Aborts unless `partner` is the ledger's partner.
+///
+/// The partner is paid here, at settlement, not when each fee accrues. The cut is the share applied
+/// now, floored per asset per call, of everything held, so a share change re-prices every unpaid
+/// fee, including those earned under the earlier share. This is the intended product: settle a
+/// ledger before a scheduled share applies to pay it at the current one. Quote legs issue credits.
 public fun pay_with_partner<Meme, Quote>(
     self: &mut Ledger<Meme, Quote>,
     treasury: &Treasury,
