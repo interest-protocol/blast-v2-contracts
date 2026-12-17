@@ -2438,12 +2438,27 @@ fun instant_mint_requires_reward_history() {
     fixture.end();
 }
 
-/// Safe mode writes no rates, so a gap longer than the lookback leaves one usable entry.
+/// Safe mode writes no rates. The rewards after a gap that began before the lookback are still
+/// measured from the rate before it, so the route opens at their full charge.
 #[test]
-#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
-fun instant_mint_stays_shut_after_a_gap_longer_than_the_lookback() {
+fun instant_mint_charges_for_the_posting_after_a_gap_longer_than_the_lookback() {
     let mut fixture = start_deep_vault();
     constants::default_reward_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch_with_rewards(EPOCH_REWARD);
+    let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert!(growth > 0);
+    let (_, _, _, _, charge, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+    assert!(charge > 0);
+    fixture.end();
+}
+
+/// The search for that rate is bounded. Past it, one usable entry measures nothing.
+#[test]
+#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
+fun instant_mint_stays_shut_after_a_gap_longer_than_the_rate_search() {
+    let mut fixture = start_deep_vault();
+    let gap = constants::default_reward_lookback_epochs!() + constants::rate_lookback_epochs!();
+    gap.do!(|_| fixture.advance_epoch_safe_mode());
     fixture.advance_epoch();
     fixture.record_growth();
     fixture.instant(MIST_PER_SUI, 1);
@@ -2752,25 +2767,28 @@ fun the_lookback_can_shrink_and_grow_back_over_the_kept_history() {
     fixture.end();
 }
 
-/// A lookback that reaches past the recorded history restarts the recording further back.
-/// Batches then complete it and bring an older posting into the estimate.
+/// A lookback that reaches past the recorded history extends it backwards. Batches complete it
+/// and bring an older posting into the estimate.
 #[test]
-fun a_lookback_beyond_the_history_is_recorded_again_in_batches() {
+fun a_lookback_beyond_the_history_is_recorded_backwards_in_batches() {
     let mut fixture = start_rewarded_vault();
     40u64.do!(|_| fixture.advance_epoch());
     let (epoch, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
     assert_eq!(growth, 0);
 
     fixture.set_lookback(60);
-    let (mut reached, mut growth) =
-        fixture.record_growth_up_to(10)[0].reward_growth_recorded_fields();
-    assert!(reached < epoch);
+    let mut from = epoch - constants::default_reward_lookback_epochs!() + 1;
+    let mut growth = 0;
     loop {
         let recorded = fixture.record_growth_up_to(10);
         if (recorded.is_empty()) break;
-        (reached, growth) = recorded[0].reward_growth_recorded_fields();
+        let reached = recorded[0].reward_growth_recorded_from();
+        assert!(reached < from && from - reached <= 10);
+        let (through, largest) = recorded[0].reward_growth_recorded_fields();
+        assert_eq!(through, epoch);
+        (from, growth) = (reached, largest);
     };
-    assert_eq!(reached, epoch);
+    assert!(from <= epoch.saturating_sub(59).max(1));
     assert!(growth > 0);
     fixture.instant(MIST_PER_SUI, 1);
     fixture.end();

@@ -601,8 +601,8 @@ public fun redeem_blast_sui(
 /// The fee is at most 100 basis points, the per-epoch limit 1 to 2,500 and the reward multiplier
 /// 10,000 to 20,000, which is one to two times. A zero fee leaves only the posting charge, with
 /// the multiplier as its margin. The reward lookback is 7 to 90 epochs. One that reaches back
-/// before the recorded history shuts the route until `record_reward_growth` has covered it. To
-/// close the route, pause it instead.
+/// before the recorded history shuts the route until `record_reward_growth` has extended the
+/// history to it. To close the route, pause it instead.
 public fun schedule_instant_terms(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -872,6 +872,8 @@ public fun withdraw_departed_stake(
     package_version.assert_current(constants::version!());
 
     self.assert_departed(system_state, &pool_id, ctx);
+    // The validator can rejoin with a new pool before the next call, which hides the departure.
+    (&mut self.pool_rates[&pool_id]).record_departure();
     let rate = self.pool_rates[&pool_id];
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
@@ -900,7 +902,8 @@ public fun sync(
 ///
 /// The first recording covers the whole lookback, initially 30 epochs. Split it over several
 /// calls, for example three of ten: each call continues where the previous one stopped. After
-/// that a keeper calls it once per epoch, which reads one rate per listed pool. Calls with
+/// that a keeper calls it once per epoch, which reads one rate per listed pool. After a longer
+/// lookback applies, calls also add the older epochs that it needs, latest first. Calls with
 /// nothing left to record do nothing. It neither syncs the vault nor needs current rates, so it
 /// also works in safe mode.
 public fun record_reward_growth(
@@ -1138,14 +1141,15 @@ fun expected_posting(self: &Vault, growth: u64, multiplier_bps: u64, epoch: u64)
     math::expected_posting_up(earning_sui, growth, multiplier_bps)
 }
 
-/// Records the largest posting of each of the next `max_epochs` unrecorded epochs.
+/// Records the largest posting of up to `max_epochs` unrecorded epochs: first those after the
+/// record, then those the lookback needs before it.
 ///
 /// Native rate tables keep this history for every pool, so it predates the vault and a missed
 /// call loses nothing. An epoch's entries are final once it starts, so neither the caller, the
-/// batch size nor donations, deposits and shares can move the values. Rewards held back by safe
-/// mode post together, so a gap between two entries counts as one posting. A newly listed pool
-/// counts from the next recorded epoch. Recording starts over at the oldest epoch of the lookback
-/// when the history begins after it or stopped before it.
+/// batch size nor donations, deposits and shares can move the values. A newly listed pool counts
+/// in every epoch recorded from then on. Recorded epochs are never read again, so a removed pool
+/// keeps its postings when the lookback grows. Recording starts over at the oldest epoch of the
+/// lookback only when it stopped before it.
 fun record_postings(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
@@ -1156,7 +1160,7 @@ fun record_postings(
 
     let oldest = self.oldest_lookback_epoch(epoch);
     let history = &mut self.reward_history;
-    if (history.from_epoch > oldest || history.checked_through_epoch + 1 < oldest) {
+    if (history.checked_through_epoch + 1 < oldest) {
         // Measuring across skipped epochs would add their postings together.
         history.rates = vec_map::empty();
         history.postings = vector[];
@@ -1164,20 +1168,75 @@ fun record_postings(
         history.checked_through_epoch = oldest - 1;
     };
     let next = history.checked_through_epoch + 1;
-    let count = max_epochs.min((epoch + 1).saturating_sub(next));
-    if (count == 0) return;
+    let newer = max_epochs.min((epoch + 1).saturating_sub(next));
+    let older = (max_epochs - newer).min(history.from_epoch.saturating_sub(oldest));
+    if (newer + older == 0) return;
 
+    if (newer > 0) self.record_newer(system_state, next, newer, epoch);
+    if (older > 0) self.record_older(system_state, older);
+
+    let history = &self.reward_history;
+    events::reward_growth_recorded(
+        history.from_epoch,
+        history.checked_through_epoch,
+        history.largest_growth(oldest).destroy_or!(0),
+    );
+}
+
+/// Extends the record by the `count` epochs from `next` and drops what no lookback can need.
+fun record_newer(
+    self: &mut Vault,
+    system_state: &mut SuiSystemState,
+    next: u64,
+    count: u64,
+    epoch: u64,
+) {
+    let (growths, latest) = self.read_growths(system_state, next, count, self.reward_history.rates);
+
+    let history = &mut self.reward_history;
+    history.checked_through_epoch = next + count - 1;
+    history.rates = latest;
+    let kept = epoch.saturating_sub(constants::max_reward_lookback_epochs!() - 1);
+    history.postings = history.postings.filter!(|posting| posting.epoch >= kept);
+    history.from_epoch = history.from_epoch.max(kept);
+    growths.length().do!(|i| growths[i].do!(|growth| history.add_posting(next + i, growth)));
+}
+
+/// Extends the record by the `count` epochs before it, for a longer lookback.
+fun record_older(self: &mut Vault, system_state: &mut SuiSystemState, count: u64) {
+    let first = self.reward_history.from_epoch - count;
+    let (mut growths, _) = self.read_growths(system_state, first, count, vec_map::empty());
+
+    let history = &mut self.reward_history;
+    history.from_epoch = first;
+    // Latest first, so that each posting only meets the ones after it.
+    while (!growths.is_empty()) {
+        growths.pop_back().do!(|growth| {
+            history.add_older_posting(first + growths.length(), growth)
+        });
+    };
+}
+
+/// Reads the largest growth any listed pool posted at each of the `count` epochs from `first`,
+/// and each pool's latest usable rate through the last one.
+///
+/// A pool's first posting is measured against its rate in `known`, or else its last usable rate
+/// before `first`. Rewards held back by safe mode post together, so a gap between two entries
+/// counts as one posting, also when `first` falls inside the gap.
+fun read_growths(
+    self: &Vault,
+    system_state: &mut SuiSystemState,
+    first: u64,
+    count: u64,
+    known: VecMap<ID, PoolRate>,
+): (vector<Option<u64>>, VecMap<ID, PoolRate>) {
     let mut growths = vector::tabulate!(count, |_| option::none<u64>());
     let mut latest = vec_map::empty();
     self.pool_rates.keys().do!(|pool_id| {
         let rates = system_state.pool_exchange_rates(&pool_id);
-        let mut earlier = self
-            .reward_history
-            .rates
-            .try_get(&pool_id)
-            .or!(rates.usable_rate_entry(next - 1));
+        let mut earlier = known.try_get(&pool_id).or!(rates.last_usable_rate_before(first));
         count.do!(|i| {
-            rates.usable_rate_entry(next + i).do!(|later| {
+            rates.usable_rate_entry(first + i).do!(|later| {
                 earlier.do_ref!(|rate| {
                     let growth = math::reward_growth_up(
                         rate.sui(),
@@ -1194,26 +1253,18 @@ fun record_postings(
         earlier.do!(|rate| latest.insert(pool_id, rate));
     });
 
-    let history = &mut self.reward_history;
-    history.checked_through_epoch = next + count - 1;
-    history.rates = latest;
-    let kept = epoch.saturating_sub(constants::max_reward_lookback_epochs!() - 1);
-    history.postings = history.postings.filter!(|posting| posting.epoch >= kept);
-    history.from_epoch = history.from_epoch.max(kept);
-    growths.length().do!(|i| growths[i].do!(|growth| history.add_posting(next + i, growth)));
-
-    events::reward_growth_recorded(
-        history.checked_through_epoch,
-        history.largest_growth(oldest).destroy_or!(0),
-    );
+    (growths, latest)
 }
 
 /// Returns the largest recorded growth, once every epoch of the lookback is recorded.
 fun recorded_reward_growth(self: &Vault, epoch: u64): u64 {
     let history = &self.reward_history;
-    let largest = history.largest_growth(self.oldest_lookback_epoch(epoch));
+    let oldest = self.oldest_lookback_epoch(epoch);
+    let largest = history.largest_growth(oldest);
     assert!(
-        history.checked_through_epoch == epoch && largest.is_some(),
+        history.from_epoch <= oldest
+            && history.checked_through_epoch == epoch
+            && largest.is_some(),
         blast_sui::errors::missing_reward_history!(),
     );
 
@@ -1232,6 +1283,13 @@ fun add_posting(self: &mut RewardHistory, epoch: u64, growth: u64) {
         self.postings.pop_back();
     };
     self.postings.push_back(RewardPosting { epoch, growth });
+}
+
+/// Puts a posting from before the record in front, unless a later one already reaches it.
+fun add_older_posting(self: &mut RewardHistory, epoch: u64, growth: u64) {
+    if (self.postings.is_empty() || self.postings[0].growth < growth) {
+        self.postings.insert(RewardPosting { epoch, growth }, 0);
+    };
 }
 
 /// The largest growth posted since `oldest`, or none if no posting was seen. Growth falls along
@@ -1265,6 +1323,23 @@ fun usable_rate_entry(
     epoch: u64,
 ): Option<PoolRate> {
     rates.rate_entry(epoch).filter!(|rate| math::is_usable_rate(rate.sui(), rate.pool_tokens()))
+}
+
+/// Reads the last entry that can value stake before `epoch`. The search is bounded, so a longer
+/// gap leaves the next posting without a base.
+fun last_usable_rate_before(
+    rates: &Table<u64, PoolTokenExchangeRate>,
+    epoch: u64,
+): Option<PoolRate> {
+    let oldest = epoch.saturating_sub(constants::rate_lookback_epochs!());
+    let mut cursor = epoch;
+    let mut found = option::none();
+    while (cursor > oldest && found.is_none()) {
+        cursor = cursor - 1;
+        found = rates.usable_rate_entry(cursor);
+    };
+
+    found
 }
 
 /// Whether an entry can value stake. An entry with a zero component counts as missing for
@@ -1663,3 +1738,5 @@ use fun exchange_rate_at as SuiSystemState.exchange_rate_at;
 use fun rate_entry as Table.rate_entry;
 
 use fun usable_rate_entry as Table.usable_rate_entry;
+
+use fun last_usable_rate_before as Table.last_usable_rate_before;

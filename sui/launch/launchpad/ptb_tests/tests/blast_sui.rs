@@ -64,6 +64,15 @@ fn register_coin(h: &mut Harness, pending: ObjectID, coin: &TypeTag) -> Result<O
     Ok(outcome.created(h, "coin_registry", "Currency")[0])
 }
 
+/// Asserts that the object holds each text as a whole BCS string, with its length before it.
+fn assert_stores(h: &Harness, id: ObjectID, texts: &[&str]) {
+    let contents = h.contents(id);
+    for text in texts {
+        let field = [&[text.len() as u8], text.as_bytes()].concat();
+        assert!(contents.windows(field.len()).any(|bytes| bytes == field), "{id} lacks {text:?}");
+    }
+}
+
 #[test]
 fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display() -> Result<()> {
     let (mut h, stack, _) = deploy("blast_sui_metadata")?;
@@ -116,6 +125,15 @@ fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display(
     assert_eq!(emitted(&updated, "CoinMetadataUpdated"), 2);
     assert_eq!(emitted(&updated, "ReceiptDisplayUpdated"), 1);
     assert_eq!(h.contents(stack.vault), before);
+
+    // The events repeat the inputs. The objects show what wallets will read.
+    for (id, _) in &currencies {
+        assert_stores(&h, *id, &["Updated coin", "Corrected description", "https://www.blast.fun/icon.png"]);
+    }
+    assert_stores(
+        &h, stack.receipt_display,
+        &["Receipt", "Corrected description", "https://www.blast.fun/icon.png", "https://www.blast.fun/deposits"],
+    );
     Ok(())
 }
 
@@ -343,8 +361,10 @@ fn the_longest_lookback_is_recorded_in_batches() -> Result<()> {
     }
     stack.set_reward_lookback(&mut h, 90)?;
     let at_once = stack.record_reward_growth(&mut h, 90)?;
-    // One transaction may load 1,000 dynamic fields.
-    assert!(!at_once.effects.status().is_ok());
+    // One transaction may load 1,000 dynamic fields. The lookup past that fails in the runtime,
+    // unlike an abort in the vault or a lack of gas.
+    assert_failed_with(&at_once, "MovePrimitiveRuntimeError");
+    assert_failed_with(&at_once, "has_child_object_with_ty");
     for _ in 0..3 {
         record_batch(&mut h, &stack, "30 out of 90", 30)?;
     }

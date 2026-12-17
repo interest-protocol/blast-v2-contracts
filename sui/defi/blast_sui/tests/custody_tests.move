@@ -234,8 +234,13 @@ fun only_activated_stake_at_live_pools_counts_as_earning() {
         f.activate_at_par(ledger);
         assert_eq!(ledger.earning_sui(&rates, f.ctx!().epoch()), 2 * MIST_PER_SUI);
 
-        let stale = f.ctx!().epoch() + 1;
-        assert_eq!(ledger.earning_sui(&rates, stale), 0);
+        let epoch = f.ctx!().epoch();
+        assert_eq!(ledger.earning_sui(&rates, epoch + 1), 0);
+
+        // The rate stays current, so only the departure can stop the stake from counting.
+        let mut departed = rates;
+        (&mut departed[&f.pool()]).record_refresh(epoch, true);
+        assert_eq!(ledger.earning_sui(&departed, epoch), 0);
     });
 
     destroy(ledger);

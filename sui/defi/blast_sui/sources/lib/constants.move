@@ -76,7 +76,8 @@ macro public(package) fun max_instant_fee_bps(): u64 { 100 }
 /// a limit per deposit, means that splitting a deposit cannot get around it.
 macro public(package) fun default_instant_epoch_limit_bps(): u64 { 1_000 }
 
-/// Hard ceiling for the per-epoch limit. New shares then hold at most a fifth of the supply.
+/// Hard ceiling for the per-epoch limit. New shares then hold at most a fifth of the supply as
+/// they are issued. Later exits of other holders in the same epoch can raise that part.
 macro public(package) fun max_instant_epoch_limit_bps(): u64 { 2_500 }
 
 /// Initial multiplier on the largest recent reward growth, in basis points: 1.05 times.
@@ -94,8 +95,8 @@ macro public(package) fun min_reward_lookback_epochs(): u64 { 7 }
 /// Longest reward lookback, and how many epochs of recorded postings the vault keeps.
 macro public(package) fun max_reward_lookback_epochs(): u64 { 90 }
 
-/// Unrecorded epochs one instant deposit records by itself. This bounds its dynamic reads at
-/// eleven rates per listed pool.
+/// Unrecorded epochs one instant deposit records by itself. This bounds its dynamic reads at one
+/// rate per listed pool for each, plus `rate_lookback_epochs` for a pool with no recorded rate.
 macro public(package) fun instant_catch_up_epochs(): u64 { 10 }
 
 /// Fixed-point one for reward growth.
@@ -177,5 +178,6 @@ macro public(package) fun fun_exit_low_water_mist(): u64 {
     2 * max_validators!() * native_redemption_rounding_margin!()
 }
 
-/// Maximum epochs advanced per backfill when the current rate is unusable.
+/// Maximum epochs advanced per backfill when the current rate is unusable, and searched for the
+/// rate that a pool's first recorded posting is measured against.
 macro public(package) fun rate_lookback_epochs(): u64 { 32 }

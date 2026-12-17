@@ -12,7 +12,10 @@ follow several rewarded epochs without a refresh.
 ## Decision
 
 Amend ADR 0141. Record a confirmed departure until retirement, even if the
-validator address rejoins or a safe-mode epoch hides the rate comparison.
+validator address rejoins or a safe-mode epoch hides the rate comparison. A refresh
+and a partial withdrawal both record it. The framework offers packages no way to read an
+active validator's pool ID. If the only pool with a current rate leaves and its validator
+rejoins before either call, only a validator admin can remove it.
 Keep all departed positions in backing. Skip them during protective unwinds,
 delegation and activation. Refresh never withdraws from or retires a departed pool.
 
@@ -31,8 +34,10 @@ transaction, so operators should retire one pool per transaction.
 
 Withdrawal pays at the current epoch's rate, so retirement and admin removal give
 up the reward that the pool's stake is earning in that epoch. Removal of a live
-pool costs blastSUI holders at most one epoch of yield on that pool's stake, pending
-and active. A departed pool earns nothing more.
+pool in a normal epoch costs blastSUI holders at most one epoch of yield on that pool's
+stake, pending and active. In safe mode the latest usable rate is older, and the rewards of
+every epoch since then are held back, so removal gives those up too. Wait for a normal epoch
+unless the removal is urgent. A departed pool earns nothing more.
 
 The framework aborts a full redemption when the pool holds a few MIST less
 than its last rewards claim. Move cannot catch that abort, and a package cannot

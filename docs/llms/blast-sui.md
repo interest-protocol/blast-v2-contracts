@@ -241,7 +241,8 @@ holders earned before your stake activated stay with them.
 
 `blast_sui::vault::mint_blast_sui_instant` checks the current version and
 requires pause bits 2, 4 and 8 to be clear. A failed mint creates no receipt.
-Let the user choose whether to retry or use the free receipt route.
+Let the user choose whether to retry or use the free receipt route. Offer that route only
+while bit 2 is clear. Claiming its receipt later also needs bit 4 to be clear.
 
 The direct call takes the shared vault, version and system state, a listed
 pool ID, a SUI coin of at least 1 SUI and `min_blast_out` in atomic shares.
@@ -255,7 +256,8 @@ there without them. A larger deposit aborts with `EInstantDepositLimitExceeded` 
 epoch. At 10% the route therefore needs at least 10 SUI of blast backing. It also needs
 a complete record of the reward growth over `instant_terms.reward_lookback_epochs` (initially
 30), with two usable rates of one listed pool. It adds up to ten missing epochs itself. If more
-are missing it aborts with `EMissingRewardHistory`. Offer the free receipt route in both cases.
+are missing it aborts with `EMissingRewardHistory`. In both cases offer the free receipt route
+if bit 2 is clear.
 
 A quote that rounds down to zero shares aborts with `EZeroBlastShares`.
 A positive output after both charges and rounding below `min_blast_out` aborts with
@@ -276,9 +278,10 @@ far above it still dilutes earlier holders by a small, bounded amount.
 2. A keeper then calls it after each epoch change. That reads one rate per listed pool. It does
    not sync the vault and also works in safe mode.
 3. Each call that adds an epoch emits `RewardGrowthRecorded`. The record is complete once
-   `checked_through_epoch` is the current epoch. A call with nothing to add changes nothing and
-   emits nothing. If a lookback is applied that reaches back before the record, the next call
-   starts the record again from there.
+   `checked_through_epoch` is the current epoch and `from_epoch` is at or before the first epoch
+   of the lookback. A call with nothing to add changes nothing and emits nothing. If a lookback
+   is applied that reaches back before the record, further calls add the older epochs, latest
+   first. Repeat until a call emits nothing.
 
 #### Cancel a deposit (receipt owner)
 
@@ -326,9 +329,9 @@ far above it still dilutes earlier holders by a small, bounded amount.
 1. Call `blast_sui::vault::retire_departed_validator`
    with the vault, package version, system state and pool ID. Anyone can use
    a recorded departure or establish it from current validator and rate data.
-   If a validator rejoins between syncs and no other listed pool has a current
-   entry, the address alone cannot establish departure. A validator admin can
-   remove the old pool directly.
+   Any vault refresh or departed withdrawal records it. If a validator leaves and rejoins
+   before either, and no other listed pool has a current entry, the address alone cannot
+   establish departure. A validator admin can then remove the old pool directly.
 2. A successful retirement withdraws both positions to their respective
    liquid balances, removes the pool and emits `PoolUnwound`. A later
    `blast_sui::vault::sync` can delegate the proceeds.
@@ -595,7 +598,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
 | `blast_sui::events::PoolUnwound` | `retire_departed_validator` or removal of an admitted pool by `remove_validator` | `pool_id`, `custody` after it left |
-| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, when it adds epochs | `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
+| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, when it adds epochs | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
 | `blast_sui::events::VaultSynced` | `sync` (after refresh), `remove_validator`, `apply_validator` and `withdraw_departed_stake` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 
@@ -697,10 +700,10 @@ parts with `blast_sui::vault::withdraw_departed_stake` and redeem again.
 Each deposit picks one of them, and all holders share the yield.
 
 **What happens if a validator leaves the active set?** The vault keeps that
-pool in backing and skips it during ordinary withdrawals. Anyone can retire
-a confirmed departure separately. Exits need enough liquidity elsewhere.
-Even with that liquidity, blastSUI claims and redemptions may have to wait
-for retirement to settle pending rewards. Receipt owners can still cancel.
+pool in backing and pays exits from it last, after liquid SUI and live stake.
+Anyone can retire a confirmed departure separately. Redemptions never wait for
+that. blastSUI claims and instant mints may have to wait until it settles pending rewards.
+Receipt owners can still cancel.
 
 **Can Blast pause the vault or take user funds?** Blast can pause deposits only:
 funSUI mints, blastSUI requests, claims and direct issuance. Redemptions, donations, and receipt

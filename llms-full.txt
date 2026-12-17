@@ -5101,7 +5101,8 @@ holders earned before your stake activated stay with them.
 
 `blast_sui::vault::mint_blast_sui_instant` checks the current version and
 requires pause bits 2, 4 and 8 to be clear. A failed mint creates no receipt.
-Let the user choose whether to retry or use the free receipt route.
+Let the user choose whether to retry or use the free receipt route. Offer that route only
+while bit 2 is clear. Claiming its receipt later also needs bit 4 to be clear.
 
 The direct call takes the shared vault, version and system state, a listed
 pool ID, a SUI coin of at least 1 SUI and `min_blast_out` in atomic shares.
@@ -5115,7 +5116,8 @@ there without them. A larger deposit aborts with `EInstantDepositLimitExceeded` 
 epoch. At 10% the route therefore needs at least 10 SUI of blast backing. It also needs
 a complete record of the reward growth over `instant_terms.reward_lookback_epochs` (initially
 30), with two usable rates of one listed pool. It adds up to ten missing epochs itself. If more
-are missing it aborts with `EMissingRewardHistory`. Offer the free receipt route in both cases.
+are missing it aborts with `EMissingRewardHistory`. In both cases offer the free receipt route
+if bit 2 is clear.
 
 A quote that rounds down to zero shares aborts with `EZeroBlastShares`.
 A positive output after both charges and rounding below `min_blast_out` aborts with
@@ -5136,9 +5138,10 @@ far above it still dilutes earlier holders by a small, bounded amount.
 2. A keeper then calls it after each epoch change. That reads one rate per listed pool. It does
    not sync the vault and also works in safe mode.
 3. Each call that adds an epoch emits `RewardGrowthRecorded`. The record is complete once
-   `checked_through_epoch` is the current epoch. A call with nothing to add changes nothing and
-   emits nothing. If a lookback is applied that reaches back before the record, the next call
-   starts the record again from there.
+   `checked_through_epoch` is the current epoch and `from_epoch` is at or before the first epoch
+   of the lookback. A call with nothing to add changes nothing and emits nothing. If a lookback
+   is applied that reaches back before the record, further calls add the older epochs, latest
+   first. Repeat until a call emits nothing.
 
 #### Cancel a deposit (receipt owner)
 
@@ -5186,9 +5189,9 @@ far above it still dilutes earlier holders by a small, bounded amount.
 1. Call `blast_sui::vault::retire_departed_validator`
    with the vault, package version, system state and pool ID. Anyone can use
    a recorded departure or establish it from current validator and rate data.
-   If a validator rejoins between syncs and no other listed pool has a current
-   entry, the address alone cannot establish departure. A validator admin can
-   remove the old pool directly.
+   Any vault refresh or departed withdrawal records it. If a validator leaves and rejoins
+   before either, and no other listed pool has a current entry, the address alone cannot
+   establish departure. A validator admin can then remove the old pool directly.
 2. A successful retirement withdraws both positions to their respective
    liquid balances, removes the pool and emits `PoolUnwound`. A later
    `blast_sui::vault::sync` can delegate the proceeds.
@@ -5455,7 +5458,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
 | `blast_sui::events::PoolUnwound` | `retire_departed_validator` or removal of an admitted pool by `remove_validator` | `pool_id`, `custody` after it left |
-| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, when it adds epochs | `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
+| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, when it adds epochs | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
 | `blast_sui::events::VaultSynced` | `sync` (after refresh), `remove_validator`, `apply_validator` and `withdraw_departed_stake` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 
@@ -5557,10 +5560,10 @@ parts with `blast_sui::vault::withdraw_departed_stake` and redeem again.
 Each deposit picks one of them, and all holders share the yield.
 
 **What happens if a validator leaves the active set?** The vault keeps that
-pool in backing and skips it during ordinary withdrawals. Anyone can retire
-a confirmed departure separately. Exits need enough liquidity elsewhere.
-Even with that liquidity, blastSUI claims and redemptions may have to wait
-for retirement to settle pending rewards. Receipt owners can still cancel.
+pool in backing and pays exits from it last, after liquid SUI and live stake.
+Anyone can retire a confirmed departure separately. Redemptions never wait for
+that. blastSUI claims and instant mints may have to wait until it settles pending rewards.
+Receipt owners can still cancel.
 
 **Can Blast pause the vault or take user funds?** Blast can pause deposits only:
 funSUI mints, blastSUI requests, claims and direct issuance. Redemptions, donations, and receipt
@@ -13008,13 +13011,13 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `default_instant_fee_bps: u64 = 20`: Initial instant fee in basis points. The route starts paused.  It is charged on top of the estimated next posting, as the margin for postings that exceed the estimate.
 - `max_instant_fee_bps: u64 = 100`: Hard ceiling for the instant fee.
 - `default_instant_epoch_limit_bps: u64 = 1_000`: Initial limit on the SUI the instant route takes per epoch, in basis points of the blast backing that was there without this epoch's instant deposits. A total per epoch, rather than a limit per deposit, means that splitting a deposit cannot get around it.
-- `max_instant_epoch_limit_bps: u64 = 2_500`: Hard ceiling for the per-epoch limit. New shares then hold at most a fifth of the supply.
+- `max_instant_epoch_limit_bps: u64 = 2_500`: Hard ceiling for the per-epoch limit. New shares then hold at most a fifth of the supply as they are issued. Later exits of other holders in the same epoch can raise that part.
 - `default_reward_multiplier_bps: u64 = 10_500`: Initial multiplier on the largest recent reward growth, in basis points: 1.05 times.
 - `max_reward_multiplier_bps: u64 = 20_000`: Hard ceiling for the reward multiplier. Its floor is one, so it never lowers the estimate.
 - `default_reward_lookback_epochs: u64 = 30`: Initial epochs of posted rewards behind the instant route's estimate of the next posting.
 - `min_reward_lookback_epochs: u64 = 7`: Shortest reward lookback: one week keeps a few quiet epochs from hiding the rewards.
 - `max_reward_lookback_epochs: u64 = 90`: Longest reward lookback, and how many epochs of recorded postings the vault keeps.
-- `instant_catch_up_epochs: u64 = 10`: Unrecorded epochs one instant deposit records by itself. This bounds its dynamic reads at eleven rates per listed pool.
+- `instant_catch_up_epochs: u64 = 10`: Unrecorded epochs one instant deposit records by itself. This bounds its dynamic reads at one rate per listed pool for each, plus `rate_lookback_epochs` for a pool with no recorded rate.
 - `reward_growth_scale: u64 = 1_000_000_000_000_000_000`: Fixed-point one for reward growth.
 - `instant_terms_delay_ms: u64 = 172_800_000`: Every change of the instant terms waits two days. The delay is fixed.
 - `native_min_stake_mist: u64 = 1_000_000_000`: Smallest SUI amount the native validator set accepts as one new stake request.  It is also the minimum protocol bootstrap deposit: a smaller bootstrap could not be delegated and would leave blast custody idle.
@@ -13024,7 +13027,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `fun_rounding_reserve_mist: u64 = 100_000_000`: Protocol-funded fun exit and rounding reserve, in MIST.  Native conversion floors pool tokens and a full active-position redemption loses up to the redemption margin, so fun custody can fall a few MIST below the funSUI supply between rewarded epochs. The reserve absorbs those losses so exact 1:1 redemption never needs blast custody. One tenth of a SUI also makes adversarial depletion through repeated native rounding impractical.
 - `blast_rounding_reserve_mist: u64 = 10_000_000_000`: Ten SUI of owner-funded rounding capital, separate from priced blast assets. Each conversion still checks the live rate and draws only its shortfall.
 - `fun_exit_low_water_mist: u64 = 2 * max_validators!() * native_redemption_rounding_margin!()`: Buffer at which active fun stake is unwound before another redemption can exhaust backing.  One redemption touches at most `max_validators` positions and loses at most the native margin on each. Keeping twice that total lets a redemption across every position and the protective unwind of every position each absorb it.
-- `rate_lookback_epochs: u64 = 32`: Maximum epochs advanced per backfill when the current rate is unusable.
+- `rate_lookback_epochs: u64 = 32`: Maximum epochs advanced per backfill when the current rate is unusable, and searched for the rate that a pool's first recorded posting is measured against.
 
 ### `blast_sui::custody`
 
@@ -13294,10 +13297,12 @@ public struct VaultSynced has copy, drop {
 
 /// Emitted when one or more epochs of reward growth are recorded for the instant route.
 ///
-/// The history is complete once `checked_through_epoch` is the current epoch. `growth` is the
-/// largest one-posting growth recorded within the lookback so far, as a fraction of 10^18,
-/// before the reward multiplier.
+/// Every epoch from `from_epoch` through `checked_through_epoch` is recorded. The history is
+/// complete once they span the lookback up to the current epoch. `growth` is the largest
+/// one-posting growth recorded within the lookback so far, as a fraction of 10^18, before the
+/// reward multiplier.
 public struct RewardGrowthRecorded has copy, drop {
+    from_epoch: u64,
     checked_through_epoch: u64,
     growth: u64,
 }
@@ -13601,8 +13606,8 @@ public fun redeem_blast_sui(
 /// The fee is at most 100 basis points, the per-epoch limit 1 to 2,500 and the reward multiplier
 /// 10,000 to 20,000, which is one to two times. A zero fee leaves only the posting charge, with
 /// the multiplier as its margin. The reward lookback is 7 to 90 epochs. One that reaches back
-/// before the recorded history shuts the route until `record_reward_growth` has covered it. To
-/// close the route, pause it instead.
+/// before the recorded history shuts the route until `record_reward_growth` has extended the
+/// history to it. To close the route, pause it instead.
 public fun schedule_instant_terms(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
@@ -13773,7 +13778,8 @@ public fun sync(
 ///
 /// The first recording covers the whole lookback, initially 30 epochs. Split it over several
 /// calls, for example three of ten: each call continues where the previous one stopped. After
-/// that a keeper calls it once per epoch, which reads one rate per listed pool. Calls with
+/// that a keeper calls it once per epoch, which reads one rate per listed pool. After a longer
+/// lookback applies, calls also add the older epochs that it needs, latest first. Calls with
 /// nothing left to record do nothing. It neither syncs the vault nor needs current rates, so it
 /// also works in safe mode.
 public fun record_reward_growth(

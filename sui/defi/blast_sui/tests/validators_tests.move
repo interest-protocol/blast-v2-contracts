@@ -811,6 +811,41 @@ fun address_reuse_followed_by_safe_mode_still_pays_from_the_departed_stake() {
     fixture.end();
 }
 
+/// The only listed pool leaves and someone takes part of its stake. Its validator then returns at
+/// the same address with a new pool. No other listed pool has a rate to compare, but the first
+/// call recorded the departure, so anyone can still take the rest and retire the pool.
+#[test]
+fun a_partial_withdrawal_remembers_the_departure() {
+    let mut fixture = start(5, 1);
+    let pool = fixture.pools()[0];
+    fixture.depart(0);
+    fixture.advance_epoch();
+    fixture.withdraw_departed(pool, 1);
+    fixture.rejoin_departed(0);
+
+    fixture.withdraw_departed(pool, 1);
+    fixture.retire_departed(pool);
+    assert!(fixture.pools().is_empty());
+    fixture.end();
+}
+
+/// Nobody touches the vault between the departure and the return, so nothing on chain tells the
+/// only listed pool from a live one without a rate. Removal by the admin reopens redemptions.
+#[test]
+fun an_unseen_departure_of_the_only_pool_ends_with_its_removal() {
+    let mut fixture = start(5, 1);
+    let pool = fixture.pools()[0];
+    fixture.mint_blast(pool, 10 * MIST_PER_SUI);
+    fixture.mint(pool, 5 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.rejoin_at_same_address(0);
+
+    fixture.remove(pool);
+    let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(net > 0);
+    fixture.end();
+}
+
 #[test]
 fun departure_prices_the_final_reward_without_activating_or_delegating_stake() {
     let mut fixture = start(3, 2);
@@ -1028,6 +1063,46 @@ fun every_lookback_matches_a_full_read_of_every_pool() {
     fixture.end();
 }
 
+/// The keeper starts after rewards, safe mode and commissions have mixed. Whatever batches it
+/// uses, each longer lookback then matches a full read, also when it begins inside a gap.
+#[test]
+fun a_growing_lookback_matches_a_full_read_of_every_pool() {
+    let mut fixture = start_with_commission(vector[9_000, 0, 5_000]);
+    let mut seed = 23;
+    80u64.do!(|_| {
+        seed = next_random(seed);
+        // Gaps of one to eight epochs.
+        match ((seed >> 32) % 4) {
+            0 => (1 + (seed >> 40) % 8).do!(|_| fixture.advance_epoch_safe_mode()),
+            reward => fixture.advance_epoch_with_rewards(reward * 5),
+        };
+    });
+    // A lookback with no posting at all keeps the route shut, so end on one.
+    fixture.advance_epoch_with_rewards(10);
+    vector[7, 31, 38, 52, 71, 90].do!(|lookback| {
+        fixture.set_lookback(lookback);
+        while (!fixture.record(1 + lookback % 4).is_empty()) {};
+        fixture.assert_growth_over_matches_native(lookback);
+    });
+    fixture.end();
+}
+
+/// The lookback begins inside a safe-mode gap. The rewards that post when it ends are measured
+/// from the rate before the gap, and quiet epochs after them cannot hide that.
+#[test]
+fun a_record_that_begins_inside_a_gap_keeps_the_posting_after_it() {
+    let mut fixture = start_with_commission(vector[0, 5_000]);
+    fixture.advance_epoch_with_rewards(20);
+    10u64.do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch_with_rewards(20);
+    25u64.do!(|_| fixture.advance_epoch());
+
+    while (!fixture.record(10).is_empty()) {};
+    assert!(fixture.recorded_growth() > 0);
+    fixture.assert_growth_matches_native();
+    fixture.end();
+}
+
 /// The cap of fifteen pools, ten epochs a call. Daily calls then add one epoch each.
 #[test]
 fun fifteen_pools_record_in_three_batches_and_then_daily() {
@@ -1079,6 +1154,25 @@ fun a_removed_pool_keeps_its_recorded_postings() {
     fixture.remove(best);
     fixture.advance_epoch_with_rewards(20);
     fixture.record(1);
+    assert_eq!(fixture.recorded_growth(), growth);
+    fixture.end();
+}
+
+/// A longer lookback extends the record instead of reading it again, so it cannot forget what a
+/// removed pool posted inside the shorter one.
+#[test]
+fun a_longer_lookback_keeps_the_postings_of_a_removed_pool() {
+    let mut fixture = start_with_commission(vector[10_000, 0]);
+    40u64.do!(|_| fixture.advance_epoch());
+    fixture.advance_epoch_with_rewards(20);
+    fixture.record(30);
+    let growth = fixture.recorded_growth();
+    assert!(growth > 0);
+
+    let best = fixture.pools()[1];
+    fixture.remove(best);
+    fixture.set_lookback(40);
+    while (!fixture.record(10).is_empty()) {};
     assert_eq!(fixture.recorded_growth(), growth);
     fixture.end();
 }
@@ -2432,10 +2526,15 @@ fun depart(self: &mut Fixture, index: u64) {
 
 /// Removes the genesis validator at `index`, then returns its address with a fresh pool.
 fun rejoin_at_same_address(self: &mut Fixture, index: u64) {
-    let validator = self.runner.genesis_validator_addresses()[index];
     self.depart(index);
     self.advance_epoch();
+    self.rejoin_departed(index);
+}
 
+/// Returns a departed genesis validator's address with a fresh pool.
+fun rejoin_departed(self: &mut Fixture, index: u64) {
+    let validator = self.runner.genesis_validator_addresses()[index];
+    self.runner.set_sender(validator);
     let replacement = validator_builder::preset(0).sui_address(validator).build(self.runner.ctx());
     self.runner.add_validator_candidate(replacement);
     self.runner.set_sender(USER).stake_with(validator, 100);

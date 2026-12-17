@@ -58,10 +58,13 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    sync the vault. An instant deposit records up to ten missed epochs itself. After more than
    ten the route stays shut until someone records them. After a longer lookback is applied,
    repeat the call until it emits nothing.
-   Monitor the instant route while it is open. Read `posting_charge_sui / sui_in`
-   from `BlastSuiInstantMinted`. Above 80 basis points the 20 basis point fee covers
-   a reward posting less than 25% above the estimate, so raise the fee or the
-   multiplier, or pause with bit 8. Also pause it before a known increase in staking rewards. The receipt route stays open.
+   Monitor the instant route while it is open. From each
+   `BlastSuiInstantMinted`, take `N = sui_in - fee_sui`, `C = posting_charge_sui` and `A`, the
+   blast assets in `custody` less `sui_in`. The estimated posting is
+   `P = C * (A + N) / (N - C)`. Once `P / A` is above 80 basis points, the 20 basis point fee
+   covers a reward posting less than 25% above the estimate, so raise the fee or the
+   multiplier, or pause with bit 8. Do not use `C / sui_in`, which is lower. Also pause it
+   before a known increase in staking rewards. The receipt route stays open.
 10. Monitor departed validators. Retire each in its own transaction. If the
    framework aborts because the pool is a few MIST short of rewards, call
    `vault::withdraw_departed_stake`, with smaller amounts whenever one aborts, until

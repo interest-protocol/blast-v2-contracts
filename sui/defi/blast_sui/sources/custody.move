@@ -69,6 +69,11 @@ public(package) fun record_refresh(self: &mut PoolRate, through: u64, departed: 
     self.departed = departed;
 }
 
+/// Remembers a departure and keeps the progress of the search for the final rate.
+public(package) fun record_departure(self: &mut PoolRate) {
+    self.departed = true;
+}
+
 /// Returns the epoch this rate was read at.
 public(package) fun epoch(self: &PoolRate): u64 {
     self.epoch

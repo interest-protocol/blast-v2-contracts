@@ -189,10 +189,12 @@ public struct VaultSynced has copy, drop {
 
 /// Emitted when one or more epochs of reward growth are recorded for the instant route.
 ///
-/// The history is complete once `checked_through_epoch` is the current epoch. `growth` is the
-/// largest one-posting growth recorded within the lookback so far, as a fraction of 10^18,
-/// before the reward multiplier.
+/// Every epoch from `from_epoch` through `checked_through_epoch` is recorded. The history is
+/// complete once they span the lookback up to the current epoch. `growth` is the largest
+/// one-posting growth recorded within the lookback so far, as a fraction of 10^18, before the
+/// reward multiplier.
 public struct RewardGrowthRecorded has copy, drop {
+    from_epoch: u64,
     checked_through_epoch: u64,
     growth: u64,
 }
@@ -442,9 +444,17 @@ public(package) fun vault_synced(custody: VaultCustody) {
     blast_sui::blast_events::emit_event(VaultSynced { custody });
 }
 
-/// Emits how far the reward history reaches and its largest growth.
-public(package) fun reward_growth_recorded(checked_through_epoch: u64, growth: u64) {
-    blast_sui::blast_events::emit_event(RewardGrowthRecorded { checked_through_epoch, growth });
+/// Emits the epochs the reward history spans and its largest growth.
+public(package) fun reward_growth_recorded(
+    from_epoch: u64,
+    checked_through_epoch: u64,
+    growth: u64,
+) {
+    blast_sui::blast_events::emit_event(RewardGrowthRecorded {
+        from_epoch,
+        checked_through_epoch,
+        growth,
+    });
 }
 
 /// Emits custody after a pool left the vault and its native positions were unwound.
@@ -688,6 +698,11 @@ public fun fun_yield_swept_fields(self: &FunYieldSwept): (u64, u64, u64, VaultCu
 #[test_only]
 public fun vault_synced_custody(self: &VaultSynced): VaultCustody {
     self.custody
+}
+
+#[test_only]
+public fun reward_growth_recorded_from(self: &RewardGrowthRecorded): u64 {
+    self.from_epoch
 }
 
 #[test_only]

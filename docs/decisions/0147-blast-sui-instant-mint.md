@@ -115,8 +115,15 @@ until anyone records them, so its own reads stay bounded.
 The vault keeps only postings larger than every later one. Any other posting can never again
 be the largest of a lookback. The first kept posting in range is therefore the answer, for
 every lookback up to 90 epochs. A shorter lookback applies at once. A longer one also does if
-the record reaches back far enough. Otherwise the route stays shut until the record is
-made again from further back.
+the record reaches back far enough. Otherwise the route stays shut until calls have added the
+missing older epochs, latest first. They never clear what is recorded, because a removed pool's
+postings could not be read again. Only a pause longer than the lookback starts the record over.
+
+Safe mode writes no rates and holds rewards back, so the first posting after it covers the
+whole gap. When a record begins inside such a gap, that posting is measured against the pool's
+last usable rate before it, searched for up to 32 epochs back. Beyond that, a gap cannot be told from a pool
+that just started, and its first posting is left out. The route does not wait for it, because
+a new pool would otherwise keep the route shut.
 
 The growth comes from native rate tables, so it covers epochs in which nobody touched the
 vault. A newly listed pool counts from the next recorded epoch. A removed pool's postings stay
@@ -161,9 +168,11 @@ The exposure is bounded, not gone. At the ratio above, with the 10% limit filled
   0.015% of their value.
 - With the limit raised to its 25% ceiling, the same posting costs them 2.770 SUI.
 
-In general new shares hold at most 1/11 of supply at the default limit and 1/5 at the
-ceiling, so old shares lose at most that part of the excess over the estimate, less
-the fee. An estimate can fall short when
+As they are issued, new shares hold at most 1/11 of supply at the default limit and 1/5 at
+the ceiling. Old shares then lose at most that part of the excess over the estimate, less
+the fee. Both the part and the charge assume that nobody exits before the posting. If old
+holders redeem blastSUI in the same epoch, the new shares make up more of the rest and the posting
+grows relative to the backing, so those who stay can lose more than these figures. An estimate can fall short when
 rewards rise sharply between epochs. Set bit 8 before a known increase. It can also
 fall short when safe mode begins right after a mint and several epochs of rewards
 post together. Nobody can foresee that, so only the limit bounds it. The flat fee covers

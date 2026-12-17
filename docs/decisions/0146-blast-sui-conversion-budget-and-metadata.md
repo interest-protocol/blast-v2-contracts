@@ -39,7 +39,7 @@ The role has no treasury, staking, validator or upgrade powers.
 Check every field before writing it. Names and descriptions must be non-empty.
 URLs must start with `https://` or `http://` and contain only printable ASCII
 without spaces. Wallets read a coin's icon through a conversion to the ASCII `Url`
-type, which aborts on other bytes. Creation writes its Display defaults through
+type, which aborts on other bytes [sui@06734f6]. Creation writes its Display defaults through
 the same checks, and a test applies them to both coins' initial fields.
 
 ## Consequences
@@ -55,3 +55,12 @@ redemption losses and changes in pool value can still affect the share price.
 Corrections take effect immediately, including while deposits are paused.
 Coin symbols remain fixed. A compromised metadata signer could change
 wallet text, artwork or links. Verify the signer and monitor update events.
+
+## Sources
+
+| Short ref | Full commit |
+| --- | --- |
+| `sui@06734f6` | `06734f6ff0af45d8632a14a4dc4b100197f6b1a2` |
+
+The conversion is in `crates/sui-framework/packages/sui-framework/sources/url.move` and
+`crates/sui-framework/packages/move-stdlib/sources/ascii.move`.
