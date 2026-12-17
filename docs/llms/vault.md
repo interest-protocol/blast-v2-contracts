@@ -48,7 +48,8 @@ the burn route's Quote on buybacks; `CancelAdmin` cancels any pending change.
    even if another venue is admitted. The position key can be attached only once: re-sharing with the
    bound venue aborts on the existing key, and another venue aborts before attaching anything or
    emitting an event.
-3. Each fee collection through the venue calls `blast_vault::vault::split_fees`.
+3. Each fee collection through the venue calls `blast_vault::vault::split_fees`, and each collection
+   of a venue's reward token calls `blast_vault::vault::split_emission`.
 4. Holder-reward rounds are scheduled, published, claimed, and closed (see Flows).
 
 The current code exposes no vault closure or position withdrawal. Upgrade authorities can
@@ -67,6 +68,15 @@ it for PTB calls; direct Move callers forward their context.
    package version. It returns a `Coin<Meme>` and a `Coin<Quote>` holding every owner fee and
    owner residual, and emits `blast_vault_events::OwnerBalancesClaimed`. Transfer or use both coins
    in the same PTB.
+
+#### Claim the owner's part of a venue reward
+
+A venue can pay reward tokens to the vault's liquidity, and anyone collects them with the venue's
+`collect_reward` (migrators guide). When the token is neither the Meme nor the Quote, the owner's
+part waits in the vault. For each such token `Reward`, get an `OwnerProof` and call
+`blast_vault::vault::claim_owner_emission<Meme, Quote, Reward>` with the vault (shared), the proof,
+and the package version. It returns a `Coin<Reward>` with everything waiting and emits
+`blast_vault_events::OwnerEmissionClaimed`. Transfer or use the coin in the same PTB.
 
 #### Change the fee split (owner)
 
@@ -137,6 +147,11 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 - Address routes are paid at once. Owner, auto-LP, and holder-reward routes accrue in the vault.
   The burn route's Meme is burned when the supply is burn-only, or sent to `0x0` when it is
   fixed; its Quote is kept for buybacks.
+- A venue reward is divided whole over the same fee split: Blast takes no share. In the Meme or the
+  Quote it follows every route as a fee would. Of any other token, address routes receive their
+  parts as credits, and the parts of the owner, auto-LP, holder-reward, and burn routes go to the
+  owner, because the vault can compound, distribute, and burn only its own pair. The split applied
+  when the reward is collected decides, so collect before applying a new split.
 - Migration residuals go to Blast or the owner, as the sale's terms say.
 - A round's gas reserve is at most 10% of its Quote budget. It is reimbursed to the treasury once,
   measured and capped, with `blast_vault::holder_rewards::settle_gas_reserve` (Blast admin:
@@ -155,7 +170,7 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 ### Pause
 
 The package is published fully paused. The admin pause bit stops Blast-share changes, buybacks,
-round scheduling and publication, fee collection and settlement of a new split. Existing
+round scheduling and publication, fee and reward collection and settlement of a new split. Existing
 rounds can settle their gas reserve once. Venue admission, owner claims, partner payouts,
 holder claims, round closing and cancellations remain available. Address routes deliver
 Quote as an owned payout credit. Owner and holder claims retain their individual flow.
@@ -210,6 +225,9 @@ the `UpgradeCap`; no later upgrade or repair is possible.
   it is sent to `0x0` instead. Both supply states are final, so an indexer reads the
   currency's supply state once to tell the two apart.
 - `blast_vault_events::OwnerBalancesClaimed`: the owner's payout.
+- `blast_vault_events::EmissionCollected`: one venue reward, with its token as the third type
+  argument, the amount, and each route's part in route order.
+- `blast_vault_events::OwnerEmissionClaimed`: the owner's payout of one venue reward.
 - `blast_vault_events::RoundPublished`, `blast_vault_events::RewardClaimed`,
   `blast_vault_events::GasReserveSettled`, `blast_vault_events::RoundClosed`: rounds.
 
@@ -222,7 +240,7 @@ the `UpgradeCap`; no later upgrade or repair is possible.
   `EFieldAlreadyExists` error. Use the existing vault through its venue's calls.
 - A venue's buyback or auto-LP return: `wrong_vault` for another vault's receipt,
   `returned_exceeds_taken` when it returns more than it took.
-- Owner claim with nothing accrued: `nothing_to_claim`. A proof for another sale or package
+- Owner claim with nothing accrued, of fees or of one venue reward: `nothing_to_claim`. A proof for another sale or package
   aborts in `blast_core::owner_proof`.
 - Holder claim: `claims_closed` past the deadline, `invalid_index`, `already_claimed`,
   `invalid_beneficiary` for `0x0`, `empty_claim` for zero amounts, and `invalid_proof` when any

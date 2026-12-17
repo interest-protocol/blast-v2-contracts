@@ -315,6 +315,23 @@ public fun collect_through<Venue>(
     );
 }
 
+/// Splits an emission of `amount` in `Reward` through `venue`.
+public fun collect_emission<Reward, Venue>(
+    self: &mut VaultFixture,
+    vault: &mut Vault<VAULT_FIXTURE, QUOTE>,
+    venue: &Venue,
+    amount: u64,
+    ctx: &mut TxContext,
+) {
+    vault.split_emission(
+        venue,
+        &self.version,
+        &mut self.currency,
+        balance::create_for_testing<Reward>(amount),
+        ctx,
+    );
+}
+
 /// Burns `meme_out` of bought Meme for the buyback `receipt` records, returning `unspent_quote`.
 public fun burn_buyback(
     self: &mut VaultFixture,

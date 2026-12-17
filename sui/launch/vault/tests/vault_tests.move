@@ -9,6 +9,11 @@ module blast_vault::vault_tests;
 const ROUTE_RECIPIENT: address = @0xAD;
 const DELAY_MS: u64 = 48 * 60 * 60 * 1_000;
 
+// === Test-Only Types ===
+
+/// An emission token that is neither the sale's Meme nor its Quote.
+public struct REWARD() has drop;
+
 // === Tests ===
 
 // Creation and residuals
@@ -595,6 +600,161 @@ fun another_venue_cannot_split_the_vaults_fees() {
     let mut vault = vault_fixture::take_vault(&scenario);
 
     f.collect_through(&mut vault, &vault_fixture::other_venue(), 10, 10, scenario.ctx());
+
+    abort
+}
+
+// Reward emissions
+
+#[test]
+/// 1,001 of a third token: 10% is credited to the address route and the rest waits for the owner,
+/// because the vault cannot add liquidity, burn, or fund rounds in it. Blast takes nothing.
+fun a_third_token_emission_pays_addresses_and_keeps_the_rest_for_the_owner() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(every_route_split(), 1_500, 1_500, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+
+    f.collect_emission<REWARD, _>(&mut vault, &vault_fixture::venue(), 1_001, scenario.ctx());
+    f.collect_emission<REWARD, _>(&mut vault, &vault_fixture::venue(), 10, scenario.ctx());
+    let reward = vault.claim_owner_emission<_, _, REWARD>(f.owner_proof(), f.version(), scenario.ctx());
+
+    assert_eq!(reward.value(), 910);
+    assert_eq!(event::events_by_type<EmissionCollected<VAULT_FIXTURE, QUOTE, REWARD>>().length(), 2);
+    assert_eq!(event::events_by_type<OwnerEmissionClaimed<VAULT_FIXTURE, QUOTE, REWARD>>().length(), 1);
+    destroy(reward);
+    test_scenario::return_shared(vault);
+    scenario.next_tx(vault_fixture::sender());
+
+    assert_eq!(vault_fixture::take_credit_value<REWARD>(&scenario, ROUTE_RECIPIENT), 1);
+    assert_eq!(vault_fixture::take_credit_value<REWARD>(&scenario, ROUTE_RECIPIENT), 100);
+
+    f.end();
+    scenario.end();
+}
+
+#[test]
+fun a_quote_emission_follows_every_fee_route_without_a_blast_share() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(every_route_split(), 1_500, 1_500, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+
+    f.collect_emission<QUOTE, _>(&mut vault, &vault_fixture::venue(), 1_000, scenario.ctx());
+
+    let (owner_meme, owner_quote, _, auto_lp_quote, _, rewards_quote, burn_quote) =
+        vault.balances_for_testing();
+    assert!(owner_meme == 0 && owner_quote == 400 && auto_lp_quote == 200);
+    assert!(rewards_quote == 200 && burn_quote == 100);
+    test_scenario::return_shared(vault);
+    scenario.next_tx(vault_fixture::sender());
+
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ROUTE_RECIPIENT), 100);
+
+    f.end();
+    scenario.end();
+}
+
+#[test]
+fun a_meme_emission_burns_the_burn_routes_part() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(every_route_split(), 1_500, 1_500, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    let supply_before = f.meme_total_supply();
+
+    f.collect_emission<VAULT_FIXTURE, _>(&mut vault, &vault_fixture::venue(), 1_000, scenario.ctx());
+
+    let (owner_meme, owner_quote, auto_lp_meme, _, rewards_meme, _, burn_quote) =
+        vault.balances_for_testing();
+    assert!(owner_meme == 400 && auto_lp_meme == 200 && rewards_meme == 200);
+    assert!(owner_quote == 0 && burn_quote == 0);
+    assert_eq!(f.meme_total_supply(), supply_before - 100);
+    test_scenario::return_shared(vault);
+    scenario.next_tx(vault_fixture::sender());
+
+    assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, ROUTE_RECIPIENT), 100);
+
+    f.end();
+    scenario.end();
+}
+
+#[test]
+fun a_zero_emission_moves_and_emits_nothing() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 1_500, 1_500, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+
+    f.collect_emission<REWARD, _>(&mut vault, &vault_fixture::venue(), 0, scenario.ctx());
+
+    assert!(event::events_by_type<EmissionCollected<VAULT_FIXTURE, QUOTE, REWARD>>().is_empty());
+    test_scenario::return_shared(vault);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EWrongVenue, location = blast_vault::vault)]
+fun another_venue_cannot_split_the_vaults_emissions() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 1_500, 1_500, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+
+    f.collect_emission<REWARD, _>(&mut vault, &vault_fixture::other_venue(), 10, scenario.ctx());
+
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun the_admin_pause_stops_emission_collection() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
+    f.collect_emission<REWARD, _>(&mut vault, &vault_fixture::venue(), 10, scenario.ctx());
+
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ENothingToClaim, location = blast_vault::vault)]
+fun an_owner_emission_claim_with_nothing_waiting_is_rejected() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+
+    destroy(vault.claim_owner_emission<_, _, REWARD>(f.owner_proof(), f.version(), scenario.ctx()));
+
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_core::errors::EWrongOwner, location = blast_core::owner_proof)]
+fun another_sales_proof_cannot_claim_an_emission() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    f.collect_emission<REWARD, _>(&mut vault, &vault_fixture::venue(), 10, scenario.ctx());
+    let other_sale = object::new(scenario.ctx());
+    let proof = owner_proof::new(vault_fixture::sale_witness(), &other_sale);
+    other_sale.delete();
+
+    destroy(vault.claim_owner_emission<_, _, REWARD>(proof, f.version(), scenario.ctx()));
 
     abort
 }
@@ -1377,8 +1537,10 @@ use blast_vault::{
         Self,
         AutoLiquidityAdded,
         BuybackBurned,
+        EmissionCollected,
         FeesCollected,
         OwnerBalancesClaimed,
+        OwnerEmissionClaimed,
         VaultCreated
     },
     blast_vault_package::{Self, BLAST_VAULT_PACKAGE},
