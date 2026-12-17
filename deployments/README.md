@@ -18,6 +18,10 @@ Every record must contain at least:
   `scripts/source_digest.sh` in the admin package at the published commit, beside the
   package's `packageId`; its boundary gate refuses a `Published.toml` entry that
   no record carries or whose recorded digest differs from the current source.
+  The immutable Boosts core and products packages follow the same rule through
+  `sui/defi/boosts/core/scripts/check_published_source.sh`;
+- for every owned authority object, its holder and the holder's signer structure:
+  key scheme, number of signers and threshold.
 
 Raw simulator or broadcast output stays generated and ignored. Public
 normalized records must not contain secrets.
@@ -68,6 +72,10 @@ replace:
   vesting package.
 - `2026-09-22-nvda-alpha-boosts*.json` and `assets/`: the Boosts alpha
   deployment, its rehearsal and its metadata updates.
+  [`2026-10-14-nvda-alpha-boosts-adapter-upgrade.json`](sui/mainnet/2026-10-14-nvda-alpha-boosts-adapter-upgrade.json)
+  records its adapter upgrade and who holds its authorities. This is a test
+  deployment built from a dirty checkout and controlled by one key. It is not the
+  lineage the current source publishes.
 
 ## Fresh launch stack
 
@@ -156,6 +164,57 @@ reductions wait the old notice.
   immutability request matures. The vault uses its own witness and live
   `PackageVersion` to destroy its cap through its PackageAdmin (see
   [Vault immutability](#vault-immutability)).
+
+## Boosts publication
+
+The current source is a fresh lineage. Nothing in the alpha deployment carries
+over. Work from a clean checkout of the reviewed commit.
+
+1. **Custody first.** Create the multisig that will hold the authorities and
+   disclose its address, signers and threshold. No single key may hold the ACL
+   `SuperAdminCap`, an `AdminCap` with the Boosts issuer, risk or shutdown role, or
+   upgrade authority, at any time after the first deposit.
+2. **Publish the core** with its `publish_immutable.sh`
+   ([procedure](../sui/defi/boosts/core/DEPLOYING.md)), then **the products** with
+   theirs, after a last check of the tag list. Both consume the `UpgradeCap` in the
+   publishing transaction. Burn the products `Publisher`.
+3. **Publish the adapter**, then wrap its publication proof and `UpgradeCap` in
+   the shared `PackageAdmin`. Its 48-hour notice delays every upgrade. Set
+   each production notice before the first deposit and grant `UpgradeAdmin` to the
+   multisig only.
+4. **Verify.** Compare the bytecode of `blast_admin`, the core, the products and
+   the adapter with the clean checkout, using `sui client verify-source`. Record
+   each `sourceDigest`, commit and transaction digest.
+5. **Calibrate before issuing.** Run
+   `node sui/defi/boosts/core/scripts/calibrate_mint_minimum.mjs` on the product's
+   live lot, band, policy and expected supply. Use the `min_order_lots` it selects:
+   65 for the recorded NVDA profile, never a hand-picked value. The activation tool
+   checks the profile. The core refuses a minimum below two lots, and a mint
+   that ends outside the leverage band fails, but neither finds the right
+   minimum for you.
+6. **Choose the remaining terms knowing their limits.** `max_confidence_bps` has
+   no effect on Aftermath, whose feeds publish no interval: base and collateral
+   prices carry no uncertainty bound from us. The order cap should cover at least a
+   normal redemption. Minimum-size holder orders work at any cap, larger ones do
+   not.
+7. **Rehearse** a mint, a redemption out of profit in both directions, a rebalance,
+   an exit that leaves dust followed by the 48-hour closure, and an upgrade.
+
+### Boosts monitoring
+
+- `CheckpointDrifted`: the venue changed the position or its lot size and priced
+  operations stop until it is reconciled. Alert on it. After a lot change, a
+  forced reduction, or both, read the venue history and have RiskAdmin call
+  `operations::rebaseline` promptly. Keep the digest of the reviewed
+  checkpoints, the movement cap and the funding settled before the reduction
+  with the review. A wrong or missing funding value books the smallest amount
+  the rates allow, so state it when the history shows it.
+- `ClosureNoticeStarted`: anyone can close the vault for good 48 hours after it
+  unless the size lock ends first. A mint that restores the minimum emits
+  `ClosureNoticeCleared`.
+- `redemption_exceeds_releasable` failures: the vault is above its hard cap, at a
+  loss, or the order cap is too small to free the payout. Rebalance, review the
+  cap, or run `realize_profit`.
 
 ## Boosts adapter upgrades
 

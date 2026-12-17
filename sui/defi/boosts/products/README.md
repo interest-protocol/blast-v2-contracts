@@ -9,9 +9,19 @@ every explorer and wallet. `BULL` tracks the perp long, `BEAR` the inverse.
 
 A bull and a bear 2X tag are declared for every Aftermath perpetual market
 live on 2026-09-18. A declared tag is not a live product: issuing its currency
-requires the Series1 issuer role in the adapter that custodies it. Adding a
-tag, for a new market or a new leverage, is a compatible upgrade of this
-package; the UpgradeCap must stay held and should be restricted to
-`sui::package::only_additive_upgrades` at deployment. See
+requires the Series1 issuer role in the adapter that custodies it.
+
+The package is immutable from its first transaction. Whoever could upgrade it
+could add public code under the name that every Boost coin shows, and an
+additive-only policy does not prevent that. Publish it only with
+`bash scripts/publish_immutable.sh --preview`, then `--execute`, from a clean
+checkout; never with `sui client publish`. Check the tag list first: a tag for a
+new market or leverage needs a new products package, which existing Boosts do
+not depend on. The deployer then holds one `Publisher`, which can do nothing for
+these types; burn it with `0x2::package::burn_publisher`. Record the
+publication with its `sourceDigest` as the
+[deployment rules](../../../../deployments/README.md#boosts-publication) require.
+
+`bash scripts/verify.sh` runs the local gates. See
 [ADR 0085](../../../../docs/decisions/0085-explorer-visible-type-naming.md) for
 the naming rule and the adapter README for issuance.

@@ -13,6 +13,9 @@ fi
 execution_flag=()
 if [[ "$mode" == "--preview" ]]; then
   execution_flag=(--preview)
+elif [[ -n "$(git -C "$package_dir" status --porcelain)" ]]; then
+  printf '%s\n' "Refusing to publish from a dirty checkout: the record must name a commit that holds this source." >&2
+  exit 1
 fi
 
 exec sui client --client.env mainnet ptb \

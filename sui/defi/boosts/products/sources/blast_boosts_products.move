@@ -13,14 +13,18 @@
 /// perp long and `BEAR` the inverse; the ticker is the Aftermath base asset
 /// without its USD suffix. A tag carries no authority and no state: Coin
 /// Registry admits one currency per tag type, and the Series1 issuer role is
-/// the only authority that can issue it. Adding a tag is a compatible upgrade
-/// of this package; nothing here is ever removed. A declared tag is not a
-/// live product until an adapter issues its currency.
+/// the only authority that can issue it. A declared tag is not a live product
+/// until an adapter issues its currency.
+///
+/// The package is published immutable: an upgrade could add public code under
+/// the name every Boost coin displays. Complete the list before publication. A
+/// later market or leverage takes its tag from a new products package.
 module blast_boosts_products::blast_boosts_products;
 
 // === Public Types ===
 
-/// One-time witness used only to claim this package's Publisher.
+/// One-time witness used only to claim this package's Publisher, which has no use
+/// once the package is immutable: no tag is an object, so none can have a Display.
 public struct BLAST_BOOSTS_PRODUCTS() has drop;
 
 // Product Tags
