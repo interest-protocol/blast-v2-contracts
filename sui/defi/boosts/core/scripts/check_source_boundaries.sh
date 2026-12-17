@@ -239,6 +239,7 @@ expected_state_public="$(printf '%s\n' \
   assert_active \
   assert_can_sync \
   assert_order_notional_allowed \
+  assert_holder_order_notional_allowed \
   assert_max_order_notional_update \
   assert_recoverable_position \
   assert_seed_order_notional_allowed \
@@ -272,6 +273,7 @@ expected_state_public="$(printf '%s\n' \
   lot_size \
   maintenance_reserve \
   max_order_base \
+  max_holder_order_base \
   max_active_orders \
   max_rebalance_orders \
   mint_position \

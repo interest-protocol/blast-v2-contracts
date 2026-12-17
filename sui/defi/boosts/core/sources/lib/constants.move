@@ -47,6 +47,13 @@ macro public(package) fun max_active_orders(): u64 {
     16
 }
 
+/// Minimum-size operations whose base must always fit the active order budget,
+/// whatever the live cap. Two, because any holding of at least one minimum can
+/// then leave in full: exiting only the minimum would strand the remainder.
+macro public(package) fun guaranteed_minimum_operations(): u64 {
+    2
+}
+
 /// One rebalance's bounded execution and capacity projection share this budget.
 macro public(package) fun max_rebalance_orders(): u64 {
     16

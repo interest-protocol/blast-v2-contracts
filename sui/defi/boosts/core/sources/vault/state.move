@@ -304,12 +304,16 @@ public fun seed_side<Product>(self: &Issuance<Product>): PositionSide {
     self.vault_policy.side()
 }
 
-/// Rejects one seed order above the per-order notional cap.
+/// Rejects one seed fill above the per-order notional cap. A short opens with
+/// asks, so an ask is charged no higher than the price the cap reserved.
 public fun assert_seed_order_notional_allowed<Product>(
     self: &Issuance<Product>,
-    order_notional: u64
+    fill: OrderFill
 ) {
-    assert_order_notional_within(self.max_order_notional, order_notional);
+    assert!(
+        fill.charged_notional(self.base_unit, self.collateral_unit) <= self.max_order_notional,
+        blast_boosts_core::errors::order_notional_exceeds_maximum!(),
+    );
 }
 
 /// The bound every seed order is priced and proved under: the ordinary one,
@@ -323,7 +327,7 @@ public fun side<Product>(self: &State<Product>): PositionSide {
     self.vault_policy.side()
 }
 
-/// Shared by the minimum-size preflight and the adapter's active order loop.
+/// Orders one atomic mint or redemption may place; the adapter's loop uses it.
 public fun max_active_orders(): u64 { constants::max_active_orders!() }
 
 /// Whole-lot capacity under the ordinary execution bound. Closing orders may
@@ -343,20 +347,34 @@ public fun max_order_base<Product>(
     )
 }
 
-/// Checks the actual filled quote against the cap. The adapter must prove
-/// the fill is reduce-only and exactly one live venue lot for the sole
+/// Whole-lot base one mint or redemption order may carry: the live cap, but
+/// never less than `minimum_operation_slice`.
+///
+/// The cap is checked against the immutable minimum only when it is set. Price
+/// and venue lot then move, so without this floor a cap that fell far enough
+/// would refuse every mint and redemption at any size. The floor binds only
+/// once the cap covers less than one eighth of the minimum operation.
+public fun max_holder_order_base<Product>(self: &State<Product>, position: &ActivePosition): u64 {
+    self
+        .capped_order_base(position)
+        .max(self.minimum_operation_slice(position.lot_size))
+}
+
+/// Checks one maintenance or close-only fill against the cap. The adapter must
+/// prove the fill is reduce-only and exactly one live venue lot for the sole
 /// exception; the same execution-price bound still applies to that fill.
 public fun assert_order_notional_allowed<Product>(
     self: &State<Product>,
-    order_notional: u64,
-    filled_base: u64,
-    lot_size: u64,
+    fill: OrderFill,
     reduce_only: bool,
 ) {
-    assert!(
-        order_notional <= self.max_order_notional || (reduce_only && lot_size > 0 && filled_base == lot_size),
-        blast_boosts_core::errors::order_notional_exceeds_maximum!(),
-    );
+    self.assert_fill_within_cap(&fill, if (reduce_only) { fill.fill_lot_size() } else { 0 });
+}
+
+/// Checks one mint or redemption fill against the cap, with the same floor
+/// `max_holder_order_base` sizes the order at.
+public fun assert_holder_order_notional_allowed<Product>(self: &State<Product>, fill: OrderFill) {
+    self.assert_fill_within_cap(&fill, self.minimum_operation_slice(fill.fill_lot_size()));
 }
 
 /// The bound every mint, redemption and ordinary rebalance order is priced and
@@ -398,11 +416,12 @@ public fun prepare_mint<Product>(
             self.vault_policy.rebalance_policy().is_leverage_below_band(before.notional, nav),
             blast_boosts_core::errors::mint_outside_rebalance_band!(),
         );
-        let (standalone_base, _) = self.increase_order(
-            &before,
-            self.maintenance_reserve,
-            venue_fee_bps
-        );
+        // A cap below one lot refuses every standalone increase, so it cannot
+        // stand in for this deposit; `increase_order` would abort on it.
+        let standalone_base = if (self.capped_order_base(&before) == 0) { 0 } else {
+            let (base, _) = self.increase_order(&before, self.maintenance_reserve, venue_fee_bps);
+            base
+        };
         assert!(standalone_base == 0, blast_boosts_core::errors::mint_outside_rebalance_band!());
     };
 
@@ -410,7 +429,6 @@ public fun prepare_mint<Product>(
     let expected_contribution = collateral_deposit - fee;
     assert!(expected_contribution > 0, blast_boosts_core::errors::nonpositive_contribution!());
 
-    self.assert_live_minimum_capacity(&before, false);
     let proportional_base = accounting_math::mint_base_to_buy_down(
         expected_contribution,
         before.base,
@@ -566,8 +584,6 @@ public fun prepare_redemption<Product>(
         before.lot_size,
         self.vault_policy.min_order_lots(),
     );
-    // A flat close is exempt from the minimum size, even after a lot change.
-    if (minimum_base > 0) self.assert_live_minimum_capacity(&before, true);
     let base_to_sell = before.base - minimum_base;
 
     RedemptionPlan {
@@ -1517,13 +1533,6 @@ fun flat_position(observation: PositionObservation): ActivePosition {
     }
 }
 
-fun assert_order_notional_within(max_order_notional: u64, order_notional: u64) {
-    assert!(
-        order_notional <= max_order_notional,
-        blast_boosts_core::errors::order_notional_exceeds_maximum!()
-    );
-}
-
 /// Returns whether two positions share one oracle pair and one venue lot, so their
 /// base and equity deltas can be attributed to the fills between them.
 fun is_same_checkpoint(self: &ActivePosition, other: &ActivePosition): bool {
@@ -1644,23 +1653,42 @@ fun execution_order_base(
     base
 }
 
-/// Diagnose an impossible minimum separately from an oversized user order.
-/// The live price pair and lot may differ from the last cap update.
-fun assert_live_minimum_capacity<Product>(
-    self: &State<Product>,
-    position: &ActivePosition,
-    reduce_only: bool,
-) {
-    let lots = self.max_order_base(position, reduce_only) / position.lot_size;
+/// Whole-lot base the live cap covers at the position's pair; zero when it
+/// covers less than one lot.
+fun capped_order_base<Product>(self: &State<Product>, position: &ActivePosition): u64 {
+    rebalance_math::base_for_execution_notional_down(
+        self.max_order_notional,
+        position.base_price,
+        position.collateral_price,
+        position.lot_size,
+        self.execution_bound().slippage_bps(),
+        self.base_unit,
+        self.collateral_unit,
+    )
+}
+
+/// The smallest whole-lot order that still completes
+/// `guaranteed_minimum_operations` minimum operations within the order budget.
+fun minimum_operation_slice<Product>(self: &State<Product>, lot_size: u64): u64 {
+    let lots = (self.vault_policy.min_order_lots() * constants::guaranteed_minimum_operations!())
+        .div_ceil(constants::max_active_orders!());
+
+    lots.min(std::u64::max_value!() / lot_size) * lot_size
+}
+
+/// A fill is admitted when its charged notional fits the live cap, or when it
+/// carries no more base than the operation is allowed at any cap.
+fun assert_fill_within_cap<Product>(self: &State<Product>, fill: &OrderFill, exempt_base: u64) {
     assert!(
-        (lots as u128) * (max_active_orders() as u128)
-            >= (self.vault_policy.min_order_lots() as u128),
-        blast_boosts_core::errors::order_cap_below_minimum!(),
+        fill.charged_notional(self.base_unit, self.collateral_unit) <= self.max_order_notional
+            || fill.fill_base() <= exempt_base,
+        blast_boosts_core::errors::order_notional_exceeds_maximum!(),
     );
 }
 
 /// Configuration must cover a minimum proportional operation in one order.
-/// Prices and venue lot sizes can change later; closes retain the one-lot path.
+/// Prices and venue lot sizes can change later: holder orders then keep
+/// `minimum_operation_slice` and other closes keep the one-lot path.
 fun assert_minimum_order_capacity(max_order_base: u64, lot_size: u64, min_order_lots: u64) {
     assert!(
         max_order_base / lot_size >= min_order_lots,
@@ -1782,7 +1810,9 @@ fun assert_increase_leverage<Product>(
     };
 }
 
-/// Deposit-funded catch-up is at most one ordinary capped order. All execution
+/// Deposit-funded catch-up is at most one ordinary capped order, or
+/// `guaranteed_minimum_operations` minimum operations when the live cap covers
+/// less than that. All execution
 /// costs reduce the credited contribution, never existing holders' share value.
 /// Actual completion independently requires both band edges and the NAV cap.
 fun recovery_mint_base<Product>(
@@ -1825,6 +1855,18 @@ fun funded_mint_increase_order<Product>(
     venue_fee_bps: u64
 ): u64 {
     let rebalance = self.vault_policy.rebalance_policy();
+    let guaranteed_lots =
+        self.vault_policy.min_order_lots() * constants::guaranteed_minimum_operations!();
+    let guaranteed_base =
+        guaranteed_lots.min(std::u64::max_value!() / position.lot_size) * position.lot_size;
+    let guaranteed_notional = rebalance_math::execution_notional_up(
+        guaranteed_base,
+        position.base_price,
+        position.collateral_price,
+        rebalance.max_slippage_bps(),
+        self.base_unit,
+        self.collateral_unit,
+    );
 
     rebalance_math::increase_base_down(
         nav,
@@ -1833,7 +1875,9 @@ fun funded_mint_increase_order<Product>(
         position.base_price,
         position.collateral_price,
         position.lot_size,
-        self.max_order_notional,
+        guaranteed_notional
+            .max(self.max_order_notional as u256)
+            .min(std::u64::max_value!() as u256) as u64,
         venue_fee_bps,
         rebalance.max_slippage_bps(),
         self.base_unit,
@@ -2294,7 +2338,7 @@ use blast_boosts_core::{
     accounting_math,
     constants,
     lifecycle::{Self, Lifecycle},
-    observation::{FundingSettlement, PositionObservation, PriceObservation},
+    observation::{FundingSettlement, OrderFill, PositionObservation, PriceObservation},
     policy::{ExecutionBound, PositionSide, PricePolicy, VaultPolicy},
     rebalance_math,
     blast_boosts_core::VaultIssuer,

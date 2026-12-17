@@ -156,7 +156,7 @@ public fun mint<Product, Collateral>(
             clearing_house.live_venue_fee_bps(),
             clock.timestamp_ms()
         );
-    let terms = vault.increasing_terms(plan.mint_position());
+    let terms = vault.mint_terms(plan.mint_position());
 
     let checkpoint = vault.fund_mint(
         account,
@@ -251,7 +251,7 @@ public fun redeem<Product, Collateral>(
             minimum_collateral,
             clock.timestamp_ms()
         );
-    let terms = vault.reducing_terms(plan.redemption_position());
+    let terms = vault.redemption_terms(plan.redemption_position());
 
     let binding = vault.venue().binding();
     let mut clearing_house = vault.fill_orders(
@@ -2095,6 +2095,10 @@ use fun orders::close_orders as Vault.close_orders;
 use fun orders::fill_orders as Vault.fill_orders;
 
 use fun orders::increasing_terms as Vault.increasing_terms;
+
+use fun orders::mint_terms as Vault.mint_terms;
+
+use fun orders::redemption_terms as Vault.redemption_terms;
 
 use fun orders::live_venue_fee_bps as ClearingHouse.live_venue_fee_bps;
 

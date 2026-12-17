@@ -2925,9 +2925,9 @@ fun terms_open_with_the_side_and_reduce_against_it() {
         collateral_price,
         slippage_bps
     ) =
-        vault.increasing_terms(position).order_terms_fields();
+        vault.mint_terms(position).order_terms_fields();
     assert!(!is_ask && !reduce_only);
-    assert_eq!(max_order_base, vault.state().max_order_base(&position, false));
+    assert_eq!(max_order_base, vault.state().max_holder_order_base(&position));
     assert_eq!(vector[lot_size, base_price, collateral_price], vector[LOT_SIZE, PRICE, PRICE]);
     // Mint and redemption orders run under the ordinary bound.
     assert_eq!(slippage_bps, 100);
@@ -2992,6 +2992,55 @@ fun unwind_terms_close_a_long_with_an_ask_at_the_capped_size() {
     assert_eq!(remaining, 1_000_000_000);
     assert_eq!(before, checkpoint);
 
+    destroy(vault);
+    fixture.end();
+}
+
+/// A cap-sized close that fills 2% above the oracle moves 253 of quote against a
+/// 250 cap. The price gate already admits that improvement, so the cap charges
+/// the fill at the price its own sizing reserved and the step completes.
+#[test]
+fun a_cap_sized_close_completes_when_bids_sit_above_the_bound() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
+    let position = fixture.position_for_terms(&vault);
+    let base = 247_524;
+    let quote = (base as u256) * ATOM_FIXED / 1_000 * 102 / 100;
+    assert!(orders::actual_fill_notional_for_testing(quote, PRICE) > 250);
+
+    let redemption = vault.redemption_terms(position);
+    vault.assert_fill_allowed_for_testing(redemption, base, quote, PRICE * 102 / 100);
+    let reduction = vault.reducing_terms(position);
+    vault.assert_fill_allowed_for_testing(reduction, base, quote, PRICE * 102 / 100);
+
+    fixture.begin_shutdown_at_reference(&mut vault, blast_boosts_core::lifecycle::emergency_reason());
+    let checkpoint = checkpoint_with_market_imr(0, ALLOCATED_FIXED, RATE, RATE, RATE, RATE, 1);
+    let captured = snapshot::captured_health_for_testing(checkpoint, 0, false, 0, true, true);
+    let (unwind, _, _) = vault.unwind_terms(&captured, REFERENCE_AT_MS);
+    vault.assert_fill_allowed_for_testing(unwind, base, quote, PRICE * 102 / 100);
+
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_boosts_core::errors::EOrderNotionalExceedsMaximum, location = blast_boosts_core::state)]
+fun a_buy_is_still_charged_the_quote_it_paid() {
+    let mut fixture = start();
+    let vault = issue_and_activate(&mut fixture, initial_checkpoint());
+    let terms = vault.mint_terms(fixture.position_for_terms(&vault));
+    vault.assert_fill_allowed_for_testing(terms, 247_524, 251 * ATOM_FIXED, PRICE);
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_boosts_core::errors::EExecutionOutsideMaxSlippage, location = blast_boosts_core::policy)]
+fun an_adverse_close_is_still_refused_by_the_price_gate() {
+    let mut fixture = start();
+    let vault = issue_and_activate(&mut fixture, initial_checkpoint());
+    let terms = vault.redemption_terms(fixture.position_for_terms(&vault));
+    vault.assert_fill_allowed_for_testing(terms, 1_000, ATOM_FIXED, PRICE * 98 / 100);
     destroy(vault);
     fixture.end();
 }
@@ -5285,6 +5334,17 @@ fun protected_checkpoint(base: u256, lot: u64, asks: u256, bids: u256, orders: u
         asks, bids, orders, 0, false, 0, 0, 0)
 }
 
+/// The position any holder order of this fixture is priced against.
+fun position_for_terms(_self: &Fixture, vault: &Vault<Product, Collateral>): ActivePosition {
+    let plan = vault.state().prepare_redemption(
+        position_observation(SEED_EQUITY), vault.total_share_supply() / 2,
+        vault.total_share_supply(), 0, REFERENCE_AT_MS,
+    );
+    let position = plan.redemption_position();
+    destroy(plan);
+    position
+}
+
 /// Asserts the complete notice history as `[base, lot_size, ready_at_ms]` rows.
 fun assert_closure_notices(
     vault_id: ID,
@@ -7293,7 +7353,7 @@ use blast_boosts_aftermath::{
 
 use blast_boosts_core::{
     lifecycle::ShutdownReason,
-    state::{Self, RebalancePlan},
+    state::{Self, ActivePosition, RebalancePlan},
     observation::{Self, PositionObservation},
     policy::{Self, PositionSide, VaultPolicy},
     blast_boosts_core::{RiskAdmin, ShutdownAdmin, VaultIssuer},
@@ -7353,6 +7413,12 @@ use fun operations::remove_partner as Protocol.remove_partner;
 use fun operations::settle_redemption_for_testing as Vault.settle_redemption_for_testing;
 
 use fun orders::increasing_terms as Vault.increasing_terms;
+
+use fun orders::mint_terms as Vault.mint_terms;
+
+use fun orders::redemption_terms as Vault.redemption_terms;
+
+use fun orders::assert_fill_allowed_for_testing as Vault.assert_fill_allowed_for_testing;
 
 use fun orders::reducing_terms as Vault.reducing_terms;
 

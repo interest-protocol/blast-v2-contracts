@@ -20,6 +20,8 @@ module blast_boosts_aftermath::orders;
 public struct OrderTerms has copy, drop {
     is_ask: bool,
     reduce_only: bool,
+    /// A mint or redemption, whose minimum size the core keeps servable at any live cap.
+    serves_holder: bool,
     /// The whole-lot base one order may carry, sized by the core at the sealed pair.
     max_order_base: u64,
     lot_size: u64,
@@ -87,21 +89,37 @@ public(package) fun seed_position<Product, Collateral>(
 
 // --- Active ---
 
-/// The terms of an operation that increases the vault's side: direction from
-/// policy, the live cap, and the plan's sealed prices.
+/// The terms a mint opens under: direction from policy, the plan's sealed
+/// prices, and the live cap with the holder minimum as its floor.
+public(package) fun mint_terms<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    position: ActivePosition
+): OrderTerms {
+    vault.active_terms(false, true, position)
+}
+
+/// The reduce-only terms a redemption closes under, otherwise as `mint_terms`.
+public(package) fun redemption_terms<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    position: ActivePosition
+): OrderTerms {
+    vault.active_terms(true, true, position)
+}
+
+/// The terms of maintenance that increases the vault's side, under the live cap alone.
 public(package) fun increasing_terms<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
     position: ActivePosition
 ): OrderTerms {
-    vault.active_terms(false, position)
+    vault.active_terms(false, false, position)
 }
 
-/// The terms of a reduce-only operation against the vault's side, otherwise as `increasing_terms`.
+/// The terms of reduce-only maintenance against the vault's side, otherwise as `increasing_terms`.
 public(package) fun reducing_terms<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
     position: ActivePosition
 ): OrderTerms {
-    vault.active_terms(true, position)
+    vault.active_terms(true, false, position)
 }
 
 /// Prices the step at fresh oracles: the close-only order terms under the
@@ -125,6 +143,7 @@ public(package) fun unwind_terms<Product, Collateral>(
     let terms = OrderTerms {
         is_ask: !opens_with_ask(side),
         reduce_only: true,
+        serves_holder: false,
         max_order_base,
         lot_size: before.lot_size(),
         base_price,
@@ -417,7 +436,15 @@ fun open_seed_position<Product, Collateral>(
         bound.assert_order_execution(reference_base_price, executed, aftermath_order_side);
         let (_, filled_quote) = summary.filled_base_and_quote(aftermath_order_side);
         issuance.assert_seed_order_notional_allowed(
-            actual_fill_notional(filled_quote, collateral_price)
+            observation::new_order_fill(
+                actual_fill_notional(filled_quote, collateral_price),
+                order_base,
+                aftermath_order_side,
+                lot_size,
+                reference_base_price,
+                collateral_price,
+                bound,
+            )
         );
 
         events::order_filled<Product>(
@@ -502,6 +529,7 @@ fun order_sizes(target_base: u64, max_order_base: u64): vector<u64> {
 fun active_terms<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
     reduce_only: bool,
+    serves_holder: bool,
     position: ActivePosition
 ): OrderTerms {
     let side = vault.state().side();
@@ -510,7 +538,10 @@ fun active_terms<Product, Collateral>(
     OrderTerms {
         is_ask,
         reduce_only,
-        max_order_base: vault.state().max_order_base(&position, reduce_only),
+        serves_holder,
+        max_order_base: if (serves_holder) { vault.state().max_holder_order_base(&position) } else {
+            vault.state().max_order_base(&position, reduce_only)
+        },
         lot_size: position.lot_size(),
         base_price: position.base_price(),
         collateral_price: position.collateral_price(),
@@ -625,7 +656,7 @@ fun fill_exact_order<Product, Collateral>(
 /// prices the limit from the sealed oracle, inside the bound and on the
 /// market's tick, so no fill can cross it whatever a composer rests on the
 /// book, and a thin book fills less rather than worse. The request is at most
-/// the core-sized per-order cap; the actual fill is checked against the cap
+/// the core-sized per-order base; the actual fill is checked against the cap
 /// afterwards, so admitted slippage cannot carry one order past it, and its
 /// average price is proved against the same bound as the outer guard. Every
 /// operation loop places its orders through this step, and every accepted fill
@@ -642,7 +673,7 @@ fun place_order<Product, Collateral>(
     clock: &Clock,
     ctx: &TxContext,
 ): (ClearingHouse<Collateral>, FillReceipt) {
-    let OrderTerms { is_ask, reduce_only, lot_size, base_price, collateral_price, .. } = *terms;
+    let OrderTerms { is_ask, reduce_only, lot_size, base_price, .. } = *terms;
     let limit_price = bound.limit_price(
         base_price,
         is_ask,
@@ -676,15 +707,7 @@ fun place_order<Product, Collateral>(
     );
     let (_, filled_quote) = summary.filled_base_and_quote(is_ask);
     let executed = execution_price(summary.execution_price(is_ask), !is_ask);
-    vault
-        .state()
-        .assert_order_notional_allowed(
-            actual_fill_notional(filled_quote, collateral_price),
-            filled,
-            lot_size,
-            reduce_only,
-        );
-    bound.assert_order_execution(base_price, executed, is_ask);
+    vault.assert_fill_allowed(terms, bound, filled, filled_quote, executed);
 
     events::order_filled<Product>(
         object::id(account),
@@ -699,6 +722,34 @@ fun place_order<Product, Collateral>(
     );
 
     (clearing_house, FillReceipt { filled, filled_quote })
+}
+
+/// Checks one reported fill against the live cap and the bound it was priced
+/// under. An ask filled above the bound is charged no more than the cap's own
+/// sizing reserved, so price improvement cannot revert a cap-sized sell.
+fun assert_fill_allowed<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    terms: &OrderTerms,
+    bound: ExecutionBound,
+    filled: u64,
+    filled_quote: u256,
+    executed: u64,
+) {
+    let fill = observation::new_order_fill(
+        actual_fill_notional(filled_quote, terms.collateral_price),
+        filled,
+        terms.is_ask,
+        terms.lot_size,
+        terms.base_price,
+        terms.collateral_price,
+        bound,
+    );
+    if (terms.serves_holder) {
+        vault.state().assert_holder_order_notional_allowed(fill);
+    } else {
+        vault.state().assert_order_notional_allowed(fill, terms.reduce_only);
+    };
+    bound.assert_order_execution(terms.base_price, executed, terms.is_ask);
 }
 
 /// Consumes the receipt and proves the checkpoint moved as this fill
@@ -809,6 +860,7 @@ public fun prove_fill_for_testing(
     let terms = OrderTerms {
         is_ask,
         reduce_only,
+        serves_holder: false,
         max_order_base: filled,
         lot_size: 1,
         base_price: 1,
@@ -817,6 +869,18 @@ public fun prove_fill_for_testing(
     };
     let receipt = FillReceipt { filled, filled_quote };
     receipt.proven_fill(&terms, before, after)
+}
+
+#[test_only]
+/// Runs the production cap and price gates on one explicit session report.
+public fun assert_fill_allowed_for_testing<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    terms: OrderTerms,
+    filled: u64,
+    filled_quote: u256,
+    executed: u64,
+) {
+    vault.assert_fill_allowed(&terms, terms.bound, filled, filled_quote, executed);
 }
 
 #[test_only]
@@ -972,6 +1036,7 @@ use fun snapshot::capture as Binding.capture;
 use fun snapshot::capture_checkpoint as Binding.capture_checkpoint;
 
 use blast_boosts_core::{
+    observation,
     policy::{Self, ExecutionBound, PositionSide},
     state::{Self, ActivePosition, Issuance, RebalancePlan},
 };
@@ -990,6 +1055,8 @@ use perpetuals::{account::Account, authority::ACCOUNT, clearing_house::ClearingH
 use sui::clock::Clock;
 
 use fun active_terms as Vault.active_terms;
+
+use fun assert_fill_allowed as Vault.assert_fill_allowed;
 
 use fun open_seed_position as Issuance.open_seed_position;
 

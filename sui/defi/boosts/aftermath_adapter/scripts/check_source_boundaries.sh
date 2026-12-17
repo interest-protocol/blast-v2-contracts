@@ -41,8 +41,8 @@ fi
 core_layer() {
   case "$1" in
     errors|constants|blast_boosts_core) echo 0 ;;
-    lifecycle|policy|accounting_math) echo 1 ;;
-    observation|rebalance_math) echo 2 ;;
+    lifecycle|policy|accounting_math|rebalance_math) echo 1 ;;
+    observation) echo 2 ;;
     state) echo 3 ;;
     *) return 1 ;;
   esac

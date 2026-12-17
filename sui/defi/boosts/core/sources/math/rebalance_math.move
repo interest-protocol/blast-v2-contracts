@@ -76,14 +76,33 @@ public(package) fun base_for_execution_notional_down(
         blast_boosts_core::errors::invalid_max_slippage_bps!()
     );
 
-    let bps = constants::basis_points_denominator!() as u256;
-    let upper_price = (base_price as u256) * (bps + (slippage_bps as u256)) / bps + 1;
     let lots =
         (notional as u256) * (collateral_price as u256) * (base_unit as u256)
-        / (upper_price * (collateral_unit as u256) * (lot_size as u256));
+        / (upper_execution_price(base_price, slippage_bps) * (collateral_unit as u256) * (lot_size as u256));
     let representable_lots = (std::u64::max_value!() / lot_size) as u256;
 
     (lots.min(representable_lots) as u64) * lot_size
+}
+
+/// Values base at the upper execution price the order cap reserves, rounding up.
+///
+/// The exact inverse of `base_for_execution_notional_down`: every order sized
+/// there is worth at most its cap here. The result can exceed `u64` because the
+/// caller may value base that no cap sized.
+public(package) fun execution_notional_up(
+    base: u64,
+    base_price: u64,
+    collateral_price: u64,
+    slippage_bps: u64,
+    base_unit: u64,
+    collateral_unit: u64,
+): u256 {
+    assert!(base_price > 0 && collateral_price > 0, blast_boosts_core::errors::invalid_price!());
+
+    let numerator =
+        (base as u256) * upper_execution_price(base_price, slippage_bps) * (collateral_unit as u256);
+
+    numerator.div_ceil((collateral_price as u256) * (base_unit as u256))
 }
 
 /// Sizes deposit-funded catch-up under the execution cap and post-cost target.
@@ -246,6 +265,16 @@ public(package) fun execution_cost_up(
     let fee = (((notional as u128) + adverse) * (venue_fee_bps as u128)).div_ceil(denominator);
 
     adverse + fee
+}
+
+// === Private Functions ===
+
+/// The highest price the order cap reserves room for: the upper edge of the
+/// execution bound plus one price atom for a rounded-down fill price.
+fun upper_execution_price(base_price: u64, slippage_bps: u64): u256 {
+    let bps = constants::basis_points_denominator!() as u256;
+
+    (base_price as u256) * (bps + (slippage_bps as u256)) / bps + 1
 }
 
 // === Imports ===

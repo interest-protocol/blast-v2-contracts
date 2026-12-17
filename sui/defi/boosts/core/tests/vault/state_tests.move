@@ -1770,7 +1770,7 @@ fun initialization_guard_order_checks_leverage_before_minimum_exposure() {
 fun an_order_at_the_live_maximum_is_allowed() {
     let state = initialized_state(policy::long());
 
-    state.assert_order_notional_allowed(MAX_ORDER_NOTIONAL, LOT_SIZE, LOT_SIZE, false);
+    state.assert_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL), false);
 
     state.destroy_for_testing();
 }
@@ -1782,7 +1782,7 @@ fun an_order_at_the_live_maximum_is_allowed() {
 fun an_order_one_unit_above_the_live_maximum_is_rejected() {
     let state = initialized_state(policy::long());
 
-    state.assert_order_notional_allowed(MAX_ORDER_NOTIONAL + 1, LOT_SIZE, LOT_SIZE, false);
+    state.assert_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL + 1), false);
 
     state.destroy_for_testing();
 }
@@ -2083,8 +2083,28 @@ fun flat_seed_preflight_floors_the_order_cap_to_whole_lots() {
 fun a_seed_order_at_the_maximum_is_allowed() {
     let issuance = issued(policy::long());
 
-    issuance.assert_seed_order_notional_allowed(MAX_ORDER_NOTIONAL);
+    issuance.assert_seed_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL));
 
+    destroy(issuance);
+}
+
+/// A short opens with asks: a fill at twice the oracle is charged at the price
+/// the cap reserved, exactly as a later close is.
+#[test]
+fun a_short_seed_sold_above_the_bound_stays_under_the_cap() {
+    let issuance = issued(policy::short());
+    let sized = 247_000;
+    issuance.assert_seed_order_notional_allowed(
+        observation::new_order_fill(
+            494,
+            sized,
+            true,
+            LOT_SIZE,
+            1_000_000_000,
+            1_000_000_000,
+            issuance.seed_execution_bound(),
+        )
+    );
     destroy(issuance);
 }
 
@@ -2092,7 +2112,7 @@ fun a_seed_order_at_the_maximum_is_allowed() {
 #[expected_failure(abort_code = errors::EOrderNotionalExceedsMaximum, location = blast_boosts_core::state)]
 fun a_seed_order_one_unit_above_the_maximum_is_rejected() {
     let issuance = issued(policy::long());
-    issuance.assert_seed_order_notional_allowed(MAX_ORDER_NOTIONAL + 1);
+    issuance.assert_seed_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL + 1));
     abort
 }
 
@@ -3182,6 +3202,19 @@ fun invalid_cap_is_rejected_before_stale_prices() {
 
 // === Test Helpers ===
 
+/// A one-lot bid at a one-to-one pair, charged exactly the quote it moved.
+fun one_lot_bid(notional: u64): OrderFill {
+    observation::new_order_fill(
+        notional,
+        LOT_SIZE,
+        false,
+        LOT_SIZE,
+        1_000_000_000,
+        1_000_000_000,
+        standard_vault_policy().rebalance_policy().execution_bound(false),
+    )
+}
+
 fun mint_at_band_edge(side: PositionSide, notional: u64, deposit: u64, equity_increase: u64) {
     let mut state = initialized_state(side);
     let before = standard_observation(side).with_notional(notional);
@@ -3553,7 +3586,7 @@ use blast_admin::blast_acl::{Self, AdminWitness};
 
 use blast_boosts_core::{
     errors,
-    observation::{Self, FundingSettlement, PositionObservation, PriceObservation},
+    observation::{Self, FundingSettlement, OrderFill, PositionObservation, PriceObservation},
     policy::{Self, PositionSide, VaultPolicy},
     blast_boosts_core::VaultIssuer,
     state::{Self, Issuance, MintPlan, RedemptionPlan, State},

@@ -176,17 +176,23 @@ fun a_rebalance_can_shrink_below_the_accessible_minimum_then_holders_exit() {
     });
 }
 
+/// At 200,000 collateral units per lot, four lots fit one capped order, so the
+/// 65-lot minimum would need a seventeenth. Nine-lot slices finish it in eight.
 #[test]
-#[expected_failure(abort_code = errors::EOrderCapBelowMinimum, location = blast_boosts_core::state)]
-fun live_budget_rejects_a_minimum_that_needs_a_seventeenth_order() {
+fun a_minimum_past_the_capped_order_budget_still_redeems() {
     let state = seeded(policy::long(), 0);
-    // At 200,000 collateral units per lot, four lots fit per order but 65 are required.
     let price = 200_000 * PRICE;
     let live = observation::new_position(
         20_000_000, 200, 1, policy::long(), observation::new_price(price, 0, NOW),
         observation::new_price(PRICE, 0, NOW), price,
     );
-    destroy(state.prepare_redemption(live, 325, 1_000, 0, NOW));
+    let plan = state.prepare_redemption(live, 325, 1_000, 0, NOW);
+    let position = plan.redemption_position();
+    assert_eq!(plan.base_to_sell(), 65);
+    assert_eq!(state.max_order_base(&position, true), 4);
+    assert_eq!(state.max_holder_order_base(&position), 9);
+    assert!(plan.base_to_sell() <= 9 * state::max_active_orders());
+    destroy(plan);
     state.destroy_for_testing();
 }
 
