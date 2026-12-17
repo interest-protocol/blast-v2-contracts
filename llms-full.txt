@@ -2,7 +2,7 @@
 
 > Everything an integrator needs to understand and call Blast's Sui Move contracts: a bonding-curve launchpad whose graduated coins migrate into Cetus or Bluefin pools, standalone overflow presales, partner fee codes, Boost leverage coins on Aftermath perpetuals, and the funSUI/blastSUI staking vault. Sui mainnet only.
 
-This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [OTC](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt), [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
+This file is self-contained. Give it to an AI agent and ask it anything about Blast's contracts. An agent that needs one product can take that product's smaller file instead: [OTC](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt), [Orders](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/orders.txt), [Delayed UpgradeCap manager](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/upgrade-cap-manager.txt), [Presale](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/presale.txt), [Launchpad](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/launchpad.txt), [Partner codes](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/partners.txt), [Boosts](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/boosts.txt), [blastSUI and funSUI](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/blast-sui.txt), [Shared core](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/core.txt), [LP vault](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/vault.txt), [Administration](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/admin.txt).
 
 How it is organized:
 
@@ -21,6 +21,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 | Package | Product | Status | Package ID (`published-at`) | Type origin (`original-id`) |
 | --- | --- | --- | --- | --- |
 | `blast_fun_otc` | OTC | not yet published | — | — |
+| `blast_orders` | Orders | not yet published | — | — |
 | `blast_presale` | Presale | live; source has changed since | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` |
 | `blast_fun` | Launchpad | live; source has changed since | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` |
 | `blast_migrators` | Cetus and Bluefin venues | live; source has changed since | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` |
@@ -277,6 +278,146 @@ changes. Check transaction effects for the fee recipient.
 - **When does the offer expire?** Creation and fills require Clock time strictly below the deadline. Expiry leaves the refund for the maker to claim.
 - **What if execution fails?** Check quote eligibility, the deadline, remaining balance, payment budget and any issuer restrictions. A failed fill transfers neither side of the swap.
 - **Can I always recover the coin?** The maker retains cancellation rights. An issuer pause or deny list can prevent transfers and delay recovery.
+
+## Blast Orders
+
+> **Deployment status:** `blast_orders` is not yet published on mainnet; its interface may change before publication.
+
+Place limit, take-profit, stop-loss, trailing-stop and DCA orders that run
+without the owner signing each fill. The owner escrows the coin to spend in a
+shared order with a price floor. A Blast keeper fills it on any venue when the
+trigger is met, and every fill must pay at least the floor the owner signed.
+
+### Objects and authority
+
+- `order::Order` is the shared escrow, typed by the coin it spends and the coin
+  it buys. It records the owner, the recipient of every fill's output, the
+  trigger, the floor, the fee locked at creation, the fills left, the next fill
+  time and the expiry.
+- `price::Price` is an exact rate: `output` atomic units of the bought coin for
+  every `input` atomic units of the spent coin. Both sides are nonzero.
+- `trigger::Trigger` is what the owner asked for. Build it with
+  `trigger::limit`, `trigger::take_profit`, `trigger::stop_loss` (with the
+  stop level as a `Price`), `trigger::trailing_stop` (with the drop in basis
+  points, from 1 through 9,999) or `trigger::dca` (with 2 through 255 fills
+  and an interval of at most 30 days).
+- The shared `fee_rate::FeeRate` holds the fee for new orders. A Blast admin
+  with `blast_domain::FeeAdmin` changes it with `fee_rate::set_fee_bps`, from 0
+  through 100 basis points. Open orders keep their fee.
+- A keeper is a Blast admin whose `blast_acl::AdminCap` holds the
+  `blast_orders::OrderKeeper` role; it calls `blast_acl::sign_in` for each
+  fill. Only a keeper may fill.
+- Every fill reads the shared `blast_treasury::Treasury`; fees go to its
+  current destination.
+- The shared `PackageVersion` pauses creation and fills separately. Cancelling
+  and retiring never pause. A Blast admin with the package's unpause role calls
+  `blast_orders::unpause`, which waits until the treasury's delay is guarded.
+
+### Trust
+
+There is no on-chain oracle: the keeper watches the market and decides when a
+trigger is met. The keeper can fill an open order at any time and settles
+whatever its swap returned, never less than the floor. The floor is the owner's
+guarantee. Set it to the worst price the owner accepts, net of slippage, and
+never far below the market for a DCA.
+
+### Create an order (anyone)
+
+1. Split the owner's coin to the exact amount to spend.
+2. Call `price::new` with the floor's output and input amounts.
+3. Call the matching `trigger` constructor.
+4. Call `order::new` with the read-only fee rate, the read-only package
+   version, the coin, the trigger, the floor, the recipient, the expiry in
+   Unix milliseconds, the fee in basis points the owner approved and Clock at
+   `0x6`. The sender becomes the owner. It emits `blast_orders::events::OrderCreated`.
+5. Pass the returned key-only order to `order::share` in the same PTB.
+
+A stop-loss's stop must be at or above its floor. A DCA's whole schedule,
+`(fills - 1) * interval`, must end before the expiry.
+
+### Fill (keeper)
+
+1. Call `blast_acl::sign_in` for the `blast_orders::OrderKeeper` role.
+2. Call `order::take_slice` with the mutable order, the package version, the
+   keeper witness, the treasury and Clock. It returns a `Fill` and the slice
+   to sell, after transferring half the fee on the slice to the treasury.
+3. Swap the slice on any venue in the same PTB.
+4. Call `order::settle_fill` with the mutable order, the package version, the
+   treasury, the `Fill` and the bought coin. It emits `blast_orders::events::OrderFilled`.
+
+The `Fill` has no abilities: the PTB aborts unless it is settled against the
+same order.
+
+### Recover escrow
+
+The owner calls `order::cancel` with the order by value at any time, including
+while paused. It deletes the order and returns the unfilled coin. Anyone calls
+`order::retire` with the order and Clock once it has no fills left or has
+expired; the unfilled coin goes to the owner. Both emit `blast_orders::events::OrderClosed`.
+
+### Economics
+
+Fees are in basis points of 10,000, starting at 5 (0.05%). Each fill pays
+half the fee on the slice and half on the output, each rounded down, so a
+slice under 4,000 atomic units at 5 bps pays nothing. The floor is checked
+on the whole slice and its output before fees, so the recipient receives the
+output less its fee half. A 1 SUI slice that returns 2 units of output pays
+0.00025 SUI on the slice and 0.0005 units on the output.
+
+A DCA slice is the unfilled balance divided by the fills left, rounded down;
+the last slice takes the rest.
+
+### Time rules
+
+An order lives at most 366 days. Fills need Clock time strictly before the
+expiry. Each DCA fill makes the next one wait the interval from that fill, so
+a late fill pushes the rest of the schedule back, and slices still left at
+expiry go back to the owner through `order::retire` or `order::cancel`.
+
+### Reading state
+
+`order::trigger`, `order::fills_left`, `order::next_slice`,
+`order::next_fill_at_ms`, `order::expires_at_ms`, `order::balance_value`,
+`order::floor`, `order::filled_input` and `order::filled_output` answer
+progress questions. `fee_rate::fee` is the fee for new orders.
+
+### Events
+
+Every order event is typed by the spent and bought coins.
+
+- `blast_orders::events::OrderCreated`: the order's ID, recipient, trigger, escrowed
+  amount, floor, expiry and fee. The transaction sender is the owner.
+- `blast_orders::events::OrderFilled`: each fill's slice, gross output, both fee halves and
+  the fills left. The recipient received `output - output_fee`.
+- `blast_orders::events::OrderClosed`: the refund and whether the owner cancelled.
+- `blast_orders::events::FeeChanged`: the fee for new orders changed.
+
+### Aborts
+
+- Creation: `EFeeChanged` (read `fee_rate::fee` and approve again),
+  `EInvalidRecipient`, `ESameCoin`, `EInvalidStop`, `EInvalidExpiry`,
+  `EInvalidSchedule` (shorten the DCA or extend the expiry) and
+  `EInvalidAmount` (fewer atomic units than fills).
+- Triggers and prices: `EInvalidFills`, `EInvalidSchedule`, `EInvalidDrop`,
+  `EInvalidPrice`.
+- Fills: `EFinished`, `EExpired`, `ETooEarly`, `EWrongOrder`, `EBelowFloor`.
+- Exits: `ENotOwner` on `order::cancel`, `EStillOpen` on `order::retire`.
+- Paused or stale packages abort in `blast_admin` before any of these.
+
+### Pitfalls
+
+- Express the floor in atomic units of each coin, not display units.
+- A floor far below the market gives the keeper room to settle low.
+- The recipient is fixed at creation; to change it, cancel and create again.
+
+### Common questions
+
+- **Does the owner sign each fill?** No. The owner signs creation and
+  cancellation only.
+- **Can a keeper fill at a bad price?** Not below the floor.
+- **Can I change an order?** Cancel it and create a new one.
+- **Who receives the output?** The recipient named at creation, less the
+  output fee half.
 
 ## Presale
 
@@ -6703,6 +6844,394 @@ public struct OfferCanceled has copy, drop {
 - `BPS: u128 = 10_000`
 - `MAX_QUOTES: u64 = 64`
 - `MAX_QUOTE_BYTES: u64 = 512`
+
+## API reference: `blast_orders` (Orders)
+
+Not yet published on mainnet. Its interface may change before publication.
+
+Events: payload structs are emitted directly, each under its own type.
+
+Abort codes: this package aborts with the numeric codes below from whichever module detects the failure; the abort location names that module.
+
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| 0 | `ESameCoin` | The order's input and output coins are the same type. |
+| 1 | `EInvalidRecipient` | The recipient is the zero address. |
+| 2 | `EInvalidPrice` | A price has a zero side. |
+| 3 | `EInvalidExpiry` | The expiry is not in the future, or is further than the longest order lifetime. |
+| 4 | `EInvalidFills` | A DCA has fewer than two fills or more than the maximum. |
+| 5 | `EInvalidSchedule` | A DCA interval is zero, too long, or its schedule cannot finish before expiry. |
+| 6 | `EInvalidAmount` | The escrow cannot give every fill at least one unit. |
+| 7 | `EFeeChanged` | The fee differs from the rate the owner approved. |
+| 8 | `EFeeTooHigh` | The fee is above its maximum. |
+| 9 | `EFeeUnchanged` | The fee is already that rate. |
+| 10 | `ENotOwner` | Only the order's owner may cancel it. |
+| 11 | `EFinished` | The order has no fills left. |
+| 12 | `EExpired` | The order has expired. |
+| 13 | `ETooEarly` | The next DCA fill is not due yet. |
+| 14 | `EWrongOrder` | A fill is settled against an order other than the one it was taken from. |
+| 15 | `EBelowFloor` | A fill pays less than the order's floor. |
+| 16 | `EStillOpen` | The order is neither finished nor expired. |
+| 17 | `EUnguardedDelay` | A Blast delay is unguarded, so the package cannot be unpaused. |
+| 18 | `EInvalidDrop` | A trailing stop's drop is zero or the whole price. |
+| 19 | `EInvalidStop` | A stop-loss's stop level is below its floor. |
+
+### `blast_orders::blast_orders`
+
+The orders package's publication, its package witness and its keeper role.  Publication hands the deployer an owned `Publication<BLAST_ORDERS>`, which `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_ORDERS>` and `PackageVersion<BLAST_ORDERS>`, fully paused. Pausing and upgrades go through `blast_admin::package_admin` under the package-scoped roles; `unpause` releases pause bits once the core treasury's delay is guarded.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/blast_orders.move
+
+#### Types
+
+```move
+/// The package's one-time witness (OTW), typing its version, publication, and roles.
+public struct BLAST_ORDERS() has drop;
+
+/// The package witness. Only this package constructs it and passes it straight into the generic
+/// administration's pause release.
+public struct PackageWitness() has drop;
+
+/// May take and settle fills of any order, never below the order's floor. An `AdminCap` holding
+/// this role in the shared Blast ACL signs in to `AdminWitness<OrderKeeper>`.
+public struct OrderKeeper {}
+```
+
+#### Functions
+
+```move
+/// Clears the requested pause bits once the core treasury's delay is guarded, so fees can never
+/// be redirected without notice while orders run; the generic administration then checks the
+/// upgrade delay and the pinned witness.
+public fun unpause(
+    package_version: &mut blast_admin::package_version::PackageVersion<BLAST_ORDERS>,
+    unpause_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UnpauseAdmin<BLAST_ORDERS>>,
+    package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_ORDERS>,
+    treasury: &blast_core::blast_treasury::Treasury,
+    bits: u8,
+)
+```
+
+### `blast_orders::constants`
+
+Package-wide order constants exposed as zero-cost macros.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/lib/constants.move
+
+#### Constants
+
+- `version: u64 = 1`: The package version this bytecode serves.
+- `create_pause_bit: u8 = 1`: Stops new orders. Cancelling and retiring never pause.
+- `fill_pause_bit: u8 = 2`: Stops keeper fills.
+- `valid_pause_bits: u8 = blast_orders::constants::create_pause_bit!() | blast_orders::constants::fill_pause_bit!()`: Every supported order pause flag.
+- `initial_fee_bps: u64 = 5`: The fee for new orders at publication, 0.05%, half charged on each side of a fill.
+- `max_fee_bps: u64 = 100`: Maximum order fee, 1%.
+- `basis_points_denominator: u64 = 10_000`: Basis points in a whole.
+- `max_fills: u64 = 255`: Maximum DCA fills.
+- `max_interval_duration_ms: u64 = 2_592_000_000`: Longest wait between DCA fills, 30 days.
+- `max_lifetime_duration_ms: u64 = 31_622_400_000`: Longest order lifetime, 366 days.
+
+### `blast_orders::events`
+
+Order event payloads and their package-only emitters, typed by the coin an order spends and the coin it buys. Pauses and versions emit from `blast_admin`.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/lib/events.move
+
+#### Events
+
+```move
+/// Change in the fee applied to new orders.
+public struct FeeChanged has copy, drop {
+    previous_bps: u64,
+    fee_bps: u64,
+}
+
+/// The transaction sender escrowed an order with these terms; it is the order's owner.
+public struct OrderCreated<phantom Input, phantom Output> has copy, drop {
+    order_id: ID,
+    recipient: address,
+    trigger: trigger::Trigger,
+    input_amount: u64,
+    floor: price::Price,
+    expires_at_ms: u64,
+    fee_bps: u64,
+}
+
+/// A keeper filled one slice. The fees went to the treasury and `output - output_fee` to the
+/// recipient.
+public struct OrderFilled<phantom Input, phantom Output> has copy, drop {
+    order_id: ID,
+    input: u64,
+    output: u64,
+    input_fee: u64,
+    output_fee: u64,
+    fills_left: u64,
+}
+
+/// The order was deleted and `refund` returned to its owner: by the owner when `cancelled`,
+/// otherwise retired once finished or expired.
+public struct OrderClosed<phantom Input, phantom Output> has copy, drop {
+    order_id: ID,
+    refund: u64,
+    cancelled: bool,
+}
+```
+
+### `blast_orders::fee_rate`
+
+The fee new orders are created with. Each order snapshots the rate its owner approved, so a change never reaches outstanding orders. Fees are paid to the core `Treasury`, half on the input a fill takes and half on the output it returns.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/fee_rate.move
+
+#### Types
+
+```move
+/// Shared singleton created at publication.
+public struct FeeRate has key {
+    id: UID,
+    fee: blast_core::bps::Bps,
+}
+```
+
+#### Functions
+
+```move
+/// Changes the fee for future orders, up to 100 basis points. Requires the shared Blast ACL's fee
+/// role.
+public fun set_fee_bps(
+    self: &mut FeeRate,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::FeeAdmin>,
+    fee_bps: u64,
+)
+
+/// The fee new orders are created with.
+public fun fee(self: &FeeRate): blast_core::bps::Bps
+```
+
+### `blast_orders::order`
+
+Managed orders held on chain: limit, take-profit, stop-loss, trailing stop and DCA.  The owner escrows the input coin in a shared `Order` and signs only its creation and cancellation. A keeper holding `OrderKeeper` in the Blast ACL signs every fill: `take_slice` takes the next slice, the keeper swaps it on any venue in the same transaction, and `settle_fill` pays out the output, which must meet the floor the owner signed.  There is no on-chain oracle. The keeper times every trigger off chain and is trusted with that timing: it can fill at any time the order is open, never below the floor, and the owner keeps only what the keeper hands to `settle_fill`. The floor is therefore the owner's guarantee, and should be the worst price the owner accepts. The fee snapshotted at creation is paid to the core `Treasury`, half on the slice and half on the output.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/order.move
+
+#### Types
+
+```move
+/// Shared escrow. Its terms are fixed for its lifetime; only fills and the owner change it.
+public struct Order<phantom Input, phantom Output> has key {
+    id: UID,
+    owner: address,
+    recipient: address,
+    trigger: trigger::Trigger,
+    balance: Balance<Input>,
+    /// Every fill pays at least this much output per input, before fees.
+    floor: price::Price,
+    fee: blast_core::bps::Bps,
+    /// The last fill takes whatever input is left.
+    fills_left: u64,
+    next_fill_at_ms: u64,
+    /// Exclusive, in Unix milliseconds.
+    expires_at_ms: u64,
+    filled_input: u64,
+    filled_output: u64,
+}
+
+/// A slice taken from one order. It has no abilities, so `settle_fill` must settle it against
+/// that same order in the same transaction.
+public struct Fill<phantom Input, phantom Output> {
+    order_id: ID,
+    input: u64,
+}
+```
+
+#### Functions
+
+```move
+/// Anyone escrows `input` for `trigger` (built by `blast_orders::trigger`) with `floor`, paying
+/// every fill's output to `recipient` until `expires_at_ms`. The sender becomes the owner. A
+/// stop-loss's stop must be at or above the floor, and a DCA's whole schedule must fit before the
+/// expiry. `expected_fee_bps` must equal the current fee, which the order keeps for its lifetime.
+public fun new<Input, Output>(
+    fee_rate: &fee_rate::FeeRate,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    input: Coin<Input>,
+    trigger: trigger::Trigger,
+    floor: price::Price,
+    recipient: address,
+    expires_at_ms: u64,
+    expected_fee_bps: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Order<Input, Output>
+
+/// Publishes a new order as top-level shared state.
+public fun share<Input, Output>(self: Order<Input, Output>)
+
+/// Only the owner can delete the order and recover the unfilled input, at any time, including
+/// while the package is paused or after an upgrade.
+public fun cancel<Input, Output>(self: Order<Input, Output>, ctx: &mut TxContext): Coin<Input>
+
+/// Anyone may delete a finished or expired order; any unfilled input is transferred to its owner.
+public fun retire<Input, Output>(self: Order<Input, Output>, clock: &Clock, ctx: &mut TxContext)
+
+/// A keeper takes the next slice to swap; half the fee on the slice is transferred to the
+/// treasury and the rest returned. The returned `Fill` must be settled by `settle_fill` on this
+/// order in the same transaction.
+public fun take_slice<Input, Output>(
+    self: &mut Order<Input, Output>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    _: &blast_admin::blast_acl::AdminWitness<blast_orders::OrderKeeper>,
+    treasury: &blast_core::blast_treasury::Treasury,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): (Fill<Input, Output>, Coin<Input>)
+
+/// Settles a slice: `bought` must meet the floor against the whole slice, before fees. Half the
+/// fee on it is transferred to the treasury and the rest to the recipient.
+public fun settle_fill<Input, Output>(
+    self: &mut Order<Input, Output>,
+    package_version: &blast_admin::package_version::PackageVersion<blast_orders::BLAST_ORDERS>,
+    treasury: &blast_core::blast_treasury::Treasury,
+    fill: Fill<Input, Output>,
+    bought: Coin<Output>,
+    ctx: &mut TxContext,
+)
+
+/// The account that escrowed the order and alone may cancel it.
+public fun owner<Input, Output>(self: &Order<Input, Output>): address
+
+/// The account every fill's output is paid to.
+public fun recipient<Input, Output>(self: &Order<Input, Output>): address
+
+/// What the owner asked for.
+public fun trigger<Input, Output>(self: &Order<Input, Output>): trigger::Trigger
+
+/// The unfilled input.
+public fun balance_value<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The worst rate any fill may pay.
+public fun floor<Input, Output>(self: &Order<Input, Output>): price::Price
+
+/// The fee snapshotted at creation.
+public fun fee<Input, Output>(self: &Order<Input, Output>): blast_core::bps::Bps
+
+/// Fills still to run.
+public fun fills_left<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The earliest time the next fill may run, in Unix milliseconds.
+public fun next_fill_at_ms<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The exclusive expiry, in Unix milliseconds.
+public fun expires_at_ms<Input, Output>(self: &Order<Input, Output>): u64
+
+/// Input taken by every fill so far, before fees.
+public fun filled_input<Input, Output>(self: &Order<Input, Output>): u64
+
+/// Output returned by every fill so far, before fees.
+public fun filled_output<Input, Output>(self: &Order<Input, Output>): u64
+
+/// The input the next `take_slice` takes, before its fee.
+public fun next_slice<Input, Output>(self: &Order<Input, Output>): u64
+```
+
+### `blast_orders::price`
+
+An exact exchange rate: `output` atoms of one coin for every `input` atoms of another. Orders store their floor as a `Price`, so a fill is checked without rounding.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/price.move
+
+#### Types
+
+```move
+/// Both sides are nonzero.
+public struct Price has copy, drop, store {
+    output: u64,
+    input: u64,
+}
+```
+
+#### Functions
+
+```move
+/// A rate of `output` per `input`. Aborts when either side is zero.
+public fun new(output: u64, input: u64): Price
+
+/// Whether `output` for `input` pays at least this rate, compared exactly.
+public fun is_met_by(self: &Price, input: u64, output: u64): bool
+
+/// Whether this rate pays at least `other`, compared exactly.
+public fun is_at_least(self: &Price, other: &Price): bool
+
+/// The output side of the rate.
+public fun output(self: &Price): u64
+
+/// The input side of the rate.
+public fun input(self: &Price): u64
+```
+
+### `blast_orders::trigger`
+
+What an order's owner asked for. On chain every trigger fills against the order's floor; the keeper watches the market and times the fill off chain, so each trigger records the facts the owner signed for that timing to be audited against.
+
+Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/utilities/orders/sources/trigger.move
+
+#### Types
+
+```move
+/// Built only through this module's constructors, which validate each variant.
+public enum Trigger has copy, drop, store {
+    /// Buy at or below a price.
+    Limit,
+    /// Sell at or above a price.
+    TakeProfit,
+    /// Sell once the price falls to `stop`; the order's floor is the worst price accepted below it.
+    StopLoss {
+        stop: price::Price,
+    },
+    /// Sell once the price falls `drop` below its highest point since creation.
+    TrailingStop {
+        drop: blast_core::bps::Bps,
+    },
+    /// Trade the escrow in `fills` equal slices, each at least `interval_duration_ms` after the
+    /// previous fill.
+    Dca {
+        fills: u64,
+        interval_duration_ms: u64,
+    },
+}
+```
+
+#### Functions
+
+```move
+/// Buys at or below the order's floor.
+public fun limit(): Trigger
+
+/// Sells at or above the order's floor.
+public fun take_profit(): Trigger
+
+/// Sells once the price falls to `stop`, which must be at or above the order's floor.
+public fun stop_loss(stop: price::Price): Trigger
+
+/// Sells once the price falls `drop_bps` below its peak; aborts unless 0 < `drop_bps` < 10,000.
+public fun trailing_stop(drop_bps: u64): Trigger
+
+/// Spends the escrow in 2 through 255 slices, at most 30 days apart.
+public fun dca(fills: u64, interval_duration_ms: u64): Trigger
+
+/// How many fills the trigger runs.
+public fun fills(self: &Trigger): u64
+
+/// The wait after a fill before the next one, in milliseconds.
+public fun interval_duration_ms(self: &Trigger): u64
+
+/// The stop level of a stop-loss.
+public fun stop(self: &Trigger): Option<price::Price>
+
+/// The drop of a trailing stop.
+public fun drop(self: &Trigger): Option<blast_core::bps::Bps>
+```
 
 ## API reference: `blast_presale` (Presale)
 
