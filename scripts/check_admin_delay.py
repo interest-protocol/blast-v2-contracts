@@ -250,7 +250,24 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith('package_version.assert_current(constants::version!());'), body
-assert body.index('self.witnesses.is_guarded() && treasury.is_guarded()') < body.index('clear_pause_bits('), body
+for guard in ('self.witnesses.is_guarded()', '(!self.has_issuers() || self.issuers().is_guarded())', 'treasury.is_guarded()'):
+    assert body.index(guard) < body.index('clear_pause_bits('), body
+# Venues and issuers are separate delayed lists. The one call that moves the products off the first
+# release's single list needs VenueAdmin, runs once, and takes only witnesses already admitted.
+registry_fs = functions('vault', 'blast_vault_package')
+for name, role in (('schedule_issuer', 'VenueAdmin'), ('remove_issuer', 'VenueAdmin'), ('schedule_issuer_delay', 'VenueAdmin'),
+                   ('cancel_issuer', 'CancelAdmin'), ('cancel_issuer_delay', 'CancelAdmin'), ('separate_issuers', 'VenueAdmin'),
+                   ('apply_issuer', None), ('apply_issuer_delay', None)):
+    entry, effect = registry_fs[name]
+    assert effect.startswith('package_version.assert_current(constants::version!());'), name
+    if role:
+        require(entry, f'&AdminWitness<{role}>')
+    else:
+        assert 'AdminWitness' not in entry, name
+separate = registry_fs['separate_issuers'][1]
+assert separate.index('!self.has_issuers()') < separate.index('self.witnesses.contains(&issuer)') < separate.index('self.witnesses.remove(issuer)'), separate
+require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
+require(registry_fs['assert_package_witness'][1], 'if (self.has_issuers()) self.issuers().contains(')
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
 for package in ('launchpad', 'presale', 'migrators'):
     for path in (LAUNCH / package / 'sources').rglob('*.move'):
@@ -441,24 +458,29 @@ if True:
     for name, (signature, body) in slot.items():
         assert 'DelayedAction' not in signature and '&mut self.round_publication' not in body, name
     flows = functions(package, rewards)
-    roles = {'schedule_round': 'RewardsAdmin', 'schedule_round_delay': 'RewardsAdmin',
+    roles = {'schedule_proven_round': 'RewardsAdmin', 'schedule_round_delay': 'RewardsAdmin',
              'cancel_round': 'CancelAdmin', 'cancel_round_delay': 'CancelAdmin'}
-    for name in ('schedule_round', 'publish_round', 'cancel_round', 'schedule_round_delay', 'apply_round_delay', 'cancel_round_delay'):
+    # The first release's entry stored a root nothing had checked, so it only aborts.
+    assert flows['schedule_round'][1].rstrip('; ') == 'abort ' + error('EUnprovenRound'), flows['schedule_round']
+    for name in ('schedule_proven_round', 'publish_round', 'cancel_round', 'schedule_round_delay', 'apply_round_delay', 'cancel_round_delay'):
         signature, body = flows[name]
         assert body.startswith(current), name
         if name in roles:
             require(signature, f'&AdminWitness<{roles[name]}>')
         else:
             assert 'AdminWitness' not in signature, name
-    signature, body = flows['schedule_round']
+    signature, body = flows['schedule_proven_round']
     require(signature, 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
     assert 'delay_ms: u64,' not in signature.replace('claim_window_duration_ms: u64,', '')
-    steps = [f'{module}::new_round_terms(', 'assert_fundable(vault, &terms);', 'vault.schedule_round_publication(terms, clock);']
+    steps = [f'{module}::new_round_terms(', 'assert_fundable(vault, &terms);', 'reward_tree::open(',
+             'totals.meme_amount() == meme_amount && totals.quote_amount() == quote_amount', error('ERoundMismatch'),
+             'vault.set_proven_root(root);', 'vault.schedule_round_publication(terms, clock);']
     require(body, *steps)
     assert [body.index(step) for step in steps] == sorted(body.index(step) for step in steps)
     signature, body = flows['publish_round']
     assert not re.search(r'\b(u64|address|vector<u8>)\b', signature), signature
-    steps = ['vault.take_round_publication(clock);', 'treasury.destination();', '== terms.expected_treasury(),',
+    steps = ['vault.take_round_publication(clock);', 'vault.take_proven_root() == option::some(terms.root())',
+             error('EUnprovenRound'), 'treasury.destination();', '== terms.expected_treasury(),',
              error('ETreasuryChanged'), 'assert_fundable(vault, &terms);', '.checked_add(terms.claim_window_duration_ms())',
              'vault.fund_round(']
     require(body, *steps)
