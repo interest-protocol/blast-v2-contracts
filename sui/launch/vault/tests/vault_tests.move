@@ -83,9 +83,11 @@ fun a_rogue_venue_cannot_share_a_fresh_vault() {
 fun another_admitted_venue_cannot_share_a_fresh_vault() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
-    // Both witness types are admitted, so registry membership cannot substitute for binding.
-    let mut registry = blast_vault_package::registry_for_testing<TestVenue, OtherVenue>(scenario.ctx());
-    let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
+    // Both venues are admitted, so registry membership cannot substitute for binding.
+    let mut registry = blast_vault_package::registry_for_testing<TestVenue, SaleWitness>(scenario.ctx());
+    registry.schedule_witness<OtherVenue>(&venue_admin(), f.version(), f.clock());
+    registry.apply_witness<OtherVenue>(f.version(), f.clock());
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
     let vault = vault::new<VAULT_FIXTURE, QUOTE, _>(
         &mut registry,
         &vault_fixture::venue(),
@@ -271,9 +273,11 @@ fun terms_sealed_by_an_unadmitted_issuer_cannot_create_a_vault() {
 }
 
 #[test]
-fun an_admitted_venue_seals_its_own_standalone_terms() {
+/// A package that needs both roles is admitted to both lists on purpose.
+fun a_venue_also_admitted_as_an_issuer_seals_its_own_standalone_terms() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
+    f.admit_issuer<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
 
     destroy(f.new_vault(terms, scenario.ctx()));
@@ -293,7 +297,7 @@ fun a_removed_issuer_cannot_create_vaults_for_its_sales() {
     let mut registry = blast_vault_package::registry_for_testing<TestVenue, SaleWitness>(
         scenario.ctx(),
     );
-    registry.remove_witness<SaleWitness>(&venue_admin(), f.version());
+    registry.remove_issuer<SaleWitness>(&venue_admin(), f.version());
 
     destroy(
         vault::new<VAULT_FIXTURE, QUOTE, _>(
@@ -404,6 +408,7 @@ fun the_same_sale_under_another_issuer_gets_another_vault() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let sale_terms = f.terms_for(owner_split(), 1_500, 1_500, false, false);
+    f.admit_issuer<TestVenue>();
     let venue_terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let sale_vault = f.new_vault(sale_terms, scenario.ctx());
 
@@ -1321,6 +1326,7 @@ fun share_two_vaults(
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
     f.share_vault(scenario, terms, 0, 0);
     let first_id = test_scenario::most_recent_id_shared<Vault<VAULT_FIXTURE, QUOTE>>().destroy_some();
+    f.admit_issuer<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     f.share_vault(scenario, terms, 0, 0);
     let second_id = test_scenario::most_recent_id_shared<Vault<VAULT_FIXTURE, QUOTE>>().destroy_some();

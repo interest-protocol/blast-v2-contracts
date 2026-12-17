@@ -51,6 +51,19 @@ mask without a history of pauses.
   one. The immutable manager has no replacement path for a lost `ManagerCap`.
   Keep it in multisig custody.
 
+- Require a new treasury destination to accept by signing before it can be scheduled. Core has no
+  version gate, so the check sits at scheduling and not at the open `apply_destination`, where a
+  caller of the first release's bytecode could skip it.
+- Keep the partner share that applies at settlement as the product. A share change re-prices every
+  unpaid fee, and either side may settle the open ledgers first.
+- Bind a Merkle root to what it must match before storing it. Core proves a leaf count from the last
+  leaf. A holder-reward round commits a Merkle-sum tree, so its last leaf also proves the Meme and
+  Quote it allocates, which must equal the funded budget. Rounds the first release published keep
+  their own proofs until they close. A round it left scheduled must be scheduled again.
+- Keep vault venues and issuers on separate lists. One VenueAdmin call moves the two products off the
+  first release's single list, without a new notice because both already waited one. Until that call
+  the single list answers both checks, so no migration waits for an operator.
+
 ## Alternatives considered
 
 A refund of curve purchases would need a new accounting policy for secondary buyers.

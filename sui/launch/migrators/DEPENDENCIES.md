@@ -549,7 +549,7 @@ Before release, in order:
    fork gate at a freshly refreshed snapshot, then as mainnet dry-runs; and
 4. the deployment runbook admits exactly `cetus::Venue` and `bluefin::Venue`,
    in each product's venue list (the launchpad's `launch_config`, the presale's
-   `creation_policy`) and in the vault's `VaultRegistry`
+   `creation_policy`) and in the vault's `VaultRegistry` venue list
    (`blast_vault_package::schedule_witness`, then `apply_witness`), each only after
    that venue's preparation, migration routes, collection, and settled update
    are reviewed and its dev-inspect rows pass. No other venue witness exists in

@@ -241,6 +241,13 @@ public fun share_vault(
     scenario.next_tx(SENDER);
 }
 
+/// Admits `Issuer` to the registry's issuer list at its zero test delay.
+public fun admit_issuer<Issuer: drop>(self: &mut VaultFixture) {
+    let admin = blast_acl::witness_for_testing<VenueAdmin>();
+    self.registry.schedule_issuer<Issuer>(&admin, &self.version, &self.clock);
+    self.registry.apply_issuer<Issuer>(&self.version, &self.clock);
+}
+
 /// Builds an unshared vault for `terms` through the admitted test venue.
 public fun new_vault(
     self: &mut VaultFixture,
@@ -394,7 +401,7 @@ public fun clock_mut(self: &mut VaultFixture): &mut Clock { &mut self.clock }
 use blast_admin::{blast_acl::{Self, AdminWitness}, package_version::PackageVersion};
 
 use blast_core::{
-    blast_domain::TreasuryAdmin,
+    blast_domain::{TreasuryAdmin, VenueAdmin},
     blast_treasury::{Self, Treasury},
     bps,
     fee_split::{Self, Destination, FeeSplit},

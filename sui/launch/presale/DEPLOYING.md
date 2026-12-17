@@ -71,9 +71,10 @@ policy before the chosen delay and release.
    that for a venue found unsafe. The vault must also list the presale's
    `blast_presale::blast_presale_package::PackageWitness`, the issuer of every presale's
    vault terms. To list each: with the core `blast_domain::VenueAdmin`,
-   `blast_vault_package::schedule_witness<Witness>` then `apply_witness`. The vault
+   `blast_vault_package::schedule_witness<Venue>` then `apply_witness` for a venue, and
+   `schedule_issuer<Issuer>` then `apply_issuer` for a product. The vault
    publishes fully paused with a zero admission notice, so admit the presale and launchpad
-   issuers and venues together, then raise the vault's notice to 48 hours and unpause it, as
+   issuers and venues together, then raise both of the vault's notices to 48 hours and unpause it, as
    [migrators DEPLOYING](../migrators/DEPLOYING.md) describes. A venue admitted later waits
    that notice.
 6. Creation tooling should dev-inspect the venue's `migrate` with each new sale's own

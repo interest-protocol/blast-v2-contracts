@@ -55,7 +55,12 @@ macro public(package) fun digest_length(): u64 {
     32
 }
 
-/// The domain every holder-reward leaf hashes under.
+/// The domain every proven round's leaf hashes under, in its Merkle-sum tree.
+macro public(package) fun proven_reward_leaf_domain(): vector<u8> {
+    b"blast-holder-rewards-v3"
+}
+
+/// The domain of the leaves of rounds published by version 1, whose roots commit no totals.
 macro public(package) fun reward_leaf_domain(): vector<u8> {
     b"blast-holder-rewards-v2"
 }

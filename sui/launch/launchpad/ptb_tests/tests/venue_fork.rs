@@ -2409,7 +2409,12 @@ impl World {
                 reward_leaf(m.vault, 0, index as u64, (*beneficiary).into(), *meme, *quote)
             })
             .collect();
-        let root = merkle_node(&digests[0], &digests[1]);
+        let entries: Vec<Vec<u8>> = digests
+            .iter()
+            .zip(&leaves)
+            .map(|(digest, (_, meme, quote))| reward_entry(digest, *meme, *quote))
+            .collect();
+        let root = merkle_node(&entries[0], &entries[1]);
         let (start, end) = (1_000u64, 2_000u64);
         // The gas reserve may be at most 10% of the round's holder Quote.
         ensure!(quote >= 10, "rewards fund a gas reserve");
@@ -2439,10 +2444,14 @@ impl World {
             b.pure(gas_reserve)?,
             b.pure(claim_window_duration_ms)?,
             b.pure(SuiAddress::from(LP_PROTOCOL))?,
+            b.pure(SuiAddress::from(leaves[1].0))?,
+            b.pure(leaves[1].1)?,
+            b.pure(leaves[1].2)?,
+            b.pure(vec![entries[0].clone()])?,
             clock,
         ];
         let meme_type = launch.meme.clone();
-        call(&mut b, self.vault_package(), "holder_rewards", "schedule_round", vec![meme_type.clone(), self.quote()], args);
+        call(&mut b, self.vault_package(), "holder_rewards", "schedule_proven_round", vec![meme_type.clone(), self.quote()], args);
         let outcome = self.h.execute(b.finish())?;
         outcome.assert_success();
         let scheduled: Vec<ActionScheduled<RoundTerms>> = outcome.delayed("ActionScheduled", "vault", "RoundPublicationKey")?;
@@ -2498,7 +2507,7 @@ impl World {
                 b.pure(SuiAddress::from(beneficiary))?,
                 b.pure(meme)?,
                 b.pure(quote)?,
-                b.pure(vec![digests[1].to_vec()])?,
+                b.pure(vec![entries[1].clone()])?,
                 clock,
             ];
             call(&mut b, w.vault_package(), "holder_rewards", "claim", vec![meme_type.clone(), w.quote()], args);
@@ -2568,6 +2577,7 @@ impl World {
         // Publish another funded round after a deliberately skipped holding interval, once its
         // delay has elapsed and the first round's claims have closed. Its reserve, the most a
         // ten-unit Quote budget allows, stays unsettled until recovery after revocation.
+        let second_root = reward_leaf(m.vault, 1, 0, BENEFICIARY_A.into(), 1, SECOND_ROUND_QUOTE);
         let mut b = ProgrammableTransactionBuilder::new();
         let signed_in = self.sign_in_core(&mut b, "RewardsAdmin")?;
         let vault = self.shared(&mut b, m.vault, true)?;
@@ -2575,10 +2585,12 @@ impl World {
         let clock = self.clock(&mut b)?;
         let args = vec![vault, signed_in, version,
             b.pure(1u64)?, b.pure(end + 100)?, b.pure(end + 200)?,
-            b.pure(vec![0xAAu8; 32])?, b.pure(vec![0xBBu8; 32])?,
+            b.pure(second_root.to_vec())?, b.pure(vec![0xBBu8; 32])?,
             b.pure(1u64)?, b.pure(1u64)?, b.pure(SECOND_ROUND_QUOTE)?, b.pure(1u64)?,
-            b.pure(claim_window_duration_ms)?, b.pure(SuiAddress::from(LP_PROTOCOL))?, clock];
-        call(&mut b, self.vault_package(), "holder_rewards", "schedule_round", vec![meme_type.clone(), self.quote()], args);
+            b.pure(claim_window_duration_ms)?, b.pure(SuiAddress::from(LP_PROTOCOL))?,
+            b.pure(SuiAddress::from(BENEFICIARY_A))?, b.pure(1u64)?, b.pure(SECOND_ROUND_QUOTE)?,
+            b.pure(Vec::<Vec<u8>>::new())?, clock];
+        call(&mut b, self.vault_package(), "holder_rewards", "schedule_proven_round", vec![meme_type.clone(), self.quote()], args);
         self.h.execute(b.finish())?.assert_success();
         self.h.sim.advance_clock(std::time::Duration::from_millis(ROUND_DELAY_MS));
         let (_, second_published_at_ms): (ObjectID, u64) = bcs::from_bytes(&self.h.contents(SUI_CLOCK_OBJECT_ID))?;
@@ -2675,7 +2687,7 @@ fn expected_fees(vault: &Vault, gross_meme: u64, gross_quote: u64) -> FeesCollec
 /// `holder_rewards::reward_leaf`: `merkle::leaf` (Blake2b-256 over a zero tag, the leaf domain,
 /// and the payload) of the BCS of every committed value.
 fn reward_leaf(vault: ObjectID, round: u64, index: u64, beneficiary: SuiAddress, meme: u64, quote: u64) -> [u8; 32] {
-    let mut bytes = b"\x00blast-holder-rewards-v2".to_vec();
+    let mut bytes = b"\x00blast-holder-rewards-v3".to_vec();
     bytes.extend(bcs::to_bytes(&vault).expect("bcs"));
     bytes.extend(bcs::to_bytes(&round).expect("bcs"));
     bytes.extend(bcs::to_bytes(&index).expect("bcs"));
@@ -2685,7 +2697,12 @@ fn reward_leaf(vault: ObjectID, round: u64, index: u64, beneficiary: SuiAddress,
     Blake2b::<U32>::digest(&bytes).into()
 }
 
-fn merkle_node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+/// `reward_tree::entry`: the digest, then the Meme and Quote below it.
+fn reward_entry(digest: &[u8; 32], meme: u64, quote: u64) -> Vec<u8> {
+    [digest.as_slice(), &meme.to_le_bytes(), &quote.to_le_bytes()].concat()
+}
+
+fn merkle_node(left: &[u8], right: &[u8]) -> [u8; 32] {
     let mut bytes = vec![1u8];
     bytes.extend(left);
     bytes.extend(right);

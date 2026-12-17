@@ -12,10 +12,11 @@ venue's calls, and call the owner, round, and payout functions on it directly.
 
 ### Objects and authority
 
-- `blast_vault_package::VaultRegistry` (shared singleton) lists the admitted witness types: the
-  venues that may create vaults and the issuers whose sealed terms they may use (the launchpad's
-  and the presale's package witnesses). A witness is admitted by its type, which only its own module
-  can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
+- `blast_vault_package::VaultRegistry` (shared singleton) keeps two lists of admitted witness types:
+  the venues that may create vaults, and the issuers whose sealed terms they may use (the launchpad's
+  and the presale's package witnesses), a `DelayedSet` under `blast_vault_package::IssuersKey` on the
+  registry. An admission to one list never counts for the other. A witness is admitted by its type,
+  which only its own module can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
   terms from its caller.
 - `blast_vault::vault::Vault<Meme, Quote>` (shared, one per migrated sale) holds the position under
   the venue's key, the terms the sale sealed (`blast_core::migration::VaultTerms`), the fee split
@@ -29,14 +30,16 @@ venue's calls, and call the owner, round, and payout functions on it directly.
   creator-authority holder in the same PTB. A vault accepts it only for its own sale and package
   witness.
 
-Blast admins hold these roles: `VenueAdmin` admits and removes venue and package witnesses; `FeeAdmin` changes Blast's
+Blast admins hold these roles: `VenueAdmin` admits and removes venues
+(`blast_vault_package::schedule_witness`) and issuers (`blast_vault_package::schedule_issuer`); `FeeAdmin` changes Blast's
 per-vault share; `RewardsAdmin` schedules rounds and settles gas reserves; `BuybackAdmin` spends
 the burn route's Quote on buybacks; `CancelAdmin` cancels any pending change.
 
 ### Lifecycle
 
 1. A venue creates the vault with `blast_vault::vault::new`, unshared, from terms the sale sealed.
-   It aborts unless the venue's witness and the terms' sealing witness are both admitted. Blast's
+   It aborts unless the venue's witness is an admitted venue and the terms' sealing witness an
+   admitted issuer. Blast's
    share is at most 3,000 basis points per asset because `migration::vault_terms` refuses to seal
    more.
 2. The venue attaches its position and shares the vault with
@@ -68,7 +71,8 @@ it for PTB calls; direct Move callers forward their context.
 #### Change the fee split (owner)
 
 1. Get an `OwnerProof`, then call `blast_vault::vault::schedule_fee_split` with the proposed
-   `blast_core::fee_split::FeeSplit` and the `Clock` (`0x6`). It is ready after a fixed 48-hour
+   `blast_core::fee_split::FeeSplit` and the `Clock` (`0x6`). Name only accounts that can sign in
+   address routes: their Quote arrives as a `PayoutCredit` its owner withdraws. It is ready after a fixed 48-hour
    notice.
 2. Once ready, the venue settles fees under the current split and applies the new one with
    `blast_vault::vault::apply_fee_split`, so every fee follows the split it accrued under. Integrators
@@ -86,7 +90,9 @@ cut is paid to the treasury during each collection.
 #### Claim a holder reward
 
 1. Read the round's leaf for your address from Blast's published allocation: the index, the
-   beneficiary, the Meme and Quote amounts, and the proof (a list of 32-byte siblings).
+   beneficiary, the Meme and Quote amounts, and the proof (a list of 48-byte tree entries). A round
+   version 1 published, whose object has no `blast_vault::holder_rewards::SumTreeKey` field, takes
+   32-byte siblings instead.
 2. Call `blast_vault::holder_rewards::claim` with the round (shared), the package version, those
    values, and the `Clock`. Anyone may relay a claim; the coins always go to the committed
    beneficiary. It emits `blast_vault_events::RewardClaimed`.
@@ -97,12 +103,31 @@ At or after its claim deadline, anyone calls `blast_vault::holder_rewards::close
 round, the package version, its vault, and the `Clock`. Every unclaimed balance and any unsettled gas
 reserve returns to the vault's holder rewards, and `blast_vault_events::RoundClosed` is emitted.
 
+#### Schedule a round (Blast admin: `RewardsAdmin`)
+
+A round commits a Merkle-sum tree, so its root fixes every allocation, how many there are, and what
+they add up to. `docs/vectors/holder-rewards.json` is a worked example.
+
+1. Hash each leaf as `blast_core::merkle::leaf` with the domain `blast-holder-rewards-v3` over the
+   BCS of the vault ID, round number, index, beneficiary, Meme amount, and Quote amount.
+2. Form each node's 48-byte entry: its 32-byte digest, then the Meme and the Quote allocated below
+   it, each a little-endian u64. A parent's digest is `blast_core::merkle::node` over its two
+   children's entries, and its amounts are their sums. A node without a right neighbour pairs with
+   48 zero bytes. The root is the top node's 32-byte digest.
+3. Call `blast_vault::holder_rewards::schedule_proven_round` with the round's terms and the last
+   leaf: its beneficiary, its two amounts, and its proof. It aborts with `round_mismatch` unless the
+   root commits exactly the stated leaf count, Meme, and Quote, so a published round can always pay
+   every leaf.
+
+`blast_vault::holder_rewards::schedule_round` always aborts with `unproven_round`.
+
 #### Publish a scheduled round
 
 Once a scheduled round's notice has passed, anyone calls
 `blast_vault::holder_rewards::publish_round` with the vault, the package version, the treasury, and
 the `Clock`. It reserves the round's budget from the vault, opens claims for the scheduled window,
-shares the `Round`, and emits `blast_vault_events::RoundPublished`.
+shares the `Round`, and emits `blast_vault_events::RoundPublished`. A round left scheduled by
+version 1 was never checked and aborts with `unproven_round`; schedule it again.
 
 ### Economics
 
@@ -119,10 +144,10 @@ shares the `Round`, and emits `blast_vault_events::RoundPublished`.
 
 ### Time rules
 
-- Witness admissions start at zero notice, so Blast lists its products and venues at launch while
-  the package is still paused; Blast then raises the notice before unpausing. Afterwards each
-  admission and notice change waits the applied notice. Removing a witness takes effect at once:
-  a removed venue creates no more vaults, and a removed package witness's sales can no longer migrate.
+- Both admission lists start at zero notice, so Blast lists its products and venues at launch while
+  the package is still paused; Blast then raises both notices before unpausing. Afterwards each
+  admission and notice change waits its own list's applied notice. Removal takes effect at once:
+  a removed venue creates no more vaults, and a removed issuer's sales can no longer migrate.
 - Fee-split and Blast-share changes always wait 48 hours; no call changes that notice.
 - A round waits the vault's round notice, 2 hours at creation, before anyone may publish it.
 - Claims are open while the clock is before the deadline; a round closes at or after it.
@@ -135,10 +160,17 @@ rounds can settle their gas reserve once. Venue admission, owner claims, partner
 holder claims, round closing and cancellations remain available. Address routes deliver
 Quote as an owned payout credit. Owner and holder claims retain their individual flow.
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
-nonzero witness admission notice and a nonzero core `blast_core::blast_treasury::Treasury` notice,
+nonzero admission notice on both lists and a nonzero core `blast_core::blast_treasury::Treasury` notice,
 with no pending admission or change to zero; it takes the `Treasury` beside the registry.
 
 ### Upgrades and immutability
+
+The registry the first release published keeps venues and issuers on one list. After the upgrade to
+version 2 a `VenueAdmin` calls `blast_vault_package::separate_issuers` once, with the launchpad's and
+the presale's package witnesses as type arguments: both move to the new issuer list at once, with the
+same applied notice. Until then the one list answers both checks, so migrations keep working, and
+every `blast_vault_package::schedule_issuer` and other issuer call aborts with `issuers_not_separated`.
+A second call aborts with `issuers_separated`.
 
 The vault is upgradeable through `blast_admin`'s generic administration and is to be made
 immutable after its audit. An `UpgradeAdmin<BLAST_VAULT_PACKAGE>` schedules that with
@@ -196,6 +228,8 @@ the `UpgradeCap`; no later upgrade or repair is possible.
   `invalid_beneficiary` for `0x0`, `empty_claim` for zero amounts, and `invalid_proof` when any
   leaf value or the proof is wrong.
 - Closing a round early: `claims_still_open`; with another vault: `wrong_vault`.
+- Scheduling: `round_mismatch` when the last leaf does not prove the root's leaf count and totals,
+  `unproven_round` from the retired `blast_vault::holder_rewards::schedule_round`.
 - Publishing: the scheduled round's notice must have passed, the treasury must still be the one it
   expected (`treasury_changed`), and the vault must still hold its budget
   (`insufficient_budget`).
@@ -223,6 +257,9 @@ to `0x0` when it is fixed.
 
 **Do claims stop when Blast pauses the vault package?** No. Holder claims, owner claims, gas settlement
 and round closing stay available. Collection waits for unpause.
+
+**Can a round promise more than it holds?** No. Scheduling proves that the root's allocations add up
+to exactly the funded budget.
 
 **What happens to unclaimed rewards?** At the deadline anyone closes the round and they return to
 the vault's holder rewards for later rounds.

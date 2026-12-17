@@ -43,6 +43,9 @@ public struct ProtocolBpsKey() has copy, drop, store;
 /// Keys the holder-reward round publication's delayed lifecycle; its action is the round's terms.
 public struct RoundPublicationKey() has copy, drop, store;
 
+/// Keys the root of the last round scheduled with a proof of what it allocates.
+public struct ProvenRootKey() has copy, drop, store;
+
 /// The witness that creates every vault's protocol ledger; only this module constructs it.
 public struct VaultWitness() has drop;
 
@@ -655,6 +658,19 @@ public(package) fun schedule_round_publication<Meme, Quote>(
     self.round_publication.schedule(terms, clock);
 }
 
+/// Records `root` as the one whose tree was checked against the round being scheduled.
+public(package) fun set_proven_root<Meme, Quote>(self: &mut Vault<Meme, Quote>, root: vector<u8>) {
+    self.take_proven_root();
+    dynamic_field::add(&mut self.id, ProvenRootKey(), root);
+}
+
+/// Removes the recorded root, or returns none when no round was checked since the last one.
+public(package) fun take_proven_root<Meme, Quote>(
+    self: &mut Vault<Meme, Quote>,
+): Option<vector<u8>> {
+    dynamic_field::remove_opt(&mut self.id, ProvenRootKey())
+}
+
 /// Consumes the scheduled round once its delay has elapsed and returns its terms.
 public(package) fun take_round_publication<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
@@ -950,6 +966,7 @@ use sui::{
     coin::Coin,
     coin_registry::Currency,
     derived_object,
+    dynamic_field,
     dynamic_object_field
 };
 

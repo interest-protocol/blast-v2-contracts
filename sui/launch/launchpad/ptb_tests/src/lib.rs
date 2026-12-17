@@ -1241,16 +1241,24 @@ impl Harness {
         let registry = b.obj(self.shared(stack.registry, true))?;
         let version = b.obj(self.shared(stack.version, false))?;
         let clock = b.obj(self.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?;
+        // A product's `PackageWitness` seals vault terms, so it joins the issuer list; every other
+        // witness is a venue.
+        let is_issuer = |witness: &sui_types::TypeTag| {
+            matches!(witness, sui_types::TypeTag::Struct(tag) if tag.name.as_str() == "PackageWitness")
+        };
         for witness in witnesses {
-            call(&mut b, stack.package, "blast_vault_package", "schedule_witness", vec![witness.clone()], vec![registry, adapter, version, clock]);
-            call(&mut b, stack.package, "blast_vault_package", "apply_witness", vec![witness.clone()], vec![registry, version, clock]);
+            let list = if is_issuer(witness) { "issuer" } else { "witness" };
+            call(&mut b, stack.package, "blast_vault_package", &format!("schedule_{list}"), vec![witness.clone()], vec![registry, adapter, version, clock]);
+            call(&mut b, stack.package, "blast_vault_package", &format!("apply_{list}"), vec![witness.clone()], vec![registry, version, clock]);
         }
         let delay = b.pure(PUBLICATION_UPGRADE_DELAY_MS)?;
-        call(&mut b, stack.package, "blast_vault_package", "schedule_witness_delay", vec![], vec![registry, adapter, version, delay, clock]);
-        call(&mut b, stack.package, "blast_vault_package", "apply_witness_delay", vec![], vec![registry, version, clock]);
+        for list in ["issuer", "witness"] {
+            call(&mut b, stack.package, "blast_vault_package", &format!("schedule_{list}_delay"), vec![], vec![registry, adapter, version, delay, clock]);
+            call(&mut b, stack.package, "blast_vault_package", &format!("apply_{list}_delay"), vec![], vec![registry, version, clock]);
+        }
         self.execute(b.finish())?.assert_success();
         let (_, listed): VaultRegistryContents = bcs::from_bytes(&self.contents(stack.registry))?;
-        ensure!(listed.members.len() == witnesses.len(), "every witness is listed");
+        ensure!(listed.members.len() == witnesses.iter().filter(|witness| !is_issuer(witness)).count(), "every venue is listed");
         ensure!((listed.delay_ms, listed.admissions.len(), listed.pending_delay.is_some()) == (PUBLICATION_UPGRADE_DELAY_MS, 0, false),
             "the registry waits 48 hours with nothing pending");
 

@@ -7,7 +7,9 @@
 ///
 /// Blast's off-chain system turns checkpointed holder balances into a Merkle allocation, and a
 /// `RewardsAdmin` schedules it as a round on the vault. Once the vault's round delay has elapsed,
-/// anyone publishes it, reserving its Meme and Quote budget from the vault. Anyone can relay a
+/// anyone publishes it, reserving its Meme and Quote budget from the vault. The root commits a
+/// Merkle-sum tree (`reward_tree`), and scheduling proves that it allocates exactly the round's
+/// leaf count, Meme, and Quote, so the budget covers every leaf. Anyone can relay a
 /// proof afterwards; each leaf pays its committed beneficiary once, and anyone closes the round at
 /// its deadline, returning what is left to the vault.
 ///
@@ -18,6 +20,10 @@
 module blast_vault::holder_rewards;
 
 // === Public Types ===
+
+/// Marks a round whose root commits a Merkle-sum tree. A round without it was published by version
+/// 1 and keeps paying proofs of its plain Merkle tree.
+public struct SumTreeKey() has copy, drop, store;
 
 /// A published round: independently funded claims with optional, one-shot gas custody that claims
 /// never touch, returned to its vault at the claim deadline.
@@ -37,11 +43,37 @@ public struct Round<phantom Meme, phantom Quote> has key {
 
 // === Public Functions ===
 
+/// Always aborts: a round scheduled here could promise more than its budget. Schedule with
+/// `schedule_proven_round`.
+public fun schedule_round<Meme, Quote>(
+    _: &mut Vault<Meme, Quote>,
+    _: &AdminWitness<RewardsAdmin>,
+    _: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: vector<u8>,
+    _: vector<u8>,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: u64,
+    _: address,
+    _: &Clock,
+) {
+    abort blast_vault::errors::unproven_round!()
+}
+
 /// Schedules a round's terms for publication after the vault's applied round delay, replacing
 /// any scheduled round or delay change. The terms' static checks run now; the round number,
 /// interval, and budget are checked against the vault now to fail fast and again at publication.
 /// A zero reserve disables gas reimbursement. Gas attribution remains off chain.
-public fun schedule_round<Meme, Quote>(
+///
+/// The last three arguments open the tree's last leaf, at index `leaf_count - 1`: its beneficiary
+/// and amounts, and its `proof` of 48-byte `reward_tree` entries. They must show that `root`
+/// commits exactly `leaf_count` leaves adding up to `meme_amount` and `quote_amount`.
+public fun schedule_proven_round<Meme, Quote>(
     vault: &mut Vault<Meme, Quote>,
     _: &AdminWitness<RewardsAdmin>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
@@ -56,6 +88,10 @@ public fun schedule_round<Meme, Quote>(
     gas_reserve_amount: u64,
     claim_window_duration_ms: u64,
     expected_treasury: address,
+    last_beneficiary: address,
+    last_meme_amount: u64,
+    last_quote_amount: u64,
+    last_proof: vector<vector<u8>>,
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
@@ -75,11 +111,40 @@ public fun schedule_round<Meme, Quote>(
     );
     assert_fundable(vault, &terms);
 
+    let last_index = leaf_count - 1;
+    let last_leaf = reward_leaf(
+        constants::proven_reward_leaf_domain!(),
+        object::id(vault),
+        number,
+        last_index,
+        last_beneficiary,
+        last_meme_amount,
+        last_quote_amount,
+    );
+    let totals = reward_tree::open(
+        root,
+        last_leaf,
+        last_index,
+        leaf_count,
+        last_meme_amount,
+        last_quote_amount,
+        &last_proof,
+    );
+    assert!(
+        totals.is_some_and!(|totals| {
+            totals.meme_amount() == meme_amount && totals.quote_amount() == quote_amount
+        }),
+        blast_vault::errors::round_mismatch!(),
+    );
+
+    vault.set_proven_root(root);
     vault.schedule_round_publication(terms, clock);
 }
 
-/// Publishes the scheduled round once its delay has elapsed: the treasury must still be the
-/// expected one, and the round's number, interval, and budget must still fit the vault. Funds
+/// Publishes the scheduled round once its delay has elapsed: its root must be the one
+/// `schedule_proven_round` checked, the treasury must still be the expected one, and the round's
+/// number, interval, and budget must still fit the vault. A round left scheduled by version 1 was
+/// never checked, so it must be scheduled again. Funds
 /// holder claims and optional gas custody separately, with claims open for the scheduled window
 /// from now, and shares the round. Anyone may call it.
 public fun publish_round<Meme, Quote>(
@@ -92,6 +157,7 @@ public fun publish_round<Meme, Quote>(
     package_version.assert_current(constants::version!());
     package_version.assert_not_paused(constants::admin_pause_bit!());
     let terms = vault.take_round_publication(clock);
+    assert!(vault.take_proven_root() == option::some(terms.root()), blast_vault::errors::unproven_round!());
     let treasury_address = treasury.destination();
     assert!(
         treasury_address == terms.expected_treasury(),
@@ -112,7 +178,7 @@ public fun publish_round<Meme, Quote>(
     );
     let gas_reserve = if (gas_reserve_amount > 0) option::some(quote.split(gas_reserve_amount))
     else option::none();
-    let round = Round<Meme, Quote> {
+    let mut round = Round<Meme, Quote> {
         id: object::new(ctx),
         vault_id,
         number: terms.number(),
@@ -125,6 +191,7 @@ public fun publish_round<Meme, Quote>(
         treasury: treasury_address,
         gas_reserve,
     };
+    dynamic_field::add(&mut round.id, SumTreeKey(), true);
     let (meme_unallocated, quote_unallocated) = vault.rewards_balances();
 
     blast_vault_events::round_published<Meme, Quote>(
@@ -196,7 +263,8 @@ public fun cancel_round_delay<Meme, Quote>(
 }
 
 /// Pays one committed allocation before the claim deadline, only to its committed beneficiary;
-/// anyone may relay an unchanged proof. Claims never pause.
+/// anyone may relay an unchanged proof. `proof` holds the 48-byte `reward_tree` entries beside the
+/// leaf's path, or the 32-byte siblings of a round version 1 published. Claims never pause.
 public fun claim<Meme, Quote>(
     self: &mut Round<Meme, Quote>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
@@ -218,16 +286,8 @@ public fun claim<Meme, Quote>(
     assert!(self.claimed_bitmap[word] & bit == 0, blast_vault::errors::already_claimed!());
     assert!(beneficiary != @0x0, blast_vault::errors::invalid_beneficiary!());
     assert!(meme_amount > 0 || quote_amount > 0, blast_vault::errors::empty_claim!());
-    let digest = reward_leaf(
-        self.vault_id,
-        self.number,
-        index,
-        beneficiary,
-        meme_amount,
-        quote_amount,
-    );
     assert!(
-        merkle::verify(self.root, digest, index, self.leaf_count, &proof),
+        self.commits_allocation(index, beneficiary, meme_amount, quote_amount, &proof),
         blast_vault::errors::invalid_proof!(),
     );
 
@@ -300,7 +360,8 @@ public fun close_round<Meme, Quote>(
         blast_vault::errors::claims_still_open!(),
     );
 
-    let Round { id, vault_id, number, meme, mut quote, gas_reserve, .. } = self;
+    let Round { mut id, vault_id, number, meme, mut quote, gas_reserve, .. } = self;
+    let _: Option<bool> = dynamic_field::remove_opt(&mut id, SumTreeKey());
     let (meme_returned, quote_returned) = (meme.value(), quote.value());
     let reserve = gas_reserve.destroy_or!(balance::zero());
     let gas_reserve_returned = reserve.value();
@@ -337,6 +398,42 @@ fun assert_fundable<Meme, Quote>(vault: &Vault<Meme, Quote>, terms: &RoundTerms)
     );
 }
 
+/// Whether the round's root commits this allocation at `index`, under the tree it was published
+/// with.
+fun commits_allocation<Meme, Quote>(
+    self: &Round<Meme, Quote>,
+    index: u64,
+    beneficiary: address,
+    meme_amount: u64,
+    quote_amount: u64,
+    proof: &vector<vector<u8>>,
+): bool {
+    let is_sum_tree = dynamic_field::exists(&self.id, SumTreeKey());
+    let domain = if (is_sum_tree) constants::proven_reward_leaf_domain!()
+    else constants::reward_leaf_domain!();
+    let digest = reward_leaf(
+        domain,
+        self.vault_id,
+        self.number,
+        index,
+        beneficiary,
+        meme_amount,
+        quote_amount,
+    );
+
+    if (is_sum_tree) {
+        reward_tree::open(
+            self.root,
+            digest,
+            index,
+            self.leaf_count,
+            meme_amount,
+            quote_amount,
+            proof,
+        ).is_some()
+    } else merkle::verify(self.root, digest, index, self.leaf_count, proof)
+}
+
 /// Locates leaf `index` in the claim bitmap as its word and the bit within that word, 256 leaves
 /// per word.
 fun claim_bit(index: u64): (u64, u256) {
@@ -344,8 +441,9 @@ fun claim_bit(index: u64): (u64, u256) {
 }
 
 /// The digest of one beneficiary's allocation; the unique vault ID and its increasing round
-/// number separate every round's leaves.
+/// number separate every round's leaves, and `domain` the two kinds of tree.
 fun reward_leaf(
+    domain: vector<u8>,
     vault_id: ID,
     round_number: u64,
     index: u64,
@@ -360,13 +458,41 @@ fun reward_leaf(
     payload.append(bcs::to_bytes(&meme_amount));
     payload.append(bcs::to_bytes(&quote_amount));
 
-    merkle::leaf(constants::reward_leaf_domain!(), payload)
+    merkle::leaf(domain, payload)
 }
 
 // === Test-Only Functions ===
 
 #[test_only]
-/// The leaf digest a claim verifies, for building expected roots.
+/// The leaf digest a claim on a proven round verifies, for building expected roots.
+public fun proven_reward_leaf_for_testing(
+    vault_id: ID,
+    round_number: u64,
+    index: u64,
+    beneficiary: address,
+    meme_amount: u64,
+    quote_amount: u64,
+): vector<u8> {
+    reward_leaf(
+        constants::proven_reward_leaf_domain!(),
+        vault_id,
+        round_number,
+        index,
+        beneficiary,
+        meme_amount,
+        quote_amount,
+    )
+}
+
+#[test_only]
+/// Turns a published round into one version 1 published: a plain Merkle root and no marker.
+public fun as_version_1_for_testing<Meme, Quote>(self: &mut Round<Meme, Quote>, root: vector<u8>) {
+    let _: bool = dynamic_field::remove(&mut self.id, SumTreeKey());
+    self.root = root;
+}
+
+#[test_only]
+/// The leaf digest a claim on a version 1 round verifies, for building expected roots.
 public fun reward_leaf_for_testing(
     vault_id: ID,
     round_number: u64,
@@ -375,7 +501,15 @@ public fun reward_leaf_for_testing(
     meme_amount: u64,
     quote_amount: u64,
 ): vector<u8> {
-    reward_leaf(vault_id, round_number, index, beneficiary, meme_amount, quote_amount)
+    reward_leaf(
+        constants::reward_leaf_domain!(),
+        vault_id,
+        round_number,
+        index,
+        beneficiary,
+        meme_amount,
+        quote_amount,
+    )
 }
 
 #[test_only]
@@ -408,9 +542,10 @@ use blast_vault::{
     blast_vault_events,
     blast_vault_package::BLAST_VAULT_PACKAGE,
     constants,
+    reward_tree,
     vault::{Self, RoundTerms, Vault}
 };
 
 use std::bcs;
 
-use sui::{balance::{Self, Balance}, clock::Clock};
+use sui::{balance::{Self, Balance}, clock::Clock, dynamic_field};

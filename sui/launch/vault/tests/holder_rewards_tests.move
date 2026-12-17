@@ -22,8 +22,8 @@ fun a_published_round_pays_each_leaf_once_and_returns_the_rest_at_close() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 1_000, 1_000);
     let vault_id = object::id(&vault);
-    let (alice, bob) = (leaf(vault_id, 0, 0, ALICE, 100, 10), leaf(vault_id, 0, 1, BOB, 50, 5));
-    schedule(&mut vault, &f, 0, 0, 100, merkle::node(alice, bob), 2, 150, 20, 1);
+    let (alice, bob) = (entry(vault_id, 0, ALICE, 100, 10), entry(vault_id, 1, BOB, 50, 10));
+    schedule_two_leaves(&mut vault, &f, merkle::node(alice, bob), 150, 20, alice);
     let mut f = publish_after_delay(&mut scenario, f, &mut vault);
 
     let (unreserved_meme, unreserved_quote) = vault.rewards_balances();
@@ -56,7 +56,7 @@ fun a_published_round_pays_each_leaf_once_and_returns_the_rest_at_close() {
 fun publication_announces_the_round_once() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     f.clock_mut().increment_for_testing(ROUND_DELAY_MS);
 
     holder_rewards::publish_round(&mut vault, f.version(), f.treasury(), f.clock(), scenario.ctx());
@@ -69,8 +69,7 @@ fun publication_announces_the_round_once() {
 fun a_single_leaf_round_verifies_with_an_empty_proof() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    let alice = leaf(object::id(&vault), 0, 0, ALICE, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, alice, 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     let f = publish_after_delay(&mut scenario, f, &mut vault);
 
     let mut round = take_round(&scenario);
@@ -86,8 +85,7 @@ fun a_single_leaf_round_verifies_with_an_empty_proof() {
 fun claims_continue_while_the_package_is_paused() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    let alice = leaf(object::id(&vault), 0, 0, ALICE, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, alice, 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     let mut f = publish_after_delay(&mut scenario, f, &mut vault);
     package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
 
@@ -185,6 +183,7 @@ fun a_round_cannot_close_before_its_deadline() {
 #[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::holder_rewards)]
 fun a_round_cannot_close_into_another_vault() {
     let (mut scenario, mut f, vault, round, _) = two_leaf_round();
+    f.admit_issuer<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let mut other = f.new_vault(terms, scenario.ctx());
     f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
@@ -193,6 +192,143 @@ fun a_round_cannot_close_into_another_vault() {
 
     destroy(other);
     abort_with_vault(scenario, f, vault)
+}
+
+// What the root commits
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ERoundMismatch, location = blast_vault::holder_rewards)]
+fun a_root_that_allocates_more_than_the_budget_cannot_be_scheduled() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 1_000, 1_000);
+    let vault_id = object::id(&vault);
+    let (alice, bob) = (entry(vault_id, 0, ALICE, 100, 10), entry(vault_id, 1, BOB, 50, 10));
+
+    schedule_two_leaves(&mut vault, &f, merkle::node(alice, bob), 149, 20, alice);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ERoundMismatch, location = blast_vault::holder_rewards)]
+fun a_root_that_allocates_less_quote_than_the_budget_cannot_be_scheduled() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 1_000, 1_000);
+    let vault_id = object::id(&vault);
+    let (alice, bob) = (entry(vault_id, 0, ALICE, 100, 10), entry(vault_id, 1, BOB, 50, 10));
+
+    schedule_two_leaves(&mut vault, &f, merkle::node(alice, bob), 150, 21, alice);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ERoundMismatch, location = blast_vault::holder_rewards)]
+fun a_leaf_count_the_root_does_not_have_cannot_be_scheduled() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    let root = leaf(object::id(&vault), 0, 0, ALICE, 100, 0);
+
+    schedule_tree(&mut vault, &f, root, 2, 100, 0, vector[]);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ERoundMismatch, location = blast_vault::holder_rewards)]
+fun the_zero_root_cannot_be_scheduled() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_tree(&mut vault, &f, zero_root(), 1, 100, 0, vector[]);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EUnprovenRound, location = blast_vault::holder_rewards)]
+fun a_round_cannot_be_scheduled_without_its_proof() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    let root = leaf(object::id(&vault), 0, 0, ALICE, 100, 0);
+
+    holder_rewards::schedule_round(
+        &mut vault,
+        &rewards_admin(),
+        f.version(),
+        0,
+        0,
+        100,
+        root,
+        MANIFEST,
+        1,
+        100,
+        0,
+        0,
+        CLAIM_WINDOW_MS,
+        vault_fixture::treasury_address(),
+        f.clock(),
+    );
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EUnprovenRound, location = blast_vault::holder_rewards)]
+fun a_round_left_scheduled_by_version_1_cannot_publish() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 1_000, 0);
+    vault.schedule_round_publication(version_1_terms(zero_root(), 2), f.clock());
+
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+fun scheduling_again_replaces_a_round_left_by_version_1() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 1_000, 0);
+    vault.schedule_round_publication(version_1_terms(zero_root(), 2), f.clock());
+
+    schedule(&mut vault, &f, 0, 0, 100, 150, 0, 0);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    assert!(vault.take_proven_root().is_none());
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+/// A round shared before the upgrade has a plain root, 32-byte proofs, and no marker.
+fun a_round_published_by_version_1_keeps_paying_and_closing() {
+    let (mut scenario, mut f, mut vault, mut round, _) = two_leaf_round();
+    let vault_id = object::id(&vault);
+    let alice = holder_rewards::reward_leaf_for_testing(vault_id, 0, 0, ALICE, 100, 10);
+    let bob = holder_rewards::reward_leaf_for_testing(vault_id, 0, 1, BOB, 50, 10);
+    round.as_version_1_for_testing(merkle::node(alice, bob));
+
+    round.claim(f.version(), 0, ALICE, 100, 10, vector[bob], f.clock(), scenario.ctx());
+    round.claim(f.version(), 1, BOB, 50, 10, vector[alice], f.clock(), scenario.ctx());
+    f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
+    round.close_round(f.version(), &mut vault, f.clock(), scenario.ctx());
+
+    let (unreserved_meme, unreserved_quote) = vault.rewards_balances();
+    assert_eq!(vector[unreserved_meme, unreserved_quote], vector[850, 980]);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+fun every_leaf_of_a_proven_round_is_paid_in_full() {
+    let (mut scenario, f, vault, mut round, bob) = two_leaf_round();
+    let alice = entry(object::id(&vault), 0, ALICE, 100, 10);
+
+    round.claim(f.version(), 1, BOB, 50, 10, vector[alice], f.clock(), scenario.ctx());
+    round.claim(f.version(), 0, ALICE, 100, 10, vector[bob], f.clock(), scenario.ctx());
+
+    let (round_meme, round_quote, _) = round.round_balances_for_testing();
+    assert_eq!(vector[round_meme, round_quote], vector[0, 0]);
+    finish(scenario, f, vault, round);
 }
 
 // Gas reserve
@@ -253,6 +389,7 @@ fun a_reimbursement_above_the_reserve_is_rejected() {
 #[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::holder_rewards)]
 fun the_gas_reserve_cannot_settle_into_another_vault() {
     let (mut scenario, mut f, vault, mut round, _) = two_leaf_round();
+    f.admit_issuer<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let mut other = f.new_vault(terms, scenario.ctx());
 
@@ -270,7 +407,7 @@ fun a_round_must_carry_the_next_number() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 100);
 
-    schedule(&mut vault, &f, 1, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 1, 0, 100, 100, 0, 0);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -280,10 +417,10 @@ fun a_round_must_carry_the_next_number() {
 fun a_round_cannot_start_before_the_previous_one_ended() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 200, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     let f = publish_after_delay(&mut scenario, f, &mut vault);
 
-    schedule(&mut vault, &f, 1, 99, 200, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 1, 99, 200, 100, 0, 0);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -292,10 +429,10 @@ fun a_round_cannot_start_before_the_previous_one_ended() {
 fun a_round_may_start_where_the_previous_one_ended() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 200, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     let f = publish_after_delay(&mut scenario, f, &mut vault);
 
-    schedule(&mut vault, &f, 1, 100, 200, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 1, 100, 200, 100, 0, 0);
     let f = publish_after_delay(&mut scenario, f, &mut vault);
 
     assert_eq!(vault.next_round(), 2);
@@ -308,7 +445,7 @@ fun a_round_cannot_schedule_beyond_the_unreserved_rewards() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 100);
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 100, 1);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 100, 1);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -318,7 +455,7 @@ fun a_round_cannot_schedule_beyond_the_unreserved_rewards() {
 fun a_round_cannot_publish_beyond_the_rewards_left_at_publication() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     let (meme, quote) = vault.withdraw_rewards_for_testing(1, 0);
     destroy(meme);
     destroy(quote);
@@ -334,7 +471,7 @@ fun a_round_cannot_publish_beyond_the_rewards_left_at_publication() {
 fun a_round_cannot_publish_after_the_treasury_changed() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     f.change_treasury(RELAYER);
 
     holder_rewards::publish_round(&mut vault, f.version(), f.treasury(), f.clock(), scenario.ctx());
@@ -347,7 +484,7 @@ fun a_round_cannot_publish_after_the_treasury_changed() {
 fun a_round_cannot_publish_before_its_delay() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     f.clock_mut().increment_for_testing(ROUND_DELAY_MS - 1);
 
     holder_rewards::publish_round(&mut vault, f.version(), f.treasury(), f.clock(), scenario.ctx());
@@ -375,7 +512,7 @@ fun the_admin_pause_stops_round_scheduling() {
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
     package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -387,7 +524,7 @@ fun the_admin_pause_stops_round_scheduling() {
 fun a_cancelled_round_cannot_publish() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     holder_rewards::cancel_round(&mut vault, &cancel_admin(), f.version());
     f.clock_mut().increment_for_testing(ROUND_DELAY_MS);
 
@@ -413,7 +550,7 @@ fun cancelling_a_round_cannot_discard_a_delay_change() {
 fun cancelling_a_delay_change_cannot_discard_a_round() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
 
     holder_rewards::cancel_round_delay(&mut vault, &cancel_admin(), f.version());
 
@@ -428,7 +565,7 @@ fun a_round_delay_change_applies_after_the_current_delay() {
     f.clock_mut().increment_for_testing(ROUND_DELAY_MS);
     holder_rewards::apply_round_delay(&mut vault, f.version(), f.clock());
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     f.clock_mut().increment_for_testing(1);
     holder_rewards::publish_round(&mut vault, f.version(), f.treasury(), f.clock(), scenario.ctx());
 
@@ -459,7 +596,7 @@ fun a_root_of_the_wrong_length_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule(&mut vault, &f, 0, 0, 100, x"00", 1, 100, 0, 0);
+    schedule_tree(&mut vault, &f, x"00", 1, 100, 0, vector[]);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -470,7 +607,7 @@ fun a_round_without_leaves_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 0, 100, 0, 0);
+    schedule_tree(&mut vault, &f, zero_root(), 0, 100, 0, vector[]);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -481,7 +618,7 @@ fun a_round_above_the_leaf_maximum_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 65_537, 100, 0, 0);
+    schedule_tree(&mut vault, &f, zero_root(), 65_537, 100, 0, vector[]);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -492,7 +629,7 @@ fun a_round_without_a_budget_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 0, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 0, 0, 0);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -503,7 +640,7 @@ fun a_round_over_an_empty_interval_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule(&mut vault, &f, 0, 100, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 100, 100, 100, 0, 0);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -514,7 +651,7 @@ fun a_quote_budget_and_reserve_that_overflow_are_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 0, std::u64::max_value!(), 1);
+    schedule(&mut vault, &f, 0, 0, 100, 0, std::u64::max_value!(), 1);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -525,7 +662,7 @@ fun a_gas_reserve_above_ten_percent_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 0, 1_000);
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 0, 100, 11);
+    schedule(&mut vault, &f, 0, 0, 100, 0, 100, 11);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -535,7 +672,7 @@ fun a_gas_reserve_of_exactly_ten_percent_schedules() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 0, 1_000);
 
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 0, 100, 10);
+    schedule(&mut vault, &f, 0, 0, 100, 0, 100, 10);
 
     assert!(vault.round_publication_for_testing().pending().is_some());
     finish_vault(scenario, f, vault);
@@ -547,23 +684,7 @@ fun a_round_expecting_the_zero_treasury_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    holder_rewards::schedule_round(
-        &mut vault,
-        &rewards_admin(),
-        f.version(),
-        0,
-        0,
-        100,
-        root(),
-        MANIFEST,
-        1,
-        100,
-        0,
-        0,
-        CLAIM_WINDOW_MS,
-        @0x0,
-        f.clock(),
-    );
+    schedule_for_treasury(&mut vault, &f, 100, CLAIM_WINDOW_MS, @0x0);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -584,7 +705,7 @@ fun a_round_without_a_claim_window_is_rejected() {
 fun the_admin_pause_stops_round_publication() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule(&mut vault, &f, 0, 0, 100, root(), 1, 100, 0, 0);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
     f.clock_mut().increment_for_testing(ROUND_DELAY_MS);
     package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
 
@@ -672,8 +793,8 @@ fun start_with_rewards(
     (f, vault)
 }
 
-/// A published round 0 over two leaves, Alice's (100, 10) at index 0 and Bob's (50, 5) at index
-/// 1, with a one-unit gas reserve; returns Bob's leaf, the proof for Alice's claim.
+/// A published round 0 over two leaves, Alice's (100, 10) at index 0 and Bob's (50, 10) at index
+/// 1, with a one-unit gas reserve; returns Bob's tree entry, the proof for Alice's claim.
 fun two_leaf_round(): (
     Scenario,
     VaultFixture,
@@ -684,28 +805,28 @@ fun two_leaf_round(): (
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 1_000, 1_000);
     let vault_id = object::id(&vault);
-    let (alice, bob) = (leaf(vault_id, 0, 0, ALICE, 100, 10), leaf(vault_id, 0, 1, BOB, 50, 5));
-    schedule(&mut vault, &f, 0, 0, 100, merkle::node(alice, bob), 2, 150, 20, 1);
+    let (alice, bob) = (entry(vault_id, 0, ALICE, 100, 10), entry(vault_id, 1, BOB, 50, 10));
+    schedule_two_leaves(&mut vault, &f, merkle::node(alice, bob), 150, 20, alice);
     let f = publish_after_delay(&mut scenario, f, &mut vault);
     let round = take_round(&scenario);
 
     (scenario, f, vault, round, bob)
 }
 
-/// Schedules round terms with the fixture's treasury and the standard claim window.
+/// Schedules a round paying its whole budget to Alice in one leaf.
 fun schedule(
     vault: &mut Vault<VAULT_FIXTURE, QUOTE>,
     f: &VaultFixture,
     number: u64,
     start_checkpoint: u64,
     end_checkpoint: u64,
-    root: vector<u8>,
-    leaf_count: u64,
     meme_amount: u64,
     quote_amount: u64,
     gas_reserve_amount: u64,
 ) {
-    holder_rewards::schedule_round(
+    let root = leaf(object::id(vault), number, 0, ALICE, meme_amount, quote_amount);
+
+    holder_rewards::schedule_proven_round(
         vault,
         &rewards_admin(),
         f.version(),
@@ -714,12 +835,81 @@ fun schedule(
         end_checkpoint,
         root,
         MANIFEST,
-        leaf_count,
+        1,
         meme_amount,
         quote_amount,
         gas_reserve_amount,
         CLAIM_WINDOW_MS,
         vault_fixture::treasury_address(),
+        ALICE,
+        meme_amount,
+        quote_amount,
+        vector[],
+        f.clock(),
+    );
+}
+
+/// Schedules round 0 over two leaves, opening Bob's (50, 10) at index 1 beside `alice`'s entry.
+fun schedule_two_leaves(
+    vault: &mut Vault<VAULT_FIXTURE, QUOTE>,
+    f: &VaultFixture,
+    root: vector<u8>,
+    meme_amount: u64,
+    quote_amount: u64,
+    alice: vector<u8>,
+) {
+    holder_rewards::schedule_proven_round(
+        vault,
+        &rewards_admin(),
+        f.version(),
+        0,
+        0,
+        100,
+        root,
+        MANIFEST,
+        2,
+        meme_amount,
+        quote_amount,
+        1,
+        CLAIM_WINDOW_MS,
+        vault_fixture::treasury_address(),
+        BOB,
+        50,
+        10,
+        vector[alice],
+        f.clock(),
+    );
+}
+
+/// Schedules round 0 with an arbitrary root and leaf count, opening Alice's leaf for the budget.
+fun schedule_tree(
+    vault: &mut Vault<VAULT_FIXTURE, QUOTE>,
+    f: &VaultFixture,
+    root: vector<u8>,
+    leaf_count: u64,
+    meme_amount: u64,
+    quote_amount: u64,
+    proof: vector<vector<u8>>,
+) {
+    holder_rewards::schedule_proven_round(
+        vault,
+        &rewards_admin(),
+        f.version(),
+        0,
+        0,
+        100,
+        root,
+        MANIFEST,
+        leaf_count,
+        meme_amount,
+        quote_amount,
+        0,
+        CLAIM_WINDOW_MS,
+        vault_fixture::treasury_address(),
+        ALICE,
+        meme_amount,
+        quote_amount,
+        proof,
         f.clock(),
     );
 }
@@ -731,23 +921,63 @@ fun schedule_with_window(
     meme_amount: u64,
     claim_window_duration_ms: u64,
 ) {
-    holder_rewards::schedule_round(
+    schedule_for_treasury(
+        vault,
+        f,
+        meme_amount,
+        claim_window_duration_ms,
+        vault_fixture::treasury_address(),
+    );
+}
+
+/// Schedules round 0 for `meme_amount`, expecting `expected_treasury` at publication.
+fun schedule_for_treasury(
+    vault: &mut Vault<VAULT_FIXTURE, QUOTE>,
+    f: &VaultFixture,
+    meme_amount: u64,
+    claim_window_duration_ms: u64,
+    expected_treasury: address,
+) {
+    let root = leaf(object::id(vault), 0, 0, ALICE, meme_amount, 0);
+
+    holder_rewards::schedule_proven_round(
         vault,
         &rewards_admin(),
         f.version(),
         0,
         0,
         100,
-        root(),
+        root,
         MANIFEST,
         1,
         meme_amount,
         0,
         0,
         claim_window_duration_ms,
-        vault_fixture::treasury_address(),
+        expected_treasury,
+        ALICE,
+        meme_amount,
+        0,
+        vector[],
         f.clock(),
     );
+}
+
+/// The terms version 1 would have scheduled for `root` over `leaf_count` leaves and 150 Meme.
+fun version_1_terms(root: vector<u8>, leaf_count: u64): RoundTerms {
+    vault::new_round_terms(
+        0,
+        0,
+        100,
+        root,
+        MANIFEST,
+        leaf_count,
+        150,
+        0,
+        0,
+        CLAIM_WINDOW_MS,
+        vault_fixture::treasury_address(),
+    )
 }
 
 /// Waits out the round delay, publishes the scheduled round, and moves to the next transaction.
@@ -775,7 +1005,7 @@ fun leaf(
     meme_amount: u64,
     quote_amount: u64,
 ): vector<u8> {
-    holder_rewards::reward_leaf_for_testing(
+    holder_rewards::proven_reward_leaf_for_testing(
         vault_id,
         round_number,
         index,
@@ -785,9 +1015,23 @@ fun leaf(
     )
 }
 
-/// A well-formed root for rounds whose claims a test never makes.
-fun root(): vector<u8> {
-    x"00000000000000000000000000000000000000000000000000000000000000ff"
+/// The round 0 tree entry of one allocation.
+fun entry(
+    vault_id: ID,
+    index: u64,
+    beneficiary: address,
+    meme_amount: u64,
+    quote_amount: u64,
+): vector<u8> {
+    reward_tree::entry(
+        leaf(vault_id, 0, index, beneficiary, meme_amount, quote_amount),
+        meme_amount,
+        quote_amount,
+    )
+}
+
+fun zero_root(): vector<u8> {
+    x"0000000000000000000000000000000000000000000000000000000000000000"
 }
 
 fun finish(
@@ -840,8 +1084,9 @@ use blast_vault::{
     blast_vault_package::BLAST_VAULT_PACKAGE,
     constants,
     holder_rewards::{Self, Round},
-    vault::Vault,
-    vault_fixture::{Self, QUOTE, VAULT_FIXTURE, VaultFixture, owner_split}
+    reward_tree,
+    vault::{Self, RoundTerms, Vault},
+    vault_fixture::{Self, QUOTE, TestVenue, VAULT_FIXTURE, VaultFixture, owner_split}
 };
 
 use std::unit_test::{assert_eq, destroy};
