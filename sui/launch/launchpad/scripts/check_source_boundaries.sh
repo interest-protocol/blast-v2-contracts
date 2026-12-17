@@ -310,22 +310,26 @@ blast_facts="$(move_facts sources/blast_fun.move)"
 # The OTW hands the deployer one owned generic Publication pinning the package witness;
 # blast_admin::package_admin::wrap seals the native capabilities and shares
 # PackageVersion<BLAST_FUN>, fully paused. This package keeps no publication, version, pause, or
-# custody state of its own; its one-time-witness module owns the package witness and its one package-only
-# constructor.
+# custody state of its own; its one-time-witness module owns the package witness, its one package-only
+# constructor, and the version-gated call that ends upgrades.
 if [[ ! -f sources/blast_fun.move ]] \
   || [[ -e sources/package_admin.move || -e sources/blast_fun_domain.move ]] \
   || [[ "$(move_production_type BLAST_FUN <<<"$blast_facts")" != 'struct BLAST_FUN() has drop;' ]] \
   || [[ "$(move_production_type PackageWitness <<<"$blast_facts")" != 'struct PackageWitness() has drop;' ]] \
   || [[ "$(awk -F'\t' '$1 == "TYPE" && $5 == 0 { print $2 }' <<<"$blast_facts" | LC_ALL=C sort | tr '\n' ' ')" != 'BLAST_FUN PackageWitness ' ]] \
-  || [[ "$(move_production_functions <<<"$blast_facts")" != 'init:private:0 package_witness:package:0 ' ]] \
+  || [[ "$(move_production_functions <<<"$blast_facts")" != 'init:private:0 make_immutable:public:0 package_witness:package:0 ' ]] \
   || [[ "$(move_production_body init <<<"$blast_facts")" \
     != 'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
   || [[ "$(move_production_function_contract package_witness <<<"$blast_facts")" \
     != 'package:0:0:fun package_witness(): PackageWitness' ]] \
   || [[ "$(move_production_body package_witness <<<"$blast_facts")" != 'PackageWitness()' ]] \
+  || [[ "$(move_production_function_contract make_immutable <<<"$blast_facts")" \
+    != 'public:0:0:fun make_immutable( package_admin: &mut PackageAdmin<BLAST_FUN>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>, package_version: &PackageVersion<BLAST_FUN>, clock: &Clock, )' ]] \
+  || [[ "$(move_production_body make_immutable <<<"$blast_facts")" \
+    != 'package_version.assert_current(constants::version!()); package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);' ]] \
   || rg -n '\b(OperationalVersion|operational_version|upgrade_custody|UpgradeCustody|UnpauseWitness|Publication \{)\b' sources --glob '*.move' \
   || rg -n '^public struct (Publication|PackageVersion|PackageAdmin)\b' sources --glob '*.move'; then
-  echo 'blast_fun.move must own the package witness and its one package-only constructor over the generic publication, version, and administration.' >&2
+  echo 'blast_fun.move must own the package witness, its one package-only constructor, and the version-gated end of upgrades over the generic publication, version, and administration.' >&2
   failures=$((failures + 1))
 fi
 
@@ -351,6 +355,7 @@ launchpad_roles=(
   ClaimSignerAdmin
   CancelAdmin
   'UnpauseAdmin<BLAST_FUN>'
+  'UpgradeAdmin<BLAST_FUN>'
 )
 launchpad_role_pattern="$(IFS='|'; echo "${launchpad_roles[*]}")"
 
@@ -365,6 +370,10 @@ role_import_violations="$(for file in "${source_files[@]}"; do
   if rg -q 'UnpauseAdmin<BLAST_FUN>' <<<"$role_source" \
     && ! rg -q 'use blast_admin::\{[^;]*\bpackage_admin::\{[^}]*\bUnpauseAdmin\b' <<<"$role_source"; then
     echo "  ${file}: the unpause role must be blast_admin::package_admin::UnpauseAdmin<BLAST_FUN>"
+  fi
+  if rg -q 'UpgradeAdmin<BLAST_FUN>' <<<"$role_source" \
+    && ! rg -q 'use blast_admin::\{[^;]*\bpackage_admin::\{[^}]*\bUpgradeAdmin\b' <<<"$role_source"; then
+    echo "  ${file}: the upgrade role must be blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>"
   fi
 done)"
 
@@ -404,7 +413,7 @@ admin_roles="$(for file in "${source_files[@]}"; do
 done | LC_ALL=C sort | tr '\n' ' ')"
 
 if [[ "$admin_roles" != \
-  'launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:cancel_venue_recovery:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch:schedule_venue_recovery:VenueAdmin launch_config:add_partner:FeeAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
+  'blast_fun:make_immutable:UpgradeAdmin<BLAST_FUN> launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:cancel_venue_recovery:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch:schedule_venue_recovery:VenueAdmin launch_config:add_partner:FeeAdmin launch_config:allow_quote:ListingAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
   printf '  %s\n' $admin_roles
   echo 'Every administrator action must take exactly its pinned role witness.' >&2
   failures=$((failures + 1))
@@ -798,9 +807,16 @@ if [[ "$(move_production_body max_recipients <<<"$constants_facts")" != '16' ]] 
   || ! rg -Fq 'assert!(virtual_quote > 0, blast_fun::errors::invalid_virtual_quote!());' sources/launch/launch.move \
   || rg -n '\bvirtual_quote' sources/config/launch_config.move \
   || ! rg -Fq 'self.meme_decimals.contains(&decimals)' sources/config/launch_config.move \
-  || rg -n '\b(max_quote_assets|quote_capacity_reached|Currency<Quote>|coin_registry)\b' \
-    sources/config/launch_config.move sources/lib/errors.move; then
-  echo 'Launch policy must keep original-type Quote and venue admission, the decimal allowlist, a constant trade-fee ceiling with a configurable protocol share, and one named recipient limit.' >&2
+  || rg -n '\b(max_quote_assets|quote_capacity_reached)\b' \
+    sources/config/launch_config.move sources/lib/errors.move \
+  || [[ "$(move_production_body max_symbol_length <<<"$constants_facts")" != '32' ]] \
+  || [[ "$(count_occurrences 'self\.quotes\.insert\(' <<<"$(move_production_body allow_quote <<<"$launch_config_facts")")" != 1 ]] \
+  || ! in_order 'currency.symbol().length() <= constants::max_symbol_length!()' 'self.quotes.insert(' \
+    <<<"$(move_production_body allow_quote <<<"$launch_config_facts")" \
+  || [[ "$(awk -F'\t' '$1 == "FN" && $6 == 0 && index($10, "self.quotes.insert(") > 0 { print $2 }' <<<"$launch_config_facts")" != 'allow_quote' ]] \
+  || ! in_order 'assert!(!allowed, blast_fun::errors::quote_currency_required!());' 'self.quotes.remove(' \
+    <<<"$(move_production_body set_quote_allowed <<<"$launch_config_facts")"; then
+  echo 'Launch policy must keep original-type Quote and venue admission, a Quote admission that needs the currency and bounds its symbol at 32 bytes, the decimal allowlist, a constant trade-fee ceiling with a configurable protocol share, and one named recipient limit.' >&2
   failures=$((failures + 1))
 fi
 if ! rg -U -q \
@@ -967,6 +983,7 @@ if [[ ! -f sources/launch/launch.move ]] \
   || [[ "$launch_finalize_body" != 'package_version.assert_current(constants::version!()); package_version.assert_not_paused(constants::create_pause_bit!());'* ]] \
   || [[ "$launch_finalize_body" == *'.is_some()'* ]] \
   || ! in_order \
+    'assert!( currency.symbol().length() <= constants::max_symbol_length!(), blast_fun::errors::meme_symbol_too_long!(), );' \
     'invalid_creation_fee!()' \
     'let graduation_target = graduation_target.destroy_some();' \
     'allocation_plan.destroy_some().add_protocol(config.protocol_allocation());' \
@@ -987,7 +1004,7 @@ if [[ ! -f sources/launch/launch.move ]] \
   || rg -q '\bmetadata_cap\.(extract|swap|fill)\(|option::(some|none)\(metadata_cap\)|\bMetadataCap<Meme>\)' \
     <<<"$launch_source" \
   || rg -q 'bps::new\(' <<<"$launch_source" \
-  || ! rg -Fq 'let burnable = currency.is_supply_burn_only();' sources/launch/launch.move \
+  || ! rg -Fq 'else if (currency.is_supply_burn_only()) currency.burn_balance(disposal)' sources/launch/launch.move \
   || rg -q '\b(MigrationChannelCap|LaunchMigrationCap|MigrationChannelBalance|VenueSelection|venue_selection)\b' <<<"$launch_source" \
   || rg -n 'max_trade_fee_bps|invalid_trade_fee_bps' sources/launch/launch.move; then
   echo 'Launch start must check the version, the create pause, the pair, then redeem the venue ticket and check admissions; the ability-less initializer must be reachable only through its setters and finalize, hold the TreasuryCap without lending it, and finalize must check every setting before returning the cap to the ticket'"'"'s re-check, keep the native MetadataCap inline, and carry no venue selection.' >&2
@@ -1021,7 +1038,10 @@ launch_authority_violations=''
 for authority_spec in \
   'self.curve_fee_cap_id = |apply_curve_fee_cap_reassignment claim_creator_caps claim_remaining_curve_fee_cap ' \
   'self.creator_metadata_cap_id = |apply_creator_metadata_cap_reassignment claim_creator_caps claim_remaining_creator_metadata_cap ' \
-  'self.creator.extract()|claim_creator_caps claim_remaining_creator_metadata_cap claim_remaining_curve_fee_cap ' \
+  'self.creator.extract()|take_creator ' \
+  'self.take_creator()|claim_creator_caps claim_remaining_creator_metadata_cap claim_remaining_curve_fee_cap ' \
+  'self.pending_burn.withdraw_all()|take_out_pending_burn ' \
+  'self.take_out_pending_burn(|dispose_pending_burn migrate ' \
   'self.creator = |apply_creator_metadata_cap_reassignment apply_curve_fee_cap_reassignment ' \
   'self.creator_meme_fees.withdraw_all(|claim_creator_fees ' \
   'self.creator_quote_fees.withdraw_all(|claim_creator_fees ' \
@@ -1033,7 +1053,7 @@ for authority_spec in \
   'package_witness()|finalize migrate new prove_owner ' \
   'self.assert_metadata_update(|set_description set_icon_url set_name ' \
   '&self.metadata_cap|set_description set_icon_url set_name ' \
-  'transfer::public_transfer(|apply_creator_metadata_cap_reassignment apply_curve_fee_cap_reassignment migrate ' \
+  'transfer::public_transfer(|apply_creator_metadata_cap_reassignment apply_curve_fee_cap_reassignment take_out_pending_burn ' \
   '.opening_round_meme.pay(|deliver_opening_round ' \
   '.opening_round_quote.split(|deliver_opening_round ' \
   'payout::pay_or_vest(&mut self.allocated_meme,|migrate ' \
@@ -1138,7 +1158,8 @@ for claim in claim_creator_caps claim_remaining_curve_fee_cap claim_remaining_cr
   if ! in_order \
     'package_version.assert_current(constants::version!());' \
     'self.public_start_ms.is_some()' \
-    'self.creator.extract()' \
+    'blast_fun::errors::creator_cap_not_claimable!()' \
+    'self.take_creator()' \
     <<<"$(move_production_body "$claim" <<<"$launch_facts")"; then
     launch_authority_violations+="  T-004 ${claim} must be version-gated and release the creator claim only after share"$'\n'
   fi
@@ -1428,13 +1449,13 @@ if [[ "$(launch_functions_containing 'self.lifecycle = Lifecycle::Migrated;')" !
     'events::protocol_fees_accrued<Meme,Quote>(' \
     'let meme = self.allocated_meme.withdraw_all();' \
     'let quote = self.real_quote_reserve.withdraw_all();' \
-    'self.pending_burn.withdraw_all()' \
-    'let disposed_meme = disposal.value();' \
+    'let disposed_meme = self.take_out_pending_burn(currency,ctx);' \
     'self.lifecycle = Lifecycle::Migrated;' \
     'events::migrated<Meme,Quote>(' \
+    'events::unsold_meme_retained<Meme,Quote>(self.id.to_inner(),self.meme_reserve.value());' \
     'let terms = migration::vault_terms(package_witness(),&self.id,self.lp_fee_split,protocol_meme_bps,protocol_quote_bps,self.partner_id,migration::residuals_to_protocol());' \
     <<<"$launch_migrate_shape" \
-  || [[ "$launch_migrate_shape" == *'self.meme_reserve'* ]] \
+  || [[ "${launch_migrate_shape//self.meme_reserve.value()/}" == *'self.meme_reserve'* ]] \
   || [[ "$launch_migrate_shape" != *';migration::new(package_witness(),meme,quote,self.venue,terms)' ]] \
   || [[ "$(count_occurrences 'migration::(new|vault_terms|residuals_to_protocol)\(' <<<"$launch_source")" != 3 ]] \
   || rg -q '\bresiduals_to_owner\b|\bmigration::(redeem|issue_ticket)\b|\bVaultTerms\b' <<<"$launch_source" \
@@ -1482,8 +1503,10 @@ if ! events_follow_mutations sources/launch/launch_ticket.move new 'LaunchTicket
     'events::migration_allocation_paid<Meme,Quote>(' \
     'self.protocol_fees.accrue(' \
     'events::protocol_fees_accrued<Meme,Quote>(' \
-    'currency.burn_balance(' \
-    'events::migrated<Meme,Quote>('; then
+    'self.take_out_pending_burn(' \
+    'events::migrated<Meme,Quote>(' \
+  || ! events_follow_mutations sources/launch/launch.move dispose_pending_burn \
+    'self.take_out_pending_burn(' 'events::pending_burn_disposed<Meme,Quote>('; then
   echo 'Every replay-schema success event must follow the state write or native transfer it records.' >&2
   failures=$((failures + 1))
 fi

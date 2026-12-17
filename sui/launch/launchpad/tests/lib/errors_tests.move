@@ -45,6 +45,11 @@ fun error_registry_is_stable() {
     assert_eq!(blast_fun::errors::unguarded_delay!(), 32);
     assert_eq!(blast_fun::errors::invalid_protocol_fee_share!(), 33);
     assert_eq!(blast_fun::errors::invalid_lp_fee_bps!(), 34);
+    assert_eq!(blast_fun::errors::creator_cap_not_claimable!(), 35);
+    assert_eq!(blast_fun::errors::creator_claim_cleared!(), 36);
+    assert_eq!(blast_fun::errors::meme_symbol_too_long!(), 37);
+    assert_eq!(blast_fun::errors::quote_symbol_too_long!(), 38);
+    assert_eq!(blast_fun::errors::quote_currency_required!(), 39);
 }
 
 // === Imports ===

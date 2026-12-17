@@ -77,7 +77,7 @@ otw_source = (ROOT / 'sui/launch/launchpad/sources/blast_fun.move').read_text()
 require(otw_source, 'public struct BLAST_FUN() has drop;', 'public struct PackageWitness() has drop;',
         'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
 otw_fs = functions('launchpad', 'blast_fun')
-assert set(otw_fs) == {'init', 'package_witness'}, otw_fs
+assert set(otw_fs) == {'init', 'make_immutable', 'package_witness'}, otw_fs
 assert otw_fs['package_witness'][1] == 'PackageWitness()', otw_fs['package_witness']
 # The package witness is constructed only by its module; no launchpad function stores it, takes it,
 # or returns it except the package-only constructor.
@@ -245,6 +245,7 @@ assert generic['make_immutable'][1].startswith('package_version.assert_package_w
 for package, module, otw, witness in (
     ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()'),
     ('presale', 'blast_presale_package', 'BLAST_PRESALE_PACKAGE', 'package_witness()'),
+    ('launchpad', 'blast_fun', 'BLAST_FUN', 'package_witness()'),
 ):
     signature, body = functions(package, module)['make_immutable']
     require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &PackageVersion<{otw}>')
@@ -281,9 +282,8 @@ assert separate.index('!self.has_issuers()') < separate.index('self.witnesses.co
 require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
 require(registry_fs['assert_package_witness'][1], 'if (self.has_issuers()) self.issuers().contains(')
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
-for package in ('launchpad', 'migrators'):
-    for path in (LAUNCH / package / 'sources').rglob('*.move'):
-        assert '.make_immutable(' not in path.read_text(), path
+for path in (LAUNCH / 'migrators/sources').rglob('*.move'):
+    assert '.make_immutable(' not in path.read_text(), path
 require(generic['cancel_upgrade_action'][0], '&AdminWitness<CancelAdmin<OTW>>')
 require(generic['cancel_upgrade_action'][1], 'self.upgrade.cancel()')
 require(generic['schedule_upgrade_delay'][1], 'self.upgrade.schedule_delay(delay_ms, clock)')

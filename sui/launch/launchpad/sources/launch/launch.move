@@ -169,6 +169,8 @@ public fun set_graduation_target<Meme, Quote>(
     self.graduation_target = option::some(graduation_target);
 }
 
+/// Sets who receives the Meme supply and the final Quote reserve at migration. Every recipient must
+/// be able to sign (see `allocation::recipient_share`).
 public fun set_allocation_plan<Meme, Quote>(
     self: &mut LaunchInitializer<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -179,6 +181,8 @@ public fun set_allocation_plan<Meme, Quote>(
     self.allocation_plan = option::some(allocation_plan);
 }
 
+/// Sets the split of the future vault's LP fees. An address route's Quote arrives as a credit its
+/// address must sign to withdraw, so name accounts that can sign.
 public fun set_lp_fee_split<Meme, Quote>(
     self: &mut LaunchInitializer<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -219,7 +223,8 @@ public fun set_partner<Meme, Quote>(
     self.partner_id = option::some(partner_id);
 }
 
-/// Checks every setting, adds Blast's allocation to the plan, fixes the canonical supply in the
+/// Checks every setting and that the Meme symbol fits the 32 bytes every venue accepts, so the launch
+/// can change venue after graduation; adds Blast's allocation to the plan, fixes the canonical supply in the
 /// Coin Registry, and splits the Meme into the curve reserve and the migration allocations.
 /// `creation_fee` must be exactly the configured fee; it joins Blast's fees on the launch. The
 /// version check also rejects stale finalization in a transaction that used current intake. The
@@ -250,6 +255,11 @@ public fun finalize<Meme, Quote>(
         opening_round_ms: opening_round_duration_ms,
         partner_id,
     } = self;
+
+    assert!(
+        currency.symbol().length() <= constants::max_symbol_length!(),
+        blast_fun::errors::meme_symbol_too_long!(),
+    );
 
     let creation_fee = creation_fee.into_balance();
     assert!(
@@ -386,17 +396,17 @@ public fun claim_creator_caps<Meme, Quote>(
 
     assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
 
+    assert!(
+        self.curve_fee_cap_id.is_none() && self.creator_metadata_cap_id.is_none(),
+        blast_fun::errors::creator_cap_not_claimable!(),
+    );
+
     let (curve_fee_cap, creator_metadata_cap) = creator_authority::claim_creator_caps<Meme>(
-        self.creator.extract(),
+        self.take_creator(),
         &config.creator_claim_signers(),
         account_attestation,
         clock,
         ctx,
-    );
-
-    assert!(
-        self.curve_fee_cap_id.is_none() && self.creator_metadata_cap_id.is_none(),
-        blast_fun::errors::creator_cap_not_live!(),
     );
 
     self.curve_fee_cap_id = option::some(object::id(&curve_fee_cap));
@@ -411,6 +421,8 @@ public fun claim_creator_caps<Meme, Quote>(
 }
 
 /// Claims the curve-fee cap only if the metadata cap was reassigned before the creator claimed.
+/// The first release cleared the creator on any reassignment; on such a launch this aborts, and only
+/// a reassignment of the curve-fee cap issues it.
 public fun claim_remaining_curve_fee_cap<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -424,11 +436,11 @@ public fun claim_remaining_curve_fee_cap<Meme, Quote>(
     assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
     assert!(
         self.curve_fee_cap_id.is_none() && self.creator_metadata_cap_id.is_some(),
-        blast_fun::errors::creator_cap_not_live!(),
+        blast_fun::errors::creator_cap_not_claimable!(),
     );
 
     creator_authority::authenticate_creator<Meme>(
-        self.creator.extract(),
+        self.take_creator(),
         &config.creator_claim_signers(),
         account_attestation,
         clock,
@@ -446,6 +458,8 @@ public fun claim_remaining_curve_fee_cap<Meme, Quote>(
 }
 
 /// Claims the metadata cap only if the curve-fee cap was reassigned before the creator claimed.
+/// The first release cleared the creator on any reassignment; on such a launch this aborts, and only
+/// a reassignment of the metadata cap issues it.
 public fun claim_remaining_creator_metadata_cap<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -459,11 +473,11 @@ public fun claim_remaining_creator_metadata_cap<Meme, Quote>(
     assert!(self.public_start_ms.is_some(), blast_fun::errors::invalid_launch_lifecycle!());
     assert!(
         self.creator_metadata_cap_id.is_none() && self.curve_fee_cap_id.is_some(),
-        blast_fun::errors::creator_cap_not_live!(),
+        blast_fun::errors::creator_cap_not_claimable!(),
     );
 
     creator_authority::authenticate_creator<Meme>(
-        self.creator.extract(),
+        self.take_creator(),
         &config.creator_claim_signers(),
         account_attestation,
         clock,
@@ -876,6 +890,28 @@ public fun sell<Meme, Quote>(
     quote_out.into_coin(ctx)
 }
 
+/// Burns the sell-burn Meme waiting in the launch, or sends it to `@0x0` when the supply is fixed, as
+/// migration would. Anyone may call it at any time, so a launch that never graduates still honors
+/// its sell-burn. Prices and reserves never counted this Meme.
+public fun dispose_pending_burn<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    currency: &mut Currency<Meme>,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+
+    assert!(self.pending_burn.value() > 0, blast_fun::errors::nothing_accrued!());
+
+    let disposed_meme = self.take_out_pending_burn(currency, ctx);
+
+    events::pending_burn_disposed<Meme, Quote>(
+        self.id.to_inner(),
+        disposed_meme,
+        currency.total_supply().destroy_some(),
+    );
+}
+
 public fun claim_creator_fees<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -925,23 +961,26 @@ public fun claim_protocol_fees_with_partner<Meme, Quote>(
     self.protocol_fees.pay_with_partner(treasury, partner, ctx);
 }
 
-/// VenueAdmin may propose an alternate admitted venue only after graduation.
+/// VenueAdmin may propose an alternate admitted venue only after graduation. The venue's own module
+/// states that it can take this coin now, so one that never can is refused before the notice starts
+/// instead of after it. The statement does not bind the venue later.
 /// A new proposal restarts the fixed 48-hour notice. The original route stays usable.
-public fun schedule_venue_recovery<Meme, Quote, Venue: drop>(
+public fun schedule_venue_recovery<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
     _: &AdminWitness<VenueAdmin>,
     config: &LaunchConfig,
+    readiness: VenueReadiness<Meme, Quote>,
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
 
     assert!(self.lifecycle == Lifecycle::MigrationReady, blast_fun::errors::invalid_launch_lifecycle!());
 
-    let venue = type_name::with_original_ids<Venue>();
+    let venue = readiness.venue();
 
     config.assert_recovery_venue(venue);
-    assert!(venue != self.venue, blast_fun::errors::invalid_venue!());
+    assert!(venue != self.venue, blast_fun::errors::unchanged!());
 
     if (!self.id.has_dynamic_field(VenueRecovery())) {
         let delay = delayed_action::new<VenueRecovery, TypeName>(
@@ -997,7 +1036,7 @@ public fun migrate_to_replacement<Meme, Quote>(
 
 /// Pays every project recipient, outright or into its vesting schedule starting now, accrues
 /// Blast's one-time Meme and Quote fee in the launch ledger, retains unsold Meme in the graduated
-/// launch, disposes of pending sell-burn, and returns the hand-off
+/// launch for good, disposes of pending sell-burn, and returns the hand-off
 /// only the stored venue can redeem: the pool's share and the vault's terms, with Blast's applied
 /// LP-fee share and the migration residuals paid to Blast.
 /// Anyone may call it; an unredeemed hand-off aborts the transaction.
@@ -1060,14 +1099,7 @@ public fun migrate<Meme, Quote>(
     let meme = self.allocated_meme.withdraw_all();
     let quote = self.real_quote_reserve.withdraw_all();
 
-    // The graduated launch retains its unsold reserve.
-    let burnable = currency.is_supply_burn_only();
-    let disposal = self.pending_burn.withdraw_all();
-    let disposed_meme = disposal.value();
-
-    if (disposed_meme == 0) disposal.destroy_zero()
-    else if (burnable) currency.burn_balance(disposal)
-    else transfer::public_transfer(disposal.into_coin(ctx), @0x0);
+    let disposed_meme = self.take_out_pending_burn(currency, ctx);
 
     self.lifecycle = Lifecycle::Migrated;
 
@@ -1078,6 +1110,11 @@ public fun migrate<Meme, Quote>(
         disposed_meme,
         currency.total_supply().destroy_some(),
     );
+
+    // The graduated launch keeps its unsold reserve for good; only buying and selling could move it.
+    if (self.meme_reserve.value() > 0) {
+        events::unsold_meme_retained<Meme, Quote>(self.id.to_inner(), self.meme_reserve.value());
+    };
 
     let terms = migration::vault_terms(
         package_witness(),
@@ -1105,6 +1142,30 @@ public fun prove_owner<Meme, Quote>(
 }
 
 // === Private Functions ===
+
+/// Takes the identity the creator authenticates with. Aborts once nothing is left to claim.
+fun take_creator<Meme, Quote>(self: &mut Launch<Meme, Quote>): CreatorRecipient {
+    assert!(self.creator.is_some(), blast_fun::errors::creator_claim_cleared!());
+
+    self.creator.extract()
+}
+
+/// Burns the waiting sell-burn Meme, or sends it to `@0x0` when the supply is fixed, and returns its
+/// amount.
+fun take_out_pending_burn<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    currency: &mut Currency<Meme>,
+    ctx: &mut TxContext,
+): u64 {
+    let disposal = self.pending_burn.withdraw_all();
+    let disposed_meme = disposal.value();
+
+    if (disposed_meme == 0) disposal.destroy_zero()
+    else if (currency.is_supply_burn_only()) currency.burn_balance(disposal)
+    else transfer::public_transfer(disposal.into_coin(ctx), @0x0);
+
+    disposed_meme
+}
 
 /// Aborts unless `curve_fee_cap` is the curve-fee cap this launch currently honors.
 fun assert_curve_fee_cap<Meme, Quote>(
@@ -1237,6 +1298,12 @@ fun has_opening_round_ended<Meme, Quote>(self: &Launch<Meme, Quote>, clock: &Clo
 /// An unshared launch registry, as publication shares it.
 public fun registry_for_testing(ctx: &mut TxContext): LaunchRegistry {
     LaunchRegistry { id: object::new(ctx) }
+}
+
+#[test_only]
+/// The state the first release left after one reassignment on an unclaimed launch: no creator.
+public fun clear_creator_for_testing<Meme, Quote>(self: &mut Launch<Meme, Quote>) {
+    self.creator = option::none();
 }
 
 #[test_only]
@@ -1446,7 +1513,7 @@ use blast_core::{
     blast_treasury::Treasury,
     bps::Bps,
     fee_split::FeeSplit,
-    migration::{Self, Migration, VenueTicket},
+    migration::{Self, Migration, VenueReadiness, VenueTicket},
     sealed_treasury_cap::SealedTreasuryCap,
     owner_proof::{Self, OwnerProof},
     payout,

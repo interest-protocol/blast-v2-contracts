@@ -836,7 +836,7 @@ fun start(): OpeningRoundFixture {
 
     scenario.next_tx(PROTOCOL_ADMIN);
     let mut config = scenario.take_shared<LaunchConfig>();
-    config.set_quote_allowed<TEST_QUOTE>(
+    config.set_quote_allowed_for_testing<TEST_QUOTE>(
         &package_version,
         &blast_acl::witness_for_testing<ListingAdmin>(),
         true,
