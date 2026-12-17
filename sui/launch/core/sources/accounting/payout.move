@@ -42,7 +42,9 @@ public fun vesting_terms(cliff_delay_ms: u64, period_duration_ms: u64, periods: 
 }
 
 /// A recipient at the nonzero `destination`, paid outright without `vesting_terms` and locked
-/// under them otherwise.
+/// under them otherwise. `destination` must be a signing account: outright Quote arrives as a
+/// `PayoutCredit` that only the owning account withdraws, and the chain cannot tell an account from
+/// an object address, so this is a warning, not a check.
 public fun recipient(destination: address, vesting_terms: Option<VestingTerms>): Recipient {
     assert!(destination != @0x0, blast_core::errors::invalid_recipient!());
 
@@ -96,6 +98,22 @@ public fun pay_or_vest<Asset>(
     schedule.share();
 
     option::some(schedule_id)
+}
+
+/// Allocates Quote without requiring any recipient to receive a coin in this transaction.
+/// Irrevocable vesting already isolates withdrawals. Outright allocations issue owned credits.
+public fun credit_or_vest<Quote>(
+    balance: &mut Balance<Quote>,
+    amount: u64,
+    recipient: &Recipient,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Option<ID> {
+    if (recipient.vesting_terms.is_some()) return pay_or_vest(balance, amount, recipient, clock, ctx);
+
+    blast_partners::blast_partners::credit(balance.split(amount), recipient.destination, ctx);
+
+    option::none()
 }
 
 /// Transfers `amount` split from `balance` to `destination` as a coin; a zero amount sends

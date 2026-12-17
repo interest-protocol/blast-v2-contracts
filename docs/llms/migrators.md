@@ -62,10 +62,12 @@ vaults), which must also list each product's package witness, for launches
 | `blast_migrators::cetus::prepare`, `blast_migrators::bluefin::prepare` | holder of the coin's sealed `TreasuryCap<Meme>` (the creator), in the sale's creation PTB |
 | `blast_migrators::cetus::migrate`, `blast_migrators::bluefin::migrate` | anyone, with the `Migration` the product's `migrate` returned in the same PTB |
 | `blast_migrators::cetus::collect_fees`, `blast_migrators::bluefin::collect_fees` | anyone |
+| `blast_migrators::cetus::collect_reward`, `blast_migrators::bluefin::collect_reward` | anyone |
+| `blast_migrators::cetus::readiness`, `blast_migrators::bluefin::readiness` | anyone; only a product's delayed venue recovery uses the result |
 | `blast_migrators::cetus::settle_and_apply_fee_split`, `blast_migrators::bluefin::settle_and_apply_fee_split` | anyone, once the vault's proposed split is ready |
 | `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin` |
 | `blast_migrators::cetus::buyback_and_burn`, `blast_migrators::bluefin::buyback_and_burn` | Blast admin: `blast_core::blast_domain::BuybackAdmin` |
-| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade_and_advance`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
+| `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_migrators::blast_migrators::activate_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::cancel_upgrade_action<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::CancelAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::wrap<BLAST_MIGRATORS>` | holder of the package's `blast_admin::package_version::Publication` and native `UpgradeCap` (once, at deployment) |
 
@@ -82,8 +84,8 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
   venue's key: the Cetus migration liquidity is also burned through Cetus LP Burn, whose
   `CetusLPBurnProof` can only collect fees.
 - **Venue operators.** Cetus's pool-manager role can create a reserved pair's pool without the
-  coin's `PoolCreationCap`. If it does so first, Cetus migration aborts, and only a migrators
-  upgrade could recover the sale. If Cetus stops registering the sale's tick spacing, migration
+  coin's `PoolCreationCap`. If it does so first, Cetus migration aborts, and a launch can use delayed
+  venue recovery. A funded presale retains its bounded refund exit. If Cetus stops registering the sale's tick spacing, migration
   aborts and the sale stays ready to migrate.
 - **Auto-LP price-move skim.** Auto-LP adds at the pool's current price. A caller can move the price
   in the same transaction, compound, and move it back, skimming part of that call's auto-LP amount.
@@ -96,7 +98,8 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
 
 1. **Prepare** (creation PTB): the venue records the coin's tier in `VenueConfig` and returns a
    `VenueTicket<Meme, Quote>`; the product's `new` redeems it and stores the venue. A coin is
-   prepared once: its records are write-once.
+   prepared once. The records are write-once. A later call can reissue a lost ticket
+   while the creator still holds the seal.
 2. **Sale**: the launch trades until `MigrationReady`, or the presale fills (product guides).
 3. **Migrate**: in one PTB the product's `migrate` returns the sale's `Migration`, and the venue's
    `migrate` redeems it, creates the pool, and creates and shares the vault. A `Migration` cannot be
@@ -122,7 +125,8 @@ each package checks only its own version.
 `SealedTreasuryCap<Meme>` (owned, by mutable reference), the product's `VenueAdmission` of this
 venue (a value from an earlier command of the same PTB), and `tick_spacing: u32`. It:
 
-1. Checks that Cetus registers a fee rate for `tick_spacing` (Cetus aborts otherwise).
+1. Checks that Cetus registers a fee rate for `tick_spacing` (Cetus aborts otherwise) and that
+   Cetus allows both coins (`blast_migrators::errors::ECoinDenied`).
 2. Borrows the treasury cap from its seal with the admission (core guide: a wrong product or a
    wrong venue aborts there), mints the Meme type's single Cetus `PoolCreationCap` from it, and
    registers the pair at `tick_spacing`. Cetus aborts if it refuses the pair there.
@@ -135,6 +139,10 @@ venue (a value from an earlier command of the same PTB), and `tick_spacing: u32`
 After this, only that cap (or Cetus's pool-manager role) can create the pair's Cetus pool at that
 tick spacing, so no buyer can pre-create the migration pool at a price of their choosing. The fee
 rate is whatever Cetus registers for the tick spacing.
+
+`prepare` cannot tell whether a pool for the pair already exists, because Cetus's own lookups abort
+when there is none. Only `migrate` establishes that. Cetus can also deny a coin after `prepare`.
+In both cases the sale stays ready to migrate and its recovery path applies.
 
 #### Prepare a coin on Bluefin (creator, inside the sale's creation PTB)
 
@@ -199,13 +207,29 @@ Bluefin pools always have Meme as coin A: `Pool<Meme, Quote>`.
    `Currency<Quote>`, Bluefin `GlobalConfig` (mutable), `VaultRegistry` (mutable), the vault
    `PackageVersion`, `Treasury`, the `Coin<SUI>` fee (by value), and `Clock`.
 
-Inside the call: it redeems the `Migration` as above; reads the coin's tier from `VenueConfig`;
-creates `Pool<Meme, Quote>` at the tier, named `MEME-QUOTE` from the two Coin Registry symbols, with
-no Meme icon and the Quote's icon; opens a position across the widest tick range Bluefin's
-configured bounds allow at that spacing; seeds it with the handed-off balances; creates the vault
-with the position and Bluefin's leftovers (residuals, settled by the terms) and shares it; and
-shares the pool. The caller receives no object, but Bluefin records the caller as the new pool's
-manager, a Bluefin role limited to the pool's reward emissions and to handing the role on.
+The call redeems the hand-off and uses the prepared tier. When a recovered launch has no
+Bluefin record, the tier is spacing 60 and fee rate 3,000.
+The pool uses the first 32 bytes of each symbol and empty icons, so a long symbol never blocks a
+migration. Before opening the full-range position, Blast
+sets the pool manager to `0x0`. The caller retains no manager authority. The position and
+residuals follow the vault terms.
+
+#### State a venue's readiness (anyone, for a delayed venue recovery)
+
+A launch's `VenueAdmin` can move a graduated launch to another venue after a notice (launchpad
+guide). The launchpad takes a `blast_core::migration::VenueReadiness<Meme, Quote>` from that venue,
+in the same PTB, so a venue that cannot take the coin is refused before the notice starts.
+
+- Cetus: `blast_migrators::cetus::readiness`, type arguments `<Meme, Quote, CoinA, CoinB>` with the
+  coins in Cetus's order, takes the migrators `PackageVersion`, `VenueConfig`, Cetus `GlobalConfig`,
+  and Cetus `Pools` (mutable). It aborts with `blast_migrators::errors::EVenueNotPrepared` unless
+  the coin was prepared on Cetus at creation and Cetus still holds that reservation, and with
+  `blast_migrators::errors::ECoinDenied` when Cetus denies a coin. A sale that started on another venue
+  has no Cetus reservation, and can never get one.
+- Bluefin: `blast_migrators::bluefin::readiness<Meme, Quote>` takes only the migrators
+  `PackageVersion`. Bluefin needs no reservation.
+
+The value says the venue is ready now. It can be dropped, and it does not bind the venue later.
 
 #### Collect LP fees (anyone)
 
@@ -234,6 +258,27 @@ Order of operations:
 
 Collection never adds liquidity: the auto-LP share waits in the vault for `compound_auto_lp`
 below, so a venue refusing an add can never block collecting fees.
+
+#### Collect venue rewards (anyone)
+
+A venue can pay reward tokens to the liquidity in a pool. Call `collect_reward` once per reward
+token `Reward`; read the pool's reward list for the tokens it pays.
+
+- Cetus: `blast_migrators::cetus::collect_reward`, type arguments
+  `<Meme, Quote, CoinA, CoinB, Reward>`, with the `Vault<Meme, Quote>` (mutable), migrators
+  `PackageVersion`, vault `PackageVersion`, `Currency<Meme>` (mutable), Cetus `GlobalConfig`,
+  LP Burn `BurnManager`, Cetus `RewarderGlobalVault` (mutable), the vault's `Pool<CoinA, CoinB>`
+  (mutable), and `Clock`. It collects for the burned position and the auto-LP position.
+- Bluefin: `blast_migrators::bluefin::collect_reward`, type arguments `<Meme, Quote, Reward>`, with
+  the `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`,
+  `Currency<Meme>` (mutable), Bluefin `GlobalConfig`, the vault's `Pool<Meme, Quote>` (mutable), and
+  `Clock`.
+
+It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMismatch`), collects,
+and divides the whole amount with `blast_vault::vault::split_emission` (vault guide). Blast takes no
+share. A reward in the Meme or the Quote follows every route of the fee split. Of another token,
+address routes receive their parts and the owner claims the rest with
+`blast_vault::vault::claim_owner_emission`. The vault's current split applies when the call runs.
 
 #### Compound auto-LP (Blast admin: `AutoLpAdmin`)
 
@@ -309,16 +354,16 @@ off-chain price, because anyone can move the pool price inside a transaction.
 The package uses Blast's generic package administration, typed by
 `blast_migrators::blast_migrators::BLAST_MIGRATORS`. `blast_admin::package_admin::schedule_upgrade`
 announces an exact 32-byte digest. After the notice, `blast_admin::package_admin::authorize_upgrade`
-returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade_and_advance` commits the
-receipt and moves `PackageVersion<BLAST_MIGRATORS>` to the next version in the same transaction.
-From then on every call to the old package's code aborts the version check, so integrators must
+returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade` commits the
+receipt while the old package keeps serving. `blast_migrators::blast_migrators::activate_upgrade` in the
+new package then moves `PackageVersion<BLAST_MIGRATORS>` to the next version. From then on every call to the old package's code aborts the version check, so integrators must
 call the current package address; type names keep the original address. Upgrading this package
 leaves the products and the vault on their own versions; an upgrade of the vault requires a
-relink of this package. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
+relink of this package, activated in the same transaction. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
 `blast_admin::package_admin::make_immutable` executes only from this package's own code (a later
 upgrade must add that wrapper);
 `blast_admin::package_admin::schedule_upgrade_delay` changes the notice. The package defines no
-pause bits: migration stops with the product's migration pause bit, and buybacks with the vault's
+pause bits: migration stops with the product's migration pause bit, and collections and buybacks with the vault's
 admin pause bit.
 
 ### Economics
@@ -364,7 +409,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 
 ### Time rules
 
-- Preparation happens only in the sale's creation PTB; the tier never changes afterwards.
+- Prepare in the sale's creation PTB. The pair and tier stay fixed on retry.
 - The venue adds no migration deadline: the product decides when its `migrate` may return a
   `Migration`, and its migration pause bit stops it.
 - A proposed fee split waits a fixed 48 hours; once ready it stays ready until someone settles and
@@ -398,6 +443,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 | the product's migration events | the product's `migrate`, earlier in the same PTB | recipients paid, Blast's one-time fees, pool amounts (product guides) |
 | `blast_vault_events::VaultCreated` | `migrate` | `vault_id`, `pool_id`, `position_id`, `liquidity`, the sealed `terms`, residual amounts; type arguments `<Meme, Quote, Venue>` |
 | `blast_vault_events::FeesCollected` | `collect_fees`, `settle_and_apply_fee_split` | gross amounts, Blast's cut, each route's amounts in route order |
+| `blast_vault_events::EmissionCollected` | `collect_reward` | type arguments `<Meme, Quote, Reward>`; the amount and each route's part in route order |
 | `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded` | `compound_auto_lp` | Cetus's auto-LP position; liquidity added and what still waits |
 | `blast_vault_events::BuybackBurned` | `buyback_and_burn` | `quote_spent`, `meme_burned`, burn Quote still waiting |
 | `blast_core::blast_core_events::ProtocolFeesPaid` | migration and collections on a vault without a partner | Blast's residuals and LP-fee cut paid to the treasury |
@@ -412,22 +458,24 @@ the same transactions.
 | Flow | Abort | Fix |
 | --- | --- | --- |
 | any | code 9 in `blast_admin::package_version` | call the current package ID of the migrators, product, or vault package |
-| Cetus prepare | Cetus aborts in its own modules | choose a tick spacing Cetus registers, for a pair it accepts |
+| Cetus prepare | Cetus aborts in its own modules; 7 `blast_migrators::errors::ECoinDenied` | choose a tick spacing Cetus registers, for a pair it accepts and coins it allows |
+| Cetus readiness | 6 `blast_migrators::errors::EVenueNotPrepared`, 7 `blast_migrators::errors::ECoinDenied` | recover on a venue that can take the coin; Bluefin needs no reservation |
 | Bluefin prepare | 3 `blast_migrators::errors::EInvalidTier`, then 4 `blast_migrators::errors::ESymbolTooLong` | tick spacing 1..=400, fee rate 1..=20,000; a Meme symbol of at most 32 bytes |
 | Cetus migrate, collect, buyback | 0 `blast_migrators::errors::EInvalidCoinOrder` (migrate), 2 `blast_migrators::errors::EWrongCoinPair` | pass the pool's coin order; `CoinA` and `CoinB` must be the sale's Meme and Quote |
 | migrate | `sui::dynamic_field` code 1 reading the tier; 8 `blast_core::errors::EWrongVenue` in `blast_core::migration` | call the migrate of the venue the sale stores, with that sale's `Migration` |
 | migrate | the product's own lifecycle or pause abort in its `migrate` (product guides) | wait until the sale is ready to migrate and its migration is unpaused |
 | migrate | 1 `blast_vault::errors::EUnadmittedVenue`, 33 `blast_vault::errors::EUnadmittedPackageWitness`, 4 `blast_vault::errors::EZeroLiquidity` (vault) | the venue and the product's package witness must be listed in `VaultRegistry`; the seed must give positive liquidity |
 | migrate | Cetus aborts when the pair's pool already exists or the tick spacing is no longer registered; Bluefin aborts on a wrong creation fee | the sale stays ready to migrate; pass the exact Bluefin fee |
-| collect, settle, buyback | 1 `blast_migrators::errors::EPositionPoolMismatch` in the venue's module | pass the vault's own pool |
+| collect fees or rewards, settle, buyback | 1 `blast_migrators::errors::EPositionPoolMismatch` in the venue's module | pass the vault's own pool |
 | settle and apply | 14 `ENoPending` or 13 `ENotReady` from Blast admin's `delayed` module | wait until the scheduled split is ready |
 | buyback | 7 `blast_vault::errors::EBuybackQuoteOutOfRange`, 8 `blast_vault::errors::EBuybackBelowMinimum`; Blast admin `EPaused` when the vault's admin bit is set | spend a positive amount up to the burn Quote; re-quote `min_meme_out` |
 
 ### Pitfalls
 
-- Calling `prepare` outside the creation PTB. The `VenueTicket` cannot be stored, so prepare and the
-  product's creation calls (for a launch, `launch::new`, `launch::finalize`, and `launch::share`)
-  share one PTB.
+- Consuming a ticket without starting a sale. The holder of the still-sealed cap can
+  call `prepare` again with the same pair and tier. Cetus requires a fresh venue admission.
+  Neither venue emits a second tier or reservation event. A missing pair marker or a different
+  Quote aborts with `EWrongCoinPair`. A changed tier aborts with `EInvalidTier`.
 - Passing the sealed `TreasuryCap` by value to `prepare`. Cetus takes it by mutable reference and
   Bluefin by immutable reference; the product's `new` takes it by value afterwards.
 - Preparing on Cetus without the product's admission of the venue, or with another product's
@@ -440,6 +488,7 @@ the same transactions.
   cannot be dropped, so the transaction aborts; pass it to the stored venue's `migrate`.
 - Forgetting the Bluefin pool-creation fee coin, or passing a different amount.
 - Expecting the burned Cetus position to grow: auto-LP goes to the second position.
+- Expecting `collect_fees` to collect a venue's reward tokens. Call `collect_reward` for each one.
 - Expecting a ready fee split to apply by itself. Someone must call `settle_and_apply_fee_split`.
 - Calling an old package ID after an upgrade.
 
@@ -482,7 +531,7 @@ in one PTB. After 48 hours anyone applies it with the venue's `settle_and_apply_
 first settles fees under the old split.
 
 **Does pausing a product stop collections?** No. A product's migration pause stops new migrations
-only; fee collection never pauses, and buybacks stop only with the vault's admin pause.
+only. The vault admin pause stops fee collection, split settlement and buybacks.
 
 **Why might a Cetus migration fail?** Cetus no longer registers the tick spacing, Cetus's
 pool-manager role created the pair's pool first, the vault registry does not admit the venue or the

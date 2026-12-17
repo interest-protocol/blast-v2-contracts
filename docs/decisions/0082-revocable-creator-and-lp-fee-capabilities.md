@@ -35,9 +35,11 @@ When applying a reassignment, `apply_curve_fee_cap_update` and
 concern, mint a new cap, record its ID, and transfer it to a nonzero address.
 Delay-only proposals preserve the live cap, as specified in
 [0134](0134-delayed-administration-pause-and-table-acl.md).
-Revoking a pending claim through one leaves
-the other concern unassigned until an administrator reassigns it. A CTO calls
-both in one transaction. `blast_fun_dex::pool::create` calls
+A reassignment applied before the creator claims moves only its own cap: the original creator keeps
+its claim on the other one and can take it without an administrator. To revoke a creator who has not
+claimed, reassign both caps; the second application retires the claim. A community takeover (CTO)
+therefore schedules both. The first release cleared the claim on the first reassignment instead, so on
+a launch reassigned once under that release only a reassignment issues the missing cap. `blast_fun_dex::pool::create` calls
 `Launch::assert_curve_fee_cap`.
 
 **Metadata custody.** The native `MetadataCap<Meme>` never leaves `Launch`. The

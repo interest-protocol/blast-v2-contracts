@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Mechanical boundary gate for the immutable shared administration package.
+# Mechanical boundary gate for the shared administration package. It is upgradeable today: the
+# UpgradeCap manager holds its compatible cap under a 48-hour notice, and immutability is deferred.
+# No call checks a version, so every published entry stays callable after an upgrade. The gate
+# therefore holds the source to what an immutable package needs: no release may rely on an upgrade.
 set -euo pipefail
 
 # Pipe consumers must read to EOF so a match cannot SIGPIPE the producer.
@@ -87,16 +90,19 @@ if grep -qE '^\[dev-dependencies(\]|[.])' "$package_dir/Move.toml"; then
   fail "blast_admin may not add dev-only dependencies."
 fi
 
-# An immutable package is published once per lineage: every Published.toml entry must name a
-# deployment record whose recorded source digest is this source, or the entry is stale.
+# The deployed source is frozen until a reviewed upgrade replaces its record: every Published.toml
+# entry must name a deployment record whose recorded digest is this source, or the entry is stale. A
+# record that also carries a codeDigest admits corrected comments, which cannot change the bytecode.
 published_manifest="$package_dir/Published.toml"
 deployments_dir="${BLAST_DEPLOYMENTS_DIR:-$package_dir/../../../deployments}"
 if [[ -f "$published_manifest" ]]; then
   source_digest="$(bash "$(dirname "${BASH_SOURCE[0]}")/source_digest.sh" "$package_dir")"
-  python3 - "$published_manifest" "$deployments_dir" "$source_digest" <<'PY' || exit 1
+  code_digest="$(bash "$(dirname "${BASH_SOURCE[0]}")/source_digest.sh" --code "$package_dir")"
+  python3 - "$published_manifest" "$deployments_dir" "$source_digest" "$code_digest" <<'PY' || exit 1
 import json, pathlib, sys
 
-manifest, deployments, digest = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+manifest, deployments = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+digest, code_digest = sys.argv[3:]
 
 environment, entries = None, []
 for line in manifest.read_text().splitlines():
@@ -134,11 +140,12 @@ for environment, address in entries:
             "(deployments/README.md) or remove the stale entry."
         )
     digests = {package["sourceDigest"] for package in recorded}
-    if digests != {digest}:
+    code_digests = {package.get("codeDigest") for package in recorded}
+    if digests != {digest} and code_digests != {code_digest}:
         sys.exit(
             f"Published.toml names {address} on {environment}, whose recorded sourceDigest "
-            f"{sorted(map(str, digests))} is not this source's {digest}; an immutable package cannot be "
-            "upgraded, so remove the stale entry and publish a new lineage."
+            f"{sorted(map(str, digests))} is not this source's {digest}; restore the "
+            "published source, or record the reviewed upgrade that replaced it."
         )
 PY
 fi
@@ -296,7 +303,7 @@ expect_delayed_surface() {
   expected="$(printf '%s\n' "$@" | sort)"
   [[ "$actual" == "$expected" ]] || fail "The production $module surface changed without boundary review."
 }
-# blast_admin is immutable and future packages may hold its types in other ways, so every delayed
+# blast_admin is meant to become immutable and future packages may hold its types in other ways, so every delayed
 # type keeps a complete API: its destructor and read-only readers, pinned here.
 expect_delayed_surface delayed apply assert_ready cancel delay_ms destroy is_guarded is_ready key \
   deadline_delay_ms deadline_ready_at_ms max_delay_ms new pending_delay_ms pending_delay_ready_at_ms parent pending proposal_delay_ms proposal_ready_at_ms \
@@ -350,6 +357,8 @@ grep -Fq 'sui::package::claim(otw, ctx)' "$package_version_file" \
 if production_lines "$package_version_file" | grep -E 'fun[[:space:]]+(activate|set_version|set_version)' >/dev/null; then
   fail "The version must expose no separate activation or arbitrary setter."
 fi
+grep -Fq 'compiled_version == previous_version + 1,' "$package_version_file" \
+  || fail "advance must require the caller to compile exactly the next version."
 [[ "$(non_test_lines "$package_version_file" | grep -cE 'self\.version[[:space:]]*=[^=]')" -eq 1 ]] \
   || fail "Only advance may move the version, by exactly one."
 grep -Fq 'self.version = previous_version + 1;' "$package_version_file" \
@@ -357,10 +366,12 @@ grep -Fq 'self.version = previous_version + 1;' "$package_version_file" \
 
 actual_package_admin_public="$(externally_callable_function_names "$package_admin_file" | sort)"
 expected_package_admin_public="$(printf '%s\n' \
+  activate_upgrade \
   apply_upgrade_delay \
   authorize_upgrade \
   cancel_upgrade_action \
   clear_pause_bits \
+  commit_upgrade \
   commit_upgrade_and_advance \
   current_package_id \
   has_upgrade_cap \
@@ -392,8 +403,14 @@ grep -Fq 'package_version.assert_unpause_witness<_, PackageWitness>();' "$packag
   || fail "Only publisher (and its test-only twin) may return the Publisher by immutable reference."
 [[ "$(function_declarations "$package_admin_file" | grep -cE '\)[[:space:]]*:[[:space:]]*&mut[[:space:]]+Publisher[[:space:]]*\{')" -eq 1 ]] \
   || fail "Only publisher_mut may return the Publisher by mutable reference."
-[[ "$(grep -Fc 'package_version.assert_package_witness<_, PackageWitness>();' "$package_admin_file")" -eq 3 ]] \
-  || fail "publisher, publisher_mut and make_immutable must each check the pinned package witness."
+[[ "$(grep -Fc 'package_version.assert_package_witness<_, PackageWitness>();' "$package_admin_file")" -eq 4 ]] \
+  || fail "publisher, publisher_mut, activate_upgrade and make_immutable must each check the pinned package witness."
+sed -n '/^public fun activate_upgrade</,/^}/p' "$package_admin_file" \
+  | grep -F 'package_version.assert_package_witness<_, PackageWitness>();' >/dev/null \
+  || fail "activate_upgrade must check the pinned package witness before it moves the version."
+[[ "$(production_lines "$package_admin_file" | grep -c 'package_version\.advance(compiled_version);')" -eq 1 \
+  && "$(production_lines "$package_admin_file" | grep -c '\.advance(')" -eq 1 ]] \
+  || fail "Only activate_upgrade may move the version, with the caller's compiled version."
 sed -n '/^public fun make_immutable</,/^}/p' "$package_admin_file" \
   | grep -F 'package_version.assert_package_witness<_, PackageWitness>();' >/dev/null \
   || fail "make_immutable must check the pinned package witness before ending upgrades."

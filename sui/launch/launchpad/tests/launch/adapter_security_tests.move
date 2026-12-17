@@ -68,7 +68,7 @@ fun exercise(case: Case) {
     clock.set_for_testing(1234);
     let admin = blast_acl::witness_for_testing<VenueAdmin>();
     let cancel = blast_acl::witness_for_testing<CancelAdmin>();
-    config.set_quote_allowed<Quote>(
+    config.set_quote_allowed_for_testing<Quote>(
         &version,
         &blast_acl::witness_for_testing<ListingAdmin>(),
         true

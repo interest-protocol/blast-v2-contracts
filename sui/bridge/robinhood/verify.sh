@@ -4,7 +4,12 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 revision=5e56c0a0bfce0b3705cc2c1beaffca83dfec5341
-[[ $(sui --version) == "sui 1.77.2-"* ]] || { echo "Use Sui mainnet-v1.77.2" >&2; exit 1; }
+if [[ ${GITHUB_ACTIONS:-} == true && ${SUI_BIN:-} != /* ]]; then
+    echo "CI requires the absolute path to the verified Sui CLI" >&2
+    exit 1
+fi
+sui_bin=${SUI_BIN:-sui}
+[[ $("$sui_bin" --version) == "sui 1.77.2-"* ]] || { echo "Use Sui mainnet-v1.77.2" >&2; exit 1; }
 
 # An explicit output directory lets reviewers inspect the exact tested source.
 if [[ $# == 1 ]]; then
@@ -29,12 +34,12 @@ cp "$here/tests/currency_tests.move" sui/packages/ntt/tests/
 for package in ntt wormhole_transceiver; do
     path=sui/packages/$package
     cp "$here/locks/$package.lock" "$path/Move.lock"
-    sui move build -e mainnet -p "$path"
+    "$sui_bin" move build -e mainnet -p "$path"
     cmp "$here/locks/$package.lock" "$path/Move.lock"
 done
-sui move test -e mainnet -p sui/packages/ntt
+"$sui_bin" move test -e mainnet -p sui/packages/ntt
 cmp "$here/locks/ntt.lock" sui/packages/ntt/Move.lock
 mkdir sui/packages/wormhole_transceiver/tests
 cp "$here/tests/identity_tests.move" sui/packages/wormhole_transceiver/tests/
-sui move test -e mainnet -p sui/packages/wormhole_transceiver
+"$sui_bin" move test -e mainnet -p sui/packages/wormhole_transceiver
 cmp "$here/locks/wormhole_transceiver.lock" sui/packages/wormhole_transceiver/Move.lock

@@ -43,6 +43,7 @@ fun a_pending_zero_treasury_delay_prevents_releasing_deposits() {
     let mut version = scenario.take_shared<PackageVersion<BLAST_BOOSTS_AFTERMATH>>();
     let mut treasury = blast_core::blast_treasury::new_for_testing(@0xB, scenario.ctx());
     let clock = clock::create_for_testing(scenario.ctx());
+    treasury.accept_destination_for_testing(@0xC);
     treasury.schedule_destination(&blast_acl::witness_for_testing(), @0xC, 0, &clock);
     package_admin::unpause(&protocol, &admin, &mut version, &treasury, &blast_acl::witness_for_testing());
     clock.destroy_for_testing();

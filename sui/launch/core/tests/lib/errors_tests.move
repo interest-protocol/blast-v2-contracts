@@ -25,8 +25,10 @@ fun error_registry_is_stable() {
         errors::invalid_recipient!(),
         errors::ledger_not_empty!(),
         errors::venue_not_admitted!(),
+        errors::destination_not_accepted!(),
+        errors::already_accepted!(),
     ];
-    assert_eq!(codes.length(), 15);
+    assert_eq!(codes.length(), 17);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

@@ -28,6 +28,18 @@ public(package) fun vault_created<Meme, Quote, Venue>(
     });
 }
 
+public(package) fun emission_collected<Meme, Quote, Reward>(
+    vault_id: ID,
+    amount: u64,
+    route_amounts: vector<u64>,
+) {
+    sui::event::emit(EmissionCollected<Meme, Quote, Reward> { vault_id, amount, route_amounts });
+}
+
+public(package) fun owner_emission_claimed<Meme, Quote, Reward>(vault_id: ID, amount: u64) {
+    sui::event::emit(OwnerEmissionClaimed<Meme, Quote, Reward> { vault_id, amount });
+}
+
 public(package) fun fees_collected<Meme, Quote>(
     vault_id: ID,
     gross_meme_amount: u64,
@@ -318,6 +330,20 @@ public struct RoundClosed<phantom Meme, phantom Quote> has copy, drop {
     meme_returned: u64,
     quote_returned: u64,
     gas_reserve_returned: u64,
+}
+
+/// A reward emission was collected and divided, in the fee split's route order. Outside Meme and
+/// Quote, every part that is not an address route's waits for the owner.
+public struct EmissionCollected<phantom Meme, phantom Quote, phantom Reward> has copy, drop {
+    vault_id: ID,
+    amount: u64,
+    route_amounts: vector<u64>,
+}
+
+/// The owner claimed its waiting emissions in a token other than Meme and Quote.
+public struct OwnerEmissionClaimed<phantom Meme, phantom Quote, phantom Reward> has copy, drop {
+    vault_id: ID,
+    amount: u64,
 }
 
 // === Imports ===

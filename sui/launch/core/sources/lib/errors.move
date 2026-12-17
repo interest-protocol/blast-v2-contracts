@@ -67,6 +67,14 @@ const ELedgerNotEmpty: u64 = 13;
 /// A venue borrows a sealed treasury cap only with the sealing product's admission of that venue.
 const EVenueNotAdmitted: u64 = 14;
 
+#[test_only]
+/// A new treasury destination must first sign `accept_destination`.
+const EDestinationNotAccepted: u64 = 15;
+
+#[test_only]
+/// The sender already holds an unused acceptance of the treasury role.
+const EAlreadyAccepted: u64 = 16;
+
 macro public(package) fun invalid_bps(): u64 { 0 }
 
 macro public(package) fun invalid_apportionment(): u64 { 1 }
@@ -96,3 +104,7 @@ macro public(package) fun invalid_recipient(): u64 { 12 }
 macro public(package) fun ledger_not_empty(): u64 { 13 }
 
 macro public(package) fun venue_not_admitted(): u64 { 14 }
+
+macro public(package) fun destination_not_accepted(): u64 { 15 }
+
+macro public(package) fun already_accepted(): u64 { 16 }

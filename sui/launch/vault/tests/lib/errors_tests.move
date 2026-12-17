@@ -45,8 +45,12 @@ fun error_registry_is_stable() {
         errors::claims_still_open!(),
         errors::unadmitted_package_witness!(),
         errors::returned_exceeds_taken!(),
+        errors::unproven_round!(),
+        errors::round_mismatch!(),
+        errors::issuers_separated!(),
+        errors::issuers_not_separated!(),
     ];
-    assert_eq!(codes.length(), 35);
+    assert_eq!(codes.length(), 39);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

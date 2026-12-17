@@ -12,7 +12,7 @@
 /// package witness, and this package ships none.
 ///
 /// The publication pins `PackageWitness`, the one witness the package passes to the generic
-/// administration's pause release. `vault::unpause` releases pause bits once the vault's delays
+/// administration's pause release and upgrade activation. `vault::unpause` releases pause bits once the vault's delays
 /// are guarded; it lives beside the state it reads.
 module blast_sui::blast_sui_package;
 
@@ -21,8 +21,8 @@ module blast_sui::blast_sui_package;
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_SUI_PACKAGE() has drop;
 
-/// The package witness. Only this package constructs it, through `package_witness`; its one
-/// caller passes it straight into the release call, and no function stores it or returns it
+/// The package witness. Only this package constructs it, through `package_witness`; each caller
+/// passes it straight into the release or activation call, and no function stores it or returns it
 /// outside this package.
 public struct PackageWitness() has drop;
 
@@ -33,9 +33,26 @@ fun init(otw: BLAST_SUI_PACKAGE, ctx: &mut TxContext) {
         .keep(ctx);
 }
 
+// === Public Functions ===
+
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &PackageAdmin<BLAST_SUI_PACKAGE>,
+    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>,
+    package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>,
+) {
+    package_admin.activate_upgrade(
+        upgrade_admin,
+        package_witness(),
+        package_version,
+        constants::version!(),
+    );
+}
+
 // === Package Functions ===
 
-/// The package witness, for the package's own pause release.
+/// The package witness, for the package's own pause release and upgrade activation.
 public(package) fun package_witness(): PackageWitness {
     PackageWitness()
 }
@@ -76,11 +93,12 @@ public fun narrowed_admin_for_testing(ctx: &mut TxContext): PackageAdmin<BLAST_S
 // === Imports ===
 
 #[test_only]
-use blast_admin::package_admin::{Self, PackageAdmin};
+use blast_admin::package_admin;
 
-#[test_only]
-use blast_admin::package_version::PackageVersion;
-
-use blast_admin::package_version;
+use blast_admin::{
+    blast_acl::AdminWitness,
+    package_admin::{PackageAdmin, UpgradeAdmin},
+    package_version::{Self, PackageVersion}
+};
 
 use blast_sui::constants;

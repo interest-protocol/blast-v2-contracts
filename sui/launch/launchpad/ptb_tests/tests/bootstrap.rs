@@ -260,29 +260,29 @@ fn assert_initial_partner_payment(
     let cap_id = call(&mut b, framework, "object", "id", vec![cap_type], vec![cap]);
     let recipient_arg = b.pure(recipient)?;
     let share = b.pure(8_000u64)?;
-    call(&mut b, partners, "blast_partners", "register", vec![], vec![witness, cap_id, recipient_arg, share]);
+    call(&mut b, partners, "blast_partners", "register_with_holder", vec![], vec![witness, cap_id, recipient_arg, recipient_arg, share]);
     b.transfer_arg(h.sender, cap);
     let registered = h.execute(b.finish())?;
     registered.assert_success();
     let partner = registered.created(h, "blast_partners", "Partner")[0];
-    let partner_cap = registered.created(h, "blast_partners", "PartnerCap")[0];
 
-    // The Partner carries both terms as keyed `Delayed` values owned by the partner, applied at
-    // once with the fixed delay; `PartnerUpdated` carries only the recipient.
+    // The Partner carries both terms as keyed `Delayed` values owned by the partner: the share
+    // applied at once with the fixed delay, and no live cap until the nominee confirms its own.
+    // `PartnerUpdated` carries only the recipient.
     type Partner = (ObjectID, SuiAddress, Delayed<u64>, Delayed<ObjectID>);
     type Created<T> = (ObjectID, bool, T, u64);
     const DELAY: u64 = 604_800_000;
     let state: Partner = bcs::from_bytes(&h.contents(partner))?;
     assert_eq!((state.0, state.1), (partner, recipient));
     assert_eq!(state.2, Delayed { parent: partner, key: false, value: 8_000, delay_ms: DELAY, pending: None });
-    assert_eq!(state.3, Delayed { parent: partner, key: false, value: partner_cap, delay_ms: DELAY, pending: None });
+    assert_eq!(state.3, Delayed { parent: partner, key: false, value: ObjectID::ZERO, delay_ms: 0, pending: None });
     let updates: Vec<_> = registered.events.iter().filter(|event| event.type_.name.as_str() == "PartnerUpdated").collect();
     assert_eq!(updates.len(), 1);
     assert_eq!(bcs::from_bytes::<(ObjectID, SuiAddress)>(&updates[0].contents)?, (partner, recipient));
     let share_created: Vec<Created<u64>> = registered.delayed("DelayedCreated", "blast_partners", "ShareKey")?;
     let cap_created: Vec<Created<ObjectID>> = registered.delayed("DelayedCreated", "blast_partners", "CapKey")?;
     assert_eq!(share_created, vec![(partner, false, 8_000, DELAY)]);
-    assert_eq!(cap_created, vec![(partner, false, partner_cap, DELAY)]);
+    assert_eq!(cap_created, vec![(partner, false, ObjectID::ZERO, 0)]);
 
     // Payment reads the applied share and takes no Clock.
     let mut b = ProgrammableTransactionBuilder::new();

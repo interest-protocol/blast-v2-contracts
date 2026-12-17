@@ -10,6 +10,26 @@ module blast_presale::events;
 
 // === Package Functions ===
 
+public(package) fun cancellation_requested<SaleToken, Quote>(presale_id: ID, requested_at_ms: u64) {
+    sui::event::emit(CancellationRequested<SaleToken, Quote> { presale_id, requested_at_ms });
+}
+
+public(package) fun cancelled_supply_retired<SaleToken, Quote>(
+    presale_id: ID,
+    amount: u64,
+    burned: bool,
+) {
+    sui::event::emit(CancelledSupplyRetired<SaleToken, Quote> { presale_id, amount, burned });
+}
+
+public(package) fun migration_reopened(reopened_at_ms: u64) {
+    sui::event::emit(MigrationReopened { reopened_at_ms });
+}
+
+public(package) fun venue_vault_set<Venue>(creates_vault: bool) {
+    sui::event::emit(VenueVaultSet<Venue> { creates_vault });
+}
+
 public(package) fun quote_allowed<Quote>(allowed: bool) {
     sui::event::emit(QuoteAllowed<Quote> { allowed });
 }
@@ -247,6 +267,23 @@ public fun funded_deadlines<SaleToken, Quote>(event: &PresaleFunded<SaleToken, Q
 }
 
 #[test_only]
+public fun retired_fields<SaleToken, Quote>(
+    event: &CancelledSupplyRetired<SaleToken, Quote>,
+): (ID, u64, bool) {
+    (event.presale_id, event.amount, event.burned)
+}
+
+#[test_only]
+public fun reopened_at_ms(event: &MigrationReopened): u64 {
+    event.reopened_at_ms
+}
+
+#[test_only]
+public fun creates_vault<Venue>(event: &VenueVaultSet<Venue>): bool {
+    event.creates_vault
+}
+
+#[test_only]
 public fun cancelled_fields<SaleToken, Quote>(
     event: &PresaleCancelled<SaleToken, Quote>,
 ): (ID, u64, u64) {
@@ -314,6 +351,29 @@ public fun claimed_vesting_id<SaleToken, Quote>(event: &Claimed<SaleToken, Quote
 }
 
 // === Events ===
+
+public struct CancellationRequested<phantom SaleToken, phantom Quote> has copy, drop {
+    presale_id: ID,
+    requested_at_ms: u64,
+}
+
+/// A cancelled presale's whole token supply, `amount`, left its custody: `burned`, or sent to
+/// `@0x0` when the currency's supply is fixed.
+public struct CancelledSupplyRetired<phantom SaleToken, phantom Quote> has copy, drop {
+    presale_id: ID,
+    amount: u64,
+    burned: bool,
+}
+
+/// Migration reopened after a pause. Cancellation notices given earlier no longer stand.
+public struct MigrationReopened has copy, drop {
+    reopened_at_ms: u64,
+}
+
+/// Whether sales started afterward migrate into a vault that routes LP fees (`creates_vault`).
+public struct VenueVaultSet<phantom Venue> has copy, drop {
+    creates_vault: bool,
+}
 
 /// Presales created afterward may (`allowed`) or may not raise `Quote`.
 public struct QuoteAllowed<phantom Quote> has copy, drop {

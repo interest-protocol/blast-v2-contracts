@@ -45,7 +45,14 @@ fun the_same_fee_admin_and_partner_work_with_independent_product_lists() {
     let cap = scenario.take_from_sender<blast_acl::AdminCap>();
     acl.grant_role<FeeAdmin>(&root, object::id(&cap));
     acl.grant_role<partners::PartnerAdmin>(&root, object::id(&cap));
-    partners::register(&acl.sign_in<partners::PartnerAdmin>(&cap), object::id(&cap), @0xB, 200, scenario.ctx());
+    partners::register_with_holder(
+        &acl.sign_in<partners::PartnerAdmin>(&cap),
+        object::id(&cap),
+        @0xB,
+        @0xB,
+        200,
+        scenario.ctx(),
+    );
     scenario.return_to_sender(cap);
     scenario.next_tx(@0xA);
     let cap = scenario.take_from_sender<blast_acl::AdminCap>();
@@ -87,9 +94,9 @@ fun quote_round_trip<Quote>(admit_exact: bool) {
     let clock = clock::create_for_testing(scenario.ctx());
     let mut config = scenario.take_shared<LaunchConfig>();
     if (admit_exact) {
-        config.set_quote_allowed<Quote>(&version, &listing_admin, true);
+        config.set_quote_allowed_for_testing<Quote>(&version, &listing_admin, true);
     } else {
-        config.set_quote_allowed<BlastBoost<Long2x>>(&version, &listing_admin, true);
+        config.set_quote_allowed_for_testing<BlastBoost<Long2x>>(&version, &listing_admin, true);
     };
     config.set_venue_allowed_for_testing<TestVenue>(&version, &adapter_admin, true, scenario.ctx());
     let runtime = runtime_config::new_zero_fee_share_for_testing(scenario.ctx());

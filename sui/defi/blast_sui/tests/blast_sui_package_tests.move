@@ -54,7 +54,42 @@ fun deposit_pause_bits_are_distinct_and_the_mask_is_their_union() {
     assert_eq!(constants::valid_pause_bits!(), 15);
 }
 
+#[test]
+/// The new bytecode takes over from the version before its own.
+fun blast_sui_activates_its_own_next_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = blast_sui_package::version_for_testing(ctx);
+    let package_admin = blast_sui_package::package_admin_for_testing(ctx);
+    version.set_version_for_testing(constants::version!() - 1);
+
+    blast_sui_package::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    version.assert_current(constants::version!());
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::ENotNextVersion,
+    location = blast_admin::package_version,
+)]
+/// Bytecode that kept the live version cannot take over.
+fun blast_sui_cannot_activate_the_live_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = blast_sui_package::version_for_testing(ctx);
+    let package_admin = blast_sui_package::package_admin_for_testing(ctx);
+
+    blast_sui_package::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    abort
+}
+
 // === Test Helpers ===
+
+fun upgrade_admin(): AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>> {
+    blast_acl::witness_for_testing()
+}
 
 macro fun next_tx(
     $fixture: &mut PublicationFixture,
@@ -108,7 +143,11 @@ fun end(self: PublicationFixture) {
 
 // === Imports ===
 
-use blast_admin::{package_admin::{Self, PackageAdmin}, package_version::{PackageVersion, Publication}};
+use blast_admin::{
+    blast_acl::{Self, AdminWitness},
+    package_admin::{Self, PackageAdmin, UpgradeAdmin},
+    package_version::{PackageVersion, Publication}
+};
 
 use blast_sui::{blast_sui_package::{Self, BLAST_SUI_PACKAGE}, constants};
 

@@ -1,33 +1,29 @@
-name: Immutable utilities
+name: Sui utilities
 
 on:
   push:
     branches: [main]
-    paths: ['sui/utilities/otc/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/workflows/utilities.yml']
+    paths: ['sui/utilities/otc/**', 'sui/utilities/orders/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/scripts/install-sui.sh', '.github/workflows/utilities.yml']
   pull_request:
-    paths: ['sui/utilities/otc/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/workflows/utilities.yml']
+    paths: ['sui/utilities/otc/**', 'sui/utilities/orders/**', 'sui/utilities/vesting/**', 'sui/governance/upgrade_cap_manager/**', '.github/scripts/install-sui.sh', '.github/workflows/utilities.yml']
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SUI_RELEASE: mainnet-v1.77.2
       CARGO_BUILD_JOBS: 1
       RAYON_NUM_THREADS: 1
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned Sui CLI
-        run: |
-          curl -fsSL -o sui.tgz \
-            "https://github.com/MystenLabs/sui/releases/download/${SUI_RELEASE}/sui-${SUI_RELEASE}-ubuntu-x86_64.tgz"
-          mkdir -p "$HOME/.local/bin"
-          tar -xzf sui.tgz -C "$HOME/.local/bin" ./sui
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-sui.sh"
       - name: Lint upgrade custody
         run: sui move build --path sui/governance/upgrade_cap_manager --lint --warnings-are-errors
-      - name: Test immutable packages
+      - name: Lint orders
+        run: sui move build --path sui/utilities/orders --lint --warnings-are-errors
+      - name: Test utility packages
         run: |
-          for package in utilities/otc utilities/vesting governance/upgrade_cap_manager; do
+          for package in utilities/otc utilities/orders utilities/vesting governance/upgrade_cap_manager; do
             sui move test --path "sui/$package" --threads 1
           done

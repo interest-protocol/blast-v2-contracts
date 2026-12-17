@@ -40,7 +40,7 @@ Rules that hold on every branch:
 - [Domain language](CONTEXT.md): launcher, creator recipient, Blast account, and claimant.
 - Stating a guarantee or trust assumption to a user: take the custody, upgrade, and authority wording from the package README and [architecture](docs/architecture.md#upgrade-posture). Describe vault-held LP as held by upgradeable packages (`blast_vault`, and `blast_migrators`, whose venues borrow the position) with no withdrawal path, never as permanently locked ([release verification](docs/testing.md)).
 
-- [Utility contracts](docs/utilities.md): immutable OTC and vesting packages and their mainnet provenance.
+- [OTC](llms/otc.txt) covers fixed-price escrow, seller fees and expiry. [Orders](llms/orders.txt) covers keeper-filled limit, stop and DCA orders. See [utilities](docs/utilities.md) for vesting.
 
 ## Packages
 

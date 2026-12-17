@@ -15,8 +15,13 @@ fun error_registry_is_stable() {
         errors::unchanged!(),
         errors::not_live_cap!(),
         errors::partner_not_accepted!(),
+        errors::withdrawal_restricted!(),
+        errors::no_cap_nomination!(),
+        errors::not_nominated_cap!(),
+        errors::not_nominated_holder!(),
+        errors::deprecated_function!(),
     ];
-    assert_eq!(codes.length(), 5);
+    assert_eq!(codes.length(), 10);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

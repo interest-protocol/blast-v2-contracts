@@ -147,6 +147,22 @@ const EUnadmittedPackageWitness: u64 = 33;
 /// A venue returns at most what it took from the vault.
 const EReturnedExceedsTaken: u64 = 34;
 
+#[test_only]
+/// A round must be scheduled through `schedule_proven_round`, which proves what its root allocates.
+const EUnprovenRound: u64 = 35;
+
+#[test_only]
+/// The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote.
+const ERoundMismatch: u64 = 36;
+
+#[test_only]
+/// The registry already keeps issuers apart from venues.
+const EIssuersSeparated: u64 = 37;
+
+#[test_only]
+/// The registry has no issuer list yet; `separate_issuers` creates it.
+const EIssuersNotSeparated: u64 = 38;
+
 macro public(package) fun invalid_witness(): u64 { 0 }
 
 macro public(package) fun unadmitted_venue(): u64 { 1 }
@@ -216,3 +232,11 @@ macro public(package) fun claims_still_open(): u64 { 32 }
 macro public(package) fun unadmitted_package_witness(): u64 { 33 }
 
 macro public(package) fun returned_exceeds_taken(): u64 { 34 }
+
+macro public(package) fun unproven_round(): u64 { 35 }
+
+macro public(package) fun round_mismatch(): u64 { 36 }
+
+macro public(package) fun issuers_separated(): u64 { 37 }
+
+macro public(package) fun issuers_not_separated(): u64 { 38 }

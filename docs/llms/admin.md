@@ -14,9 +14,16 @@ package's pause bits, and a shared `PackageAdmin<OTW>` that seals the package's
 `Publisher` and `UpgradeCap` so upgrades happen only through role-gated,
 48-hour-notice calls and only the package itself can borrow its `Publisher`. No package can build a second version or PackageAdmin:
 both are created only by `blast_admin::package_admin::wrap` from the package's
-own publication. The shared UpgradeCap manager holds admin's compatible cap
-and enforces a 48-hour wait for each request. The canonical deployment defers
-admin immutability until the final audit.
+own publication.
+
+`blast_admin` is itself upgradeable. The shared UpgradeCap manager holds its
+compatible cap and enforces a 48-hour wait for each request, which only the
+requester's own ManagerCap can cancel. An upgrade could add a function that
+replaces root, grants any role, or moves a sealed `Publisher` or `UpgradeCap`,
+so every guarantee below holds for the published code and is as strong as the
+custody of that cap. No call in `blast_admin` checks a version, so every
+published entry stays callable after an upgrade. Immutability is deferred until
+the final audit.
 
 ### Objects and authority
 
@@ -55,7 +62,7 @@ or with different type arguments, are different roles.
 | `blast_admin::package_admin` | `blast_admin::package_admin::UpgradeAdmin<OTW>` (schedule, authorize and commit upgrades, schedule and execute immutability, change the upgrade notice), `blast_admin::package_admin::PauseAdmin<OTW>` (set pause bits), `blast_admin::package_admin::UnpauseAdmin<OTW>` (clear pause bits through the package's own unpause), `blast_admin::package_admin::CancelAdmin<OTW>` (cancel the pending upgrade action or notice change) | every upgradeable package, typed by its one-time witness `OTW` |
 | `blast_core::blast_domain` | `blast_domain::TreasuryAdmin`, `blast_domain::FeeAdmin`, `blast_domain::ListingAdmin`, `blast_domain::VenueAdmin`, `blast_domain::RewardsAdmin`, `blast_domain::BuybackAdmin`, `blast_domain::AutoLpAdmin`, `blast_domain::CreatorAdmin`, `blast_domain::ClaimSignerAdmin`, `blast_domain::CancelAdmin` | the launch products, the vault and the migrators |
 | `blast_sui::blast_sui_domain` | `blast_sui_domain::FeeAdmin` (schedule the redemption fee and its delay), `blast_sui_domain::CancelAdmin` (cancel a scheduled change to the vault's delayed values), `blast_sui_domain::ValidatorAdmin` (manage validators and the admission delay), `blast_sui_domain::MetadataAdmin` (correct currency metadata and receipt Display fields) | Blast SUI |
-| `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule shares and caps) | partners |
+| `blast_partners` | `blast_partners::blast_partners::PartnerAdmin` (register partners, schedule and cancel share and cap changes) | partners |
 | `blast_boosts_core` | `blast_boosts_core::blast_boosts_core::VaultIssuer`, `blast_boosts_core::blast_boosts_core::RiskAdmin`, `blast_boosts_core::blast_boosts_core::ShutdownAdmin` | Boosts |
 
 Three `CancelAdmin` roles exist by design: `blast_admin::package_admin::CancelAdmin<OTW>`
@@ -84,14 +91,32 @@ holder may then delete it with `blast_acl::destroy_retired_super_admin_cap`.
 **Package.** Published (owned `Publication<OTW>`) → wrapped (shared
 `PackageAdmin<OTW>` and `PackageVersion<OTW>`, version 1, every defined bit
 paused) → unpaused by the package's own `unpause` → upgraded any number of
-times (each commit advances the version by exactly one) → optionally
-immutable. The cap's upgrade policy is never narrowed: it stays compatible (0,
-the policy after a plain publish) until `blast_admin::package_admin::make_immutable`
+times (the new bytecode activates itself, which advances the version by exactly one) → optionally
+immutable. At wrap, operators must verify compatible policy (0).
+The deployed wrapper checks package and version but accepts a cap narrowed
+before custody. A correctly enrolled cap stays compatible until `blast_admin::package_admin::make_immutable`
 destroys it, the one terminal upgrade action. Narrowing is deliberately absent:
 under an additive or dependency-only policy a release cannot change existing
-modules, so it could not compile the next version, and after
-`blast_admin::package_admin::commit_upgrade_and_advance` every version-gated call
-would abort forever.
+modules, so it could not compile the next version and could never activate.
+
+### Operational constraints
+
+The root recipient must prove control before publication. Loss of the live
+root has no independent recovery path. Use separately controlled multisigs
+for administration and veto. An `AdminCap` moves in one step with no acceptance
+by the recipient, and `sign_in` checks the cap, not the sender: whoever can pass
+the cap uses its roles, so a frozen cap would serve everyone. Root can revoke
+any cap at once. An embedder of `delayed_map` must bound distinct
+pending keys. Index events by the trusted parent object ID and package as
+well as key type. A generic key type alone cannot authenticate its emitter.
+
+Use a constructible private package witness distinct from every one-time
+witness in the package. Verify each successor's compiled version before
+scheduling. A wrong build cannot activate and the live version keeps serving, but
+its repair waits the whole notice.
+Keep the upgrade delay guarded before destroying authority and revoke the
+upgrade role at destruction. The generic scheduler can still change a
+capless delay and an unguarded delay can prevent unpause.
 
 ### Flows
 
@@ -167,17 +192,28 @@ what each transaction leaves on chain.
    `Clock` consumes the ready action (code 22 when it is not the upgrade of that
    digest) and returns an `UpgradeTicket` under the cap's current policy (emits
    `UpgradeAuthorized`); the native `Upgrade` command returns an
-   `UpgradeReceipt`; `blast_admin::package_admin::commit_upgrade_and_advance`
-   takes the `PackageAdmin<OTW>`, the witness, the `PackageVersion<OTW>` by mutable
-   reference, and the receipt. It commits the receipt into the sealed cap and
-   advances the stored version by one in the same call (emits
-   `UpgradeCommitted` and `VersionAdvanced`). Any failure rolls back
-   the whole upgrade.
+   `UpgradeReceipt`; `blast_admin::package_admin::commit_upgrade` takes the
+   `PackageAdmin<OTW>`, the witness and the receipt, and commits the receipt into
+   the sealed cap (emits `UpgradeCommitted`). The version does not move, so the
+   old bytecode keeps serving. Any failure rolls back the whole upgrade.
+3. In a later transaction, sign in and call the new package's own
+   `activate_upgrade` with the `PackageAdmin<OTW>`, the witness and the
+   `PackageVersion<OTW>` by mutable reference. The launchpad's is
+   `blast_fun::blast_fun::activate_upgrade`. It passes its package witness and its
+   compiled version to `blast_admin::package_admin::activate_upgrade`, which aborts
+   with code 26 for any other witness type, with code 12 once the package is
+   immutable, and with code 27 unless that version is the stored one plus one. It
+   then advances the stored version (emits `VersionAdvanced`). Several packages can
+   activate in one transaction.
 
-From the next transaction, calls into the previous bytecode abort with code 9
-and the new bytecode, which must compile the next version, is the only one
-that works. These administration calls check no consumer version: a package whose new bytecode compiled the wrong
-version can still schedule and install a repair.
+After the activation, calls into the previous bytecode abort with code 9 and only
+the new bytecode works. A build that compiled the wrong version never activates:
+the previous one keeps serving while a repair is scheduled and installed. Activate
+only the reviewed package ID.
+
+`blast_admin::package_admin::commit_upgrade_and_advance` is deprecated and always
+aborts with code 28. Version 1 of this package stays callable, and its version of
+that call still moves the stored version with no check; do not use it.
 
 `blast_admin::package_admin::schedule_make_immutable` and
 `blast_admin::package_admin::make_immutable` destroy the `UpgradeCap` the same
@@ -240,7 +276,7 @@ Every protected call of an upgradeable package passes its shared
 `PackageVersion<OTW>` and runs `package_version::assert_current` with the
 version compiled into that bytecode, which aborts with code 9 unless it
 equals the stored one. The version starts at 1 at wrap and changes only in
-`blast_admin::package_admin::commit_upgrade_and_advance`, by exactly one.
+`blast_admin::package_admin::activate_upgrade`, by exactly one.
 `VersionAdvanced<OTW>` carries `container_id` (the `PackageVersion<OTW>`
 ID), `original_package_id`, and the old and new versions. Integrators pass
 the version object as a shared, immutable input to every call that takes it and
@@ -360,7 +396,9 @@ revocations are immediate. ACL administrator and role grants remain immediate.
 
 ### Time rules
 
-- Root transfer delay: 604,800,000 ms (seven days), fixed in the published code. The
+- Root transfer delay: 604,800,000 ms (seven days), fixed in the published code. It
+  bounds only this call. Root could also change through an upgrade of `blast_admin`,
+  after the UpgradeCap manager's 48-hour notice (its `UpgradeRequested` event). The
   nominee may accept from the first transaction whose `Clock` reads
   `ready_at_ms` or later.
 - The root transfer is a `DelayedAction` with no notice-change path. Accepting
@@ -368,7 +406,8 @@ revocations are immediate. ACL administrator and role grants remain immediate.
   so a replaced, cancelled, or already accepted nominee can never accept.
 - Upgrade and immutability actions wait the package's upgrade notice, 172,800,000
   ms (48 hours) from wrap until an applied notice change.
-- Grants, revocations, role changes and pauses take effect in the same transaction.
+- Grants, revocations, role changes and pauses take effect in the same transaction,
+  with no notice: root can give any role to any cap at once.
 
 ### Reading state
 
@@ -427,8 +466,8 @@ the embedding module's key `K` and the value, action, member or entry types, and
 | `blast_admin_events::PackageAdminCreated` | `blast_admin::package_admin::wrap` | `PackageAdmin<OTW>` created: Publisher, cap, package, UpgradeCap version, policy |
 | `blast_admin_events::PackageVersionCreated` | `blast_admin::package_admin::wrap` | `PackageVersion<OTW>` created beside its `PackageAdmin<OTW>` (`package_admin_id`): defined and paused bits, package witness, version 1 |
 | `blast_admin_events::UpgradeAuthorized` | `blast_admin::package_admin::authorize_upgrade` | the exact digest authorized, from `current_package_id` |
-| `blast_admin_events::UpgradeCommitted` | `blast_admin::package_admin::commit_upgrade_and_advance` | new package ID and UpgradeCap version |
-| `blast_admin_events::VersionAdvanced` | `blast_admin::package_admin::commit_upgrade_and_advance` | version bump of package `OTW` |
+| `blast_admin_events::UpgradeCommitted` | `blast_admin::package_admin::commit_upgrade` | new package ID and UpgradeCap version |
+| `blast_admin_events::VersionAdvanced` | `blast_admin::package_admin::activate_upgrade` | version bump of package `OTW` |
 | `blast_admin_events::UpgradeCapDestroyed` | `blast_admin::package_admin::make_immutable` | final UpgradeCap version and policy |
 | `blast_admin_events::Paused` | `blast_admin::package_admin::pause` | bits set on package `OTW`'s version and the resulting mask; the one pause event of every package |
 | `blast_admin_events::Unpaused` | `blast_admin::package_admin::clear_pause_bits` | bits cleared and the resulting mask |
@@ -476,7 +515,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 6 | `EInvalidSuperAdminRecipient` | `blast_acl` | nominee is `0x0` or the sender; or publish with `blast_acl_root` left at `0x0` |
 | 7 | `ENotPendingSuperAdminRecipient` | `blast_acl` | accept from an address that is not the nominee, or with no nomination pending; checked before readiness |
 | 8 | `ESuperAdminCapStillActive` | `blast_acl` | destroying the active root |
-| 9 | `EVersionMismatch` | `package_version` | the call reached outdated bytecode; call the latest package version (or the upgrade did not compile the next version) |
+| 9 | `EVersionMismatch` | `package_version` | the call reached outdated bytecode; call the latest package version |
 | 10 | `EInvalidUpgradeCap` | `blast_admin::package_admin` | wrap received a cap for another package, an already upgraded cap, or one with an outstanding ticket |
 | 11 | `EInvalidPackageDigest` | `blast_admin::package_admin` | scheduling a digest that is not 32 bytes |
 | 12 | `EUpgradeCapUnavailable` | `blast_admin::package_admin` | the package was made immutable |
@@ -493,7 +532,9 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 23 | `EUnguardedUpgradeDelay` | `blast_admin::package_admin` | clearing pause bits while the upgrade notice is zero or a pending change would make it zero |
 | 24 | `EInvalidPackageWitness` | `package_version` | the package witness type given to `new_publication` is a primitive, the package's OTW, or from another package |
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
-| 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
+| 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
+| 27 | `ENotNextVersion` | `package_version` | the activating bytecode does not compile the stored version plus one; schedule a build that does |
+| 28 | `EDeprecatedFunction` | `package_admin` | `blast_admin::package_admin::commit_upgrade_and_advance` always aborts; call `blast_admin::package_admin::commit_upgrade`, then the new package's `activate_upgrade` |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication`.
@@ -529,7 +570,9 @@ multisig until final audit; immutability is deferred.
 key of `admins` is a live `AdminCap` ID and each value lists its roles. Replay
 `blast_admin_events` for the full history.
 
-**How much notice is there before root changes hands?** Seven days, fixed. The
+**How much notice is there before root changes hands?** Seven days through a root
+transfer, and 48 hours through an upgrade of `blast_admin`, so count on 48 hours.
+Watch both the nomination and the UpgradeCap manager's `UpgradeRequested` event. The
 nomination emits `delayed_action::ActionScheduled` and is visible in
 `super_admin_transfer`, and root can cancel it at any time before acceptance.
 
@@ -551,14 +594,13 @@ core and vault awaits the final audit. Vault also requires a quiet period.
 
 **What stops a stale package version from moving funds?** Every protected call
 checks the shared version against the version compiled into the bytecode,
-and the upgrade finalizer advances the version in the same transaction that
-commits the upgrade.
+and activating an upgrade advances the version, which closes the old bytecode.
 
 **What does an upgrade leave on chain?** `UpgradeAuthorized` with the exact
-digest, `UpgradeCommitted` with the new package ID, and
-`VersionAdvanced` with the new version, all in one transaction.
+digest and `UpgradeCommitted` with the new package ID in one transaction, then
+`VersionAdvanced` with the new version when the new bytecode activates.
 
 **Can someone forge a version bump event?** No. A `PackageVersion<OTW>` exists
 only through `OTW`'s own publication, which needs the `OTW` value inside
-its package `init`, and only `blast_admin::package_admin::commit_upgrade_and_advance`
-advances it.
+its package `init`, and only `blast_admin::package_admin::activate_upgrade`
+advances it, for the package's own witness.

@@ -55,6 +55,32 @@ public fun verify(
     digest == root
 }
 
+/// Proves that the tree under `root` has exactly `leaf_count` leaves, by opening its last leaf
+/// `digest`: at each level the last node is its own sibling when the level's width is odd, and has
+/// a different left sibling when it is even. A consumer that stores a root beside a leaf count
+/// calls this first, with a `digest` it hashed itself through `leaf`. A root that is no tree's
+/// digest, such as all zeroes, has no leaf to open. Returns false for any input `verify` rejects.
+public fun commits_to_width(
+    root: vector<u8>,
+    digest: vector<u8>,
+    leaf_count: u64,
+    proof: &vector<vector<u8>>,
+): bool {
+    if (leaf_count == 0 || !verify(root, digest, leaf_count - 1, leaf_count, proof)) return false;
+
+    let mut digest = digest;
+    let mut index = leaf_count - 1;
+
+    proof.all!(|sibling| {
+        let is_left = index % 2 == 0;
+        let is_own_sibling = digest == *sibling;
+        digest = if (is_left) node(digest, *sibling) else node(*sibling, digest);
+        index = index / 2;
+
+        is_left == is_own_sibling
+    })
+}
+
 // === Private Functions ===
 
 /// The number of tree levels above `leaf_count` leaves, one sibling each in a proof: an odd node at

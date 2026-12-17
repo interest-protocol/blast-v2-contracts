@@ -17,7 +17,8 @@ READER = LAUNCH / 'launchpad/scripts/move_facts.awk'
 def module_path(package, module):
     """The one source file declaring `module`, at any depth under the package's sources."""
     package_dir = {'admin': ROOT / 'sui/governance/admin',
-                   'blast_sui': ROOT / 'sui/defi/blast_sui'}.get(package, LAUNCH / package)
+                   'blast_sui': ROOT / 'sui/defi/blast_sui',
+                   'orders': ROOT / 'sui/utilities/orders'}.get(package, LAUNCH / package)
     paths = list((package_dir / 'sources').rglob(f'{module}.move'))
     assert len(paths) == 1, (package, module, paths)
     return paths[0]
@@ -77,7 +78,7 @@ otw_source = (ROOT / 'sui/launch/launchpad/sources/blast_fun.move').read_text()
 require(otw_source, 'public struct BLAST_FUN() has drop;', 'public struct PackageWitness() has drop;',
         'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
 otw_fs = functions('launchpad', 'blast_fun')
-assert set(otw_fs) == {'init', 'package_witness'}, otw_fs
+assert set(otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, otw_fs
 assert otw_fs['package_witness'][1] == 'PackageWitness()', otw_fs['package_witness']
 # The package witness is constructed only by its module; no launchpad function stores it, takes it,
 # or returns it except the package-only constructor.
@@ -109,7 +110,7 @@ presale_otw_source = (ROOT / 'sui/launch/presale/sources/blast_presale_package.m
 require(presale_otw_source, 'public struct BLAST_PRESALE_PACKAGE() has drop;', 'public struct PackageWitness() has drop;',
         'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
 presale_otw_fs = functions('presale', 'blast_presale_package')
-assert set(presale_otw_fs) == {'init', 'package_witness'}, presale_otw_fs
+assert set(presale_otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, presale_otw_fs
 assert presale_otw_fs['package_witness'][1] == 'PackageWitness()', presale_otw_fs['package_witness']
 for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
     for name, (signature, _) in functions('presale', path.stem).items():
@@ -117,7 +118,7 @@ for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
 # Only the presale's unpause clears bits, after checking every presale delay.
 presale_callers = [(path.stem, name) for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move')
                    for name, (_, body) in functions('presale', path.stem).items() if 'clear_pause_bits(' in body]
-assert presale_callers == [('creation_policy', 'unpause')], presale_callers
+assert presale_callers == [('creation_policy', 'release')], presale_callers
 signature, body = functions('presale', 'creation_policy')['unpause']
 assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'self:&CreationPolicy,package_version:&mutPackageVersion<BLAST_PRESALE_PACKAGE>,'
@@ -125,6 +126,13 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'package_admin:&PackageAdmin<BLAST_PRESALE_PACKAGE>,fee_policy:&FeePolicy,treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith(f'package_version.assert_current{PRESALE_CURRENT}'), body
+assert body.index('bits & constants::migration_pause_bit!() == 0') < body.index('self.release('), body
+# Migration reopens only through the call that records when, which invalidates earlier notices.
+signature, body = functions('presale', 'creation_policy')['reopen']
+require(signature, 'unpause_admin: &AdminWitness<UnpauseAdmin<BLAST_PRESALE_PACKAGE>>', 'clock: &Clock')
+assert body.startswith(f'package_version.assert_current{PRESALE_CURRENT}'), body
+assert body.index('bits & constants::migration_pause_bit!() != 0') < body.index('self.release(') < body.index('MigrationReopenedKey(), now'), body
+signature, body = functions('presale', 'creation_policy')['release']
 assert body.index('self.is_guarded() && fee_policy.is_guarded() && treasury.is_guarded()') < body.index('clear_pause_bits('), body
 require(body, 'package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits)')
 for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
@@ -195,6 +203,8 @@ for package, module, current, actions in [
     ('presale', 'blast_presale', PRESALE_CURRENT, {
         'new': 'constants::create_pause_bit!()',
         'share': 'constants::create_pause_bit!()',
+        'request_cancellation': 'constants::migration_pause_bit!()',
+        'cancel_after_notice': 'constants::migration_pause_bit!()',
         'commit_open': 'constants::commit_pause_bit!()',
         'commit_allowlisted': 'constants::commit_pause_bit!()',
         'commit_uncapped': 'constants::commit_pause_bit!()',
@@ -206,6 +216,9 @@ for package, module, current, actions in [
         body = fs[name][1]
         assert body.startswith(f'package_version.assert_current{current} package_version.assert_not_paused({bit});'), (package, name)
     for name, (_, body) in fs.items():
+        if package == 'presale' and name == 'cancel_unlaunched':
+            # The unconditional refund exit a day after the LP deadline reads no pause or notice.
+            require(body, 'now - deadline >= constants::lp_max_extension_ms!()', 'self.cancel();')
         if name not in actions: assert 'assert_not_paused' not in body, (package, name)
 
 # The generic package administration every upgradeable package shares: role-gated, waits the
@@ -229,12 +242,16 @@ for name, action, effect in [('authorize_upgrade', 'Upgrade(digest)', 'upgrade_c
 # Only the package's own code, with its pinned package witness, ends its upgrades; checked first.
 require(generic['make_immutable'][0], '_: PackageWitness', 'package_version: &PackageVersion<OTW>')
 assert generic['make_immutable'][1].startswith('package_version.assert_package_witness<_, PackageWitness>();')
-# The vault (immutable after audit, #195) wraps it on its live version only; the upgradeable
-# products add a wrapper only in a later upgrade if they ever need one.
-signature, body = functions('vault', 'blast_vault_package')['make_immutable']
-require(signature, '&AdminWitness<UpgradeAdmin<BLAST_VAULT_PACKAGE>>', 'package_version: &PackageVersion<BLAST_VAULT_PACKAGE>')
-assert body.startswith('package_version.assert_current(constants::version!());'), body
-require(body, 'package_admin.make_immutable(upgrade_admin, PackageWitness(), package_version, clock)')
+# The vault (#195) and each product wrap it on their live version only.
+for package, module, otw, witness in (
+    ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()'),
+    ('presale', 'blast_presale_package', 'BLAST_PRESALE_PACKAGE', 'package_witness()'),
+    ('launchpad', 'blast_fun', 'BLAST_FUN', 'package_witness()'),
+):
+    signature, body = functions(package, module)['make_immutable']
+    require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &PackageVersion<{otw}>')
+    assert body.startswith('package_version.assert_current(constants::version!());'), body
+    require(body, f'package_admin.make_immutable(upgrade_admin, {witness}, package_version, clock)')
 # The vault's unpause runs on its live version only and, like the products', refuses while its
 # own admission delay or the core treasury's delay is unguarded.
 vault_callers = [(path.stem, name) for path in (ROOT / 'sui/launch/vault/sources').rglob('*.move')
@@ -247,19 +264,61 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith('package_version.assert_current(constants::version!());'), body
-assert body.index('self.witnesses.is_guarded() && treasury.is_guarded()') < body.index('clear_pause_bits('), body
+for guard in ('self.witnesses.is_guarded()', '(!self.has_issuers() || self.issuers().is_guarded())', 'treasury.is_guarded()'):
+    assert body.index(guard) < body.index('clear_pause_bits('), body
+# Venues and issuers are separate delayed lists. The one call that moves the products off the first
+# release's single list needs VenueAdmin, runs once, and takes only witnesses already admitted.
+registry_fs = functions('vault', 'blast_vault_package')
+for name, role in (('schedule_issuer', 'VenueAdmin'), ('remove_issuer', 'VenueAdmin'), ('schedule_issuer_delay', 'VenueAdmin'),
+                   ('cancel_issuer', 'CancelAdmin'), ('cancel_issuer_delay', 'CancelAdmin'), ('separate_issuers', 'VenueAdmin'),
+                   ('apply_issuer', None), ('apply_issuer_delay', None)):
+    entry, effect = registry_fs[name]
+    assert effect.startswith('package_version.assert_current(constants::version!());'), name
+    if role:
+        require(entry, f'&AdminWitness<{role}>')
+    else:
+        assert 'AdminWitness' not in entry, name
+separate = registry_fs['separate_issuers'][1]
+assert separate.index('!self.has_issuers()') < separate.index('self.witnesses.contains(&issuer)') < separate.index('self.witnesses.remove(issuer)'), separate
+require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
+require(registry_fs['assert_package_witness'][1], 'if (self.has_issuers()) self.issuers().contains(')
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
-for package in ('launchpad', 'presale', 'migrators'):
-    for path in (LAUNCH / package / 'sources').rglob('*.move'):
-        assert '.make_immutable(' not in path.read_text(), path
+for path in (LAUNCH / 'migrators/sources').rglob('*.move'):
+    assert '.make_immutable(' not in path.read_text(), path
 require(generic['cancel_upgrade_action'][0], '&AdminWitness<CancelAdmin<OTW>>')
 require(generic['cancel_upgrade_action'][1], 'self.upgrade.cancel()')
 require(generic['schedule_upgrade_delay'][1], 'self.upgrade.schedule_delay(delay_ms, clock)')
 require(generic['apply_upgrade_delay'][1], 'self.upgrade.apply_delay(clock)')
 assert 'AdminWitness' not in generic['apply_upgrade_delay'][0]
-commit = generic['commit_upgrade_and_advance']
-require(commit[0], '&AdminWitness<UpgradeAdmin<OTW>>', 'package_version: &mut PackageVersion<OTW>')
-assert commit[1].index('upgrade_cap.commit(receipt);') < commit[1].index('package_version.advance();')
+# A commit never moves the version. Only the new bytecode does, with its own compiled version, so a
+# wrong build leaves the old one serving. The first release's combined call only aborts.
+assert generic['commit_upgrade_and_advance'][1].strip() == 'abort blast_admin::errors::deprecated_function!()'
+commit = generic['commit_upgrade']
+require(commit[0], '&AdminWitness<UpgradeAdmin<OTW>>')
+require(commit[1], 'upgrade_cap.commit(receipt);')
+assert 'PackageVersion' not in commit[0] and 'advance' not in commit[1], commit
+activate = generic['activate_upgrade']
+require(activate[0], '&AdminWitness<UpgradeAdmin<OTW>>', '_: PackageWitness',
+        'package_version: &mut PackageVersion<OTW>', 'compiled_version: u64')
+assert (activate[1].index('package_version.assert_package_witness<_, PackageWitness>();')
+        < activate[1].index('self.upgrade_cap.is_some()')
+        < activate[1].index('package_version.advance(compiled_version);')), activate
+assert {name for name, (_, body) in generic.items() if '.advance(' in body} == {'activate_upgrade'}
+advance = functions('admin', 'package_version')['advance'][1]
+assert advance.index('compiled_version == previous_version + 1') < advance.index('self.version = previous_version + 1;'), advance
+# Every package with a version must ship the call, or its next upgrade could never take over.
+for package, module, otw, witness, version in (
+    ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()', 'constants::version!()'),
+    ('presale', 'blast_presale_package', 'BLAST_PRESALE_PACKAGE', 'package_witness()', 'constants::version!()'),
+    ('launchpad', 'blast_fun', 'BLAST_FUN', 'package_witness()', 'constants::version!()'),
+    ('migrators', 'blast_migrators', 'BLAST_MIGRATORS', 'PackageWitness()', 'blast_migrators::constants::version!()'),
+    ('blast_sui', 'blast_sui_package', 'BLAST_SUI_PACKAGE', 'package_witness()', 'constants::version!()'),
+    ('orders', 'blast_orders', 'BLAST_ORDERS', 'PackageWitness()', 'constants::version!()'),
+):
+    signature, body = functions(package, module)['activate_upgrade']
+    require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &mut PackageVersion<{otw}>')
+    assert ' '.join(body.split()) == (
+        f'package_admin.activate_upgrade( upgrade_admin, {witness}, package_version, {version}, );'), body
 require(generic['pause'][0], '&AdminWitness<PauseAdmin<OTW>>')
 require(generic['clear_pause_bits'][0], '&AdminWitness<UnpauseAdmin<OTW>>', '_: PackageWitness')
 # Only the package itself, holding its pinned package witness, borrows its Publisher, by reference.
@@ -376,7 +435,7 @@ for package, otw_module in [('launchpad', 'blast_fun')]:
                 or package == 'launchpad' and path.stem == 'runtime_config'
                 and name == 'schedule_creator_claim_signer'
                 or package == 'launchpad' and path.stem == 'launch'
-                and name in ('schedule_curve_fee_cap_reassignment', 'schedule_creator_metadata_cap_reassignment')
+                and name in ('schedule_curve_fee_cap_reassignment', 'schedule_creator_metadata_cap_reassignment', 'schedule_venue_recovery')
             )
             if action_only:
                 assert 'delay_ms: u64' not in signature, (path, name)
@@ -455,24 +514,29 @@ if True:
     for name, (signature, body) in slot.items():
         assert 'DelayedAction' not in signature and '&mut self.round_publication' not in body, name
     flows = functions(package, rewards)
-    roles = {'schedule_round': 'RewardsAdmin', 'schedule_round_delay': 'RewardsAdmin',
+    roles = {'schedule_proven_round': 'RewardsAdmin', 'schedule_round_delay': 'RewardsAdmin',
              'cancel_round': 'CancelAdmin', 'cancel_round_delay': 'CancelAdmin'}
-    for name in ('schedule_round', 'publish_round', 'cancel_round', 'schedule_round_delay', 'apply_round_delay', 'cancel_round_delay'):
+    # The first release's entry stored a root nothing had checked, so it only aborts.
+    assert flows['schedule_round'][1].rstrip('; ') == 'abort ' + error('EUnprovenRound'), flows['schedule_round']
+    for name in ('schedule_proven_round', 'publish_round', 'cancel_round', 'schedule_round_delay', 'apply_round_delay', 'cancel_round_delay'):
         signature, body = flows[name]
         assert body.startswith(current), name
         if name in roles:
             require(signature, f'&AdminWitness<{roles[name]}>')
         else:
             assert 'AdminWitness' not in signature, name
-    signature, body = flows['schedule_round']
+    signature, body = flows['schedule_proven_round']
     require(signature, 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
     assert 'delay_ms: u64,' not in signature.replace('claim_window_duration_ms: u64,', '')
-    steps = [f'{module}::new_round_terms(', 'assert_fundable(vault, &terms);', 'vault.schedule_round_publication(terms, clock);']
+    steps = [f'{module}::new_round_terms(', 'assert_fundable(vault, &terms);', 'reward_tree::open(',
+             'totals.meme_amount() == meme_amount && totals.quote_amount() == quote_amount', error('ERoundMismatch'),
+             'vault.set_proven_root(root);', 'vault.schedule_round_publication(terms, clock);']
     require(body, *steps)
     assert [body.index(step) for step in steps] == sorted(body.index(step) for step in steps)
     signature, body = flows['publish_round']
     assert not re.search(r'\b(u64|address|vector<u8>)\b', signature), signature
-    steps = ['vault.take_round_publication(clock);', 'treasury.destination();', '== terms.expected_treasury(),',
+    steps = ['vault.take_round_publication(clock);', 'vault.take_proven_root() == option::some(terms.root())',
+             error('EUnprovenRound'), 'treasury.destination();', '== terms.expected_treasury(),',
              error('ETreasuryChanged'), 'assert_fundable(vault, &terms);', '.checked_add(terms.claim_window_duration_ms())',
              'vault.fund_round(']
     require(body, *steps)
@@ -514,21 +578,23 @@ for name in ('apply_creator_claim_signer', 'apply_creator_claim_signer_delay'):
     assert 'AdminWitness' not in signer[name][0], name
 assert 'set_creator_claim_signer' not in signer
 # The migrators adopt blast_admin's generic administration: the publication defines no pause bits
-# and pins a package witness nothing constructs, no local custody or version copy exists, and
+# and pins a package witness only the activation constructs, no local custody or version copy exists, and
 # every public venue route checks this package's compiled version before anything else.
 migrators_sources = ROOT / 'sui/launch/migrators/sources'
 assert not (migrators_sources / 'package_admin.move').exists()
 otw_fs = functions('migrators', 'blast_migrators')
-assert set(otw_fs) == {'init'}, set(otw_fs)
+assert set(otw_fs) == {'init', 'activate_upgrade'}, set(otw_fs)
 assert otw_fs['init'][1] == 'package_version::new_publication<_, PackageWitness>(otw, 0, ctx).keep(ctx);', otw_fs['init'][1]
 for path in migrators_sources.rglob('*.move'):
     production = path.read_text().split('// === Test-Only Functions ===')[0]
     assert not re.search(r'\b(OperationalVersion|UpgradeCustody|DelayedAction|operational_version|upgrade_custody)\b', production), path
-    assert 'PackageWitness()' not in production.replace('public struct PackageWitness() has drop;', ''), path
+    uses = production.replace('public struct PackageWitness() has drop;', '').count('PackageWitness()')
+    assert uses == (path.stem == 'blast_migrators'), path
 for venue in ('bluefin', 'cetus'):
     routes = [row for row in facts('migrators', venue) if row[0] == 'FN' and (row[2] == 'public' or row[3] == '1') and row[5] == '0']
     assert sorted(row[1] for row in routes) == [
-        'buyback_and_burn', 'collect_fees', 'compound_auto_lp', 'migrate', 'prepare', 'settle_and_apply_fee_split',
+        'buyback_and_burn', 'collect_fees', 'collect_reward', 'compound_auto_lp', 'migrate', 'prepare', 'readiness',
+        'settle_and_apply_fee_split',
     ], (venue, routes)
     for row in routes:
         require(row[8], 'migrators_version: &PackageVersion<BLAST_MIGRATORS>')
@@ -542,18 +608,39 @@ partners_production = partners_source.split('// === Test-Only Functions ===')[0]
 require(partners_source, 'share_bps: Delayed<ShareKey, u64>,', 'cap_id: Delayed<CapKey, ID>,',
         'public struct ShareKey() has copy, drop, store;', 'public struct CapKey() has copy, drop, store;',
         'const PARTNER_CHANGE_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1_000;')
-for forbidden in (r'\bschedule_delay\b', r'\.schedule\(', r'\bdelayed::schedule\b', r'\bapply_delay\b',
+for forbidden in (r'\bschedule_delay\b', r'\bdelayed::schedule\b', r'\bapply_delay\b',
                   r'\bcancel_delay\b', r'\bTimelocked\b', r'\bblast_fun_timelock\b'):
     assert not re.search(forbidden, partners_production), ('blast_partners', forbidden)
 assert 'timelock' not in (ROOT / 'sui/launch/partners/Move.toml').read_text()
 partner_fs = functions('partners', 'blast_partners')
 require(partner_fs['new'][1], 'delayed::new(ShareKey(), &id, share_bps, PARTNER_CHANGE_DELAY_MS)',
-        'delayed::new(CapKey(), &id, cap_id, PARTNER_CHANGE_DELAY_MS)')
+        # No cap manages a partner until the nominated holder confirms one, so the term starts on the
+        # zero ID under a zero delay. Version one's `set_recipient` reads the same field.
+        'delayed::new(CapKey(), &id, object::id_from_address(@0x0), 0)')
+signature, body = partner_fs['schedule_share']
+require(signature, '_: &AdminWitness<PartnerAdmin>', 'clock: &Clock')
+assert 'delay_ms' not in signature
+require(body, 'self.share_bps.schedule_value(')
+# Only the confirmation, signed by the nominated holder with the cap itself, reaches the cap term. The
+# first one installs the fixed delay; it is the module's one call that names a delay.
+cap_schedule = 'self.cap_id.schedule(cap_id, PARTNER_CHANGE_DELAY_MS, clock);'
+assert re.findall(r'[\w.]+\.schedule\([^;]*;', partners_production) == [cap_schedule]
+signature, body = partner_fs['confirm_cap']
+require(signature, 'cap: &PartnerCap', 'clock: &Clock', 'ctx: &mut TxContext')
+assert 'AdminWitness' not in signature
+checks = ('assert!(cap.id.to_inner() == cap_id,', 'assert!(ctx.sender() == holder,',
+          'dynamic_field::remove(&mut self.id, CapNominationKey())', 'if (self.awaits_first_cap())',
+          cap_schedule, 'self.cap_id.schedule_value(cap_id, clock)')
+require(body, *checks)
+assert [body.index(check) for check in checks] == sorted(body.index(check) for check in checks)
+assert partners_production.count('self.cap_id.schedule_value(') == 1
+for name in ('register', 'schedule_cap'):
+    assert partner_fs[name][1].strip() == 'abort blast_partners::errors::deprecated_function!()', name
+for name in ('register', 'register_with_holder', 'schedule_cap', 'nominate_cap'):
+    signature, body = partner_fs[name]
+    require(signature, '&AdminWitness<PartnerAdmin>')
+    assert 'delayed::' not in body and 'self.cap_id.schedule' not in body, name
 for field, store in (('share', 'share_bps'), ('cap', 'cap_id')):
-    signature, body = partner_fs[f'schedule_{field}']
-    require(signature, '_: &AdminWitness<PartnerAdmin>', 'clock: &Clock')
-    assert 'delay_ms' not in signature, field
-    require(body, f'self.{store}.schedule_value(')
     signature, body = partner_fs[f'apply_{field}']
     assert 'AdminWitness' not in signature, field
     require(signature, 'clock: &Clock')
@@ -561,7 +648,7 @@ for field, store in (('share', 'share_bps'), ('cap', 'cap_id')):
     signature, body = partner_fs[f'cancel_{field}']
     require(signature, '_: &AdminWitness<PartnerAdmin>')
     require(body, f'self.{store}.cancel()')
-for name in ('pay', 'set_recipient', 'register'):
+for name in ('pay', 'credit_partner', 'set_recipient', 'register', 'register_with_holder'):
     assert 'Clock' not in partner_fs[name][0], name
 require(partner_fs['pay'][1], 'self.share_bps.value()')
 require(partner_fs['set_recipient'][1], 'self.cap_id.value()')

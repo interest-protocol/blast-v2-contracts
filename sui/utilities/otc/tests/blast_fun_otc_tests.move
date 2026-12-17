@@ -6,6 +6,8 @@ module blast_fun_otc::blast_fun_otc_tests;
 
 // === Constants ===
 
+const TREASURY: address = @0xDD;
+
 const MAKER: address = @0xAA;
 
 const TAKER: address = @0xBB;
@@ -21,18 +23,24 @@ const WANTED_AMOUNT: u64 = 333;
 
 public struct OFFERED() has drop;
 
-public struct WANTED() has drop;
+public struct Quote<phantom A, phantom B> has drop {}
 
 /// Single-transaction fixture holding any number of unshared offers.
 public struct UnitFixture {
     scenario: Scenario,
-    offers: vector<Offer<OFFERED, WANTED>>,
+    policy: Policy,
+    treasury: Treasury,
+    clock: Clock,
+    offers: vector<Offer<OFFERED, SUI>>,
 }
 
 /// Shared offer lifecycle with maker payout inspection.
 public struct OfferFixture {
     scenario: Scenario,
-    offer: Option<Offer<OFFERED, WANTED>>,
+    policy: Policy,
+    treasury: Treasury,
+    clock: Clock,
+    offer: Option<Offer<OFFERED, SUI>>,
     created: OfferCreated,
     offer_id: ID,
 }
@@ -51,14 +59,19 @@ fun full_take_pays_the_maker_exactly_the_wanted_amount_and_replays_events() {
         assert_eq!(change, 67);
 
         let taken = collect_one<OfferTaken>();
-        let (offer_id, amount, paid) = taken.offer_taken_fields();
+        let (offer_id, amount, paid, fee) = taken.offer_taken_fields();
         assert_eq!(offer_id, f.offer_id());
         assert_eq!(amount, OFFERED_AMOUNT);
         assert_eq!(paid, WANTED_AMOUNT);
+        assert_eq!(fee, 1);
+    });
+
+    fixture.next_tx!(TREASURY, |f| {
+        assert_eq!(f.take_sui_payout(), 1);
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), WANTED_AMOUNT);
+        assert_eq!(f.take_sui_payout(), WANTED_AMOUNT - 1);
         assert_eq!(f.cancel(), 0);
 
         let canceled = collect_one<OfferCanceled>();
@@ -77,19 +90,19 @@ fun partial_fills_round_every_cost_up_for_the_maker() {
     fixture.next_tx!(TAKER, |f| {
         f.assert_created(option::none(), true);
 
-        // 3 * 333 / 1_000 = 0.999 rounds up to one unit.
-        let (bought, change) = f.take(3, 1);
-        assert_eq!(bought, 3);
+        // 4 * 333 / 1_000 = 1.332 rounds up to two units.
+        let (bought, change) = f.take(4, 2);
+        assert_eq!(bought, 4);
         assert_eq!(change, 0);
 
         let taken = collect_one<OfferTaken>();
-        let (_, amount, paid) = taken.offer_taken_fields();
-        assert_eq!(amount, 3);
-        assert_eq!(paid, 1);
+        let (_, amount, paid, _) = taken.offer_taken_fields();
+        assert_eq!(amount, 4);
+        assert_eq!(paid, 2);
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), 1);
+        assert_eq!(f.take_sui_payout(), 2);
     });
 
     fixture.next_tx!(OTHER, |f| {
@@ -99,24 +112,24 @@ fun partial_fills_round_every_cost_up_for_the_maker() {
         assert_eq!(change, 33);
 
         let taken = collect_one<OfferTaken>();
-        let (_, amount, paid) = taken.offer_taken_fields();
+        let (_, amount, paid, _) = taken.offer_taken_fields();
         assert_eq!(amount, 500);
         assert_eq!(paid, 167);
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), 167);
+        assert_eq!(f.take_sui_payout(), 167);
     });
 
     fixture.next_tx!(TAKER, |f| {
-        // 497 * 333 / 1_000 = 165.501 rounds up to 166; the maker receives 334 in total.
-        let (bought, change) = f.take(497, 166);
-        assert_eq!(bought, 497);
+        // The third fill crosses the fee threshold.
+        let (bought, change) = f.take(496, 166);
+        assert_eq!(bought, 496);
         assert_eq!(change, 0);
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), 166);
+        assert_eq!(f.take_sui_payout(), 165);
         assert_eq!(f.cancel(), 0);
     });
 
@@ -134,7 +147,7 @@ fun maker_cancel_returns_the_unfilled_remainder() {
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), 134);
+        assert_eq!(f.take_sui_payout(), 134);
         assert_eq!(f.cancel(), 600);
 
         let canceled = collect_one<OfferCanceled>();
@@ -174,7 +187,7 @@ fun named_taker_offer_accepts_its_taker() {
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), WANTED_AMOUNT);
+        assert_eq!(f.take_sui_payout(), WANTED_AMOUNT - 1);
     });
 
     fixture.end();
@@ -192,7 +205,7 @@ fun named_taker_may_fill_a_partial_offer_in_steps() {
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), 134);
+        assert_eq!(f.take_sui_payout(), 134);
     });
 
     fixture.next_tx!(TAKER, |f| {
@@ -203,7 +216,7 @@ fun named_taker_may_fill_a_partial_offer_in_steps() {
     });
 
     fixture.next_tx!(MAKER, |f| {
-        assert_eq!(f.take_maker_payout(), 200);
+        assert_eq!(f.take_sui_payout(), 199);
         assert_eq!(f.cancel(), 0);
     });
 
@@ -218,54 +231,54 @@ fun taken_events_replay_to_the_refund_and_the_maker_receipts() {
     let mut received = 0;
 
     fixture.next_tx!(TAKER, |f| {
-        f.take(3, 1);
+        f.take(4, 2);
 
         let taken = collect_one<OfferTaken>();
-        let (_, amount, cost) = taken.offer_taken_fields();
+        let (_, amount, cost, _) = taken.offer_taken_fields();
         sold = sold + amount;
         paid = paid + cost;
     });
 
     fixture.next_tx!(MAKER, |f| {
-        received = received + f.take_maker_payout();
+        received = received + f.take_sui_payout();
     });
 
     fixture.next_tx!(OTHER, |f| {
         f.take(500, 200);
 
         let taken = collect_one<OfferTaken>();
-        let (_, amount, cost) = taken.offer_taken_fields();
+        let (_, amount, cost, _) = taken.offer_taken_fields();
         sold = sold + amount;
         paid = paid + cost;
     });
 
     fixture.next_tx!(MAKER, |f| {
-        received = received + f.take_maker_payout();
+        received = received + f.take_sui_payout();
     });
 
     fixture.next_tx!(TAKER, |f| {
         f.take(250, 100);
 
         let taken = collect_one<OfferTaken>();
-        let (_, amount, cost) = taken.offer_taken_fields();
+        let (_, amount, cost, _) = taken.offer_taken_fields();
         sold = sold + amount;
         paid = paid + cost;
     });
 
     fixture.next_tx!(MAKER, |f| {
-        received = received + f.take_maker_payout();
+        received = received + f.take_sui_payout();
         let refund = f.cancel();
 
         let canceled = collect_one<OfferCanceled>();
         let (_, emitted_refund) = canceled.offer_canceled_fields();
-        let (_, _, _, _, _, offered_amount, _) = f.created.offer_created_fields();
+        let (_, _, _, _, offered_amount, _, _, _, _) = f.created.offer_created_fields();
         assert_eq!(emitted_refund, refund);
         assert_eq!(refund, offered_amount - sold);
     });
 
-    assert_eq!(sold, 753);
-    assert_eq!(paid, 1 + 167 + 84);
-    assert_eq!(received, paid);
+    assert_eq!(sold, 754);
+    assert_eq!(paid, 2 + 167 + 84);
+    assert_eq!(received, paid - 1);
 
     fixture.end();
 }
@@ -274,24 +287,15 @@ fun taken_events_replay_to_the_refund_and_the_maker_receipts() {
 fun costs_round_up_only_on_a_remainder() {
     let mut fixture = start_unit();
 
-    // Rate 1/4: exact fills pay the exact cost; a remainder adds one unit.
-    fixture.create(1_000, 250, option::none(), true);
-    let (_, change) = fixture.take(0, 4, 100);
-    assert_eq!(change, 99);
-    let (_, change) = fixture.take(0, 5, 100);
+    fixture.create(1_000, 250, option::none(), 5);
+    let (_, change) = fixture.take(0, 8, 100);
     assert_eq!(change, 98);
-    assert_eq!(fixture.cancel(0), 991);
-
-    // Rate 1/1_000: no fill is free, so the maker can receive one unit more per fill.
-    fixture.create(1_000, 1, option::none(), true);
-    let (_, change) = fixture.take(0, 1, 100);
-    assert_eq!(change, 99);
-    let (_, change) = fixture.take(0, 999, 100);
-    assert_eq!(change, 99);
-    assert_eq!(fixture.cancel(0), 0);
+    let (_, change) = fixture.take(0, 9, 100);
+    assert_eq!(change, 97);
+    assert_eq!(fixture.cancel(0), 983);
 
     // Rate 10/3: 1 unit costs 3.33 → 4, 2 units cost 6.67 → 7.
-    fixture.create(3, 10, option::none(), true);
+    fixture.create(3, 10, option::none(), 1);
     let (_, change) = fixture.take(0, 1, 100);
     assert_eq!(change, 96);
     let (_, change) = fixture.take(0, 2, 100);
@@ -304,7 +308,7 @@ fun costs_round_up_only_on_a_remainder() {
 #[test]
 fun offer_composes_within_one_transaction_before_sharing() {
     let mut fixture = start_unit();
-    fixture.create(OFFERED_AMOUNT, WANTED_AMOUNT, option::none(), true);
+    fixture.create(OFFERED_AMOUNT, WANTED_AMOUNT, option::none(), 4);
     let offer_id = fixture.offer_id(0);
 
     let (bought, change) = fixture.take(0, 250, 100);
@@ -313,16 +317,16 @@ fun offer_composes_within_one_transaction_before_sharing() {
     assert_eq!(fixture.cancel(0), 750);
 
     let created = collect_one<OfferCreated>();
-    let (created_id, _, _, taker, partial_fills, offered_amount, wanted_amount) =
+    let (created_id, _, _, taker, offered_amount, wanted_amount, min_fill, _, _) =
         created.offer_created_fields();
     let taken = collect_one<OfferTaken>();
-    let (taken_id, amount, paid) = taken.offer_taken_fields();
+    let (taken_id, amount, paid, _) = taken.offer_taken_fields();
     let canceled = collect_one<OfferCanceled>();
     let (canceled_id, refund) = canceled.offer_canceled_fields();
 
     assert_eq!(created_id, offer_id);
     assert!(taker.is_none());
-    assert!(partial_fills);
+    assert_eq!(min_fill, 4);
     assert_eq!(offered_amount, OFFERED_AMOUNT);
     assert_eq!(wanted_amount, WANTED_AMOUNT);
     assert_eq!(taken_id, offer_id);
@@ -337,8 +341,8 @@ fun offer_composes_within_one_transaction_before_sharing() {
 #[test]
 fun offers_in_one_transaction_emit_events_matched_by_id() {
     let mut fixture = start_unit();
-    fixture.create(OFFERED_AMOUNT, WANTED_AMOUNT, option::none(), true);
-    fixture.create(500, 100, option::some(MAKER), false);
+    fixture.create(OFFERED_AMOUNT, WANTED_AMOUNT, option::none(), 4);
+    fixture.create(500, 100, option::some(MAKER), 500);
     let first_id = fixture.offer_id(0);
     let second_id = fixture.offer_id(1);
 
@@ -348,27 +352,27 @@ fun offers_in_one_transaction_emit_events_matched_by_id() {
     assert_eq!(fixture.cancel(0), 750);
 
     let created = event::events_by_type<OfferCreated>();
-    let (id, _, _, taker, partial_fills, offered_amount, wanted_amount) =
+    let (id, _, _, taker, offered_amount, wanted_amount, min_fill, _, _) =
         created[0].offer_created_fields();
     assert_eq!(id, first_id);
     assert!(taker.is_none());
-    assert!(partial_fills);
+    assert_eq!(min_fill, 4);
     assert_eq!(offered_amount, OFFERED_AMOUNT);
     assert_eq!(wanted_amount, WANTED_AMOUNT);
-    let (id, _, _, taker, partial_fills, offered_amount, wanted_amount) =
+    let (id, _, _, taker, offered_amount, wanted_amount, min_fill, _, _) =
         created[1].offer_created_fields();
     assert_eq!(id, second_id);
     assert_eq!(taker, option::some(MAKER));
-    assert!(!partial_fills);
+    assert_eq!(min_fill, 500);
     assert_eq!(offered_amount, 500);
     assert_eq!(wanted_amount, 100);
 
     let taken = event::events_by_type<OfferTaken>();
-    let (id, amount, paid) = taken[0].offer_taken_fields();
+    let (id, amount, paid, _) = taken[0].offer_taken_fields();
     assert_eq!(id, second_id);
     assert_eq!(amount, 500);
     assert_eq!(paid, 100);
-    let (id, amount, paid) = taken[1].offer_taken_fields();
+    let (id, amount, paid, _) = taken[1].offer_taken_fields();
     assert_eq!(id, first_id);
     assert_eq!(amount, 250);
     assert_eq!(paid, 84);
@@ -388,14 +392,14 @@ fun offers_in_one_transaction_emit_events_matched_by_id() {
 fun maximum_width_fills_multiply_without_overflow() {
     let max = std::u64::max_value!();
     let mut fixture = start_unit();
-    fixture.create(max, max, option::none(), true);
+    fixture.create(max, max, option::none(), 2);
 
-    let (bought, change) = fixture.take(0, max - 1, max);
-    assert_eq!(bought, max - 1);
-    assert_eq!(change, 1);
+    let (bought, change) = fixture.take(0, max - 2, max);
+    assert_eq!(bought, max - 2);
+    assert_eq!(change, 2);
 
-    let (bought, change) = fixture.take(0, 1, 1);
-    assert_eq!(bought, 1);
+    let (bought, change) = fixture.take(0, 2, 2);
+    assert_eq!(bought, 2);
     assert_eq!(change, 0);
     assert_eq!(fixture.cancel(0), 0);
 
@@ -409,7 +413,7 @@ fun maximum_width_fills_multiply_without_overflow() {
 )]
 fun constructor_rejects_zero_taker_before_zero_amounts() {
     let mut fixture = start_unit();
-    fixture.create(0, 0, option::some(@0x0), false);
+    fixture.create(0, 0, option::some(@0x0), 0);
 
     fixture.end();
 }
@@ -421,7 +425,7 @@ fun constructor_rejects_zero_taker_before_zero_amounts() {
 )]
 fun constructor_rejects_zero_offered_before_zero_wanted() {
     let mut fixture = start_unit();
-    fixture.create(0, 0, option::none(), false);
+    fixture.create(0, 0, option::none(), 0);
 
     fixture.end();
 }
@@ -433,7 +437,7 @@ fun constructor_rejects_zero_offered_before_zero_wanted() {
 )]
 fun constructor_rejects_zero_wanted() {
     let mut fixture = start_unit();
-    fixture.create(1, 0, option::none(), false);
+    fixture.create(1, 0, option::none(), 1);
 
     fixture.end();
 }
@@ -528,7 +532,7 @@ fun taken_offer_rejects_another_take() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_fun_otc::blast_fun_otc::EPartialFillsDisabled,
+    abort_code = blast_fun_otc::blast_fun_otc::EBelowMinimum,
     location = blast_fun_otc::blast_fun_otc,
 )]
 fun all_or_nothing_offer_rejects_a_partial_take() {
@@ -542,7 +546,10 @@ fun all_or_nothing_offer_rejects_a_partial_take() {
 }
 
 #[test]
-#[expected_failure(abort_code = sui::balance::ENotEnough, location = sui::balance)]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EInsufficientPayment,
+    location = blast_fun_otc::blast_fun_otc,
+)]
 fun take_rejects_a_payment_below_the_cost() {
     let mut fixture = start_offer(option::none(), false);
 
@@ -568,7 +575,483 @@ fun cancel_rejects_a_sender_other_than_the_maker() {
     fixture.end();
 }
 
+#[test]
+fun rate_changes_only_affect_future_offers_and_fractional_fees_carry() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.policy.set_fee_bps(&blast_acl::witness_for_testing(), 100);
+    let (old, new_rate) = collect_one<FeeChanged>().fee_changed_fields();
+    assert_eq!(old, 50);
+    assert_eq!(new_rate, 100);
+    fixture.take(0, 199, 199);
+    fixture.take(0, 2, 2);
+    fixture.take(0, 199, 199);
+    let events = event::events_by_type<OfferTaken>();
+    let (_, _, _, first) = events[0].offer_taken_fields();
+    let (_, _, paid, second) = events[1].offer_taken_fields();
+    let (_, _, _, third) = events[2].offer_taken_fields();
+    assert_eq!(first, 0);
+    assert_eq!(second, 1);
+    assert_eq!(paid - second, 1);
+    assert_eq!(third, 1);
+    fixture.policy.set_fee_bps(&blast_acl::witness_for_testing(), 0);
+    fixture.end();
+}
+
+#[test]
+fun expiry_and_version_cutover_preserve_recovery() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.clock.set_for_testing(99);
+    fixture.take(0, 200, 200);
+    fixture.clock.set_for_testing(101);
+    fixture.policy.advance_for_testing();
+    assert_eq!(fixture.cancel(0), 200);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EExpired,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun exact_expiry_blocks_take() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.clock.set_for_testing(100);
+    fixture.take(0, 2, 2);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EExpired,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun past_expiry_blocks_creation() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.clock.set_for_testing(101);
+    fixture.create(2, 2, option::none(), 2);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EFeeChanged,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun stale_fee_blocks_creation() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.policy.set_fee_bps(&blast_acl::witness_for_testing(), 49);
+    fixture.create(2, 2, option::none(), 2);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EFeeTooHigh,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun excess_fee_is_rejected() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.policy.set_fee_bps(&blast_acl::witness_for_testing(), 101);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EFeeUnchanged,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun same_fee_is_rejected() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.policy.set_fee_bps(&blast_acl::witness_for_testing(), 50);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EInvalidMinimum,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun minimum_must_be_positive() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.create(2, 2, option::none(), 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EInvalidMinimum,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun minimum_cannot_exceed_escrow() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.create(2, 2, option::none(), 3);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EDust,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun minimum_must_pay_seller() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.create(500, 500, option::none(), 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::ERemainderTooSmall,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun partial_fill_must_leave_tradable_balance() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.take(0, 399, 399);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EWrongVersion,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun old_version_blocks_fill_before_amount_check() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.policy.advance_for_testing();
+    fixture.take(0, 0, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EWrongVersion,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun old_version_blocks_creation() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.policy.advance_for_testing();
+    fixture.create(2, 2, option::none(), 2);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EWrongVersion,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun old_version_blocks_fee_change() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    fixture.policy.advance_for_testing();
+    fixture.policy.set_fee_bps(&blast_acl::witness_for_testing(), 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EUnsupportedPayment,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun unapproved_payment_type_is_rejected() {
+    let mut fixture = start_unit();
+    fixture.create(400, 400, option::none(), 2);
+    destroy(fixture.new_quote_offer<OFFERED>());
+    fixture.end();
+}
+
+#[test]
+fun live_fee_role_controls_new_terms() {
+    let mut fixture = start_unit();
+    fixture.exercise_role(false);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = 5, location = blast_admin::blast_acl)]
+fun revoked_role_cannot_change_fee() {
+    let mut fixture = start_unit();
+    fixture.exercise_role(true);
+    fixture.end();
+}
+
+#[test]
+fun native_usdc_payment_splits_proceeds_fee_and_change() {
+    let mut fixture = start_unit();
+    fixture.settle_quote<USDC>();
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EUnsupportedPayment,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun same_symbol_from_another_package_cannot_pay() {
+    let mut fixture = start_unit();
+    destroy(fixture.new_quote_offer<OtherUSDC>());
+    fixture.end();
+}
+
+#[test]
+fun listing_admin_can_add_an_exact_quote_and_settle() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.policy.set_quote_allowed<OtherUSDC>(&admin, true);
+
+    let (quote, allowed) = collect_one<QuoteAllowed>().quote_allowed_fields();
+    assert_eq!(quote, std::type_name::with_original_ids<OtherUSDC>());
+    assert_eq!(allowed, true);
+    f.settle_quote<OtherUSDC>();
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = 5, location = blast_admin::blast_acl)]
+fun revoked_listing_admin_cannot_list() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(true);
+    f.policy.set_quote_allowed<OtherUSDC>(&admin, true);
+    f.end();
+}
+
+#[test]
+fun delisting_preserves_refunds_and_relisting_resumes_fills() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.create(400, 400, option::none(), 2);
+    f.create(400, 400, option::none(), 2);
+    f.take(0, 200, 200);
+
+    f.policy.set_quote_allowed<SUI>(&admin, false);
+    let (quote, allowed) = collect_one<QuoteAllowed>().quote_allowed_fields();
+    assert_eq!(quote, std::type_name::with_original_ids<SUI>());
+    assert_eq!(allowed, false);
+    assert_eq!(f.cancel(0), 200);
+
+    f.policy.set_quote_allowed<SUI>(&admin, true);
+    let (bought, change) = f.take(0, 400, 400);
+    assert_eq!(bought, 400);
+    assert_eq!(change, 0);
+    f.end();
+}
+
+#[test]
+fun outstanding_offer_pays_only_the_applied_treasury() {
+    let mut f = start_unit();
+    f.settle_across_rotation();
+    f.end();
+}
+
+#[test]
+fun removal_frees_a_slot_at_capacity() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.fill_allowlist(&admin);
+    f.policy.set_quote_allowed<SUI>(&admin, false);
+    f.policy.set_quote_allowed<OtherUSDC>(&admin, true);
+    f.settle_quote<OtherUSDC>();
+    f.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EUnsupportedPayment,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun removed_quote_blocks_creation() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.policy.set_quote_allowed<USDC>(&admin, false);
+    destroy(f.new_quote_offer<USDC>());
+    f.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EUnsupportedPayment,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun removed_quote_blocks_existing_fills() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.create(400, 400, option::none(), 2);
+    f.policy.set_quote_allowed<SUI>(&admin, false);
+    f.take(0, 200, 200);
+    f.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EQuoteUnchanged,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun unchanged_quote_is_rejected() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.policy.set_quote_allowed<SUI>(&admin, true);
+    f.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EWrongVersion,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun old_version_blocks_listing() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.policy.advance_for_testing();
+    f.policy.set_quote_allowed<SUI>(&admin, false);
+    f.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EQuoteLimit,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun allowlist_capacity_is_enforced() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.fill_allowlist(&admin);
+    f.policy.set_quote_allowed<OtherUSDC>(&admin, true);
+    f.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_fun_otc::blast_fun_otc::EQuoteTooLong,
+    location = blast_fun_otc::blast_fun_otc,
+)]
+fun oversized_quote_is_rejected() {
+    let mut f = start_unit();
+    let admin = f.sign_in<ListingAdmin>(false);
+    f.policy.set_quote_allowed<Option<Option<Option<Option<Option<Option<SUI>>>>>>>(&admin, true);
+    f.end();
+}
+
 // === Test Helpers ===
+
+// Two default quotes plus 62 distinct types reach the policy limit.
+fun fill_allowlist(self: &mut UnitFixture, admin: &AdminWitness<ListingAdmin>) {
+    self.policy.set_quote_allowed<Quote<bool, u8>>(admin, true);
+    self.policy.set_quote_allowed<Quote<bool, u16>>(admin, true);
+    self.list_ten_quotes<u8>(admin);
+    self.list_ten_quotes<u16>(admin);
+    self.list_ten_quotes<u32>(admin);
+    self.list_ten_quotes<u64>(admin);
+    self.list_ten_quotes<u128>(admin);
+    self.list_ten_quotes<u256>(admin);
+}
+
+fun list_ten_quotes<T>(self: &mut UnitFixture, admin: &AdminWitness<ListingAdmin>) {
+    self.policy.set_quote_allowed<Quote<T, u8>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u16>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u32>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u64>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u128>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, u256>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, bool>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, address>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, SUI>>(admin, true);
+    self.policy.set_quote_allowed<Quote<T, USDC>>(admin, true);
+}
+
+fun settle_across_rotation(self: &mut UnitFixture) {
+    let delay = self.treasury.delay_ms();
+    self.treasury.accept_destination_for_testing(OTHER);
+    self.treasury.schedule_destination(&blast_acl::witness_for_testing(), OTHER, delay, &self.clock);
+
+    self.clock.set_for_testing(delay - 1);
+    let offered = coin::mint_for_testing<OFFERED>(400, self.scenario.ctx());
+    let offer = otc::new(
+        &self.policy, offered, 400, option::none(), 2, delay + 1, 50, &self.clock, self.scenario.ctx(),
+    );
+    self.offers.push_back(offer);
+    self.take(0, 200, 200);
+    self.scenario.next_tx(TREASURY);
+    assert_eq!(self.scenario.take_from_sender<Coin<SUI>>().burn_for_testing(), 1);
+
+    self.clock.set_for_testing(delay);
+    self.treasury.apply_destination(&self.clock);
+    self.scenario.next_tx(TAKER);
+    self.take(0, 200, 200);
+    self.scenario.next_tx(OTHER);
+    assert_eq!(self.scenario.take_from_sender<Coin<SUI>>().burn_for_testing(), 1);
+}
+
+fun new_quote_offer<Quote>(self: &mut UnitFixture): Offer<SUI, Quote> {
+    let offered = coin::mint_for_testing<SUI>(100, self.scenario.ctx());
+    otc::new<_, Quote>(
+        &self.policy, offered, 9_000_000, option::some(TAKER), 100, 100, 50,
+        &self.clock, self.scenario.ctx(),
+    )
+}
+
+fun settle_quote<Quote>(self: &mut UnitFixture) {
+    self.new_quote_offer<Quote>().share();
+    self.scenario.next_tx(TAKER);
+    let mut shared = self.scenario.take_shared<Offer<SUI, Quote>>();
+    let mut payment = coin::mint_for_testing<Quote>(10_000_000, self.scenario.ctx());
+    let bought = shared.take(
+        &self.policy, &self.treasury, 100, &mut payment, &self.clock, self.scenario.ctx(),
+    );
+    assert_eq!(bought.burn_for_testing(), 100);
+    assert_eq!(payment.burn_for_testing(), 1_000_000);
+    test_scenario::return_shared(shared);
+    self.scenario.next_tx(TREASURY);
+    assert_eq!(self.scenario.take_from_sender<Coin<Quote>>().burn_for_testing(), 45_000);
+    self.scenario.next_tx(MAKER);
+    assert_eq!(self.scenario.take_from_sender<Coin<Quote>>().burn_for_testing(), 8_955_000);
+    self.scenario.take_shared<Offer<SUI, Quote>>().cancel(self.scenario.ctx()).destroy_zero();
+}
+
+fun sign_in<Role>(self: &mut UnitFixture, revoke: bool): AdminWitness<Role> {
+    let (root, mut acl) = blast_acl::new_for_testing(self.scenario.ctx());
+    acl.grant_admin(&root, MAKER, self.scenario.ctx());
+    self.scenario.next_tx(MAKER);
+    let cap = self.scenario.take_from_sender<AdminCap>();
+    acl.grant_role<Role>(&root, object::id(&cap));
+    if (revoke) acl.revoke_role<Role>(&root, object::id(&cap));
+    let witness = acl.sign_in<Role>(&cap);
+    destroy(root);
+    destroy(acl);
+    destroy(cap);
+
+    witness
+}
+
+fun exercise_role(self: &mut UnitFixture, revoke: bool) {
+    let admin = self.sign_in<FeeAdmin>(revoke);
+    self.policy.set_fee_bps(&admin, 100);
+    let offered = coin::mint_for_testing<OFFERED>(100, self.scenario.ctx());
+    let mut offer = otc::new<_, SUI>(
+        &self.policy, offered, 100, option::none(), 2, 100, 100, &self.clock, self.scenario.ctx(),
+    );
+    let mut payment = coin::mint_for_testing<SUI>(100, self.scenario.ctx());
+    let bought = offer.take(
+        &self.policy, &self.treasury, 100, &mut payment, &self.clock, self.scenario.ctx(),
+    );
+    let (_, _, paid, fee) = collect_one<OfferTaken>().offer_taken_fields();
+    assert_eq!(paid, 100);
+    assert_eq!(fee, 1);
+    assert_eq!(bought.burn_for_testing(), 100);
+    payment.destroy_zero();
+    offer.cancel(self.scenario.ctx()).destroy_zero();
+}
 
 macro fun offer_next_tx(
     $fixture: &mut OfferFixture,
@@ -582,8 +1065,17 @@ macro fun offer_next_tx(
 }
 
 fun start_unit(): UnitFixture {
+    let mut scenario = test_scenario::begin(MAKER);
+    otc::init_for_testing(scenario.ctx());
+    scenario.next_tx(MAKER);
+    let policy = scenario.take_shared<Policy>();
+    let treasury = blast_treasury::new_for_testing(TREASURY, scenario.ctx());
+    let clock = clock::create_for_testing(scenario.ctx());
     UnitFixture {
-        scenario: test_scenario::begin(MAKER),
+        scenario,
+        policy,
+        treasury,
+        clock,
         offers: vector[],
     }
 }
@@ -593,14 +1085,19 @@ fun unit_create(
     offered_amount: u64,
     wanted_amount: u64,
     taker: Option<address>,
-    partial_fills: bool,
+    min_fill: u64,
 ) {
     let offered = coin::mint_for_testing<OFFERED>(offered_amount, self.scenario.ctx());
-    let offer = otc::new<OFFERED, WANTED>(
+
+    let offer = otc::new<_, SUI>(
+        &self.policy,
         offered,
         wanted_amount,
         taker,
-        partial_fills,
+        min_fill,
+        100,
+        50,
+        &self.clock,
         self.scenario.ctx(),
     );
     self.offers.push_back(offer);
@@ -612,11 +1109,15 @@ fun unit_create_with_same_coin(
     wanted_amount: u64,
 ) {
     let offered = coin::mint_for_testing<OFFERED>(offered_amount, self.scenario.ctx());
-    let offer = otc::new<OFFERED, OFFERED>(
+    let offer = otc::new<_, OFFERED>(
+        &self.policy,
         offered,
         wanted_amount,
         option::none(),
-        false,
+        1,
+        100,
+        50,
+        &self.clock,
         self.scenario.ctx(),
     );
 
@@ -633,8 +1134,10 @@ fun unit_take(
     amount: u64,
     budget: u64,
 ): (u64, u64) {
-    let mut payment = coin::mint_for_testing<WANTED>(budget, self.scenario.ctx());
-    let bought = self.offers[index].take(amount, &mut payment, self.scenario.ctx());
+    let mut payment = coin::mint_for_testing<SUI>(budget, self.scenario.ctx());
+    let bought = self.offers[index].take(
+        &self.policy, &self.treasury, amount, &mut payment, &self.clock, self.scenario.ctx(),
+    );
 
     (bought.burn_for_testing(), payment.burn_for_testing())
 }
@@ -649,12 +1152,21 @@ fun unit_end(self: UnitFixture) {
 
 fun start_offer(taker: Option<address>, partial_fills: bool): OfferFixture {
     let mut scenario = test_scenario::begin(MAKER);
+    otc::init_for_testing(scenario.ctx());
+    scenario.next_tx(MAKER);
+    let policy = scenario.take_shared<Policy>();
+    let treasury = blast_treasury::new_for_testing(TREASURY, scenario.ctx());
+    let clock = clock::create_for_testing(scenario.ctx());
     let offered = coin::mint_for_testing<OFFERED>(OFFERED_AMOUNT, scenario.ctx());
-    let offer = otc::new<OFFERED, WANTED>(
+    let offer = otc::new<_, SUI>(
+        &policy,
         offered,
         WANTED_AMOUNT,
         taker,
-        partial_fills,
+        if (partial_fills) 4 else OFFERED_AMOUNT,
+        100,
+        50,
+        &clock,
         scenario.ctx(),
     );
     let offer_id = object::id(&offer);
@@ -662,10 +1174,13 @@ fun start_offer(taker: Option<address>, partial_fills: bool): OfferFixture {
 
     offer.share();
     scenario.next_tx(MAKER);
-    let offer = scenario.take_shared<Offer<OFFERED, WANTED>>();
+    let offer = scenario.take_shared<Offer<OFFERED, SUI>>();
 
     OfferFixture {
         scenario,
+        policy,
+        treasury,
+        clock,
         offer: option::some(offer),
         created,
         offer_id,
@@ -688,23 +1203,29 @@ fun offer_assert_created(
         offered_type,
         wanted_type,
         taker,
-        partial_fills,
         offered_amount,
         wanted_amount,
+        min_fill,
+        expires_at_ms,
+        fee_bps,
     ) = self.created.offer_created_fields();
 
     assert_eq!(offer_id, self.offer_id);
     assert_eq!(offered_type, std::type_name::with_original_ids<OFFERED>());
-    assert_eq!(wanted_type, std::type_name::with_original_ids<WANTED>());
+    assert_eq!(wanted_type, std::type_name::with_original_ids<SUI>());
     assert_eq!(taker, expected_taker);
-    assert_eq!(partial_fills, expected_partial_fills);
+    assert_eq!(min_fill, if (expected_partial_fills) 4 else OFFERED_AMOUNT);
+    assert_eq!(expires_at_ms, 100);
+    assert_eq!(fee_bps, 50);
     assert_eq!(offered_amount, OFFERED_AMOUNT);
     assert_eq!(wanted_amount, WANTED_AMOUNT);
 }
 
 fun offer_take(self: &mut OfferFixture, amount: u64, budget: u64): (u64, u64) {
-    let mut payment = coin::mint_for_testing<WANTED>(budget, self.scenario.ctx());
-    let bought = self.offer.borrow_mut().take(amount, &mut payment, self.scenario.ctx());
+    let mut payment = coin::mint_for_testing<SUI>(budget, self.scenario.ctx());
+    let bought = self.offer.borrow_mut().take(
+        &self.policy, &self.treasury, amount, &mut payment, &self.clock, self.scenario.ctx(),
+    );
 
     (bought.burn_for_testing(), payment.burn_for_testing())
 }
@@ -717,8 +1238,8 @@ fun offer_offer_id(self: &OfferFixture): ID {
     self.offer_id
 }
 
-fun offer_take_maker_payout(self: &OfferFixture): u64 {
-    self.scenario.take_from_sender<Coin<WANTED>>().burn_for_testing()
+fun offer_take_sui_payout(self: &OfferFixture): u64 {
+    self.scenario.take_from_sender<Coin<SUI>>().burn_for_testing()
 }
 
 fun offer_end(self: OfferFixture) {
@@ -730,6 +1251,9 @@ fun offer_end(self: OfferFixture) {
 use blast_fun_otc::blast_fun_otc::{
     Self as otc,
     Offer,
+    Policy,
+    FeeChanged,
+    QuoteAllowed,
     OfferCanceled,
     OfferCreated,
     OfferTaken,
@@ -737,7 +1261,15 @@ use blast_fun_otc::blast_fun_otc::{
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{coin::{Self, Coin}, event, test_scenario::{Self, Scenario}};
+use 0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC;
+
+use 0x123::other_usdc::USDC as OtherUSDC;
+
+use blast_admin::blast_acl::{Self, AdminCap, AdminWitness};
+
+use blast_core::{blast_domain::{FeeAdmin, ListingAdmin}, blast_treasury::{Self, Treasury}};
+
+use sui::{clock::{Self, Clock}, sui::SUI, coin::{Self, Coin}, event, test_scenario::{Self, Scenario}};
 
 use fun offer_assert_created as OfferFixture.assert_created;
 
@@ -751,7 +1283,7 @@ use fun offer_offer_id as OfferFixture.offer_id;
 
 use fun offer_take as OfferFixture.take;
 
-use fun offer_take_maker_payout as OfferFixture.take_maker_payout;
+use fun offer_take_sui_payout as OfferFixture.take_sui_payout;
 
 use fun unit_cancel as UnitFixture.cancel;
 

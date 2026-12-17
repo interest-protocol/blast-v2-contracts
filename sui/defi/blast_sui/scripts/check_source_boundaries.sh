@@ -46,12 +46,12 @@ fi
   'public struct ValidatorAdmin()' | sort)" ] \
   || fail "blast_sui_domain must declare exactly the reviewed ability-free roles."
 if rg -n '^[^/]*AdminWitness<' "$sources" \
-  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|MetadataAdmin|ValidatorAdmin|UnpauseAdmin<BLAST_SUI_PACKAGE>)>'; then
+  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|MetadataAdmin|ValidatorAdmin|(UnpauseAdmin|UpgradeAdmin)<BLAST_SUI_PACKAGE>)>'; then
   fail "Every administrator witness must name one concrete blast_sui role."
 fi
 
 # 4. Publication hands over a generic Publication pinned to the package witness, and only
-#    the vault's guarded release borrows that witness.
+#    the vault's guarded release and the package's own activation use that witness.
 rg -q 'package_version::new_publication<_, PackageWitness>\(otw, constants::valid_pause_bits!\(\), ctx\)' \
   "$sources/blast_sui_package.move" || fail "init must create the generic publication."
 rg -q '^public\(package\) fun package_witness\(\): PackageWitness \{$' "$sources/blast_sui_package.move" \

@@ -1,0 +1,12 @@
+[package]
+name = "BluefinSpot"
+edition = "2024"
+published-at = "0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c"
+
+[dependencies]
+Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "06734f6ff0af45d8632a14a4dc4b100197f6b1a2", override = true }
+IntegerMate = { git = "https://github.com/CetusProtocol/integer-mate.git", rev = "09a12d9b171122883d9350039d4ed6e8400033b9", override = true }
+IntegerLibrary = { git = "https://github.com/fireflyprotocol/integer-library.git", rev = "8a534bd1c0b334cd3937c27987f3147a06ba6a18", override = true }
+
+[addresses]
+bluefin_spot = "0x3492c874c1e3b3e2984e8c41b589e642d4d0a5d6459e5a9cfc2d52fd7c89c267"

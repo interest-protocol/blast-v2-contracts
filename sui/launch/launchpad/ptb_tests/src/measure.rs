@@ -113,6 +113,7 @@ fn payload_layout(payload: &StructTag) -> Layout {
         "MigrationAllocationPaid" => Struct(vec![id(), Address, U64, U64, option_id(), option_id()]),
         "ProtocolFeesAccrued" => Struct(vec![id(), U64, U64]),
         "Migrated" => Struct(vec![id(), U64, U64, U64, U64]),
+        "UnsoldMemeRetained" => Struct(vec![id(), U64]),
         "LaunchTicketCreated" => Struct(vec![
             id(),
             U8,

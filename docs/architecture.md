@@ -37,11 +37,9 @@ values that carry a sale to its venue and prove ownership to its vault, and the
 upgradeable `blast_vault` holds every migrated sale's LP custody, fee split,
 Blast share, partner hold, and holder rewards. The upgradeable `blast_migrators`
 holds the Cetus and Bluefin venues for both products. Each product keeps its own
-venue allowlist, Quote allowlist, and partner list. The seven-package posture
-recorded by ADR 0137 is
-`blast_admin`, `blast_partners` and `blast_core` immutable; `blast_fun`,
-`blast_presale`, `blast_vault` and `blast_migrators` upgradeable (ADR 0137,
-amended 2026-11-05).
+venue allowlist, Quote allowlist, and partner list. All seven packages are
+compatible-upgradeable today. ADR 0137 (amended 2026-11-05) targets
+`blast_admin`, `blast_partners` and `blast_core` for immutability.
 
 The canonical November deployment defers those terminal actions until final
 audit. The shared UpgradeCap manager holds the admin, partners and core
@@ -232,8 +230,8 @@ the seal, so no one mints Meme before the launch
 creator sets the graduation target, allocation plan, LP-fee split, and optional
 opening round, and `finalize` checks them all. Because a generated package's
 initializer cannot read launch policy, starting checks the decimals, the Quote,
-and the venue against the current policy, and finalization checks the Meme symbol against its
-32-byte bound and, since a ticket may come from an older launchpad version, the
+and the venue against the current policy, and finalization checks the Meme symbol against the
+32-byte bound every venue accepts and, since a ticket may come from an older launchpad version, the
 sell-burn rate and the whole minted supply again, then consumes the treasury cap into the
 selected mode, so no mint authority survives finalization. The native `Currency` is delivered to the Coin Registry
 address, and completing its registration is permissionless; intake needs it.
@@ -298,6 +296,7 @@ handoff. V2 retains that property but narrows it:
 1. An exact-target buy returns excess Quote and closes trading.
 2. Anyone calls `launch::migrate` once the launch is ready. In Launch package
    version 2, the unsold Meme stays in the graduated launch's `meme_reserve`.
+   Migration reports its amount in `UnsoldMemeRetained`.
    The launch pays its recipients and settles the pending sell-burn. A positive
    pending balance is burned for a burn-only currency or sent to `@0x0` for a
    fixed currency. The launch marks itself `Migrated` and returns a sealed
@@ -345,21 +344,20 @@ Upgradeability is a product/security decision, not a default convenience.
   `AdminWitness<UpgradeAdmin<BLAST_FUN>>` signed in on the singleton Blast ACL
   (ADR 0097) schedules an exact digest and, after the upgrade notice, authorizes
   it under the cap's compatible policy, which no path narrows (ADR 0137); the
-  native receipt then commits against the same cap and
-  advances the version, and `make_immutable` is the deliberate end of
+  native receipt then commits against the same cap, and `make_immutable` is the deliberate end of
   upgrades. No pre-planted governance cutover flag exists.
   The launchpad's OTW retains its Publisher and initial version in an owned
   `Publication`. Only validated capability wrapping consumes it and creates the
   shared `PackageVersion` required by launch creation and routine configuration setters
   (ADR 0137).
-  The only upgrade finalizer commits the native receipt and advances the
-  package version to the exact next compiled version in the same call;
-  there is no separate activation step.
+  Committing an upgrade leaves the version alone. The new bytecode then activates
+  itself with its own compiled version, which must be exactly the next one
+  (ADR 0149).
 - `blast_migrators` keeps its `UpgradeCap` in its generic
   `PackageAdmin<BLAST_MIGRATORS>` and stays upgradeable: Cetus and Bluefin gate
   callers by package version, so each of their bumps forces a migrators relink.
-  A vault upgrade forces one too, in the same release window, because the venues
-  call version-gated vault functions. A product upgrade forces none, since the
+  A vault upgrade forces one too, activated in the same transaction, because the
+  venues call version-gated vault functions. A product upgrade forces none, since the
   venues take the `Migration` from the PTB. Every migrators upgrade uses the
   compatible policy and bumps its compiled version constant; no path narrows
   cap policy.
@@ -417,14 +415,16 @@ Initial-margin settings must satisfy the live venue floor and core's conditional
 conservative cushion; later recovery is never gated by that issuance budget.
 
 Partner share and cap terms are keyed `blast_admin::delayed` values with a fixed
-seven-day notice. PartnerAdmin schedules or cancels; anyone applies a ready
-proposal. Payments and recipient checks read applied values, so product payout
+seven-day notice. PartnerAdmin schedules a share; it only nominates a cap, which
+the named holder must confirm. PartnerAdmin cancels either; anyone applies a ready
+one. Payments and recipient checks read applied values, so product payout
 calls take no Clock for the partner. See ADR 0095.
 
 ## Utility source ownership
 
-OTC and vesting remain independently published immutable packages,
-maintained in this repository with their release records. Internal
+OTC uses the Blast ACL and the core fee role for settlement policy.
+[ADR 0145](decisions/0145-otc-settlement.md) defines upgrade custody and offer terms.
+Vesting remains independently published and immutable. Internal
 consumers use local package dependencies. Repository consolidation changes no
 on-chain ownership or ABI; [ADR 0135](decisions/0135-utility-contracts-consolidation.md)
 records the history and license boundary.

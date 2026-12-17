@@ -12,7 +12,7 @@ module blast_fun::errors;
 const EInvalidTradeFeeBps: u64 = 0;
 
 #[test_only]
-/// The Meme decimals are not admitted for new launches.
+/// The Meme decimals are not admitted for new launches, or an admission is above 10.
 const EDecimalsNotAllowed: u64 = 1;
 
 #[test_only]
@@ -147,6 +147,26 @@ const EInvalidProtocolFeeShare: u64 = 33;
 /// Blast's LP-fee share exceeds its 3,000 bps maximum for either asset.
 const EInvalidLpFeeBps: u64 = 34;
 
+#[test_only]
+/// A creator cap this claim would issue already exists, or the sibling cap was not issued first.
+const ECreatorCapNotClaimable: u64 = 35;
+
+#[test_only]
+/// The launch holds no creator identity any more; only a reassignment can issue the missing cap.
+const ECreatorClaimCleared: u64 = 36;
+
+#[test_only]
+/// The Meme symbol is longer than the 32 bytes every venue accepts.
+const EMemeSymbolTooLong: u64 = 37;
+
+#[test_only]
+/// The Quote symbol is longer than the 32 bytes every venue accepts.
+const EQuoteSymbolTooLong: u64 = 38;
+
+#[test_only]
+/// A Quote is admitted through `allow_quote`, with its currency object.
+const EQuoteCurrencyRequired: u64 = 39;
+
 macro public(package) fun invalid_trade_fee_bps(): u64 { 0 }
 
 macro public(package) fun decimals_not_allowed(): u64 { 1 }
@@ -216,3 +236,13 @@ macro public(package) fun unguarded_delay(): u64 { 32 }
 macro public(package) fun invalid_protocol_fee_share(): u64 { 33 }
 
 macro public(package) fun invalid_lp_fee_bps(): u64 { 34 }
+
+macro public(package) fun creator_cap_not_claimable(): u64 { 35 }
+
+macro public(package) fun creator_claim_cleared(): u64 { 36 }
+
+macro public(package) fun meme_symbol_too_long(): u64 { 37 }
+
+macro public(package) fun quote_symbol_too_long(): u64 { 38 }
+
+macro public(package) fun quote_currency_required(): u64 { 39 }
