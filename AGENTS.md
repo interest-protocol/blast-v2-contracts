@@ -24,7 +24,8 @@ templates and vendors remain greenfield.
 Still-published packages outside that stack keep their source, type origins,
 abort identities, upgrade rules, and publication metadata: OTC settlement and the immutable
 vesting utility ([utility integration](docs/utilities.md); `blast_core`
-depends on the published vesting package), and Boosts. External venue
+depends on the published vesting package), Boosts, and managed orders
+(`blast_orders`, published paused on 2026-12-17). External venue
 interfaces follow their upstream ABI.
 
 ## Module layout

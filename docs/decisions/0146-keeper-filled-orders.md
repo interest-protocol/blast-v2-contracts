@@ -51,6 +51,7 @@ event stream.
 ## Verification
 
 Run the package suite against the pinned framework, the style and error gates,
-and the generated integrator reference. Before publication, rehearse a keeper
-PTB of sign-in, take, swap and settle against a mainnet fork, and record the
-keeper cap's holder.
+and the generated integrator reference. Before unpause, rehearse a keeper PTB
+of sign-in, take, swap and settle against a mainnet fork, and record the keeper
+cap's holder. (Amended 2026-12-17: the package published paused first, so the
+rehearsal gates the unpause rather than the publication.)

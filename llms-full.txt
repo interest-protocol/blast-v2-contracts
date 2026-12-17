@@ -21,7 +21,7 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 | Package | Product | Status | Package ID (`published-at`) | Type origin (`original-id`) |
 | --- | --- | --- | --- | --- |
 | `blast_fun_otc` | OTC | not yet published | — | — |
-| `blast_orders` | Orders | not yet published | — | — |
+| `blast_orders` | Orders | live | `0x3548cc77f3703e2a5ede355be462537b6ec636972bcc3faf2fd19b203444017d` | `0x3548cc77f3703e2a5ede355be462537b6ec636972bcc3faf2fd19b203444017d` |
 | `blast_presale` | Presale | live | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` | `0x1f44a8e9fab4380228fe9c1bcc27d99b7f6ea76a8e18b5c178ca18cd46fb33c4` |
 | `blast_fun` | Launchpad | live; source has changed since | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` | `0x9c2cef371c0e80648136f7ae65378ac9476e3fdb860538d00290e6e4f975b192` |
 | `blast_migrators` | Cetus and Bluefin venues | live | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` | `0xb8146388d5098524e767a8708354e5390d69ebb2840835d4426cd180df898df4` |
@@ -281,12 +281,15 @@ changes. Check transaction effects for the fee recipient.
 
 ## Blast Orders
 
-> **Deployment status:** `blast_orders` is not yet published on mainnet; its interface may change before publication.
+> **Deployment status:** `blast_orders` is live on mainnet.
 
 Place limit, take-profit, stop-loss, trailing-stop and DCA orders that run
 without the owner signing each fill. The owner escrows the coin to spend in a
 shared order with a price floor. A Blast keeper fills it on any venue when the
 trigger is met, and every fill must pay at least the floor the owner signed.
+
+The package is published but fully paused: creation and fills abort until
+Blast grants the `OrderKeeper` role and clears both pause bits.
 
 ### Objects and authority
 
@@ -6329,7 +6332,7 @@ public struct OfferCanceled has copy, drop {
 
 ## API reference: `blast_orders` (Orders)
 
-Not yet published on mainnet. Its interface may change before publication.
+Live on mainnet. This reference matches the published source.
 
 Events: payload structs are emitted directly, each under its own type.
 
