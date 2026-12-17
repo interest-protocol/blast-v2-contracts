@@ -164,7 +164,7 @@ const EProfitRealizationNoProgress: u64 = 37;
 const ECapacityChangePending: u64 = 38;
 
 #[test_only]
-/// The trade would leave all circulating shares below the redemption minimum.
+/// The mint would leave all circulating shares below the redemption minimum.
 const EWouldLockRedemptions: u64 = 39;
 
 #[test_only]

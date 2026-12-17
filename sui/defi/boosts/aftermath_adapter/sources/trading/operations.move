@@ -1204,6 +1204,8 @@ fun complete_mint<Product, Collateral>(
         .state_mut()
         .complete_mint(plan, after, now_at_ms);
 
+    // A new holder must be able to leave by redeeming. The minimum mint size
+    // already implies it; this also rejects the rounding edge.
     let shares = vault.mint_shares(amount, ctx);
     assert!(
         !vault.state().is_redemption_size_locked(
@@ -1232,6 +1234,10 @@ fun complete_mint<Product, Collateral>(
 
 /// Prices the payout on the position the sell left. The share coin is held,
 /// unburned, until the payout is proved to have left the venue.
+/// The exit may leave circulating shares below the minimum redemption: another
+/// holder's dust must not trap this one. Anyone can then settle those shares
+/// through `begin_protected_shutdown` and its 48-hour notice, and a mint that
+/// restores the minimum cancels that notice.
 /// Returns the user's net, the admin cash, the fee, and the fee's reserve share.
 fun settle_redemption<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
@@ -1243,17 +1249,6 @@ fun settle_redemption<Product, Collateral>(
     assert!(
         shares.value() == plan.redemption_shares(),
         blast_boosts_aftermath::errors::redemption_share_mismatch!(),
-    );
-
-    let position = plan.redemption_position();
-    assert!(
-        !vault.state().is_redemption_size_locked(
-            position.base() - plan.base_to_sell(),
-            position.lot_size(),
-            vault.total_share_supply() - shares.value(),
-            vault.locked_shares(),
-        ),
-        blast_boosts_aftermath::errors::would_lock_redemptions!(),
     );
 
     vault.state_mut().complete_redemption(plan, after_sell, now_at_ms)

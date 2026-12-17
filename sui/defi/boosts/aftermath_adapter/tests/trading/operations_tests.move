@@ -138,9 +138,11 @@ fun fill_receipt_rejects_unrelated_cash_changes_on_reduction() {
     );
 }
 
+/// One share held by somebody else no longer traps the last large holder. The
+/// exit pays in full, the dust cannot redeem on its own, and the protected
+/// 48-hour notice then settles it without an administrator.
 #[test]
-#[expected_failure(abort_code = errors::EWouldLockRedemptions, location = blast_boosts_aftermath::operations)]
-fun partial_redemption_cannot_create_a_permissionless_shutdown() {
+fun a_dust_holder_cannot_block_the_last_large_holders_exit() {
     let mut fixture = start();
     let mut vault = issue_and_activate(&mut fixture, initial_checkpoint());
     let supply = vault.total_share_supply();
@@ -150,11 +152,27 @@ fun partial_redemption_cannot_create_a_permissionless_shutdown() {
         position_observation(SEED_EQUITY), shares.value(), vault.total_share_supply(),
         1, REFERENCE_AT_MS,
     );
-    vault.settle_redemption_for_testing(
-        plan, &shares, active_position(SEED_EQUITY, ABSOLUTE_NOTIONAL / 2), REFERENCE_AT_MS,
+    let remaining_base = plan.redemption_position().base() - plan.base_to_sell();
+    let (net, admin, fee, reserve_fee) = vault.settle_redemption_for_testing(
+        plan, &shares, active_position_with_base(SEED_EQUITY, remaining_base), REFERENCE_AT_MS,
     );
+    assert!(net > 0);
+    let cash = sui::coin::mint_for_testing<Collateral>(net + admin, fixture.ctx!());
+    let after = protected_checkpoint((remaining_base as u256) * 1_000_000_000, LOT_SIZE, 0, 0, 0);
+    let cash = vault.complete_redemption_for_testing(
+        shares, cash, net, admin, fee, reserve_fee, after, fixture.ctx!(),
+    );
+    assert_eq!(cash.value(), net);
+    assert_eq!(vault.total_share_supply(), vault.locked_shares() + 1);
+    vault.state().assert_active();
+
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS);
+    vault.state().assert_active();
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, after, REFERENCE_AT_MS + 172_800_000);
+    vault.state().assert_unwinding();
+
+    destroy(cash);
     destroy(dust);
-    destroy(shares);
     destroy(vault);
     fixture.end();
 }
