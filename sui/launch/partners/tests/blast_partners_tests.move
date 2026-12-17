@@ -1640,8 +1640,8 @@ fun register_confirmed(self: &mut Fixture, recipient: address, share_bps: u64): 
 
 /// Confirms the nominated cap in a transaction `sender` signs.
 fun confirm_as(self: &Fixture, partner: &mut Partner, cap: &PartnerCap, sender: address) {
-    let ctx = tx_context::new_from_hint(sender, 0, 0, 0, 0);
-    partner.confirm_cap(cap, &self.clock, &ctx);
+    let mut ctx = tx_context::new_from_hint(sender, 0, 0, 0, 0);
+    partner.confirm_cap(cap, &self.clock, &mut ctx);
     destroy(ctx);
 }
 

@@ -209,6 +209,7 @@ public fun cancel_share(self: &mut Partner, _: &AdminWitness<PartnerAdmin>) {
 
 /// `nominate_cap` for a company that holds the new cap at the address the partner is paid at now.
 /// The delay starts when the holder confirms, not here.
+#[allow(lint(unused_object_with_fields))]
 public fun schedule_cap(
     self: &mut Partner,
     admin: &AdminWitness<PartnerAdmin>,
@@ -253,7 +254,7 @@ public fun confirm_cap(
     self: &mut Partner,
     cap: &PartnerCap,
     clock: &Clock,
-    ctx: &TxContext,
+    ctx: &mut TxContext,
 ) {
     let nomination = self.cap_nomination();
     assert!(nomination.is_some(), blast_partners::errors::no_cap_nomination!());

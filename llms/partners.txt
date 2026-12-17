@@ -866,7 +866,7 @@ public fun nominate_cap(
 /// which proves that it exists and that the holder controls it. A partner's first cap manages it
 /// at once. A replacement is proposed here, and anyone may apply it with `apply_cap` after the
 /// fixed delay.
-public fun confirm_cap(self: &mut Partner, cap: &PartnerCap, clock: &Clock, ctx: &TxContext)
+public fun confirm_cap(self: &mut Partner, cap: &PartnerCap, clock: &Clock, ctx: &mut TxContext)
 
 /// Applies the confirmed managing cap once its delay has elapsed. Anyone may call.
 public fun apply_cap(self: &mut Partner, clock: &Clock)
