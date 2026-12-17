@@ -90,7 +90,7 @@ fun an_object_redeems_a_credit_sent_to_its_address() {
     let mut safe = scenario.take_shared<Safe>();
     let list = scenario.take_shared<DenyList>();
     let credit = test_scenario::most_recent_receiving_ticket<PayoutCredit<CREDIT_TESTS>>(&safe_id);
-    let coin = safe.id.receive_credit(credit, &list, scenario.ctx());
+    let coin = safe.id.receive_credit(vector[credit], &list, scenario.ctx());
 
     assert_eq!(coin.value(), 11);
     destroy(coin);
@@ -99,6 +99,59 @@ fun an_object_redeems_a_credit_sent_to_its_address() {
 
     scenario.next_tx(@0xA);
     assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<CREDIT_TESTS>>(safe_id.to_address()));
+
+    destroy(cap);
+    scenario.end();
+}
+
+#[test]
+fun an_object_redeems_many_credits_as_one_coin() {
+    let (mut scenario, cap, safe_id) = setup_safe();
+    let safe_address = safe_id.to_address();
+    partners::credit(balance::create_for_testing<CREDIT_TESTS>(13), safe_address, scenario.ctx());
+    partners::credit(balance::create_for_testing<CREDIT_TESTS>(17), safe_address, scenario.ctx());
+    partners::credit(balance::create_for_testing<CREDIT_TESTS>(19), safe_address, scenario.ctx());
+
+    scenario.next_tx(@0xA);
+    let mut safe = scenario.take_shared<Safe>();
+    let list = scenario.take_shared<DenyList>();
+    let credit_ids = test_scenario::ids_for_address<PayoutCredit<CREDIT_TESTS>>(safe_address);
+    assert_eq!(credit_ids.length(), 4);
+
+    let credits = credit_ids.map!(
+        |id| test_scenario::receiving_ticket_by_id<PayoutCredit<CREDIT_TESTS>>(id),
+    );
+    let coin = safe.id.receive_credit(credits, &list, scenario.ctx());
+
+    assert_eq!(coin.value(), 11 + 13 + 17 + 19);
+    destroy(coin);
+    test_scenario::return_shared(list);
+    test_scenario::return_shared(safe);
+
+    scenario.next_tx(@0xA);
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<CREDIT_TESTS>>(safe_address));
+
+    destroy(cap);
+    scenario.end();
+}
+
+#[test]
+fun receiving_no_credits_returns_a_zero_coin() {
+    let (mut scenario, cap, safe_id) = setup_safe();
+
+    let mut safe = scenario.take_shared<Safe>();
+    let list = scenario.take_shared<DenyList>();
+    let coin: Coin<CREDIT_TESTS> = safe.id.receive_credit(vector[], &list, scenario.ctx());
+
+    assert_eq!(coin.value(), 0);
+    coin.destroy_zero();
+    test_scenario::return_shared(list);
+    test_scenario::return_shared(safe);
+
+    scenario.next_tx(@0xA);
+    assert!(
+        test_scenario::has_most_recent_for_address<PayoutCredit<CREDIT_TESTS>>(safe_id.to_address()),
+    );
 
     destroy(cap);
     scenario.end();
@@ -114,7 +167,7 @@ fun a_restricted_sender_does_not_block_the_object_it_acts_for() {
     let mut safe = scenario.take_shared<Safe>();
     let list = scenario.take_shared<DenyList>();
     let credit = test_scenario::most_recent_receiving_ticket<PayoutCredit<CREDIT_TESTS>>(&safe_id);
-    let coin = safe.id.receive_credit(credit, &list, scenario.ctx());
+    let coin = safe.id.receive_credit(vector[credit], &list, scenario.ctx());
 
     assert_eq!(coin.value(), 11);
     destroy(coin);
@@ -183,7 +236,7 @@ fun receive_into_abort(mut scenario: Scenario, safe_id: ID) {
     let list = scenario.take_shared<DenyList>();
     let credit = test_scenario::most_recent_receiving_ticket<PayoutCredit<CREDIT_TESTS>>(&safe_id);
 
-    destroy(safe.id.receive_credit(credit, &list, scenario.ctx()));
+    destroy(safe.id.receive_credit(vector[credit], &list, scenario.ctx()));
     abort
 }
 

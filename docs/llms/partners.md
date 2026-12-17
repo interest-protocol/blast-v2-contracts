@@ -212,9 +212,10 @@ payout to an object without that module is lost.
   owned `PayoutCredit`, the shared Sui `DenyList` at `0x403`, and the context. It
   returns the whole `Coin`; use or transfer it in the same PTB.
 - **An object:** its module calls
-  `blast_partners::blast_partners::receive_credit` with its own `&mut UID`, the
-  credit as a `Receiving` argument, and the `DenyList`, and gets the `Coin` back.
-  That module decides who may trigger it and where the coin goes.
+  `blast_partners::blast_partners::receive_credit` with its own `&mut UID`, a
+  `vector<Receiving<PayoutCredit<Asset>>>`, and the `DenyList`. One call redeems
+  every credit in the vector and returns their sum as one `Coin`; an empty vector
+  returns a zero coin. That module decides who may trigger it and where the coin goes.
 
 Both abort while the owner is denied the asset or its issuer has paused it; for an
 object, the owner checked is the object's address. The credit stays and can be
