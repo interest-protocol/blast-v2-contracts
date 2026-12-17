@@ -37,11 +37,9 @@ values that carry a sale to its venue and prove ownership to its vault, and the
 upgradeable `blast_vault` holds every migrated sale's LP custody, fee split,
 Blast share, partner hold, and holder rewards. The upgradeable `blast_migrators`
 holds the Cetus and Bluefin venues for both products. Each product keeps its own
-venue allowlist, Quote allowlist, and partner list. The seven-package posture
-recorded by ADR 0137 is
-`blast_admin`, `blast_partners` and `blast_core` immutable; `blast_fun`,
-`blast_presale`, `blast_vault` and `blast_migrators` upgradeable (ADR 0137,
-amended 2026-11-05).
+venue allowlist, Quote allowlist, and partner list. All seven packages are
+compatible-upgradeable today. ADR 0137 (amended 2026-11-05) targets
+`blast_admin`, `blast_partners` and `blast_core` for immutability.
 
 The canonical November deployment defers those terminal actions until final
 audit. The shared UpgradeCap manager holds the admin, partners and core
@@ -415,8 +413,9 @@ Initial-margin settings must satisfy the live venue floor and core's conditional
 conservative cushion; later recovery is never gated by that issuance budget.
 
 Partner share and cap terms are keyed `blast_admin::delayed` values with a fixed
-seven-day notice. PartnerAdmin schedules or cancels; anyone applies a ready
-proposal. Payments and recipient checks read applied values, so product payout
+seven-day notice. PartnerAdmin schedules a share; it only nominates a cap, which
+the named holder must confirm. PartnerAdmin cancels either; anyone applies a ready
+one. Payments and recipient checks read applied values, so product payout
 calls take no Clock for the partner. See ADR 0095.
 
 ## Utility source ownership

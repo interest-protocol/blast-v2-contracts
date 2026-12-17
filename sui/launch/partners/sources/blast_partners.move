@@ -5,9 +5,11 @@
 #[allow(lint(abort_without_constant))]
 /// Blast partner codes, shared by every Blast product.
 ///
-/// A partner is one deal: it is paid a share of the fee Blast charges on every
-/// trade that names it, in the same transaction. A company holds one
-/// `PartnerCap` for all its deals, each a separate partner with its own share.
+/// A partner is one deal: it is paid a share of the fees Blast charges on the flow
+/// that names it, when the product settles them. Boosts settles in each trade's
+/// transaction. Launches, presales and vaults hold their fees until anyone calls their
+/// payout. A company holds one `PartnerCap` for all its deals, each a separate partner
+/// with its own share.
 /// Blast's partner administrator registers partners, proposes each one's share, and
 /// nominates the cap that manages each one; the cap's holder sets where each of its
 /// partners is paid. A nominated cap manages nothing until the holder Blast named
@@ -17,11 +19,12 @@
 /// The initial share applies at registration and the first cap once confirmed. A later
 /// share or cap applies only when someone applies it, no sooner than
 /// `PARTNER_CHANGE_DELAY_MS` after it was proposed or confirmed. That delay is fixed:
-/// this module never changes it. Changes reprice all unsettled fees across products.
+/// this module never changes it. An applied share reprices every unsettled fee across
+/// products, including fees earned under the previous share.
 /// The recipient the cap holder sets applies at once to future settlements.
 ///
-/// Products call `pay` with Blast's own fee on a trade. `pay` emits
-/// `PartnerPaid` for what the partner received; the product records the trade
+/// Products call `pay` or `credit_partner` with Blast's own fee. Both emit
+/// `PartnerPaid` for what the partner received; the product records the settlement
 /// and the amount in its own event. Share and cap lifecycle events come from
 /// `blast_admin::delayed`, keyed by `ShareKey` and `CapKey` and owned by the partner.
 ///
@@ -119,8 +122,8 @@ public fun receive_credit<Asset>(
     transfer::receive(parent, receiving).redeem(owner, deny_list, ctx)
 }
 
-/// Credits the partner at settlement. Changes reprice all outstanding balances.
-/// Floor each payout separately, leaving fractional dust with Blast.
+/// `pay` for an asset whose issuer may deny the recipient: sends the share as a `PayoutCredit`
+/// instead of a coin, under the same rounding and the same applied share.
 public fun credit_partner<Asset>(self: &Partner, fee: &mut Balance<Asset>, ctx: &mut TxContext): u64 {
     let amount = fee.value().mul_div(self.share_bps.value(), BASIS_POINTS);
 
@@ -304,10 +307,15 @@ public fun destroy_cap(cap: PartnerCap) {
     id.delete();
 }
 
-/// Transfers the partner its applied share of `fee` (Blast's fee on one trade) as a
-/// coin, rounded down so Blast keeps the remainder, emits `PartnerPaid`, and returns
-/// the amount sent. Nothing is sent or emitted while the share is zero. `fee`
-/// keeps the rest. Anyone calling it pays the partner from their own balance.
+/// Transfers the partner its applied share of `fee` (the Blast fee being settled) as a
+/// coin, emits `PartnerPaid`, and returns the amount sent. Nothing is sent or emitted while
+/// the share is zero. `fee` keeps the rest. Anyone calling it pays the partner from their
+/// own balance.
+///
+/// Each call rounds down on the balance it is given, and the remainder stays with Blast. A
+/// fee settled in several calls can therefore pay less than the same fee settled in one, by
+/// under one atomic unit per extra call and asset. This is the intended rule: a partner is owed
+/// the sum of the rounded payouts, not the rounded share of the total.
 public fun pay<T>(self: &Partner, fee: &mut Balance<T>, ctx: &mut TxContext): u64 {
     let amount = fee.value().mul_div(self.share_bps.value(), BASIS_POINTS);
 

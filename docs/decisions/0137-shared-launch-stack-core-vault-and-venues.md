@@ -276,7 +276,9 @@ vault terms. The owner asked on 2026-11-04 for one way to do each thing before t
 
 ### Decision
 
-**Seven packages.** `blast_admin`, `blast_partners` and `blast_core` are published immutable.
+**Seven packages.** `blast_admin`, `blast_partners` and `blast_core` were meant to be published
+immutable. They are published compatible-upgradeable, each UpgradeCap under the shared manager's
+48-hour notice, and immutability is deferred (`deployments/README.md`).
 `blast_fun` (launchpad), `blast_presale`, `blast_vault` and `blast_migrators` are
 compatible-upgradeable. The per-coin templates and the one-off vendors sit outside the seven and
 depend inward. Every boundary of the 2026-11-04 package review stays: everything in one package
