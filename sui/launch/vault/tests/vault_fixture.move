@@ -335,6 +335,7 @@ public fun burn_buyback(
 public fun change_treasury(self: &mut VaultFixture, destination: address) {
     let delay_ms = 48 * 60 * 60 * 1_000;
     let treasury_admin: AdminWitness<TreasuryAdmin> = blast_acl::witness_for_testing();
+    self.treasury.accept_destination_for_testing(destination);
     self.treasury.schedule_destination(&treasury_admin, destination, delay_ms, &self.clock);
     self.clock.increment_for_testing(delay_ms);
     self.treasury.apply_destination(&self.clock);

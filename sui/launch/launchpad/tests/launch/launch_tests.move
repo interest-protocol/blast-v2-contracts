@@ -5347,6 +5347,7 @@ fun launch_has_coin<T>(_: &LaunchFixture, owner: address): bool {
 /// administrator would, advancing the fixture clock past its delay.
 fun launch_rotate_treasury(self: &mut LaunchFixture, destination: address) {
     let now_ms = self.clock.timestamp_ms();
+    self.treasury.accept_destination_for_testing(destination);
     self
         .treasury
         .schedule_destination(&treasury_admin(), destination, TREASURY_DELAY_MS, &self.clock);
