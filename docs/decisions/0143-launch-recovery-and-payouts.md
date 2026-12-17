@@ -1,0 +1,128 @@
+# 0143 Launch recovery, recipient consent and Quote payouts
+
+- Status: proposed
+- Date: 2026-12-12
+
+## Context
+
+The launched venue can become unavailable after graduation. A regulated Quote transfer
+can also fail for a single recipient. Separately, a package pause can outlast the time
+a funded presale has left for migration. The existing shared version exposes the current
+mask without a history of pauses.
+
+## Decision
+
+- Keep the unsold curve balance in the migrated launch. Settle the separately accrued
+  sell burn. Preserve the allocation plan's LP balances.
+- Require the named replacement to accept each delayed creator-cap reassignment.
+  Keep the original authenticated claim for an unissued sibling. A partial claim
+  can never overwrite the new live ID.
+- Allow VenueAdmin to nominate a different admitted venue on a graduated launch.
+  A fixed 48-hour notice restarts on replacement. CancelAdmin can veto. Recheck
+  admission at execution and require redemption in the same transaction. The usual
+  route remains available. The notice and its application use the existing generic
+  delayed action events. An unprepared Bluefin recovery uses spacing 60 and rate
+  3,000. Cetus still needs a reservation, which only the creation transaction can make,
+  so a nomination takes the venue's own statement that it is ready for the coin. A venue
+  that can never take the launch is refused before the notice instead of after it.
+  Readiness is true when stated and does not bind the venue later.
+- Require ListingAdmin to present the matching currency object to add a presale
+  Quote. Keep the existing setter for delisting. Existing entries require review.
+- Record a typed pair marker alongside each new venue tier. Until the product
+  consumes the seal, its holder can request the same ticket again. Repeat the
+  venue checks and reuse the original reservation. Never infer a pair from
+  legacy tier data alone.
+- Refuse a symbol over 32 bytes before money is at stake: the Meme's when Bluefin prepares
+  it and when a launch is finalized, the Quote's when a product admits it. At migration cut
+  a longer symbol to 32 bytes and never abort on it, because a legacy currency's symbol can
+  change after admission. Omit both icons and surrender management to the zero address
+  before opening a position.
+- Collect a venue's reward emissions for every position the vault holds and divide them over
+  the vault's fee split. Blast takes no share of them. The vault can compound, burn and
+  distribute only the pair, so of a third token the address routes take their parts and the
+  owner takes the rest.
+- Check at preparation that Cetus allows both coins. Its pool list cannot be asked whether a
+  pool exists without aborting when there is none, so that one refusal shows only at migration.
+- Issue key-only credits for outright Quote allocated in multi-party transactions.
+  Only the owner can redeem a credit. Check the signer against the Sui deny list
+  and global pauses before returning a coin to the transaction. Include both
+  current and next epoch restrictions and the legacy list. SUI in the Quote leg
+  follows the same rule. Other coin legs and vesting keep their own settlement.
+  Claims and indexers must distinguish allocation from successful withdrawal.
+  Partner terms at payment apply to all accrued balances. Floor each payment
+  separately and retain the remainder for Blast.
+- Require a permissionless notice at or after the original LP deadline while
+  migration is unpaused. Allow cancellation after an hour if unpaused. After
+  24 hours anyone can cancel even without notice or during a pause. Only a full
+  hour of open migration counts: reopening migration records the time on the
+  `CreationPolicy`, and a notice older than that no longer stands. The shared
+  version keeps no history of pauses, so the presale's own reopening call is the
+  only one that clears the migration bit. `cancel_unlaunched` cannot read that
+  record through its published signature, so it keeps only the unconditional exit.
+- Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
+  for already funded rounds.
+- Keep the existing ACL and upgrade manager. Verify recipients before sending
+  either cap. The root can revoke a misplaced `AdminCap` by ID and grant a new
+  one. The immutable manager has no replacement path for a lost `ManagerCap`.
+  Keep it in multisig custody.
+
+- Require a new treasury destination to accept by signing before it can be scheduled. Core has no
+  version gate, so the check sits at scheduling and not at the open `apply_destination`, where a
+  caller of the first release's bytecode could skip it.
+- Keep the partner share that applies at settlement as the product. A share change re-prices every
+  unpaid fee, and either side may settle the open ledgers first.
+- Bind a Merkle root to what it must match before storing it. Core proves a leaf count from the last
+  leaf. A holder-reward round commits a Merkle-sum tree, so its last leaf also proves the Meme and
+  Quote it allocates, which must equal the funded budget. Rounds the first release published keep
+  their own proofs until they close. A round it left scheduled must be scheduled again.
+- Keep vault venues and issuers on separate lists. One VenueAdmin call moves the two products off the
+  first release's single list, without a new notice because both already waited one. Until that call
+  the single list answers both checks, so no migration waits for an operator.
+
+- Let anyone retire a cancelled presale's token supply: burned when burn-only, sent to `@0x0` when
+  fixed. Returning shares to their configured recipients would put tokens of a failed sale, which
+  has no pool, into circulation.
+- Hold a listed wallet to no minimum on its own route in every phase, as the raise check already
+  assumes.
+- State no LP-fee terms on a sale whose venue creates no vault. `VenueAdmin` marks such a venue; its
+  sales take no fee split and no partner and no Blast LP-fee rate.
+
+## Alternatives considered
+
+A refund of curve purchases would need a new accounting policy for secondary buyers.
+An unlimited pause extension could prevent presale refunds. Storing only a per-sale
+pause observation would miss unobserved pauses. The presale records each reopening instead,
+and the notice applies even to an ordinary funded sale. Returning a coin lets an eligible owner merge or spend it in the same
+transaction. Checking eligibility before release prevents a restricted signer
+from using a later command to redirect the payment.
+
+## Consequences
+
+The fallback expands venue governance. Only admit witnesses trusted to handle both
+the hand-off and vault position. Continue vetting Quote currencies, symbol lengths and
+signing addresses before creation. Previously issued caps, already migrated pools and
+immutable vesting schedules cannot be repaired by these changes. New credit recipients
+need to submit a withdrawal transaction. Review object count and gas at maximum fan-out.
+
+## Verification
+
+Run the Move suites and source boundaries, the normalized
+ABI verifier and the PTB suites. Before release, test the following premises on a fork.
+
+- **Regulated withdrawal.** Allocate a regulated Quote to two addresses, restrict one
+  and confirm that the other can redeem. Confirm a rejected withdrawal preserves its
+  original credit and no alternate address can redeem it.
+- **Venue execution.** Check the manager field after creation against the Bluefin
+  source below. Collect fees, test the fallback tier on a launch with no Bluefin record,
+  and verify a failed replacement leaves the first route and notice intact.
+- **Upgrade compatibility.** Rehearse native upgrades using the live lineage and
+  recorded dependencies. Verify current version, pause state, custody and client
+  withdrawal support before release.
+
+## Sources
+
+| Ref | Revision and path |
+| --- | --- |
+| Review base | `226a2d4808c8f2ad3f745bc48612af7af1885666` in `sui/launch` and `sui/governance` |
+| Bluefin manager | [pool.move at cd7e167c91f92a06e996640239d9afafb9dd6d0d](https://github.com/fireflyprotocol/bluefin-spot-contracts-public/blob/cd7e167c91f92a06e996640239d9afafb9dd6d0d/sources/pool.move#L1092-L1110) |
+| Cetus | [CLMM at 14d0ab67a978d8213e6d5e93163f3dabd047b87c](https://github.com/CetusProtocol/cetus-contracts/tree/14d0ab67a978d8213e6d5e93163f3dabd047b87c/packages/cetus_clmm) and the [mainnet ABI pins](../../sui/launch/migrators/DEPENDENCIES.md) |

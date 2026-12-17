@@ -15,10 +15,11 @@ publication and passes to every sealed call, and `launch_config::unpause`
 releases pause bits once every launchpad notice is guarded. Blast's fees go to `blast_core::blast_treasury::Treasury` through the
 core protocol-fee ledger each launch holds.
 
-A governed upgrade is one transaction: authorize the digest, run the native
-Upgrade command, then call `blast_admin::package_admin::commit_upgrade_and_advance`,
-which commits the receipt to the same sealed cap and advances the operational
-version. There is no separate activation step.
+A governed upgrade is two transactions. The first authorizes the digest, runs the
+native Upgrade command and calls `blast_admin::package_admin::commit_upgrade`,
+which commits the receipt to the same sealed cap. In the second, the new package's
+`blast_fun::activate_upgrade` advances the operational version with its own
+compiled one, so a wrong build leaves the old version serving.
 
 Use these sources instead of a duplicated module inventory:
 

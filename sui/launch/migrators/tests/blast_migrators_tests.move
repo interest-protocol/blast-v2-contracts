@@ -24,8 +24,8 @@ fun wrapping_the_publication_shares_an_unpaused_version_without_pause_bits() {
     let version = scenario.take_shared<PackageVersion<BLAST_MIGRATORS>>();
     assert_eq!(version.valid_pause_bits_for_testing(), 0);
     assert_eq!(version.paused_for_testing(), 0);
-    assert_eq!(version.version_for_testing(), constants::version!());
-    version.assert_current(constants::version!());
+    assert_eq!(version.version_for_testing(), 1);
+    version.assert_current(1);
     test_scenario::return_shared(version);
     scenario.end();
 }
@@ -48,16 +48,57 @@ fun the_publication_rejects_another_packages_upgrade_cap() {
     abort
 }
 
+#[test]
+/// The new bytecode takes over from the version before its own.
+fun the_migrators_activates_its_own_next_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = migrators_package::version_for_testing(ctx);
+    let package_admin = migrators_package::package_admin_for_testing(ctx);
+    version.set_version_for_testing(constants::version!() - 1);
+
+    migrators_package::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    version.assert_current(constants::version!());
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::ENotNextVersion,
+    location = blast_admin::package_version,
+)]
+/// Bytecode that kept the live version cannot take over.
+fun the_migrators_cannot_activate_the_live_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = migrators_package::version_for_testing(ctx);
+    let package_admin = migrators_package::package_admin_for_testing(ctx);
+
+    migrators_package::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    abort
+}
+
+// === Test Helpers ===
+
+fun upgrade_admin(): AdminWitness<UpgradeAdmin<BLAST_MIGRATORS>> {
+    blast_acl::witness_for_testing()
+}
+
 // === Constants ===
 
 const PUBLISHER: address = @0xB1A57;
 
 // === Imports ===
 
-use blast_admin::{package_admin, package_version::{PackageVersion, Publication}};
+use blast_admin::{
+    blast_acl::{Self, AdminWitness},
+    package_admin::{Self, UpgradeAdmin},
+    package_version::{PackageVersion, Publication}
+};
 
 use blast_migrators::{blast_migrators::{Self as migrators_package, BLAST_MIGRATORS}, constants};
 
-use std::unit_test::assert_eq;
+use std::unit_test::{assert_eq, destroy};
 
 use sui::{package, test_scenario};

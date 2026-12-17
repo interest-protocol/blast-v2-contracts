@@ -33,6 +33,37 @@ fun init(otw: BLAST_FUN, ctx: &mut TxContext) {
         .keep(ctx);
 }
 
+// === Public Functions ===
+
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &PackageAdmin<BLAST_FUN>,
+    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>,
+    package_version: &mut PackageVersion<BLAST_FUN>,
+) {
+    package_admin.activate_upgrade(
+        upgrade_admin,
+        package_witness(),
+        package_version,
+        constants::version!(),
+    );
+}
+
+/// Ends the launchpad's upgrades once its scheduled immutability action is ready. It runs only on
+/// the live version; the generic administration then checks the package witness, consumes the action
+/// and destroys the upgrade capability.
+public fun make_immutable(
+    package_admin: &mut PackageAdmin<BLAST_FUN>,
+    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    clock: &Clock,
+) {
+    package_version.assert_current(constants::version!());
+
+    package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);
+}
+
 // === Package Functions ===
 
 /// The package witness, for the launchpad's own sealing and release calls.
@@ -86,8 +117,14 @@ public fun clear_pause_bits_for_testing(
 // === Imports ===
 
 #[test_only]
-use blast_admin::package_admin::{Self, PackageAdmin, UnpauseAdmin};
+use blast_admin::package_admin::{Self, UnpauseAdmin};
 
-use blast_admin::package_version::{Self, PackageVersion};
+use blast_admin::{
+    blast_acl::AdminWitness,
+    package_admin::{PackageAdmin, UpgradeAdmin},
+    package_version::{Self, PackageVersion}
+};
 
 use blast_fun::constants;
+
+use sui::clock::Clock;

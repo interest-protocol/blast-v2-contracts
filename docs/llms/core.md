@@ -9,6 +9,19 @@ venue and prove a sale's ownership to its vault. It holds no user funds of its o
 vaults embed its values and call it; integrators read its events and build PTBs that pass its
 values between product and venue calls.
 
+### Withdrawing Quote
+
+Outright project allocations, opening-round refunds, vault address routes and treasury
+and partner Quote legs use `blast_partners::blast_partners::PayoutCredit<Quote>`. This
+also applies to SUI used as Quote. Zero amounts create nothing. Each key-only object
+contains its own balance. Its owner passes the object by value and the shared Sui
+`DenyList` by immutable reference to `blast_partners::blast_partners::withdraw_credit<Quote>`.
+The function checks the signer against the legacy list, current and next epoch restrictions
+and both global pause settings. A restriction aborts the withdrawal and preserves the credit.
+On success it consumes the credit and returns a `Coin<Quote>`. Use, merge or transfer
+that coin in the same PTB. Use a recipient account that can sign. A payment event records allocation. Verify the originating
+product and transaction since anyone can issue a credit from their own balance.
+
 ### Units and payouts
 
 - `blast_core::bps::Bps` is a rate from 0 to 10,000 basis points; `blast_core::bps::new` aborts
@@ -24,7 +37,9 @@ values between product and venue calls.
   `blast_core::constants::max_vesting_duration_ms` (2^63 ms). All four are public compile-time
   macros.
 - A `payout::Recipient`, built with `payout::recipient`, is a nonzero destination address and
-  optional `payout::VestingTerms` (from `payout::vesting_terms`); the zero address aborts.
+  optional `payout::VestingTerms` (from `payout::vesting_terms`); the zero address aborts. Name an
+  account that can sign: an outright Quote payout arrives as a `PayoutCredit` its owner must
+  withdraw, and the chain cannot tell an account from an object address.
   `payout::pay_or_vest` pays an amount to a recipient as a coin or, when it vests, locks the amount
   in an irrevocable, shared `blast_fun_linear_vesting::Vesting` schedule that starts at the payout
   and returns its ID. A zero amount sends and locks nothing. Each product keeps its own recipient
@@ -36,7 +51,9 @@ values between product and venue calls.
 
 `fee_split::FeeSplit` is a list of up to 20 routes summing to 10,000. Each route has a positive
 share and a `fee_split::Destination`: an address, the vault's owner, auto-LP, holder rewards, or
-burn. No address and no special kind appears twice. `fee_split::apportion` divides one collection
+burn. An address route must name an account that can sign, because its Quote arrives as a
+`PayoutCredit`; `fee_split::address_destination` rejects only the zero address. No address and no
+special kind appears twice. `fee_split::apportion` divides one collection
 across the routes in order.
 
 ### Protocol fees, partners, and the treasury
@@ -50,15 +67,29 @@ owner authority.
 `protocol_fees::take_cut` moves Blast's rounded-up cut of a fee into it. A ledger is bound at
 creation to the partner its sale named, or to none. `protocol_fees::pay` pays everything to the
 treasury and aborts when a partner is bound; `protocol_fees::pay_with_partner` first pays that
-partner its cut of each asset through `blast_partners::blast_partners::pay`, then the treasury the
-rest. Both emit `blast_core_events::ProtocolFeesPaid`; an empty ledger sends and emits nothing. Products expose these payouts as calls anyone
+partner its cut of each asset, then the treasury the rest. Both emit `blast_core_events::ProtocolFeesPaid`; an empty ledger sends and emits nothing. Products expose these payouts as calls anyone
 may make. `protocol_fees::balances`, `protocol_fees::package_witness`, `protocol_fees::origin`, and
 `protocol_fees::partner_id` read a ledger. `protocol_fees::destroy` deletes one that holds nothing
 and aborts while any fee is held, so it must be paid out first.
 
-`blast_treasury::Treasury` is a shared singleton holding the address Blast's fees go to. A Blast
-admin with `blast_domain::TreasuryAdmin` schedules a new address with
-`blast_treasury::schedule_destination`; anyone applies it with `blast_treasury::apply_destination`
+A partner is paid when a ledger settles, never inside each trade or collection. Settlement applies
+the partner share in force at that moment to the ledger's whole balance, and the ledger records no
+rate. A share change therefore re-prices every fee not yet paid, including fees earned under the
+earlier share: with 100 SUI unpaid, a share that rises from 20% to 50% before anyone settles pays
+the partner 50 SUI, and one that falls from 50% to 20% pays it 20 SUI. Blast's own rate is
+different: it is fixed when each fee accrues. Share changes are announced seven days ahead, and
+settling is open to anyone, so a partner or Blast that wants the current share settles each ledger
+before the change applies.
+
+`blast_treasury::Treasury` is a shared singleton holding the address Blast's fees go to. A new
+address first signs `blast_treasury::accept_destination` (*anyone*, for its own address), which
+emits `blast_core_events::TreasuryDestinationAccepted` and by itself changes nothing;
+`blast_treasury::is_destination_accepted` reads it. A Blast
+admin with `blast_domain::TreasuryAdmin` then schedules that address with
+`blast_treasury::schedule_destination`, which consumes the acceptance and aborts with
+`blast_core::errors::EDestinationNotAccepted` (code 15) without one. Only a change that keeps the
+current address, such as a new notice, needs no acceptance. The destination must be an account that
+can sign, because Quote fees arrive as a `PayoutCredit` its owner withdraws. Anyone applies it with `blast_treasury::apply_destination`
 once its notice has passed (48 hours from publication); a Blast admin with
 `blast_domain::CancelAdmin` cancels it with `blast_treasury::cancel_destination`. Read the current
 address with `blast_treasury::destination`, the notice the next change waits with
@@ -135,10 +166,15 @@ read an admission.
 seeds a migrated pool at, from the migration's atomic Meme and Quote amounts:
 `floor(sqrt(B / A) * 2^64)`, where B / A is Quote / Meme when Meme is coin A and Meme / Quote
 otherwise. Display decimals never enter it, and the divisor amount must be positive.
-`migration::is_seedable_price` says whether both venues can seed a full-range pool at that price:
-it must lie within half of their shared sqrt-price range (from 2 x 4,295,048,016 to
-79,226,673,515,401,279,992,447,579,055 / 2). A product uses it to refuse a sale that could never
-migrate. Both are pure reads anyone may call.
+`migration::is_seedable_price` says whether a sqrt price can seed a full-range pool: strictly above
+2 × 4,295,048,016 and at most `floor(2^128 / (2 × 4,295,048,016 + 1))`, which is
+39,613,336,755,921,976,950,891,976,999. That upper bound is below half the venue maximum
+(79,226,673,515,401,279,992,447,579,055 / 2). Presale and launch check only the Meme-as-coin-A
+order. `migrate` does not repeat the check; it prices the pool in the venue's coin order. For
+every positive amount pair the other order is on the same side of these bounds. 1 Meme atom
+against 4,611,512,677,774,425,882 Quote atoms is still under half the maximum in one order and
+exactly twice the minimum in the other, so both orders are refused. A product uses the check to
+refuse a sale that is outside this range in either coin order. Both are pure reads anyone may call.
 
 ### Merkle proofs
 
@@ -147,6 +183,13 @@ as `blake2b256(0x00 || domain || payload)` with `blast_core::merkle::leaf`, wher
 purpose names its own domain string; internal nodes hash as `blake2b256(0x01 || left || right)`;
 an odd node at any level is its own sibling. Malformed roots, digests, or siblings,
 an empty tree, an index outside it, or a proof of the wrong depth return false instead of aborting.
+
+`blast_core::merkle::commits_to_width` proves that a root has exactly a claimed number of leaves.
+It takes the last leaf's digest and proof, and returns true only when that leaf really is the last
+one: at each level the last node is its own sibling when the level is odd and has a different left
+sibling when it is even. An all-zero root, or any other value that is not a tree's digest, has no
+leaf to open and never passes. A package that stores a root beside a leaf count checks this before
+it relies on the pair.
 
 ### Roles
 

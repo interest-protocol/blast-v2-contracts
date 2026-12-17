@@ -264,14 +264,16 @@ fun commit_is_rejected_after_immutability() {
 
     fixture
         .package_admin
-        .commit_upgrade_and_advance(&upgrade_admin(), &mut fixture.package_version, receipt);
+        .commit_upgrade(&upgrade_admin(), receipt);
 
     destroy(foreign_cap);
     owned.end();
 }
 
 #[test]
-fun a_compatible_upgrade_commits_and_advances_one_version_together() {
+/// The commit installs the new bytecode and leaves the old version serving; the new bytecode's own
+/// activation then moves the version by one.
+fun a_compatible_upgrade_commits_then_activates_one_version() {
     let mut owned = start();
     let fixture = &mut owned;
 
@@ -282,7 +284,10 @@ fun a_compatible_upgrade_commits_and_advances_one_version_together() {
     >(0);
     fixture
         .package_admin
-        .commit_upgrade_and_advance(&upgrade_admin(), &mut fixture.package_version, ticket.test_upgrade());
+        .commit_upgrade(&upgrade_admin(), ticket.test_upgrade());
+    assert!(event::events_by_type<VersionAdvanced<PACKAGE_MARKER>>().is_empty());
+    fixture.package_version.assert_current(1);
+    fixture.activate(2);
     let advanced = blast_admin_events::collect_one<
         VersionAdvanced<PACKAGE_MARKER>,
     >(0);
@@ -338,13 +343,11 @@ fun a_compatible_upgrade_commits_and_advances_one_version_together() {
     abort_code = errors::EVersionMismatch,
     location = blast_admin::package_version,
 )]
-fun a_committed_upgrade_disables_the_old_bytecode() {
+fun an_activated_upgrade_disables_the_old_bytecode() {
     let mut owned = start();
     let fixture = &mut owned;
-    let ticket = fixture.authorize(package_digest());
-    fixture
-        .package_admin
-        .commit_upgrade_and_advance(&upgrade_admin(), &mut fixture.package_version, ticket.test_upgrade());
+    fixture.commit();
+    fixture.activate(2);
 
     fixture.package_version.assert_current(1);
 
@@ -352,17 +355,112 @@ fun a_committed_upgrade_disables_the_old_bytecode() {
 }
 
 #[test]
-#[expected_failure(arithmetic_error, location = blast_admin::package_version)]
-/// Unreachable in practice; the whole commit aborts rather than wrap the version.
-fun commit_aborts_at_the_end_of_the_version_range() {
+#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+/// A release that forgot its version bump cannot take over; the old bytecode keeps serving.
+fun activation_rejects_bytecode_that_kept_the_live_version() {
     let mut owned = start();
     let fixture = &mut owned;
-    fixture.package_version.set_version_for_testing(std::u64::max_value!());
+    fixture.commit();
+
+    fixture.activate(1);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+fun activation_rejects_bytecode_that_skips_a_version() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+
+    fixture.activate(3);
+
+    owned.end();
+}
+
+#[test]
+/// A wrong build never closes the package: the live version serves through it and through the
+/// repair's whole notice, and the repair compiles the same next version.
+fun a_wrong_build_leaves_the_live_version_serving_until_a_repair_activates() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+    fixture.package_version.assert_current(1);
+
+    fixture.commit();
+    fixture.package_version.assert_current(1);
+    fixture.activate(2);
+
+    fixture.package_version.assert_current(2);
+    assert_eq!(fixture.package_admin.upgrade_cap_version().destroy_some(), 3);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EWrongPackageWitness, location = blast_admin::package_version)]
+/// An UpgradeAdmin alone cannot move the version with a type the package does not pin.
+fun activation_rejects_a_foreign_witness() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+
+    fixture
+        .package_admin
+        .activate_upgrade(
+            &upgrade_admin(),
+            foreign_package_marker::witness(),
+            &mut fixture.package_version,
+            2,
+        );
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+/// A committed upgrade that nobody activated cannot replace a package made immutable since.
+fun activation_is_rejected_after_immutability() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+    fixture.package_admin.make_immutable_for_testing(
+        &upgrade_admin(),
+        package_marker::package_witness(),
+        &fixture.package_version,
+        &mut fixture.ctx,
+    );
+
+    fixture.activate(2);
+
+    owned.end();
+}
+
+#[test]
+#[allow(deprecated_usage)]
+#[expected_failure(abort_code = errors::EDeprecatedFunction, location = blast_admin::package_admin)]
+fun the_deprecated_commit_always_aborts() {
+    let mut owned = start();
+    let fixture = &mut owned;
     let ticket = fixture.authorize(package_digest());
 
     fixture
         .package_admin
         .commit_upgrade_and_advance(&upgrade_admin(), &mut fixture.package_version, ticket.test_upgrade());
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(arithmetic_error, location = blast_admin::package_version)]
+/// Unreachable in practice; the activation aborts rather than wrap the version.
+fun activation_aborts_at_the_end_of_the_version_range() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.package_version.set_version_for_testing(std::u64::max_value!());
+
+    fixture.activate(0);
 
     owned.end();
 }
@@ -379,7 +477,7 @@ fun commit_rejects_a_receipt_for_another_cap() {
 
     fixture
         .package_admin
-        .commit_upgrade_and_advance(&upgrade_admin(), &mut fixture.package_version, receipt);
+        .commit_upgrade(&upgrade_admin(), receipt);
 
     destroy(foreign_cap);
     owned.end();
@@ -1203,6 +1301,25 @@ fun authorize(self: &mut AdminFixture, digest: vector<u8>): UpgradeTicket {
     self.package_admin.authorize_upgrade_for_testing(&upgrade_admin(), digest, &mut self.ctx)
 }
 
+/// Schedules, authorizes and commits one upgrade, without activating it.
+fun commit(self: &mut AdminFixture) {
+    let ticket = self.authorize(package_digest());
+
+    self.package_admin.commit_upgrade(&upgrade_admin(), ticket.test_upgrade());
+}
+
+/// Activates as package bytecode that compiles `compiled_version`.
+fun activate(self: &mut AdminFixture, compiled_version: u64) {
+    self
+        .package_admin
+        .activate_upgrade(
+            &upgrade_admin(),
+            package_marker::package_witness(),
+            &mut self.package_version,
+            compiled_version,
+        );
+}
+
 fun clear<Witness: drop>(self: &mut AdminFixture, witness: Witness, bits: u8) {
     self
         .package_admin
@@ -1280,6 +1397,7 @@ use std::{bcs, type_name, unit_test::{assert_eq, destroy}};
 use sui::{
     clock::{Self, Clock},
     display,
+    event,
     package::{Self, UpgradeTicket},
     test_scenario::{Self, Scenario}
 };

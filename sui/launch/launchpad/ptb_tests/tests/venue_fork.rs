@@ -45,8 +45,8 @@ use blast_launchpad_ptb_tests::{
         BLUEFIN, BLUEFIN_MAX_SQRT_PRICE, BLUEFIN_MIN_SQRT_PRICE, BluefinPoolCreated, BurnPosition, BurnProof,
         BurnRecord, CETUS, CETUS_MAX_SQRT_PRICE, CETUS_MIN_SQRT_PRICE, CetusAddLiquidity, CetusCollectFee,
         CetusOpenPosition, CetusPoolState, CetusPosition, CreatePool, LiquidityProvided, MintPoolCreationCap,
-        RegisterPermissionPair, USDC, UserFeeCollected, apportion, cetus_name, expected_sqrt_price, id,
-        insert_snapshot, meme_is_cetus_a, sui, tag, venue_dependencies, venue_events,
+        RegisterPermissionPair, USDC, UserFeeCollected, apportion, assert_bluefin_manager_surrendered, cetus_name,
+        expected_sqrt_price, id, insert_snapshot, meme_is_cetus_a, sui, tag, venue_dependencies, venue_events,
     },
     publish_stack, sui_dir, unique_bps,
 };
@@ -56,6 +56,7 @@ use sui_types::{
     base_types::{ObjectID, SuiAddress},
     coin_registry::{Currency, SupplyState},
     digests::TransactionDigest,
+    dynamic_field::derive_dynamic_field_id,
     effects::TransactionEffectsAPI,
     object::{MoveObject, OBJECT_START_VERSION, Object, Owner},
     programmable_transaction_builder::ProgrammableTransactionBuilder,
@@ -84,6 +85,8 @@ const MIGRATED: u8 = 3;
 /// `blast_fun::errors` codes.
 const INVALID_LAUNCH_LIFECYCLE: u64 = 12;
 const CREATOR_CAP_NOT_LIVE: u64 = 18;
+/// `blast_migrators::errors::venue_not_prepared`.
+const VENUE_NOT_PREPARED: u64 = 6;
 /// `blast_core::errors` code for a hand-off redeemed by another venue.
 const WRONG_VENUE: u64 = 8;
 /// `blast_vault::errors` codes.
@@ -126,6 +129,13 @@ const ROUND_DELAY_MS: u64 = 2 * 60 * 60 * 1_000;
 const VAULT_FEE_DELAY_MS: u64 = 172_800_000;
 /// The second round's holder Quote: the least that funds a one-unit gas reserve at the 10% cap.
 const SECOND_ROUND_QUOTE: u64 = 10;
+/// Two days of a liquidity-mining reward, and its total.
+const EMISSION_SECONDS: u64 = 172_800;
+const EMISSION_AMOUNT: u64 = 1_728_000_000_000;
+/// Original packages of Cetus's CLMM and of the linked table its ACL uses.
+const CETUS_ORIGINAL: &str = "0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb";
+const CETUS_LINKED_TABLE: &str = "0xbe21a06129308e0495431d12286127897aff07a8ade3970495a4404d97f9eaaa";
+const REWARD_MANAGER: ObjectID = address(&[0x4E, 0x01]);
 const BENEFICIARY_A: ObjectID = address(&[0xBE, 0x01]);
 const BENEFICIARY_B: ObjectID = address(&[0xBE, 0x02]);
 
@@ -252,6 +262,171 @@ fn cetus_pool_cannot_be_pre_created_before_prepare() -> Result<()> {
     w.report(format!("launch, graduate, migrate: migration created pool {}", migration.pool));
 
     w.print_report();
+    Ok(())
+}
+
+/// A discarded ticket must not strand the unique Cetus reservation.
+#[test]
+fn cetus_recovers_a_discarded_ticket_only_at_the_reserved_tier() -> Result<()> {
+    let mut w = World::new(Case::CetusMemeA)?;
+    let ticket = w.publish_ticket()?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let version = w.shared(&mut b, w.migrators_version, false)?;
+    let venue_config = w.shared(&mut b, w.venue_config, true)?;
+    let config = w.shared(&mut b, w.config, false)?;
+    let cetus_config = w.shared(&mut b, w.venue("cetus_global_config"), false)?;
+    let pools = w.shared(&mut b, w.venue("cetus_pools"), true)?;
+    let sealed = b.obj(w.h.owned(ticket.sealed_treasury_cap))?;
+    let witness = tag(&format!("{}::cetus::Venue", w.migrators));
+    let admission = call(&mut b, w.blast, "launch_config", "venue_admission", vec![witness], vec![config]);
+    let spacing = b.pure(w.cetus_tier.0)?;
+    let pair = vec![ticket.meme.clone(), w.quote()];
+    let prepared = call(&mut b, w.migrators, "cetus", "prepare", pair.clone(),
+        vec![version, venue_config, cetus_config, pools, sealed, admission, spacing]);
+    call(&mut b, w.core, "migration", "redeem_ticket", pair, vec![prepared]);
+    let first = w.h.execute(b.finish())?;
+    first.assert_success();
+    ensure!(w.events::<CetusPoolReserved>(&first, "CetusPoolReserved").len() == 1);
+
+    let split = initial_split();
+    let changed = w.create_launch_pt(&ticket, &split, (CETUS_UNADMITTED_SPACING, 0))?;
+    let watched = [
+        ticket.ticket, ticket.sealed_treasury_cap, ticket.currency, w.venue_config, w.venue("cetus_pools"),
+    ];
+    let expected = Expected::Abort { package: w.migrators, module: "cetus", code: INVALID_TIER };
+    w.h.assert_rolled_back(changed, expected, &watched, &[w.h.sender])?;
+
+    let retry = w.create_launch_pt(&ticket, &split, w.cetus_tier)?;
+    let created = w.h.execute(retry)?;
+    created.assert_success();
+    ensure!(created.created(&w.h, "launch", "Launch").len() == 1);
+    ensure!(created.consumed(ticket.sealed_treasury_cap));
+    ensure!(w.events::<CetusPoolReserved>(&created, "CetusPoolReserved").is_empty());
+    ensure!(venue_events::<MintPoolCreationCap>(&created, "factory", "MintPoolCreationCap").is_empty());
+    Ok(())
+}
+
+/// Only the reservation that `prepare` makes readies a coin on Cetus, so a delayed recovery cannot
+/// name Cetus for a coin it never prepared.
+#[test]
+fn cetus_states_readiness_only_for_a_reserved_coin() -> Result<()> {
+    let mut w = World::new(Case::CetusMemeA)?;
+    let unprepared = w.publish_ticket()?;
+    let launch = w.start_launch(&initial_split())?;
+
+    let pt = w.cetus_readiness_pt(&launch.meme)?;
+    w.h.execute(pt)?.assert_success();
+
+    let pt = w.cetus_readiness_pt(&unprepared.meme)?;
+    let expected = Expected::Abort { package: w.migrators, module: "cetus", code: VENUE_NOT_PREPARED };
+    let pools = w.venue("cetus_pools");
+    w.h.assert_rolled_back(pt, expected, &[w.venue_config, pools], &[w.h.sender])?;
+    Ok(())
+}
+
+/// A currency whose legacy metadata is synchronized again can grow its symbol after the sale
+/// started. Bluefin refuses a symbol over 32 bytes, so migration hands it the first 32.
+#[test]
+fn bluefin_migrates_a_funded_launch_whose_symbol_grew_past_32_bytes() -> Result<()> {
+    let mut w = World::new(Case::Bluefin)?;
+    let launch = w.start_launch(&initial_split())?;
+    w.graduate(&launch)?;
+    let mut object = w.h.object(launch.currency);
+    let mut currency: Currency = bcs::from_bytes(&w.h.contents(launch.currency))?;
+    currency.symbol = "LONGSYMBOL".repeat(4);
+    object.data.try_as_move_mut().context("Currency")?.set_contents_unsafe(bcs::to_bytes(&currency)?);
+    w.h.insert(object);
+
+    w.migrate(&launch)?;
+    Ok(())
+}
+
+/// A graduated Cetus launch moves to Bluefin after VenueAdmin's 48-hour notice, at Bluefin's fixed
+/// recovery tier.
+#[test]
+fn a_graduated_cetus_launch_recovers_on_bluefin() -> Result<()> {
+    let mut w = World::new(Case::CetusMemeA)?;
+    let launch = w.start_launch(&initial_split())?;
+    w.graduate(&launch)?;
+    w.admit_bluefin()?;
+
+    let pair = w.pair(&launch);
+    let mut b = ProgrammableTransactionBuilder::new();
+    let admin = w.sign_in(&mut b, "VenueAdmin")?;
+    let migrators_version = w.shared(&mut b, w.migrators_version, false)?;
+    let readiness = call(&mut b, w.migrators, "bluefin", "readiness", pair.clone(), vec![migrators_version]);
+    let launch_arg = w.shared(&mut b, launch.launch, true)?;
+    let version = w.shared(&mut b, w.version, false)?;
+    let config = w.shared(&mut b, w.config, false)?;
+    let clock = w.clock(&mut b)?;
+    call(&mut b, w.blast, "launch", "schedule_venue_recovery", pair,
+        vec![launch_arg, version, admin, config, readiness, clock]);
+    w.h.execute(b.finish())?.assert_success();
+
+    w.h.sim.advance_clock(std::time::Duration::from_millis(VAULT_FEE_DELAY_MS));
+    let mut b = ProgrammableTransactionBuilder::new();
+    w.bluefin_migrate_command(&mut b, &launch, "migrate_to_replacement", w.pair(&launch), None)?;
+    let outcome = w.h.execute(b.finish())?;
+    outcome.assert_success();
+
+    ensure!(w.launch_lifecycle(&launch) == MIGRATED, "the launch is Migrated");
+    let created: Vec<VaultCreated> = w.vault_events(&outcome, "VaultCreated");
+    ensure!(created.len() == 1 && created[0].terms.origin == launch.launch, "one vault holds the recovered launch");
+    ensure!(venue_events::<BluefinPoolCreated>(&outcome, "events", "PoolCreated").len() == 1, "Bluefin created the pool");
+    Ok(())
+}
+
+/// A liquidity-mining emission on the vault's pool reaches the fee split's parties instead of
+/// staying in the venue.
+#[test]
+fn bluefin_reward_emissions_follow_the_fee_split() -> Result<()> {
+    reward_emissions_follow_the_fee_split(Case::Bluefin)
+}
+
+#[test]
+fn cetus_reward_emissions_follow_the_fee_split() -> Result<()> {
+    reward_emissions_follow_the_fee_split(Case::CetusMemeA)
+}
+
+fn reward_emissions_follow_the_fee_split(case: Case) -> Result<()> {
+    let mut w = World::new(case)?;
+    let reward = tag(USDC);
+    let launch = w.start_launch(&initial_split())?;
+    w.graduate(&launch)?;
+    let m = w.migrate(&launch)?;
+    let reward_vault = w.start_emission(&launch, &m, &reward)?;
+    w.h.sim.advance_clock(std::time::Duration::from_millis(EMISSION_SECONDS / 2 * 1_000));
+
+    let pt = w.collect_reward_pt(&launch, &m, &reward, reward_vault)?;
+    let outcome = w.h.execute(pt)?;
+    outcome.assert_success();
+    let collected: Vec<EmissionCollected> = w.vault_events(&outcome, "EmissionCollected");
+    ensure!(collected.len() == 1 && collected[0].vault_id == m.vault);
+    let collected = &collected[0];
+    ensure!(collected.amount > 0 && collected.amount <= EMISSION_AMOUNT, "the position earned an emission");
+    ensure!(collected.route_amounts.iter().sum::<u64>() == collected.amount, "the split divides all of it");
+
+    // A third token pays the address routes and leaves every other part to the owner.
+    let address_part: u64 = launch.split.routes.iter().zip(&collected.route_amounts)
+        .filter(|(route, _)| matches!(route.destination, Destination::Address(_)))
+        .map(|(_, amount)| amount)
+        .sum();
+    ensure!(address_part > 0 && address_part < collected.amount);
+    let cap = w.claim_curve_fee_cap(&launch)?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let proof = w.prove_owner(&mut b, &launch, cap)?;
+    let vault = w.shared(&mut b, m.vault, true)?;
+    let vault_version = w.vault_version(&mut b)?;
+    let mut types = w.pair(&launch);
+    types.push(reward.clone());
+    let claimed = call(&mut b, w.vault_package(), "vault", "claim_owner_emission", types, vec![vault, proof, vault_version]);
+    b.transfer_arg(w.h.sender, claimed);
+    let outcome = w.h.execute(b.finish())?;
+    outcome.assert_success();
+    ensure!(
+        outcome.coins_created_for(&w.h, w.h.sender)
+            == [(reward.to_canonical_string(true), collected.amount - address_part)]
+    );
     Ok(())
 }
 
@@ -1239,25 +1414,25 @@ impl World {
         types: Vec<TypeTag>,
         creation_fee: Option<u64>,
     ) -> Result<()> {
-        let launch_arg = self.shared(b, launch.launch, true)?;
-        let migrators_version = self.shared(b, self.migrators_version, false)?;
-        let version = self.shared(b, self.version, false)?;
-        let config = self.shared(b, self.config, false)?;
-        let currency = self.shared(b, launch.currency, true)?;
-        let venue_config = self.shared(b, self.venue_config, false)?;
-        let registry = self.shared(b, self.vault_stack.registry, true)?;
-        let vault_version = self.vault_version(b)?;
-        let treasury = self.shared(b, self.treasury, false)?;
-        let clock = self.clock(b)?;
-        let migration = call(
-            b,
-            self.blast,
-            "launch",
-            "migrate",
-            self.pair(launch),
-            vec![launch_arg, version, config, currency, clock],
-        );
         if self.case.is_cetus() {
+            let launch_arg = self.shared(b, launch.launch, true)?;
+            let migrators_version = self.shared(b, self.migrators_version, false)?;
+            let version = self.shared(b, self.version, false)?;
+            let config = self.shared(b, self.config, false)?;
+            let currency = self.shared(b, launch.currency, true)?;
+            let venue_config = self.shared(b, self.venue_config, false)?;
+            let registry = self.shared(b, self.vault_stack.registry, true)?;
+            let vault_version = self.vault_version(b)?;
+            let treasury = self.shared(b, self.treasury, false)?;
+            let clock = self.clock(b)?;
+            let migration = call(
+                b,
+                self.blast,
+                "launch",
+                "migrate",
+                self.pair(launch),
+                vec![launch_arg, version, config, currency, clock],
+            );
             let cetus_config = self.shared(b, self.venue("cetus_global_config"), false)?;
             let pools = self.shared(b, self.venue("cetus_pools"), true)?;
             let burn_manager = self.shared(b, self.venue("cetus_burn_manager"), true)?;
@@ -1281,35 +1456,226 @@ impl World {
                 ],
             );
         } else {
-            let quote_currency = self.shared(b, self.venue("sui_currency"), false)?;
-            let bluefin_config = self.shared(b, self.venue("bluefin_global_config"), true)?;
-            let fee = b.pure(creation_fee.map_or_else(|| self.bluefin_creation_fee(), Ok)?)?;
-            let Argument::Result(fee) = b.command(Command::SplitCoins(Argument::GasCoin, vec![fee])) else {
-                unreachable!()
-            };
-            call(
-                b,
-                self.migrators,
-                "bluefin",
-                "migrate",
-                types,
-                vec![
-                    migration,
-                    migrators_version,
-                    venue_config,
-                    currency,
-                    quote_currency,
-                    bluefin_config,
-                    registry,
-                    vault_version,
-                    treasury,
-                    Argument::NestedResult(fee, 0),
-                    clock,
-                ],
-            );
+            self.bluefin_migrate_command(b, launch, "migrate", types, creation_fee)?;
         }
 
         Ok(())
+    }
+
+    /// The launch's `function` (`migrate` or `migrate_to_replacement`), then the Bluefin venue's
+    /// `migrate` with that Migration.
+    fn bluefin_migrate_command(
+        &self,
+        b: &mut ProgrammableTransactionBuilder,
+        launch: &Launch,
+        function: &str,
+        types: Vec<TypeTag>,
+        creation_fee: Option<u64>,
+    ) -> Result<()> {
+        let launch_arg = self.shared(b, launch.launch, true)?;
+        let migrators_version = self.shared(b, self.migrators_version, false)?;
+        let version = self.shared(b, self.version, false)?;
+        let config = self.shared(b, self.config, false)?;
+        let currency = self.shared(b, launch.currency, true)?;
+        let venue_config = self.shared(b, self.venue_config, false)?;
+        let registry = self.shared(b, self.vault_stack.registry, true)?;
+        let vault_version = self.vault_version(b)?;
+        let treasury = self.shared(b, self.treasury, false)?;
+        let clock = self.clock(b)?;
+        let migration = call(
+            b,
+            self.blast,
+            "launch",
+            function,
+            self.pair(launch),
+            vec![launch_arg, version, config, currency, clock],
+        );
+        let quote_currency = self.shared(b, self.venue("sui_currency"), false)?;
+        let bluefin_config = self.shared(b, self.venue("bluefin_global_config"), true)?;
+        let fee = b.pure(creation_fee.map_or_else(|| self.bluefin_creation_fee(), Ok)?)?;
+        let Argument::Result(fee) = b.command(Command::SplitCoins(Argument::GasCoin, vec![fee])) else {
+            unreachable!()
+        };
+        call(
+            b,
+            self.migrators,
+            "bluefin",
+            "migrate",
+            types,
+            vec![
+                migration,
+                migrators_version,
+                venue_config,
+                currency,
+                quote_currency,
+                bluefin_config,
+                registry,
+                vault_version,
+                treasury,
+                Argument::NestedResult(fee, 0),
+                clock,
+            ],
+        );
+
+        Ok(())
+    }
+
+    /// Admits Bluefin beside the case's venue in the launch config and the vault registry, through
+    /// each list's 48-hour notice.
+    fn admit_bluefin(&mut self) -> Result<()> {
+        let venue = vec![tag(&format!("{}::bluefin::Venue", self.migrators))];
+        let mut b = ProgrammableTransactionBuilder::new();
+        let admin = self.sign_in(&mut b, "VenueAdmin")?;
+        let config = self.shared(&mut b, self.config, true)?;
+        let version = self.shared(&mut b, self.version, false)?;
+        let registry = self.shared(&mut b, self.vault_stack.registry, true)?;
+        let vault_version = self.vault_version(&mut b)?;
+        let clock = self.clock(&mut b)?;
+        call(&mut b, self.blast, "launch_config", "schedule_venue", venue.clone(), vec![config, version, admin, clock]);
+        call(&mut b, self.vault_package(), "blast_vault_package", "schedule_witness", venue.clone(), vec![registry, admin, vault_version, clock]);
+        self.h.execute(b.finish())?.assert_success();
+        self.h.sim.advance_clock(std::time::Duration::from_millis(VAULT_FEE_DELAY_MS));
+
+        let mut b = ProgrammableTransactionBuilder::new();
+        let config = self.shared(&mut b, self.config, true)?;
+        let version = self.shared(&mut b, self.version, false)?;
+        let registry = self.shared(&mut b, self.vault_stack.registry, true)?;
+        let vault_version = self.vault_version(&mut b)?;
+        let clock = self.clock(&mut b)?;
+        call(&mut b, self.blast, "launch_config", "apply_venue", venue.clone(), vec![config, version, clock]);
+        call(&mut b, self.vault_package(), "blast_vault_package", "apply_witness", venue, vec![registry, vault_version, clock]);
+        self.h.execute(b.finish())?.assert_success();
+        Ok(())
+    }
+
+    /// The Cetus venue's `readiness` for a Meme that sorts as coin A.
+    fn cetus_readiness_pt(&self, meme: &TypeTag) -> Result<ProgrammableTransaction> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let version = self.shared(&mut b, self.migrators_version, false)?;
+        let venue_config = self.shared(&mut b, self.venue_config, false)?;
+        let cetus_config = self.shared(&mut b, self.venue("cetus_global_config"), false)?;
+        let pools = self.shared(&mut b, self.venue("cetus_pools"), true)?;
+        let types = vec![meme.clone(), self.quote(), meme.clone(), self.quote()];
+        call(&mut b, self.migrators, "cetus", "readiness", types, vec![version, venue_config, cetus_config, pools]);
+        Ok(b.finish())
+    }
+
+    /// Starts a liquidity-mining emission of `reward` on the vault's pool as a venue reward manager,
+    /// and returns Cetus's reward vault.
+    fn start_emission(&mut self, launch: &Launch, m: &Migration, reward: &TypeTag) -> Result<Option<ObjectID>> {
+        let coin = self.mint(reward.clone(), EMISSION_AMOUNT);
+        let manager = SuiAddress::from(REWARD_MANAGER);
+        let mut object = self.h.object(coin);
+        object.owner = Owner::AddressOwner(manager);
+        self.h.insert(object);
+        let mut types = self.pool_pair(launch);
+        types.push(reward.clone());
+        let (_, now_ms): (ObjectID, u64) = bcs::from_bytes(&self.h.contents(SUI_CLOCK_OBJECT_ID))?;
+
+        let mut b = ProgrammableTransactionBuilder::new();
+        let reward_vault = if self.case.is_cetus() {
+            let config_id = self.venue("cetus_global_config");
+            self.grant_cetus_rewarder_role(config_id, manager)?;
+            let reward_vault = self.insert_cetus_reward_vault()?;
+            let config = self.shared(&mut b, config_id, false)?;
+            let pool = self.shared(&mut b, m.pool, true)?;
+            let vault = self.shared(&mut b, reward_vault, true)?;
+            let coin = b.obj(self.h.owned(coin))?;
+            let clock = self.clock(&mut b)?;
+            let balance = call(&mut b, SUI_FRAMEWORK_PACKAGE_ID, "coin", "into_balance", vec![reward.clone()], vec![coin]);
+            call(&mut b, id(CETUS), "rewarder", "deposit_reward", vec![reward.clone()], vec![config, vault, balance]);
+            call(&mut b, id(CETUS), "pool", "initialize_rewarder", types.clone(), vec![config, pool]);
+            let per_second = b.pure(u128::from(EMISSION_AMOUNT / EMISSION_SECONDS) << 64)?;
+            call(&mut b, id(CETUS), "pool", "update_emission", types, vec![config, pool, vault, per_second, clock]);
+            Some(reward_vault)
+        } else {
+            let config_id = self.venue("bluefin_global_config");
+            let mut config = self.h.object(config_id);
+            let (id_, min_tick, max_tick, version, mut managers): (ObjectID, u32, u32, u64, Vec<SuiAddress>) =
+                bcs::from_bytes(&self.h.contents(config_id))?;
+            managers.push(manager);
+            config.data.try_as_move_mut().context("Bluefin config")?
+                .set_contents_unsafe(bcs::to_bytes(&(id_, min_tick, max_tick, version, managers))?);
+            self.h.insert(config);
+            let config = self.shared(&mut b, config_id, false)?;
+            let pool = self.shared(&mut b, m.pool, true)?;
+            let coin = b.obj(self.h.owned(coin))?;
+            let clock = self.clock(&mut b)?;
+            let args = vec![config, pool, b.pure(now_ms / 1_000 + 10)?, b.pure(EMISSION_SECONDS)?, coin,
+                b.pure("USDC")?, b.pure(6u8)?, b.pure(EMISSION_AMOUNT)?, clock];
+            call(&mut b, id(BLUEFIN), "admin", "initialize_pool_reward", types, args);
+            None
+        };
+        self.h.impersonate(manager, b.finish())?.assert_success();
+        Ok(reward_vault)
+    }
+
+    /// Gives `manager` Cetus's rewarder role (bit 4) in the config's ACL table, which the snapshot
+    /// leaves out.
+    fn grant_cetus_rewarder_role(&mut self, config: ObjectID, manager: SuiAddress) -> Result<()> {
+        type Table = (ObjectID, Option<SuiAddress>, Option<SuiAddress>, u64);
+        let contents = self.h.contents(config);
+        let (_, _, _, table, _): (ObjectID, u64, Vec<(u32, (u32, u64))>, Table, u64) = bcs::from_bytes(&contents)?;
+        let field = derive_dynamic_field_id(table.0, &TypeTag::Address, &bcs::to_bytes(&manager)?)?;
+        let none = Option::<SuiAddress>::None;
+        self.insert_venue_object(
+            &format!("0x2::dynamic_field::Field<address, {CETUS_LINKED_TABLE}::linked_table::Node<address, u128>>"),
+            bcs::to_bytes(&(field, manager, (none, none, 1u128 << 4)))?,
+            Owner::ObjectOwner(table.0.into()),
+        )
+    }
+
+    /// An empty shared `RewarderGlobalVault`, which the snapshot leaves out.
+    fn insert_cetus_reward_vault(&mut self) -> Result<ObjectID> {
+        // Low addresses are reserved for system objects.
+        let derive = |index| ObjectID::derive_id(TransactionDigest::new([0x4E; 32]), index);
+        let (vault, bag) = (derive(0), derive(1));
+        self.insert_venue_object(
+            &format!("{CETUS_ORIGINAL}::rewarder::RewarderGlobalVault"),
+            bcs::to_bytes(&(vault, bag, 0u64))?,
+            Owner::Shared { initial_shared_version: OBJECT_START_VERSION },
+        )?;
+        Ok(vault)
+    }
+
+    fn insert_venue_object(&mut self, type_: &str, contents: Vec<u8>, owner: Owner) -> Result<()> {
+        let TypeTag::Struct(type_) = tag(type_) else { bail!("struct type") };
+        // SAFETY: the contents are the BCS of exactly this Move type, laid out by the caller.
+        let object = unsafe {
+            MoveObject::new_from_execution_with_limit((*type_).into(), false, OBJECT_START_VERSION, contents, 250_000)?
+        };
+        self.h.insert(Object::new_move(object, owner, TransactionDigest::genesis_marker()));
+        Ok(())
+    }
+
+    /// The venue's permissionless `collect_reward`.
+    fn collect_reward_pt(
+        &self,
+        launch: &Launch,
+        m: &Migration,
+        reward: &TypeTag,
+        reward_vault: Option<ObjectID>,
+    ) -> Result<ProgrammableTransaction> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let mut args = vec![
+            self.shared(&mut b, m.vault, true)?,
+            self.shared(&mut b, self.migrators_version, false)?,
+            self.vault_version(&mut b)?,
+            self.shared(&mut b, launch.currency, true)?,
+        ];
+        if let Some(reward_vault) = reward_vault {
+            args.push(self.shared(&mut b, self.venue("cetus_global_config"), false)?);
+            args.push(self.shared(&mut b, self.venue("cetus_burn_manager"), false)?);
+            args.push(self.shared(&mut b, reward_vault, true)?);
+        } else {
+            args.push(self.shared(&mut b, self.venue("bluefin_global_config"), false)?);
+        }
+        args.push(self.shared(&mut b, m.pool, true)?);
+        args.push(self.clock(&mut b)?);
+        let mut types = self.route_types(launch);
+        types.push(reward.clone());
+        call(&mut b, self.migrators, self.case.module(), "collect_reward", types, args);
+        Ok(b.finish())
     }
 
     /// `launch::migrate`, then the Cetus venue's `migrate` with that Migration, in Cetus's coin
@@ -1431,7 +1797,7 @@ impl World {
         ensure!(paid.len() == 1 && paid[0].destination == DESTINATION.into());
         ensure!((paid[0].meme, paid[0].quote) == (ATOMIC_SUPPLY / 20, self.target() / 20));
         ensure!(
-            outcome.coins_created_for(&self.h, DESTINATION.into())
+            outcome.payouts_created_for(&self.h, DESTINATION.into(), self.quote())
                 == self.coins(launch, paid[0].meme, paid[0].quote)
         );
         let accrued: Vec<ProtocolFeesAccrued> = self.launchpad_events(&outcome, "ProtocolFeesAccrued");
@@ -1484,7 +1850,7 @@ impl World {
         ensure!(vault.fee_split.delay_ms == VAULT_FEE_DELAY_MS && vault.fee_split.pending.is_none());
         // Residuals go to the treasury at once: the ledger keeps nothing.
         ensure!((vault.protocol.meme, vault.protocol.quote, vault.protocol.sui) == (0, 0, 0));
-        ensure!(outcome.coins_created_for(&self.h, LP_PROTOCOL.into()) == self.coins(launch, residual.0, residual.1));
+        ensure!(outcome.payouts_created_for(&self.h, LP_PROTOCOL.into(), self.quote()) == self.coins(launch, residual.0, residual.1));
         let paid_to_treasury: Vec<ProtocolFeesPaid> =
             self.package_events(&outcome, self.core, "blast_core_events", "ProtocolFeesPaid");
         if residual == (0, 0) {
@@ -1548,6 +1914,7 @@ impl World {
         } else {
             let pools: Vec<BluefinPoolCreated> = venue_events(&outcome, "events", "PoolCreated");
             ensure!(pools.len() == 1 && pools[0].id == m.pool);
+            assert_bluefin_manager_surrendered(&self.h, m.pool)?;
             ensure!(
                 (pools[0].tick_spacing, pools[0].fee_rate) == (BLUEFIN_TICK_SPACING, BLUEFIN_FEE_RATE),
                 "pool at the launch's tier"
@@ -1836,7 +2203,7 @@ impl World {
                 bcs::from_bytes(&self.h.contents(self.migrators_version))?;
             let mut stale = original.clone();
             stale.data.try_as_move_mut().expect("PackageVersion")
-                .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, 2u64))?);
+                .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, 1u64))?);
             self.h.insert(stale);
             let stale_apply = self.collect_pt(launch, m, m.pool, update)?;
             self.h.assert_rolled_back(stale_apply, Expected::Abort {package: self.admin, module: "package_version", code: 9},
@@ -1906,7 +2273,7 @@ impl World {
             }
         }
         for (payee, (meme, quote)) in payees {
-            ensure!(outcome.coins_created_for(&self.h, payee) == self.coins(launch, meme, quote), "{payee} paid");
+            ensure!(outcome.payouts_created_for(&self.h, payee, self.quote()) == self.coins(launch, meme, quote), "{payee} paid");
         }
         // Fixture trades stay within these broad bounds around the seed price.
         // Production keepers must use a trusted external quote and their max slippage.
@@ -2142,10 +2509,15 @@ impl World {
             ensure!(proposals[0].delay_ms == 172_800_000, "recipient-only schedules retain the applied delay");
         }
         let pair = self.pair(launch);
-        blast_launchpad_ptb_tests::apply_admin_changes(&mut self.h, vec![
-            (self.blast, "launch", "apply_curve_fee_cap_reassignment", pair.clone(), launch.launch, self.version),
-            (self.blast, "launch", "apply_creator_metadata_cap_reassignment", pair, launch.launch, self.version),
-        ])?;
+        self.h.sim.advance_clock(std::time::Duration::from_millis(172_800_000));
+        let mut b = ProgrammableTransactionBuilder::new();
+        let launch_arg = self.shared(&mut b, launch.launch, true)?;
+        let version = self.shared(&mut b, self.version, false)?;
+        let clock = self.clock(&mut b)?;
+        for name in ["apply_curve_fee_cap_reassignment", "apply_creator_metadata_cap_reassignment"] {
+            call(&mut b, self.blast, "launch", name, pair.clone(), vec![launch_arg, version, clock]);
+        }
+        self.h.impersonate(CAP_HOLDER.into(), b.finish())?.assert_success();
 
         let owners = [self.h.sender, LP_PROTOCOL.into(), RECIPIENT_C.into()];
         let blast = self.blast;
@@ -2362,7 +2734,12 @@ impl World {
                 reward_leaf(m.vault, 0, index as u64, (*beneficiary).into(), *meme, *quote)
             })
             .collect();
-        let root = merkle_node(&digests[0], &digests[1]);
+        let entries: Vec<Vec<u8>> = digests
+            .iter()
+            .zip(&leaves)
+            .map(|(digest, (_, meme, quote))| reward_entry(digest, *meme, *quote))
+            .collect();
+        let root = merkle_node(&entries[0], &entries[1]);
         let (start, end) = (1_000u64, 2_000u64);
         // The gas reserve may be at most 10% of the round's holder Quote.
         ensure!(quote >= 10, "rewards fund a gas reserve");
@@ -2392,10 +2769,14 @@ impl World {
             b.pure(gas_reserve)?,
             b.pure(claim_window_duration_ms)?,
             b.pure(SuiAddress::from(LP_PROTOCOL))?,
+            b.pure(SuiAddress::from(leaves[1].0))?,
+            b.pure(leaves[1].1)?,
+            b.pure(leaves[1].2)?,
+            b.pure(vec![entries[0].clone()])?,
             clock,
         ];
         let meme_type = launch.meme.clone();
-        call(&mut b, self.vault_package(), "holder_rewards", "schedule_round", vec![meme_type.clone(), self.quote()], args);
+        call(&mut b, self.vault_package(), "holder_rewards", "schedule_proven_round", vec![meme_type.clone(), self.quote()], args);
         let outcome = self.h.execute(b.finish())?;
         outcome.assert_success();
         let scheduled: Vec<ActionScheduled<RoundTerms>> = outcome.delayed("ActionScheduled", "vault", "RoundPublicationKey")?;
@@ -2451,7 +2832,7 @@ impl World {
                 b.pure(SuiAddress::from(beneficiary))?,
                 b.pure(meme)?,
                 b.pure(quote)?,
-                b.pure(vec![digests[1].to_vec()])?,
+                b.pure(vec![entries[1].clone()])?,
                 clock,
             ];
             call(&mut b, w.vault_package(), "holder_rewards", "claim", vec![meme_type.clone(), w.quote()], args);
@@ -2521,6 +2902,7 @@ impl World {
         // Publish another funded round after a deliberately skipped holding interval, once its
         // delay has elapsed and the first round's claims have closed. Its reserve, the most a
         // ten-unit Quote budget allows, stays unsettled until recovery after revocation.
+        let second_root = reward_leaf(m.vault, 1, 0, BENEFICIARY_A.into(), 1, SECOND_ROUND_QUOTE);
         let mut b = ProgrammableTransactionBuilder::new();
         let signed_in = self.sign_in_core(&mut b, "RewardsAdmin")?;
         let vault = self.shared(&mut b, m.vault, true)?;
@@ -2528,10 +2910,12 @@ impl World {
         let clock = self.clock(&mut b)?;
         let args = vec![vault, signed_in, version,
             b.pure(1u64)?, b.pure(end + 100)?, b.pure(end + 200)?,
-            b.pure(vec![0xAAu8; 32])?, b.pure(vec![0xBBu8; 32])?,
+            b.pure(second_root.to_vec())?, b.pure(vec![0xBBu8; 32])?,
             b.pure(1u64)?, b.pure(1u64)?, b.pure(SECOND_ROUND_QUOTE)?, b.pure(1u64)?,
-            b.pure(claim_window_duration_ms)?, b.pure(SuiAddress::from(LP_PROTOCOL))?, clock];
-        call(&mut b, self.vault_package(), "holder_rewards", "schedule_round", vec![meme_type.clone(), self.quote()], args);
+            b.pure(claim_window_duration_ms)?, b.pure(SuiAddress::from(LP_PROTOCOL))?,
+            b.pure(SuiAddress::from(BENEFICIARY_A))?, b.pure(1u64)?, b.pure(SECOND_ROUND_QUOTE)?,
+            b.pure(Vec::<Vec<u8>>::new())?, clock];
+        call(&mut b, self.vault_package(), "holder_rewards", "schedule_proven_round", vec![meme_type.clone(), self.quote()], args);
         self.h.execute(b.finish())?.assert_success();
         self.h.sim.advance_clock(std::time::Duration::from_millis(ROUND_DELAY_MS));
         let (_, second_published_at_ms): (ObjectID, u64) = bcs::from_bytes(&self.h.contents(SUI_CLOCK_OBJECT_ID))?;
@@ -2628,7 +3012,7 @@ fn expected_fees(vault: &Vault, gross_meme: u64, gross_quote: u64) -> FeesCollec
 /// `holder_rewards::reward_leaf`: `merkle::leaf` (Blake2b-256 over a zero tag, the leaf domain,
 /// and the payload) of the BCS of every committed value.
 fn reward_leaf(vault: ObjectID, round: u64, index: u64, beneficiary: SuiAddress, meme: u64, quote: u64) -> [u8; 32] {
-    let mut bytes = b"\x00blast-holder-rewards-v2".to_vec();
+    let mut bytes = b"\x00blast-holder-rewards-v3".to_vec();
     bytes.extend(bcs::to_bytes(&vault).expect("bcs"));
     bytes.extend(bcs::to_bytes(&round).expect("bcs"));
     bytes.extend(bcs::to_bytes(&index).expect("bcs"));
@@ -2638,7 +3022,12 @@ fn reward_leaf(vault: ObjectID, round: u64, index: u64, beneficiary: SuiAddress,
     Blake2b::<U32>::digest(&bytes).into()
 }
 
-fn merkle_node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+/// `reward_tree::entry`: the digest, then the Meme and Quote below it.
+fn reward_entry(digest: &[u8; 32], meme: u64, quote: u64) -> Vec<u8> {
+    [digest.as_slice(), &meme.to_le_bytes(), &quote.to_le_bytes()].concat()
+}
+
+fn merkle_node(left: &[u8], right: &[u8]) -> [u8; 32] {
     let mut bytes = vec![1u8];
     bytes.extend(left);
     bytes.extend(right);
@@ -2669,6 +3058,14 @@ fn package_event_names(outcome: &Outcome, package: ObjectID) -> Vec<String> {
         .filter(|event| ObjectID::from(event.type_.address) == package)
         .map(|event| event.type_.name.to_string())
         .collect()
+}
+
+/// `blast_vault_events::EmissionCollected`.
+#[derive(Deserialize)]
+struct EmissionCollected {
+    vault_id: ObjectID,
+    amount: u64,
+    route_amounts: Vec<u64>,
 }
 
 /// A generated coin before its launch: the ticket and `TreasuryCap` the sender holds, and its

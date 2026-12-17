@@ -22,10 +22,29 @@ a live package even while its products remain paused. Unpublished per-coin
 templates and vendors remain greenfield.
 
 Still-published packages outside that stack keep their source, type origins,
-abort identities, upgrade rules, and publication metadata: the immutable OTC
-and vesting utilities ([utility integration](docs/utilities.md); `blast_core`
+abort identities, upgrade rules, and publication metadata: OTC settlement and the immutable
+vesting utility ([utility integration](docs/utilities.md); `blast_core`
 depends on the published vesting package), and Boosts. External venue
 interfaces follow their upstream ABI.
+
+## Upgrade rehearsal
+
+Before scheduling a Sui upgrade, run an automated rehearsal on a disposable
+network from the deployed version to the reviewed candidate. Follow
+[the release runbook](deployments/README.md). Check compatibility with the
+published API and stored layouts, then exercise the actual upgrade flow
+against existing objects.
+
+- Verify the candidate's compiled version equals the live `PackageVersion` plus
+  one before scheduling. After `commit_upgrade`, verify the old version still
+  serves. After the new package's `activate_upgrade`, verify the stored version
+  matches and old version-gated calls fail.
+- Exercise user exits and affected dependent calls through the intended
+  package IDs. For shared `blast_admin` changes, check which consumers need
+  relinking and whether older callable versions bypass the new safeguards.
+
+Record the candidate digest, versions, package IDs and test results in the
+release evidence. Block scheduling if the rehearsal fails or is incomplete.
 
 ## Module layout
 

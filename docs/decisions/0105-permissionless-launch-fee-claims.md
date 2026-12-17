@@ -3,7 +3,8 @@
 - Status: accepted (shipped with the 2026-11-06 mainnet launch stack); treasury amended by
   [0137](0137-shared-launch-stack-core-vault-and-venues.md): Blast's part pays the core
   `blast_treasury::Treasury`, whose destination the `TreasuryAdmin` changes through a delayed
-  `schedule_destination` / `apply_destination`; `RuntimeConfig` holds no treasury and nothing
+  `schedule_destination` / `apply_destination`, after that destination signed
+  `accept_destination` (ADR 0143); `RuntimeConfig` holds no treasury and nothing
   rotates it instantly. The permissionless claims shipped as written.
 - Date: 2026-10-05
 - Amends: [0098](0098-launch-creation-fee-and-partners.md), whose "Paying the

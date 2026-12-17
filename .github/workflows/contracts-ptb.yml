@@ -3,9 +3,9 @@ name: Contracts PTB
 on:
   push:
     branches: [main]
-    paths: ['sui/**', '.github/workflows/contracts-ptb.yml']
+    paths: ['sui/**', '.github/scripts/install-sui.sh', '.github/workflows/contracts-ptb.yml']
   pull_request:
-    paths: ['sui/**', '.github/workflows/contracts-ptb.yml']
+    paths: ['sui/**', '.github/scripts/install-sui.sh', '.github/workflows/contracts-ptb.yml']
 
 permissions:
   contents: read
@@ -18,7 +18,6 @@ jobs:
       run:
         working-directory: sui/launch/launchpad/ptb_tests
     env:
-      SUI_RELEASE: mainnet-v1.77.2
       CC: gcc-13
       CXX: g++-13
       CARGO_BUILD_JOBS: 1
@@ -32,12 +31,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang g++-13 libclang-dev protobuf-compiler
       - name: Install pinned Sui CLI
-        run: |
-          curl -fsSL -o sui.tgz \
-            "https://github.com/MystenLabs/sui/releases/download/${SUI_RELEASE}/sui-${SUI_RELEASE}-ubuntu-x86_64.tgz"
-          mkdir -p "$RUNNER_TEMP/sui-bin"
-          tar -xzf sui.tgz -C "$RUNNER_TEMP/sui-bin" ./sui
-          echo "$RUNNER_TEMP/sui-bin" >> "$GITHUB_PATH"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-sui.sh"
       - name: Select pinned Rust
         run: rustup show
       - uses: Swatinem/rust-cache@v2

@@ -108,7 +108,9 @@ public fun cancel_protocol_allocation(
 }
 
 /// Schedules Blast's share of each asset in the LP fees of vaults created afterward, each at most
-/// 3,000 bps, after the applied delay. Migrated launches' vaults keep the share they started with.
+/// 3,000 bps, after the applied delay. This change leaves existing vaults alone. `FeeAdmin` can still
+/// change one vault's share, within the same 3,000 bps, through `blast_vault::vault::schedule_protocol_bps`
+/// and its own 48-hour delay.
 public fun schedule_protocol_lp_fees(
     self: &mut LaunchConfig,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -154,12 +156,37 @@ public fun set_meme_decimals_allowed(
 ) {
     package_version.assert_current(constants::version!());
 
+    // One billion whole tokens scaled by 10^11 exceeds u64. Always permit removal.
+    assert!(!allowed || decimals <= 10, blast_fun::errors::decimals_not_allowed!());
+
     if (allowed) self.meme_decimals.insert(decimals) else self.meme_decimals.remove(&decimals);
 
     events::meme_decimals_allowed(decimals, allowed);
 }
 
-/// Admits or removes `Quote` for future launches; existing launches keep trading in it.
+/// Admits `Quote` for future launches. The typed registry object proves that the type names a
+/// currency and that its symbol fits the venues' 32-byte limit, so a graduated launch in it can always
+/// create its pool. ListingAdmin still vets its economic properties.
+public fun allow_quote<Quote>(
+    self: &mut LaunchConfig,
+    package_version: &PackageVersion<BLAST_FUN>,
+    _: &AdminWitness<ListingAdmin>,
+    currency: &Currency<Quote>,
+) {
+    package_version.assert_current(constants::version!());
+
+    assert!(
+        currency.symbol().length() <= constants::max_symbol_length!(),
+        blast_fun::errors::quote_symbol_too_long!(),
+    );
+
+    self.quotes.insert(type_name::with_original_ids<Quote>());
+
+    events::quote_allowed<Quote>(true);
+}
+
+/// Removes `Quote` from future launches; existing launches keep trading in it. `allowed` must be
+/// false: an admission needs the currency object, through `allow_quote`.
 public fun set_quote_allowed<Quote>(
     self: &mut LaunchConfig,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -168,11 +195,11 @@ public fun set_quote_allowed<Quote>(
 ) {
     package_version.assert_current(constants::version!());
 
-    let quote = type_name::with_original_ids<Quote>();
+    assert!(!allowed, blast_fun::errors::quote_currency_required!());
 
-    if (allowed) self.quotes.insert(quote) else self.quotes.remove(&quote);
+    self.quotes.remove(&type_name::with_original_ids<Quote>());
 
-    events::quote_allowed<Quote>(allowed);
+    events::quote_allowed<Quote>(false);
 }
 
 /// Sets the trade fees launches created afterward snapshot.
@@ -414,6 +441,11 @@ public fun venue_admission<Venue: drop>(self: &LaunchConfig): VenueAdmission {
 
 // === Package Functions ===
 
+/// Recovery must still be admitted when it executes.
+public(package) fun assert_recovery_venue(self: &LaunchConfig, venue: TypeName) {
+    assert!(self.venues.contains(&venue), blast_fun::errors::venue_not_allowed!());
+}
+
 /// Checks the Quote, the venue, and the decimals, and returns the trade fees.
 public(package) fun snapshot_for_launch<Quote>(
     self: &LaunchConfig,
@@ -590,6 +622,23 @@ public fun set_trade_fees_for_testing(
 }
 
 #[test_only]
+/// Admits or removes a Quote that has no currency object in the fixture.
+public fun set_quote_allowed_for_testing<Quote>(
+    self: &mut LaunchConfig,
+    package_version: &PackageVersion<BLAST_FUN>,
+    admin: &AdminWitness<ListingAdmin>,
+    allowed: bool,
+) {
+    if (!allowed) {
+        self.set_quote_allowed<Quote>(package_version, admin, false);
+        return
+    };
+
+    self.quotes.insert(type_name::with_original_ids<Quote>());
+    events::quote_allowed<Quote>(true);
+}
+
+#[test_only]
 public fun init_for_testing(ctx: &mut TxContext) {
     init(ctx);
 }
@@ -688,4 +737,4 @@ use blast_partners::{blast_partners::Partner, partner_list::{Self, PartnerList}}
 
 use std::type_name::{Self, TypeName};
 
-use sui::{clock::Clock, vec_set::{Self, VecSet}};
+use sui::{clock::Clock, coin_registry::Currency, vec_set::{Self, VecSet}};

@@ -20,9 +20,9 @@ Call a live package at its package ID (`published-at`). Types and events are nam
 
 | Package | Product | Status | Package ID (`published-at`) | Type origin (`original-id`) |
 | --- | --- | --- | --- | --- |
-| `blast_core` | Shared core | live | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` |
-| `blast_partners` | Partner codes | live | `0x2998c10c91e46082548b2f3205f84f09377bbbedf2b0f617f70575a09ec69a54` | `0x2998c10c91e46082548b2f3205f84f09377bbbedf2b0f617f70575a09ec69a54` |
-| `blast_admin` | Administration | live | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` |
+| `blast_core` | Shared core | live; source has changed since | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` | `0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc` |
+| `blast_partners` | Partner codes | live; source has changed since | `0x2998c10c91e46082548b2f3205f84f09377bbbedf2b0f617f70575a09ec69a54` | `0x2998c10c91e46082548b2f3205f84f09377bbbedf2b0f617f70575a09ec69a54` |
+| `blast_admin` | Administration | live; source has changed since | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` | `0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd` |
 
 ## Calling Blast contracts
 
@@ -66,8 +66,7 @@ stored venue's `migrate`, which locks the liquidity in a
 Use the presale guide for presale calls.
 
 `blast_fun_vesting` (used by `blast_core` for vesting payouts) lives in this repository at
-`sui/utilities/vesting` and is immutable on mainnet. The standalone
-OTC package lives at `sui/utilities/otc`. See the [utility integration guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/docs/utilities.md).
+`sui/utilities/vesting` and is immutable on mainnet. The [OTC guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/llms/otc.txt) covers escrow, settlement and the Blast ACL fee role. See the [utility integration guide](https://github.com/interest-protocol/blast-v2-contracts/blob/main/docs/utilities.md).
 
 ### Time values
 
@@ -175,7 +174,7 @@ run) before signing it.
 
 ## Shared core
 
-> **Deployment status:** `blast_core` is live on mainnet.
+> **Deployment status:** `blast_core` is live on mainnet, published from an earlier revision; the source described here has changed since, so confirm signatures against the live package.
 
 ### What it is
 
@@ -185,6 +184,19 @@ the one treasury address, Merkle proofs, and the sealed values that carry a sale
 venue and prove a sale's ownership to its vault. It holds no user funds of its own. Products and
 vaults embed its values and call it; integrators read its events and build PTBs that pass its
 values between product and venue calls.
+
+### Withdrawing Quote
+
+Outright project allocations, opening-round refunds, vault address routes and treasury
+and partner Quote legs use `blast_partners::blast_partners::PayoutCredit<Quote>`. This
+also applies to SUI used as Quote. Zero amounts create nothing. Each key-only object
+contains its own balance. Its owner passes the object by value and the shared Sui
+`DenyList` by immutable reference to `blast_partners::blast_partners::withdraw_credit<Quote>`.
+The function checks the signer against the legacy list, current and next epoch restrictions
+and both global pause settings. A restriction aborts the withdrawal and preserves the credit.
+On success it consumes the credit and returns a `Coin<Quote>`. Use, merge or transfer
+that coin in the same PTB. Use a recipient account that can sign. A payment event records allocation. Verify the originating
+product and transaction since anyone can issue a credit from their own balance.
 
 ### Units and payouts
 
@@ -201,7 +213,9 @@ values between product and venue calls.
   `blast_core::constants::max_vesting_duration_ms` (2^63 ms). All four are public compile-time
   macros.
 - A `payout::Recipient`, built with `payout::recipient`, is a nonzero destination address and
-  optional `payout::VestingTerms` (from `payout::vesting_terms`); the zero address aborts.
+  optional `payout::VestingTerms` (from `payout::vesting_terms`); the zero address aborts. Name an
+  account that can sign: an outright Quote payout arrives as a `PayoutCredit` its owner must
+  withdraw, and the chain cannot tell an account from an object address.
   `payout::pay_or_vest` pays an amount to a recipient as a coin or, when it vests, locks the amount
   in an irrevocable, shared `blast_fun_linear_vesting::Vesting` schedule that starts at the payout
   and returns its ID. A zero amount sends and locks nothing. Each product keeps its own recipient
@@ -213,7 +227,9 @@ values between product and venue calls.
 
 `fee_split::FeeSplit` is a list of up to 20 routes summing to 10,000. Each route has a positive
 share and a `fee_split::Destination`: an address, the vault's owner, auto-LP, holder rewards, or
-burn. No address and no special kind appears twice. `fee_split::apportion` divides one collection
+burn. An address route must name an account that can sign, because its Quote arrives as a
+`PayoutCredit`; `fee_split::address_destination` rejects only the zero address. No address and no
+special kind appears twice. `fee_split::apportion` divides one collection
 across the routes in order.
 
 ### Protocol fees, partners, and the treasury
@@ -227,15 +243,29 @@ owner authority.
 `protocol_fees::take_cut` moves Blast's rounded-up cut of a fee into it. A ledger is bound at
 creation to the partner its sale named, or to none. `protocol_fees::pay` pays everything to the
 treasury and aborts when a partner is bound; `protocol_fees::pay_with_partner` first pays that
-partner its cut of each asset through `blast_partners::blast_partners::pay`, then the treasury the
-rest. Both emit `blast_core_events::ProtocolFeesPaid`; an empty ledger sends and emits nothing. Products expose these payouts as calls anyone
+partner its cut of each asset, then the treasury the rest. Both emit `blast_core_events::ProtocolFeesPaid`; an empty ledger sends and emits nothing. Products expose these payouts as calls anyone
 may make. `protocol_fees::balances`, `protocol_fees::package_witness`, `protocol_fees::origin`, and
 `protocol_fees::partner_id` read a ledger. `protocol_fees::destroy` deletes one that holds nothing
 and aborts while any fee is held, so it must be paid out first.
 
-`blast_treasury::Treasury` is a shared singleton holding the address Blast's fees go to. A Blast
-admin with `blast_domain::TreasuryAdmin` schedules a new address with
-`blast_treasury::schedule_destination`; anyone applies it with `blast_treasury::apply_destination`
+A partner is paid when a ledger settles, never inside each trade or collection. Settlement applies
+the partner share in force at that moment to the ledger's whole balance, and the ledger records no
+rate. A share change therefore re-prices every fee not yet paid, including fees earned under the
+earlier share: with 100 SUI unpaid, a share that rises from 20% to 50% before anyone settles pays
+the partner 50 SUI, and one that falls from 50% to 20% pays it 20 SUI. Blast's own rate is
+different: it is fixed when each fee accrues. Share changes are announced seven days ahead, and
+settling is open to anyone, so a partner or Blast that wants the current share settles each ledger
+before the change applies.
+
+`blast_treasury::Treasury` is a shared singleton holding the address Blast's fees go to. A new
+address first signs `blast_treasury::accept_destination` (*anyone*, for its own address), which
+emits `blast_core_events::TreasuryDestinationAccepted` and by itself changes nothing;
+`blast_treasury::is_destination_accepted` reads it. A Blast
+admin with `blast_domain::TreasuryAdmin` then schedules that address with
+`blast_treasury::schedule_destination`, which consumes the acceptance and aborts with
+`blast_core::errors::EDestinationNotAccepted` (code 15) without one. Only a change that keeps the
+current address, such as a new notice, needs no acceptance. The destination must be an account that
+can sign, because Quote fees arrive as a `PayoutCredit` its owner withdraws. Anyone applies it with `blast_treasury::apply_destination`
 once its notice has passed (48 hours from publication); a Blast admin with
 `blast_domain::CancelAdmin` cancels it with `blast_treasury::cancel_destination`. Read the current
 address with `blast_treasury::destination`, the notice the next change waits with
@@ -312,10 +342,15 @@ read an admission.
 seeds a migrated pool at, from the migration's atomic Meme and Quote amounts:
 `floor(sqrt(B / A) * 2^64)`, where B / A is Quote / Meme when Meme is coin A and Meme / Quote
 otherwise. Display decimals never enter it, and the divisor amount must be positive.
-`migration::is_seedable_price` says whether both venues can seed a full-range pool at that price:
-it must lie within half of their shared sqrt-price range (from 2 x 4,295,048,016 to
-79,226,673,515,401,279,992,447,579,055 / 2). A product uses it to refuse a sale that could never
-migrate. Both are pure reads anyone may call.
+`migration::is_seedable_price` says whether a sqrt price can seed a full-range pool: strictly above
+2 × 4,295,048,016 and at most `floor(2^128 / (2 × 4,295,048,016 + 1))`, which is
+39,613,336,755,921,976,950,891,976,999. That upper bound is below half the venue maximum
+(79,226,673,515,401,279,992,447,579,055 / 2). Presale and launch check only the Meme-as-coin-A
+order. `migrate` does not repeat the check; it prices the pool in the venue's coin order. For
+every positive amount pair the other order is on the same side of these bounds. 1 Meme atom
+against 4,611,512,677,774,425,882 Quote atoms is still under half the maximum in one order and
+exactly twice the minimum in the other, so both orders are refused. A product uses the check to
+refuse a sale that is outside this range in either coin order. Both are pure reads anyone may call.
 
 ### Merkle proofs
 
@@ -324,6 +359,13 @@ as `blake2b256(0x00 || domain || payload)` with `blast_core::merkle::leaf`, wher
 purpose names its own domain string; internal nodes hash as `blake2b256(0x01 || left || right)`;
 an odd node at any level is its own sibling. Malformed roots, digests, or siblings,
 an empty tree, an index outside it, or a proof of the wrong depth return false instead of aborting.
+
+`blast_core::merkle::commits_to_width` proves that a root has exactly a claimed number of leaves.
+It takes the last leaf's digest and proof, and returns true only when that leaf really is the last
+one: at each level the last node is its own sibling when the level is odd and has a different left
+sibling when it is even. An all-zero root, or any other value that is not a tree's digest, has no
+leaf to open and never passes. A package that stores a root beside a leaf count checks this before
+it relies on the pair.
 
 ### Roles
 
@@ -338,7 +380,7 @@ The abort names the module that raised it.
 
 ## API reference: `blast_core` (Shared core)
 
-Live on mainnet. This reference matches the published source.
+Live on mainnet, published from an earlier revision. The source documented here has changed since; until it is republished, confirm signatures against the live package.
 
 Events: payload structs are emitted directly, each under its own type.
 
@@ -361,6 +403,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 12 | `EInvalidRecipient` | A payout recipient must be a nonzero address. |
 | 13 | `ELedgerNotEmpty` | A ledger must hold no fees to be destroyed. |
 | 14 | `EVenueNotAdmitted` | A venue borrows a sealed treasury cap only with the sealing product's admission of that venue. |
+| 15 | `EDestinationNotAccepted` | A new treasury destination must first sign `accept_destination`. |
+| 16 | `EAlreadyAccepted` | The sender already holds an unused acceptance of the treasury role. |
 
 ### `blast_core::blast_core_events`
 
@@ -385,6 +429,13 @@ public struct ProtocolFeesPaid<phantom Meme, phantom Quote> has copy, drop {
     partner_quote_amount: u64,
     partner_sui_amount: u64,
 }
+
+/// `destination` signed that it can act as the treasury; the treasury still pays its current address
+/// until an administrator schedules the change and it applies.
+public struct TreasuryDestinationAccepted has copy, drop {
+    treasury_id: ID,
+    destination: address,
+}
 ```
 
 ### `blast_core::blast_domain`
@@ -396,7 +447,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 #### Types
 
 ```move
-/// Chooses where Blast is paid.
+/// Chooses where Blast is paid and sets Blast's migration allocation for future launches.
 public struct TreasuryAdmin {}
 
 /// Sets Blast's fees and shares and the partners new sales may name.
@@ -429,7 +480,7 @@ public struct CancelAdmin {}
 
 ### `blast_core::blast_treasury`
 
-The one address every Blast fee is paid to, for every product and vault. A `TreasuryAdmin` schedules a change behind the applied delay, a `CancelAdmin` cancels it, and anyone applies a ready one.
+The one address every Blast fee is paid to, for every product and vault. The new address first accepts by signing, then a `TreasuryAdmin` schedules the change behind the applied delay, a `CancelAdmin` cancels it, and anyone applies a ready one.  Acceptance comes before scheduling, so every scheduled change already names an address someone can sign for. `apply_destination` needs no check of its own, and this package has no version gate that could stop a caller of an earlier `apply_destination`.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/core/sources/blast_treasury.move
 
@@ -445,12 +496,26 @@ public struct Treasury has key {
 
 /// Keys the destination's delayed lifecycle.
 public struct DestinationKey() has copy, drop, store;
+
+/// Keys one address's signed acceptance on the treasury's UID; scheduling that address consumes it.
+public struct DestinationAcceptanceKey has copy, drop, store {
+    destination: address,
+}
 ```
 
 #### Functions
 
 ```move
-/// Schedules a new nonzero destination and next delay, ready after the applied delay.
+/// Accepts the treasury role for the transaction's sender, so a `TreasuryAdmin` may schedule it as
+/// the destination. Only an account can sign this, and Quote fees arrive as a `PayoutCredit` its
+/// owner must sign for, so an object address or a mistyped address never becomes the destination.
+/// Accepting grants nothing by itself; accepting twice aborts.
+public fun accept_destination(self: &mut Treasury, ctx: &mut TxContext)
+
+/// Schedules a new nonzero destination and next delay, ready after the applied delay. A destination
+/// other than the current one must be a signing account that called `accept_destination`; each
+/// acceptance serves one call, so replacing or repeating a proposal needs a new one. A change of
+/// only the delay keeps the current destination and needs no acceptance.
 public fun schedule_destination(
     self: &mut Treasury,
     _: &blast_admin::blast_acl::AdminWitness<blast_domain::TreasuryAdmin>,
@@ -470,6 +535,9 @@ public fun cancel_destination(
 
 /// The address Blast's fees are paid to now.
 public fun destination(self: &Treasury): address
+
+/// Whether `destination` has signed an acceptance that no schedule has consumed.
+public fun is_destination_accepted(self: &Treasury, destination: address): bool
 
 /// The delay the next change waits, in milliseconds.
 public fun delay_ms(self: &Treasury): u64
@@ -585,7 +653,9 @@ public struct FeeSplit has copy, drop, store {
 #### Functions
 
 ```move
-/// A route to `destination`; aborts for the zero address.
+/// A route to `destination`; aborts for the zero address. `destination` must be a signing account:
+/// the vault pays its Quote as a `PayoutCredit` that only the owning account withdraws, and the
+/// chain cannot tell an account from an object address, so this is a warning, not a check.
 public fun address_destination(destination: address): Destination
 
 /// A route to the vault's owner, who claims its part with an owner proof.
@@ -660,6 +730,18 @@ public fun verify(
     leaf_count: u64,
     proof: &vector<vector<u8>>,
 ): bool
+
+/// Proves that the tree under `root` has exactly `leaf_count` leaves, by opening its last leaf
+/// `digest`: at each level the last node is its own sibling when the level's width is odd, and has
+/// a different left sibling when it is even. A consumer that stores a root beside a leaf count
+/// calls this first, with a `digest` it hashed itself through `leaf`. A root that is no tree's
+/// digest, such as all zeroes, has no leaf to open. Returns false for any input `verify` rejects.
+public fun commits_to_width(
+    root: vector<u8>,
+    digest: vector<u8>,
+    leaf_count: u64,
+    proof: &vector<vector<u8>>,
+): bool
 ```
 
 ### `blast_core::migration`
@@ -702,6 +784,13 @@ public struct VenueTicket<phantom Meme, phantom Quote> {
     venue: TypeName,
 }
 
+/// A venue's statement, sealed by its witness, that it can migrate a sale of `Meme` in `Quote` now.
+/// A product asks for it before it sends an existing sale to another venue. It starts no sale:
+/// only a `VenueTicket` does. It lasts one transaction, because the venue can change later.
+public struct VenueReadiness<phantom Meme, phantom Quote> has drop {
+    venue: TypeName,
+}
+
 /// One sale's pool balances and vault terms, redeemable only by `venue`.
 public struct Migration<phantom Meme, phantom Quote> {
     meme: Balance<Meme>,
@@ -730,6 +819,13 @@ public fun redeem_ticket<Meme, Quote>(self: VenueTicket<Meme, Quote>): TypeName
 /// The original type of the venue witness that issued the ticket. Called as `ticket.venue()`;
 /// `redeem_ticket` stays the ticket's one consuming path.
 public fun ticket_venue<Meme, Quote>(self: &VenueTicket<Meme, Quote>): TypeName
+
+/// States under its witness `Venue` that the venue can migrate a sale of `Meme` in `Quote` now.
+public fun venue_ready<Meme, Quote, Venue: drop>(_: Venue): VenueReadiness<Meme, Quote>
+
+/// The original type of the venue witness that stated its readiness. Called as
+/// `readiness.venue()`.
+public fun ready_venue<Meme, Quote>(self: &VenueReadiness<Meme, Quote>): TypeName
 
 /// A vault's terms, sealed under the sale product's `PackageWitness` by borrowing the sale's
 /// `origin` UID; owner proofs for the vault must come from the same witness. Each Blast share is at
@@ -801,10 +897,18 @@ public fun is_owner(self: &ResidualPolicy): bool
 /// is coin A, Quote otherwise) aborts with an arithmetic error.
 public fun sqrt_price_x64(meme_amount: u64, quote_amount: u64, meme_is_coin_a: bool): u128
 
-/// Whether Cetus and Bluefin can both seed a full-range pool at `sqrt_price_x64`. Both venues
-/// share the same `tick_math` sqrt-price bounds; halving the range keeps the price inside any
-/// full range aligned inward to a tick spacing. The bounds are reciprocal, so either coin order
-/// agrees.
+/// Whether `sqrt_price_x64` is inside the range a full-range Cetus or Bluefin seed uses.
+/// Both venues share the same `tick_math` bounds; halving that range keeps the price inside any
+/// full range aligned inward to a tick spacing. The price must be strictly above twice the venue
+/// minimum. The upper bound is `floor(2^128 / (2 * min + 1))`, the reciprocal of that exclusive
+/// minimum, and it is below half the venue maximum.
+///
+/// Presale and launch check only the Meme-as-coin-A order. `migrate` does not repeat this check:
+/// it passes the venue's own coin-order price to the pool. For every positive `u64` amount pair
+/// the two orders are on the same side of these bounds, so that one-sided check accepts a pair
+/// only when the other order would pass too. Half the venue maximum is not a tight enough cap:
+/// 1 Meme atom against 4,611,512,677,774,425,882 Quote atoms is still under that half and passes,
+/// while the other order is exactly twice the minimum and fails.
 public fun is_seedable_price(sqrt_price_x64: u128): bool
 ```
 
@@ -874,7 +978,9 @@ public struct Recipient has copy, drop, store {
 public fun vesting_terms(cliff_delay_ms: u64, period_duration_ms: u64, periods: u64): VestingTerms
 
 /// A recipient at the nonzero `destination`, paid outright without `vesting_terms` and locked
-/// under them otherwise.
+/// under them otherwise. `destination` must be a signing account: outright Quote arrives as a
+/// `PayoutCredit` that only the owning account withdraws, and the chain cannot tell an account from
+/// an object address, so this is a warning, not a check.
 public fun recipient(destination: address, vesting_terms: Option<VestingTerms>): Recipient
 
 /// The address the recipient's payouts go to, or vest for.
@@ -898,6 +1004,16 @@ public fun periods(self: &VestingTerms): u64
 /// locks nothing.
 public fun pay_or_vest<Asset>(
     balance: &mut Balance<Asset>,
+    amount: u64,
+    recipient: &Recipient,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Option<ID>
+
+/// Allocates Quote without requiring any recipient to receive a coin in this transaction.
+/// Irrevocable vesting already isolates withdrawals. Outright allocations issue owned credits.
+public fun credit_or_vest<Quote>(
+    balance: &mut Balance<Quote>,
     amount: u64,
     recipient: &Recipient,
     clock: &Clock,
@@ -980,6 +1096,11 @@ public fun pay<Meme, Quote>(
 
 /// Pays the bound partner its cut of each asset, then the treasury the rest; an empty ledger sends
 /// and emits nothing. Aborts unless `partner` is the ledger's partner.
+///
+/// The partner is paid here, at settlement, not when each fee accrues. The cut is the share applied
+/// now, floored per asset per call, of everything held, so a share change re-prices every unpaid
+/// fee, including those earned under the earlier share. This is the intended product: settle a
+/// ledger before a scheduled share applies to pay it at the current one. Quote legs issue credits.
 public fun pay_with_partner<Meme, Quote>(
     self: &mut Ledger<Meme, Quote>,
     treasury: &blast_treasury::Treasury,
@@ -1080,7 +1201,7 @@ public fun admission_venue(self: &VenueAdmission): TypeName
 
 ## API reference: `blast_partners` (Partner codes)
 
-Live on mainnet. This reference matches the published source.
+Live on mainnet, published from an earlier revision. The source documented here has changed since; until it is republished, confirm signatures against the live package.
 
 Events: payload structs are emitted directly, each under its own type.
 
@@ -1093,18 +1214,23 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 2 | `EUnchanged` | An update must change the value it sets or proposes. |
 | 3 | `ENotLiveCap` | Only the partner's applied cap may set its recipient. |
 | 4 | `EPartnerNotAccepted` | The partner list does not accept the partner now. |
+| 5 | `EWithdrawalRestricted` | The credit owner is restricted or the issuer has paused this asset. |
+| 6 | `ENoCapNomination` | The partner has no nominated cap to confirm. |
+| 7 | `ENotNominatedCap` | Only the nominated cap confirms the nomination. |
+| 8 | `ENotNominatedHolder` | Only the address Blast named as the cap's holder may confirm it. |
+| 9 | `EDeprecatedFunction` | The function is deprecated and always aborts. Its documentation names the replacement. |
 
 ### `blast_partners::blast_partners`
 
-Blast partner codes, shared by every Blast product.  A partner is one deal: it is paid a share of the fee Blast charges on every trade that names it, in the same transaction. A company holds one `PartnerCap` for all its deals, each a separate partner with its own share. Blast's partner administrator registers partners under a cap, proposes each one's share, and can propose moving a partner to another cap; the cap's holder sets where each of its partners is paid. Initial terms apply at registration. A later share or cap applies only when someone applies it, no sooner than `PARTNER_CHANGE_DELAY_MS` after it was proposed. That delay is fixed: this module never changes it, and the package is published immutable. The recipient the cap holder sets applies at once.  Products call `pay` with Blast's own fee on a trade. `pay` emits `PartnerPaid` for what the partner received; the product records the trade and the amount in its own event. Share and cap lifecycle events come from `blast_admin::delayed`, keyed by `ShareKey` and `CapKey` and owned by the partner.
+Blast partner codes, shared by every Blast product.  A partner is one deal: it is paid a share of the fees Blast charges on the flow that names it, when the product settles them. Boosts settles in each trade's transaction. Launches, presales and vaults hold their fees until anyone calls their payout. A company holds one `PartnerCap` for all its deals, each a separate partner with its own share. Blast's partner administrator registers partners, proposes each one's share, and nominates the cap that manages each one; the cap's holder sets where each of its partners is paid. A nominated cap manages nothing until the holder Blast named confirms it by presenting the cap in a transaction it signs, so a partner is never bound to a cap that does not exist or that another party holds.  The initial share applies at registration and the first cap once confirmed. A later share or cap applies only when someone applies it, no sooner than `PARTNER_CHANGE_DELAY_MS` after it was proposed or confirmed. That delay is fixed: this module never changes it. An applied share reprices every unsettled fee across products, including fees earned under the previous share. The recipient the cap holder sets applies at once to future settlements.  Products call `pay` or `credit_partner` with Blast's own fee. Both emit `PartnerPaid` for what the partner received; the product records the settlement and the amount in its own event. Share and cap lifecycle events come from `blast_admin::delayed`, keyed by `ShareKey` and `CapKey` and owned by the partner.  Compatible upgrades keep this package replaceable and no call checks a version or a pause, so every published version of a function stays callable. Version 1 of `register` and `schedule_cap` still bind a cap without confirmation, under `PartnerAdmin` only.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/partners/sources/blast_partners.move
 
 #### Types
 
 ```move
-/// The one administrator role in the shared Blast ACL: register partners, and
-/// propose or cancel shares and moves between caps.
+/// The one administrator role in the shared Blast ACL: register partners, propose or
+/// cancel shares, and nominate or cancel managing caps.
 public struct PartnerAdmin {}
 
 /// One Blast partner. Shared, and read by immutable reference on every trade that names it. It has
@@ -1116,7 +1242,8 @@ public struct Partner has key {
     recipient: address,
     /// The partner's share of Blast's fee on each trade, in basis points.
     share_bps: blast_admin::delayed::Delayed<ShareKey, u64>,
-    /// The only cap that may set `recipient`; one cap may manage many partners.
+    /// The only cap that may set `recipient`; one cap may manage many partners. It holds the
+    /// zero ID, which no cap can have, under a zero delay until the first cap is confirmed.
     cap_id: blast_admin::delayed::Delayed<CapKey, ID>,
 }
 
@@ -1126,24 +1253,84 @@ public struct ShareKey() has copy, drop, store;
 /// Keys a partner managing cap's delayed lifecycle.
 public struct CapKey() has copy, drop, store;
 
+/// The cap Blast expects to manage a partner and the only address that may confirm it, stored
+/// under the partner until confirmed, replaced or cancelled.
+public struct CapNomination has copy, drop, store {
+    cap_id: ID,
+    holder: address,
+}
+
+/// Keys a partner's one open `CapNomination`, a dynamic field of the partner.
+public struct CapNominationKey() has copy, drop, store;
+
 /// A company's authority over the recipient of every partner bound to it.
 public struct PartnerCap has key, store {
     id: UID,
+}
+
+/// A non-transferable, single-use balance delivered to the payee. Only its owner can redeem it: an
+/// account by signing, an object through its own module. Failure to receive the regulated coin
+/// leaves the credit intact.
+public struct PayoutCredit<phantom Asset> has key {
+    id: UID,
+    balance: Balance<Asset>,
 }
 ```
 
 #### Functions
 
 ```move
-/// Mints a cap. It controls nothing until Blast registers a partner under it,
-/// so anyone may mint one, a company included.
+/// Delivers a positive balance without creating a Coin in a multi-payee transaction. `recipient`
+/// must be an account that can sign, which redeems with `withdraw_credit`, or an object whose own
+/// module calls `receive_credit`. The chain cannot tell the two apart, so any other address
+/// strands the credit.
+public fun credit<Asset>(balance: Balance<Asset>, recipient: address, ctx: &mut TxContext)
+
+/// Redeems a credit its owner signs for and returns the coin to the transaction. Aborts while the
+/// owner is denied the asset or its issuer has paused it, leaving the credit with the owner.
+public fun withdraw_credit<Asset>(
+    self: PayoutCredit<Asset>,
+    deny_list: &deny_list::DenyList,
+    ctx: &mut TxContext,
+): Coin<Asset>
+
+/// Redeems a credit sent to the object that owns `parent` and returns the coin to that object's
+/// module. Only a module that lends its object's UID can call this, so that module decides who may
+/// redeem and where the coin goes. Applies the checks of `withdraw_credit` to the parent's address.
+public fun receive_credit<Asset>(
+    parent: &mut UID,
+    receiving: transfer::Receiving<PayoutCredit<Asset>>,
+    deny_list: &deny_list::DenyList,
+    ctx: &mut TxContext,
+): Coin<Asset>
+
+/// `pay` for an asset whose issuer may deny the recipient: sends the share as a `PayoutCredit`
+/// instead of a coin, under the same rounding and the same applied share.
+public fun credit_partner<Asset>(self: &Partner, fee: &mut Balance<Asset>, ctx: &mut TxContext): u64
+
+/// Mints a cap. It controls nothing until Blast nominates it for a partner and its holder
+/// confirms, so anyone may mint one, a company included.
 public fun new_cap(ctx: &mut TxContext): PartnerCap
 
-/// Registers and shares a partner managed by the cap `cap_id`, with its share
-/// and managing cap in force immediately.
+/// Deprecated: always aborts. Version 1 bound the cap here without its holder's confirmation, so
+/// a transaction written for it must name the holder instead of silently changing meaning.
 public fun register(
     _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
+    _: ID,
+    _: address,
+    _: u64,
+    _: &mut TxContext,
+)
+
+/// Registers and shares a partner with its share and recipient in force immediately, so it
+/// earns at once, and nominates the cap `cap_id`. No cap manages the partner until `holder`
+/// confirms with `confirm_cap`; a wrong nomination is replaced with `nominate_cap`, without a delay.
+/// `recipient` must be an account that can sign, or an object whose own module calls
+/// `receive_credit` for Quote payouts and receives the other coins.
+public fun register_with_holder(
+    _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
     cap_id: ID,
+    holder: address,
     recipient: address,
     share_bps: u64,
     ctx: &mut TxContext,
@@ -1160,40 +1347,63 @@ public fun schedule_share(
     clock: &Clock,
 )
 
+/// Reprices every unclaimed balance, including fees earned before this change.
 /// Applies the proposed share once its delay has elapsed. Anyone may call, the partner included.
 public fun apply_share(self: &mut Partner, clock: &Clock)
 
 /// Discards the proposed share, even a ready one, keeping the applied share.
 public fun cancel_share(self: &mut Partner, _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>)
 
-/// Proposes the cap `cap_id` to manage the partner, to replace a lost or stolen
-/// cap, applicable by anyone after the fixed delay. The applied cap keeps working
-/// until then. A different proposal replaces a pending one and restarts the full
-/// delay; `cancel_cap` discards one, even after its delay has elapsed. Proposing
-/// the applied or the pending cap aborts.
+/// Deprecated: always aborts. Version 1 proposed the cap here without its holder's confirmation.
 public fun schedule_cap(
+    _: &mut Partner,
+    _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
+    _: ID,
+    _: &Clock,
+)
+
+/// Nominates the cap `cap_id`, which `holder` must confirm, to manage the partner: to correct
+/// a first nomination or to replace a lost or stolen cap. The applied cap keeps working until the
+/// new one is confirmed and applied. It replaces an open nomination and cancels a confirmed cap
+/// that waits to be applied, even a ready one. Nominating the applied or the confirmed cap, or
+/// repeating the open nomination, aborts.
+public fun nominate_cap(
     self: &mut Partner,
     _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
     cap_id: ID,
-    clock: &Clock,
+    holder: address,
 )
 
-/// Applies the proposed managing cap once its delay has elapsed. Anyone may call.
+/// Confirms the nominated cap: the nominated holder signs the transaction and presents the cap,
+/// which proves that it exists and that the holder controls it. A partner's first cap manages it
+/// at once. A replacement is proposed here, and anyone may apply it with `apply_cap` after the
+/// fixed delay.
+public fun confirm_cap(self: &mut Partner, cap: &PartnerCap, clock: &Clock, ctx: &mut TxContext)
+
+/// Applies the confirmed managing cap once its delay has elapsed. Anyone may call.
 public fun apply_cap(self: &mut Partner, clock: &Clock)
 
-/// Discards the proposed managing cap, even a ready one, keeping the applied cap.
+/// Discards the open nomination and the confirmed cap that waits to be applied, even a ready
+/// one, keeping the applied cap. Aborts when there is neither.
 public fun cancel_cap(self: &mut Partner, _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>)
 
-/// Sets where the partner is paid, at once. Only the applied cap may.
+/// Sets where the partner is paid, at once. Only the applied cap may. `recipient` must be an
+/// account that can sign, or an object whose own module calls `receive_credit` for Quote payouts
+/// and receives the other coins; at any other address the payouts are lost.
 public fun set_recipient(self: &mut Partner, cap: &PartnerCap, recipient: address)
 
 /// Destroys a cap, live or not.
 public fun destroy_cap(cap: PartnerCap)
 
-/// Transfers the partner its applied share of `fee` (Blast's fee on one trade) as a
-/// coin, rounded down so Blast keeps the remainder, emits `PartnerPaid`, and returns
-/// the amount sent. Nothing is sent or emitted while the share is zero. `fee`
-/// keeps the rest. Anyone calling it pays the partner from their own balance.
+/// Transfers the partner its applied share of `fee` (the Blast fee being settled) as a
+/// coin, emits `PartnerPaid`, and returns the amount sent. Nothing is sent or emitted while
+/// the share is zero. `fee` keeps the rest. Anyone calling it pays the partner from their
+/// own balance.
+///
+/// Each call rounds down on the balance it is given, and the remainder stays with Blast. A
+/// fee settled in several calls can therefore pay less than the same fee settled in one, by
+/// under one atomic unit per extra call and asset. This is the intended rule: a partner is owed
+/// the sum of the rounded payouts, not the rounded share of the total.
 public fun pay<T>(self: &Partner, fee: &mut Balance<T>, ctx: &mut TxContext): u64
 
 /// The fixed delay every change Blast makes to a partner waits. Products use it
@@ -1216,13 +1426,23 @@ public fun pending_share_bps(self: &Partner): Option<blast_admin::delayed::Propo
 /// the fixed delay still fits in a Unix millisecond timestamp.
 public fun is_share_ready(self: &Partner, clock: &Clock): bool
 
-/// The ID of the applied cap, the only one that may set the recipient.
+/// The ID of the applied cap, the only one that may set the recipient; the zero ID while the
+/// partner awaits its first confirmation.
 public fun cap_id(self: &Partner): ID
 
-/// The proposed managing cap's ID with its ready time, if any. It changes nothing until applied.
+/// The cap awaiting its holder's confirmation, if any. It changes nothing until confirmed.
+public fun cap_nomination(self: &Partner): Option<CapNomination>
+
+/// The nominated cap's ID.
+public fun nominated_cap_id(self: &CapNomination): ID
+
+/// The only address that may confirm the nominated cap.
+public fun nominated_holder(self: &CapNomination): address
+
+/// The confirmed managing cap's ID with its ready time, if any. It changes nothing until applied.
 public fun pending_cap_id(self: &Partner): Option<blast_admin::delayed::Proposal<ID>>
 
-/// Whether `apply_cap` would succeed now: a cap is proposed, its ready time has passed, and the
+/// Whether `apply_cap` would succeed now: a cap is confirmed, its ready time has passed, and the
 /// fixed delay still fits in a Unix millisecond timestamp.
 public fun is_cap_ready(self: &Partner, clock: &Clock): bool
 ```
@@ -1235,6 +1455,28 @@ public fun is_cap_ready(self: &Partner, clock: &Clock): bool
 public struct PartnerUpdated has copy, drop {
     partner_id: ID,
     recipient: address,
+}
+
+/// Emitted at registration and on every later nomination: `holder` may confirm `cap_id`.
+public struct CapNominated has copy, drop {
+    partner_id: ID,
+    cap_id: ID,
+    holder: address,
+}
+
+/// Emitted when a nomination is replaced or cancelled before its confirmation.
+public struct CapNominationCancelled has copy, drop {
+    partner_id: ID,
+    cap_id: ID,
+    holder: address,
+}
+
+/// Emitted when `holder` presented the nominated cap. The `blast_admin::delayed` events beside it
+/// say whether the cap applied at once or waits the fixed delay.
+public struct CapConfirmed has copy, drop {
+    partner_id: ID,
+    cap_id: ID,
+    holder: address,
 }
 
 /// Emitted whenever a partner is paid: `amount` of `T` sent to its recipient.
@@ -1287,7 +1529,7 @@ public fun remove(self: &mut PartnerList, partner_id: ID, clock: &Clock)
 /// not yet passed.
 public fun assert_accepted(self: &PartnerList, partner_id: ID, clock: &Clock)
 
-/// Deletes the list and every entry, accepted or removed, and emits `PartnerListDestroyed`. The
+/// Drops the table handle and emits `PartnerListDestroyed`. Entry storage and rebates remain stranded. The
 /// embedding module alone holds the list by value, so it alone decides when its acceptance ends.
 public fun destroy(self: PartnerList)
 
@@ -1333,7 +1575,7 @@ public struct PartnerListDestroyed has copy, drop {
 
 ## API reference: `blast_admin` (Administration)
 
-Live on mainnet. This reference matches the published source.
+Live on mainnet, published from an earlier revision. The source documented here has changed since; until it is republished, confirm signatures against the live package.
 
 Events: payload structs are emitted directly, each under its own type.
 
@@ -1368,6 +1610,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 24 | `EInvalidPackageWitness` |  |
 | 25 | `EWrongUnpauseWitness` |  |
 | 26 | `EWrongPackageWitness` |  |
+| 27 | `ENotNextVersion` |  |
+| 28 | `EDeprecatedFunction` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -2411,7 +2655,7 @@ public struct SetDestroyed<K: copy + drop + store, phantom E: copy + drop + stor
 
 ### `blast_admin::package_admin`
 
-One package's sealed Publisher and UpgradeCap, its delayed upgrade decisions, and the role-gated pause controls of its `PackageVersion`, typed by the package's one-time witness.  The native capabilities never leave the shared `PackageAdmin`: only the package itself, with its package witness, borrows the Publisher by immutable reference, nothing lends the UpgradeCap, and the cap acts only through a scheduled upgrade or the one terminal `make_immutable`. Each role is generic over the package's OTW, so the ACL stores `UpgradeAdmin<A>` and `UpgradeAdmin<B>` as distinct grants and one package's administrator never reaches another's PackageAdmin. This package is immutable: no consumer bytecode version gates these calls, and a consumer whose new bytecode compiles the wrong version can still schedule a repair.
+One package's sealed Publisher and UpgradeCap, its delayed upgrade decisions, and the role-gated pause controls of its `PackageVersion`, typed by the package's one-time witness.  The native capabilities never leave the shared `PackageAdmin`: only the package itself, with its package witness, borrows the Publisher by immutable reference, nothing lends the UpgradeCap, and the cap acts only through a scheduled upgrade or the one terminal `make_immutable`. Each role is generic over the package's OTW, so the ACL stores `UpgradeAdmin<A>` and `UpgradeAdmin<B>` as distinct grants and one package's administrator never reaches another's PackageAdmin. This package is upgradeable under the UpgradeCap manager's 48-hour notice. No version gates these calls, so superseded entries stay callable, and a consumer whose new bytecode compiles the wrong version can still schedule a repair.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/governance/admin/sources/package/package_admin.move
 
@@ -2497,15 +2741,33 @@ public fun authorize_upgrade<OTW: drop>(
     clock: &Clock,
 ): UpgradeTicket
 
-/// Commits the native receipt into the sealed cap that authorized it, then advances the package
-/// version by one in the same call. The new bytecode must compile that version; bytecode
-/// compiling any other fails every `assert_current`, while these calls stay available to schedule
-/// a repair.
+/// Deprecated: always aborts. It advanced the version without proof that the new bytecode compiles
+/// it, so a release with the wrong version closed every version-gated call.
 public fun commit_upgrade_and_advance<OTW: drop>(
+    _: &mut PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: &mut package_version::PackageVersion<OTW>,
+    _: UpgradeReceipt,
+)
+
+/// Commits the native receipt into the sealed cap that authorized it. The version does not move:
+/// the old bytecode keeps serving until the new bytecode activates itself.
+public fun commit_upgrade<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
-    package_version: &mut package_version::PackageVersion<OTW>,
     receipt: UpgradeReceipt,
+)
+
+/// Advances the version by one for the new bytecode, which passes its own compiled version and
+/// its package witness from a thin function of its own. Aborts unless that version is the next
+/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
+/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: PackageWitness,
+    package_version: &mut package_version::PackageVersion<OTW>,
+    compiled_version: u64,
 )
 
 /// Consumes the ready immutability action and irreversibly destroys native upgrade authority;

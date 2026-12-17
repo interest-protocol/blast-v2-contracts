@@ -1,0 +1,286 @@
+diff --git a/sui/packages/ntt/sources/ntt.move b/sui/packages/ntt/sources/ntt.move
+index 0e2aba8d5b775ecf04efcb68c368a2718f4b3a04..93b2d81b37d438c92a82d0fa93c1a318b4d4a78e 100644
+--- a/sui/packages/ntt/sources/ntt.move
++++ b/sui/packages/ntt/sources/ntt.move
+@@ -1,9 +1,11 @@
++// Modified by Blast for native Sui Currency identity and precision.
+ module ntt::ntt {
+     use wormhole::external_address::{Self, ExternalAddress};
+     use wormhole::bytes32;
+     use sui::balance::Balance;
+     use sui::clock::Clock;
+-    use sui::coin::{Self, Coin, CoinMetadata};
++    use sui::coin::{Self, Coin};
++    use sui::coin_registry::Currency;
+     use ntt_common::trimmed_amount::{Self, TrimmedAmount};
+     use ntt::state::State;
+     use ntt::outbox::{Self, OutboxKey};
+@@ -64,7 +66,7 @@ module ntt::ntt {
+     public fun prepare_transfer<CoinType>(
+         state: &State<CoinType>,
+         mut coins: Coin<CoinType>,
+-        coin_meta: &CoinMetadata<CoinType>,
++        currency: &Currency<CoinType>,
+         recipient_chain: u16,
+         recipient: vector<u8>,
+         payload: Option<vector<u8>>,
+@@ -73,7 +75,7 @@ module ntt::ntt {
+         TransferTicket<CoinType>,
+         Balance<CoinType> // dust (TODO: should we create a coin for it?)
+     ) {
+-        let from_decimals = coin_meta.get_decimals();
++        let from_decimals = currency.decimals();
+         let peer = state.borrow_peer(recipient_chain);
+         let to_decimals = peer.get_token_decimals();
+         let recipient_manager = *peer.borrow_address();
+@@ -82,7 +84,7 @@ module ntt::ntt {
+
+         let ticket = TransferTicket {
+             coins,
+-            token_address: wormhole::external_address::from_id(object::id(coin_meta)),
++            token_address: wormhole::external_address::from_id(object::id(currency)),
+             trimmed_amount,
+             recipient_chain,
+             recipient: external_address::new(bytes32::new(recipient)),
+@@ -97,29 +99,29 @@ module ntt::ntt {
+     public fun transfer_tx_sender<CoinType>(
+         state: &mut State<CoinType>,
+         version_gated: VersionGated,
+-        coin_meta: &CoinMetadata<CoinType>,
++        currency: &Currency<CoinType>,
+         ticket: TransferTicket<CoinType>,
+         clock: &Clock,
+         ctx: &TxContext
+     ): OutboxKey {
+-        transfer_impl(state, version_gated, coin_meta, ticket, clock, ctx.sender())
++        transfer_impl(state, version_gated, currency, ticket, clock, ctx.sender())
+     }
+
+     public fun transfer_with_auth<CoinType, Auth>(
+         auth: &Auth,
+         state: &mut State<CoinType>,
+         version_gated: VersionGated,
+-        coin_meta: &CoinMetadata<CoinType>,
++        currency: &Currency<CoinType>,
+         ticket: TransferTicket<CoinType>,
+         clock: &Clock,
+     ): OutboxKey {
+-        transfer_impl(state, version_gated, coin_meta, ticket, clock, ntt_common::contract_auth::assert_auth_type(auth, b"NttSenderAuth"))
++        transfer_impl(state, version_gated, currency, ticket, clock, ntt_common::contract_auth::assert_auth_type(auth, b"NttSenderAuth"))
+     }
+
+     fun transfer_impl<CoinType>(
+         state: &mut State<CoinType>,
+         version_gated: VersionGated,
+-        coin_meta: &CoinMetadata<CoinType>,
++        currency: &Currency<CoinType>,
+         ticket: TransferTicket<CoinType>,
+         clock: &Clock,
+         sender: address
+@@ -148,7 +150,7 @@ module ntt::ntt {
+         let consumed_or_delayed
+             = state.borrow_outbox_mut()
+                    .borrow_rate_limit_mut()
+-                   .consume_or_delay(clock, trimmed_amount.untrim(coin_meta.get_decimals()));
++                   .consume_or_delay(clock, trimmed_amount.untrim(currency.decimals()));
+
+         let release_timestamp = if (consumed_or_delayed.is_delayed()) {
+             let release_timestamp = consumed_or_delayed.delayed_until();
+@@ -160,7 +162,7 @@ module ntt::ntt {
+             // consumed. refill inbox rate limit
+             state.borrow_peer_mut(recipient_chain)
+                  .borrow_inbound_rate_limit_mut()
+-                 .refill(clock, trimmed_amount.untrim(coin_meta.get_decimals()));
++                 .refill(clock, trimmed_amount.untrim(currency.decimals()));
+             clock.timestamp_ms()
+         };
+
+@@ -188,7 +190,7 @@ module ntt::ntt {
+     public fun redeem<CoinType, Transceiver>(
+         state: &mut State<CoinType>,
+         version_gated: VersionGated,
+-        coin_meta: &CoinMetadata<CoinType>,
++        currency: &Currency<CoinType>,
+         validated_message: ValidatedTransceiverMessage<Transceiver, vector<u8>>,
+         clock: &Clock,
+     ) {
+@@ -212,7 +214,7 @@ module ntt::ntt {
+         let (trimmed_amount, _source_token, _recipient, to_chain, _payload) = payload.destruct();
+         assert!(to_chain == state.get_chain_id(), EWrongDestinationChain);
+
+-        let amount = trimmed_amount.untrim(coin_meta.get_decimals());
++        let amount = trimmed_amount.untrim(currency.decimals());
+
+         let inbox_item = state.borrow_inbox_item_mut(chain_id, ntt_manager_message);
+         let num_votes = inbox_item.count_enabled_votes(&state.get_enabled_transceivers());
+@@ -246,7 +248,7 @@ module ntt::ntt {
+         version_gated: VersionGated,
+         from_chain_id: u16,
+         message: NttManagerMessage<NativeTokenTransfer>,
+-        coin_meta: &CoinMetadata<CoinType>,
++        currency: &Currency<CoinType>,
+         clock: &Clock,
+         ctx: &mut TxContext
+     ) {
+@@ -257,7 +259,7 @@ module ntt::ntt {
+             version_gated,
+             from_chain_id,
+             message,
+-            coin_meta,
++            currency,
+             clock,
+             ctx
+         );
+@@ -270,7 +272,7 @@ module ntt::ntt {
+         version_gated: VersionGated,
+         chain_id: u16,
+         message: NttManagerMessage<NativeTokenTransfer>,
+-        coin_meta: &CoinMetadata<CoinType>,
++        currency: &Currency<CoinType>,
+         clock: &Clock,
+         ctx: &mut TxContext
+     ): (address, Coin<CoinType>, Option<vector<u8>>) {
+@@ -292,7 +294,7 @@ module ntt::ntt {
+         // should we verify it here too?
+         let (trimmed_amount, _source_token, recipient, _to_chain, payload) = payload.destruct();
+
+-        let amount = trimmed_amount.untrim(coin_meta.get_decimals());
++        let amount = trimmed_amount.untrim(currency.decimals());
+
+         (recipient.to_address(), mint_or_unlock(state, amount, ctx), payload)
+     }
+diff --git a/sui/packages/ntt/tests/ntt_scenario.move b/sui/packages/ntt/tests/ntt_scenario.move
+index 601a743bc586afab49c8945516dfaf19dd2b9fcc..9cff7dc15754ea2dd3e88152e35f83ca816eb6f3 100644
+--- a/sui/packages/ntt/tests/ntt_scenario.move
++++ b/sui/packages/ntt/tests/ntt_scenario.move
+@@ -1,10 +1,11 @@
++// Modified by Blast to exercise the upstream suite with Currency.
+ #[test_only]
+ #[allow(deprecated_usage)]
+ /// This module implements ways to initialize NTT in a test scenario.
+ /// It provides common setup functions and test utilities.
+ module ntt::ntt_scenario {
+     use sui::test_scenario::{Self as ts, Scenario};
+-    use sui::coin::{Self, CoinMetadata};
++    use sui::coin_registry::{Self, Currency};
+     use sui::clock::{Self, Clock};
+     use wormhole::external_address::{Self, ExternalAddress};
+     use wormhole::bytes32;
+@@ -44,7 +45,7 @@ module ntt::ntt_scenario {
+     }
+
+     // Test helper structs
+-    public struct NTT_SCENARIO has drop {}
++    public struct NTT_SCENARIO has key { id: UID }
+
+     /// Set up a basic NTT test environment with:
+     /// - Test coin with treasury cap
+@@ -58,15 +59,18 @@ module ntt::ntt_scenario {
+         scenario.next_tx(ADMIN);
+
+         // Create test coin
+-        let (treasury_cap, metadata) = coin::create_currency(
+-            NTT_SCENARIO {},
++        let mut registry = coin_registry::create_coin_data_registry_for_testing(&mut tx_context::dummy());
++        let (init, treasury_cap) = coin_registry::new_currency<NTT_SCENARIO>(
++            &mut registry,
+             DECIMALS,
+-            b"TEST",
+-            b"Test Coin",
+-            b"A test coin for NTT",
+-            option::none(),
++            b"TEST".to_string(),
++            b"Test Coin".to_string(),
++            b"A test coin for NTT".to_string(),
++            b"".to_string(),
+             ts::ctx(scenario)
+         );
++        init.finalize_and_delete_metadata_cap(ts::ctx(scenario));
++        std::unit_test::destroy(registry);
+
+         // Initialize NTT state
+         let (mut state, admin_cap) = state::new(
+@@ -101,7 +105,6 @@ module ntt::ntt_scenario {
+         transfer::public_share_object(state);
+         transfer::public_transfer(admin_cap, ADMIN);
+         return_clock(clock);
+-        transfer::public_share_object(metadata);
+         scenario.next_tx(sender);
+     }
+
+@@ -149,11 +152,11 @@ module ntt::ntt_scenario {
+         transfer::public_transfer(cap, ADMIN);
+     }
+
+-    public fun take_coin_metadata(scenario: &Scenario): CoinMetadata<NTT_SCENARIO> {
++    public fun take_coin_metadata(scenario: &Scenario): Currency<NTT_SCENARIO> {
+         ts::take_shared(scenario)
+     }
+
+-    public fun return_coin_metadata(metadata: CoinMetadata<NTT_SCENARIO>) {
++    public fun return_coin_metadata(metadata: Currency<NTT_SCENARIO>) {
+         ts::return_shared(metadata);
+     }
+
+diff --git a/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move b/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move
+index c8191088ffd10ef03ac443ef2301d8685791b72c..24f12b4c533b286a9cb47f4e5f00889b04f3a8b8 100644
+--- a/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move
++++ b/sui/packages/wormhole_transceiver/sources/wormhole_transceiver.move
+@@ -1,3 +1,4 @@
++// Modified by Blast for native Sui Currency identity and precision.
+ module wormhole_transceiver::wormhole_transceiver {
+     use sui::table::{Self, Table};
+     use wormhole::vaa::{Self, VAA};
+@@ -9,7 +10,7 @@ module wormhole_transceiver::wormhole_transceiver {
+     use ntt_common::transceiver_message::{Self, PrefixOf};
+     use ntt_common::transceiver_message_data;
+     use ntt::state::{State as ManagerState};
+-    use sui::coin::{CoinMetadata};
++    use sui::coin_registry::Currency;
+
+     public struct TransceiverAuth has drop {}
+
+@@ -150,21 +151,30 @@ module wormhole_transceiver::wormhole_transceiver {
+     the NTT accountant to begin with but does want it in the future.
+     If wanted in the future, an admin would call this function to allow the NTT accountant to work.
+     */
+-    public fun broadcast_id<CoinType, ManagerAuth>(_: &AdminCap, coin_meta: &CoinMetadata<CoinType>, state: &mut State<ManagerAuth>, manager_state: &ManagerState<CoinType>): MessageTicket {
+-
+-        let mut manager_address_opt: Option<address> = ntt_common::contract_auth::get_auth_address<ManagerAuth>(b"ManagerAuth");
+-        let manager_address = option::extract(&mut manager_address_opt);
+-
+-        let external_address_manager_address = wormhole::external_address::from_address(manager_address);
+-
+-        let transceiver_info_struct = wormhole_transceiver::wormhole_transceiver_info::new(external_address_manager_address, *manager_state.borrow_mode(),  wormhole::external_address::from_id(object::id(coin_meta)), coin_meta.get_decimals());
+-
+-        let message_ticket = wormhole::publish_message::prepare_message(
++    public fun broadcast_id<CoinType>(
++        _: &AdminCap,
++        currency: &Currency<CoinType>,
++        state: &mut State<ntt::auth::ManagerAuth>,
++        manager_state: &ManagerState<CoinType>,
++    ): MessageTicket {
++        wormhole::publish_message::prepare_message(
+             &mut state.emitter_cap,
+             0,
+-            transceiver_info_struct.to_bytes(),
+-        );
+-        message_ticket
++            deployment_payload(currency, manager_state),
++        )
++    }
++
++    // Match contract_auth::auth_as on outbound and inbound messages.
++    public(package) fun deployment_payload<CoinType>(
++        currency: &Currency<CoinType>,
++        manager_state: &ManagerState<CoinType>,
++    ): vector<u8> {
++        wormhole_transceiver::wormhole_transceiver_info::new(
++            wormhole::external_address::from_id(object::id(manager_state)),
++            *manager_state.borrow_mode(),
++            wormhole::external_address::from_id(object::id(currency)),
++            currency.decimals(),
++        ).to_bytes()
+     }
+
+     #[test]

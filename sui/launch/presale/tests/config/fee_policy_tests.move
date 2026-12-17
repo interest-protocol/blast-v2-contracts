@@ -122,7 +122,7 @@ fun stale_version_cannot_set_fees() {
     );
     let mut policy = new_policy();
 
-    package_version.set_version_for_testing(2);
+    package_version.set_version_for_testing(1);
     policy.set_fees_for_testing(
         &package_version,
         &fee_admin(),

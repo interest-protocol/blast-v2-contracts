@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jose Manuel Vasconcelos Cerqueira
 
 #[test_only]
-/// The presale's unpause: it clears bits through `blast_admin::package_admin` only while every
+/// The presale's unpause and reopen: they clear bits through `blast_admin::package_admin` only while every
 /// presale delay and the core treasury's delay are guarded. Pause-bit arithmetic and the upgrade
 /// delay are the generic administration's and are tested there.
 module blast_presale::pause_tests;
@@ -10,6 +10,7 @@ module blast_presale::pause_tests;
 // === Constants ===
 
 const TREASURY: address = @0x7EA5;
+const REOPENED_AT_MS: u64 = 1_000;
 
 // === Test-Only Types ===
 
@@ -43,17 +44,136 @@ fun stale_version_is_rejected_before_the_delay_gate() {
     let mut f = release_fixture_with(
         creation_policy::new_publication_for_testing(&mut tx_context::dummy()),
     );
-    f.version.set_version_for_testing(2);
+    f.version.set_version_for_testing(1);
     f.unpause(constants::create_pause_bit!());
     abort
 }
 
 #[test]
-fun unpause_releases_once_every_delay_is_guarded() {
+fun reopen_releases_every_bit_once_every_delay_is_guarded() {
     let mut f = release_fixture();
-    f.unpause(constants::valid_pause_bits!());
+    f.reopen(constants::valid_pause_bits!(), REOPENED_AT_MS);
     assert_eq!(f.version.paused_for_testing(), 0);
     f.end();
+}
+
+#[test]
+fun reopening_migration_records_when() {
+    let mut f = release_fixture();
+    assert_eq!(f.creation_policy.migration_reopened_at_ms(), 0);
+    f.reopen(constants::migration_pause_bit!(), REOPENED_AT_MS);
+    package_admin::pause(&mut f.version, &pause_admin(), constants::migration_pause_bit!());
+
+    f.reopen(constants::migration_pause_bit!(), REOPENED_AT_MS + 1);
+
+    assert_eq!(f.creation_policy.migration_reopened_at_ms(), REOPENED_AT_MS + 1);
+    let reopened = event::events_by_type<MigrationReopened>();
+    assert_eq!(reopened.map_ref!(|e| e.reopened_at_ms()), vector[REOPENED_AT_MS, REOPENED_AT_MS + 1]);
+    f.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::EMigrationReopeningRequired,
+    location = blast_presale::creation_policy,
+)]
+/// 45e19aad: a release that records no time would leave old cancellation notices standing.
+fun unpause_refuses_the_migration_bit() {
+    let mut f = release_fixture();
+    f.unpause(constants::valid_pause_bits!());
+    abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::EMigrationReopeningRequired,
+    location = blast_presale::creation_policy,
+)]
+fun reopen_needs_the_migration_bit() {
+    let mut f = release_fixture();
+    f.reopen(constants::create_pause_bit!(), REOPENED_AT_MS);
+    abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::EUnguardedDelay,
+    location = blast_presale::creation_policy,
+)]
+fun reopen_rejects_the_zero_publication_delay() {
+    let mut f = release_fixture_with(
+        creation_policy::new_publication_for_testing(&mut tx_context::dummy()),
+    );
+    f.reopen(constants::valid_pause_bits!(), REOPENED_AT_MS);
+    abort
+}
+
+#[test]
+/// The new bytecode takes over from the version before its own.
+fun the_presale_activates_its_own_next_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let package_admin = otw::package_admin_for_testing(ctx);
+    version.set_version_for_testing(constants::version!() - 1);
+
+    otw::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    version.assert_current(constants::version!());
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::ENotNextVersion,
+    location = blast_admin::package_version,
+)]
+/// Bytecode that kept the live version cannot take over.
+fun the_presale_cannot_activate_the_live_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let package_admin = otw::package_admin_for_testing(ctx);
+
+    otw::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    abort
+}
+
+#[test]
+/// After its delay, the presale's own make_immutable on the live version destroys the cap.
+fun the_presale_makes_itself_immutable_after_the_delay() {
+    let ctx = &mut tx_context::dummy();
+    let version = otw::version_for_testing(ctx);
+    let mut package_admin = otw::package_admin_for_testing(ctx);
+    let mut clock = sui::clock::create_for_testing(ctx);
+    package_admin.schedule_make_immutable(&upgrade_admin(), &clock);
+    clock.increment_for_testing(package_admin.upgrade_delay_ms());
+
+    otw::make_immutable(&mut package_admin, &upgrade_admin(), &version, &clock);
+
+    assert!(!package_admin.has_upgrade_cap());
+    destroy(clock);
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun make_immutable_rejects_a_stale_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let mut package_admin = otw::package_admin_for_testing(ctx);
+    let mut clock = sui::clock::create_for_testing(ctx);
+    package_admin.schedule_make_immutable(&upgrade_admin(), &clock);
+    clock.increment_for_testing(package_admin.upgrade_delay_ms());
+    version.set_version_for_testing(1);
+
+    otw::make_immutable(&mut package_admin, &upgrade_admin(), &version, &clock);
+
+    abort
 }
 
 #[test]
@@ -233,8 +353,27 @@ fun unpause(self: &mut ReleaseFixture, bits: u8) {
     );
 }
 
+fun reopen(self: &mut ReleaseFixture, bits: u8, now_ms: u64) {
+    let mut clock = sui::clock::create_for_testing(&mut tx_context::dummy());
+    clock.set_for_testing(now_ms);
+    self.creation_policy.reopen(
+        &mut self.version,
+        &blast_acl::witness_for_testing<UnpauseAdmin<BLAST_PRESALE_PACKAGE>>(),
+        &self.package_admin,
+        &self.fee_policy,
+        &self.treasury,
+        bits,
+        &clock,
+    );
+    destroy(clock);
+}
+
 fun end(self: ReleaseFixture) {
     destroy(self);
+}
+
+fun upgrade_admin(): AdminWitness<UpgradeAdmin<BLAST_PRESALE_PACKAGE>> {
+    blast_acl::witness_for_testing()
 }
 
 fun pause_admin(): AdminWitness<PauseAdmin<BLAST_PRESALE_PACKAGE>> {
@@ -259,9 +398,10 @@ use blast_presale::{
     blast_presale_package::{Self as otw, BLAST_PRESALE_PACKAGE},
     constants,
     creation_policy::{Self, CreationPolicy},
+    events::MigrationReopened,
     fee_policy::{Self, FeePolicy}
 };
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::test_scenario;
+use sui::{event, test_scenario};

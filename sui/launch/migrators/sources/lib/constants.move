@@ -8,7 +8,7 @@ module blast_migrators::constants;
 
 /// The package version this bytecode serves.
 macro public(package) fun version(): u64 {
-    1
+    2
 }
 
 /// Bluefin pool creation's own tick-spacing bound (`pool` aborts 1026 above it).
@@ -21,9 +21,9 @@ macro public(package) fun bluefin_max_fee_rate(): u64 {
     20_000
 }
 
-/// Longest Meme symbol, in bytes, a Bluefin pool accepts: the pool and its position store the
-/// symbol, and the pool name repeats it, so a longer one would make the position too large.
-macro public(package) fun max_meme_symbol_length(): u64 {
+/// Longest coin symbol, in bytes, handed to Bluefin: the pool and its position store both symbols,
+/// and the pool name repeats them, so longer ones would make the position too large.
+macro public(package) fun max_symbol_length(): u64 {
     32
 }
 

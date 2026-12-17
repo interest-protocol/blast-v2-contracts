@@ -37,6 +37,11 @@ public struct ProtocolAllocation has copy, drop, store {
 
 /// A plan share: `recipient` (`blast_core::payout::recipient`, which rejects the zero address)
 /// receives `meme_bps` of the Meme supply and `quote_bps` of the final Quote reserve at migration.
+///
+/// Name an address that can sign: it must spend its Meme, claim its vesting, and withdraw the Quote
+/// credited to it. An object address can receive Quote only if its own module calls
+/// `blast_partners::receive_credit`. The chain cannot tell the two apart, and the plan never changes
+/// after `finalize`, so any other address loses its share.
 public fun recipient_share(recipient: Recipient, meme_bps: Bps, quote_bps: Bps): RecipientShare {
     RecipientShare { recipient, meme_bps, quote_bps }
 }

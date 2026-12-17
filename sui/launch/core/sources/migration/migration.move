@@ -53,6 +53,13 @@ public struct VenueTicket<phantom Meme, phantom Quote> {
     venue: TypeName,
 }
 
+/// A venue's statement, sealed by its witness, that it can migrate a sale of `Meme` in `Quote` now.
+/// A product asks for it before it sends an existing sale to another venue. It starts no sale:
+/// only a `VenueTicket` does. It lasts one transaction, because the venue can change later.
+public struct VenueReadiness<phantom Meme, phantom Quote> has drop {
+    venue: TypeName,
+}
+
 /// One sale's pool balances and vault terms, redeemable only by `venue`.
 public struct Migration<phantom Meme, phantom Quote> {
     meme: Balance<Meme>,
@@ -85,6 +92,15 @@ public fun redeem_ticket<Meme, Quote>(self: VenueTicket<Meme, Quote>): TypeName 
 /// The original type of the venue witness that issued the ticket. Called as `ticket.venue()`;
 /// `redeem_ticket` stays the ticket's one consuming path.
 public fun ticket_venue<Meme, Quote>(self: &VenueTicket<Meme, Quote>): TypeName { self.venue }
+
+/// States under its witness `Venue` that the venue can migrate a sale of `Meme` in `Quote` now.
+public fun venue_ready<Meme, Quote, Venue: drop>(_: Venue): VenueReadiness<Meme, Quote> {
+    VenueReadiness { venue: type_name::with_original_ids<Venue>() }
+}
+
+/// The original type of the venue witness that stated its readiness. Called as
+/// `readiness.venue()`.
+public fun ready_venue<Meme, Quote>(self: &VenueReadiness<Meme, Quote>): TypeName { self.venue }
 
 /// A vault's terms, sealed under the sale product's `PackageWitness` by borrowing the sale's
 /// `origin` UID; owner proofs for the vault must come from the same witness. Each Blast share is at
@@ -206,13 +222,23 @@ public fun sqrt_price_x64(meme_amount: u64, quote_amount: u64, meme_is_coin_a: b
     low as u128
 }
 
-/// Whether Cetus and Bluefin can both seed a full-range pool at `sqrt_price_x64`. Both venues
-/// share the same `tick_math` sqrt-price bounds; halving the range keeps the price inside any
-/// full range aligned inward to a tick spacing. The bounds are reciprocal, so either coin order
-/// agrees.
+/// Whether `sqrt_price_x64` is inside the range a full-range Cetus or Bluefin seed uses.
+/// Both venues share the same `tick_math` bounds; halving that range keeps the price inside any
+/// full range aligned inward to a tick spacing. The price must be strictly above twice the venue
+/// minimum. The upper bound is `floor(2^128 / (2 * min + 1))`, the reciprocal of that exclusive
+/// minimum, and it is below half the venue maximum.
+///
+/// Presale and launch check only the Meme-as-coin-A order. `migrate` does not repeat this check:
+/// it passes the venue's own coin-order price to the pool. For every positive `u64` amount pair
+/// the two orders are on the same side of these bounds, so that one-sided check accepts a pair
+/// only when the other order would pass too. Half the venue maximum is not a tight enough cap:
+/// 1 Meme atom against 4,611,512,677,774,425,882 Quote atoms is still under that half and passes,
+/// while the other order is exactly twice the minimum and fails.
 public fun is_seedable_price(sqrt_price_x64: u128): bool {
-    sqrt_price_x64 >= constants::min_sqrt_price_x64!() * 2
-        && sqrt_price_x64 <= constants::max_sqrt_price_x64!() / 2
+    let minimum = constants::min_sqrt_price_x64!() * 2;
+    let maximum = ((1u256 << 128) / ((minimum + 1) as u256)) as u128;
+
+    sqrt_price_x64 > minimum && sqrt_price_x64 <= maximum
 }
 
 // === Test-Only Types ===
@@ -236,6 +262,8 @@ public fun test_issuer(): TestIssuer { TestIssuer() }
 // === Imports ===
 
 public use fun ticket_venue as VenueTicket.venue;
+
+public use fun ready_venue as VenueReadiness.venue;
 
 use blast_core::{bps::Bps, constants, fee_split::FeeSplit};
 

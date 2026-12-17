@@ -32,7 +32,16 @@ public(package) fun protocol_fees_paid<Meme, Quote>(
     });
 }
 
+public(package) fun treasury_destination_accepted(treasury_id: ID, destination: address) {
+    sui::event::emit(TreasuryDestinationAccepted { treasury_id, destination });
+}
+
 // === Test-Only Functions ===
+
+#[test_only]
+public fun treasury_destination_accepted_fields(event: &TreasuryDestinationAccepted): (ID, address) {
+    (event.treasury_id, event.destination)
+}
 
 #[test_only]
 public fun protocol_fees_paid_fields<Meme, Quote>(
@@ -67,6 +76,13 @@ public struct ProtocolFeesPaid<phantom Meme, phantom Quote> has copy, drop {
     partner_meme_amount: u64,
     partner_quote_amount: u64,
     partner_sui_amount: u64,
+}
+
+/// `destination` signed that it can act as the treasury; the treasury still pays its current address
+/// until an administrator schedules the change and it applies.
+public struct TreasuryDestinationAccepted has copy, drop {
+    treasury_id: ID,
+    destination: address,
 }
 
 // === Imports ===

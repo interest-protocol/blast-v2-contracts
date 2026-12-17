@@ -73,9 +73,45 @@ fun prepare_records_the_pairs_tier_in_one_event() {
     f.end();
 }
 
+#[test]
+fun retry_after_discard_returns_a_ticket_without_a_second_event() {
+    let mut f = start(b"MEME");
+    f.prepare(60, 2_500).redeem_ticket();
+
+    let venue = f.prepare(60, 2_500).redeem_ticket();
+
+    assert_eq!(venue, type_name::with_original_ids<Venue>());
+    assert_eq!(event::events_by_type<BluefinPoolTierRecorded<BLUEFIN_TESTS, QUOTE>>().length(), 1);
+    f.end();
+}
+
 #[test, expected_failure(
-    abort_code = sui::dynamic_field::EFieldAlreadyExists,
-    location = sui::dynamic_field,
+    abort_code = blast_migrators::errors::EWrongCoinPair,
+    location = blast_migrators::bluefin,
+)]
+fun retry_cannot_switch_quote() {
+    let mut f = start(b"MEME");
+    f.prepare(60, 2_500).redeem_ticket();
+
+    f.prepare_as<u64>(60, 2_500).redeem_ticket();
+    abort
+}
+
+#[test, expected_failure(
+    abort_code = blast_migrators::errors::EInvalidTier,
+    location = blast_migrators::bluefin,
+)]
+fun retry_cannot_change_fee_at_the_same_spacing() {
+    let mut f = start(b"MEME");
+    f.prepare(60, 2_500).redeem_ticket();
+
+    f.prepare(60, 3_000).redeem_ticket();
+    abort
+}
+
+#[test, expected_failure(
+    abort_code = blast_migrators::errors::EInvalidTier,
+    location = blast_migrators::bluefin,
 )]
 fun prepare_records_one_tier_per_coin() {
     let mut f = start(b"MEME");
@@ -164,7 +200,7 @@ fun prepare_checks_the_tier_before_the_symbol() {
 )]
 fun prepare_checks_the_migrators_version_before_the_tier() {
     let mut f = start(symbol_of_length(33));
-    f.migrators_version.set_version_for_testing(2);
+    f.migrators_version.set_version_for_testing(1);
 
     f.prepare(0, 0).redeem_ticket();
 
@@ -194,6 +230,42 @@ fun the_vault_registry_admits_the_bluefin_venue() {
 }
 
 // Auto-LP Side Selection
+
+#[test]
+/// A funded sale can always migrate here, prepared or not, so a launch may be sent to Bluefin.
+fun bluefin_is_ready_for_a_coin_it_never_prepared() {
+    let f = start(b"TEST");
+
+    let readiness = bluefin::readiness<BLUEFIN_TESTS, QUOTE>(&f.migrators_version);
+
+    assert_eq!(readiness.venue(), type_name::with_original_ids<Venue>());
+    f.end();
+}
+
+#[test]
+fun migration_hands_bluefin_a_short_symbol_whole() {
+    let f = start(symbol_of_length(4));
+
+    assert_eq!(bluefin::pool_symbol_for_testing(&f.currency), symbol_of_length(4));
+    f.end();
+}
+
+#[test]
+fun migration_hands_bluefin_a_32_byte_symbol_whole() {
+    let f = start(symbol_of_length(32));
+
+    assert_eq!(bluefin::pool_symbol_for_testing(&f.currency), symbol_of_length(32));
+    f.end();
+}
+
+#[test]
+/// A longer symbol is cut instead of aborting, so it cannot stop a funded sale's migration.
+fun migration_cuts_a_symbol_above_32_bytes() {
+    let f = start(symbol_of_length(33));
+
+    assert_eq!(bluefin::pool_symbol_for_testing(&f.currency), symbol_of_length(32));
+    f.end();
+}
 
 #[test]
 fun balanced_amounts_with_room_for_the_margin_fix_coin_a() {
@@ -328,6 +400,14 @@ fun prepare(
     tick_spacing: u32,
     fee_rate: u64,
 ): VenueTicket<BLUEFIN_TESTS, QUOTE> {
+    self.prepare_as<QUOTE>(tick_spacing, fee_rate)
+}
+
+fun prepare_as<Q>(
+    self: &mut PrepareFixture,
+    tick_spacing: u32,
+    fee_rate: u64,
+): VenueTicket<BLUEFIN_TESTS, Q> {
     bluefin::prepare(
         &self.migrators_version,
         &mut self.venue_config,

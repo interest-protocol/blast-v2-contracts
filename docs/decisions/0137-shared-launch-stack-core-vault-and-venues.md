@@ -114,11 +114,11 @@ at the price the two balances imply, locks or burns the position, and creates th
 call, so the transaction completes whole or not at all. A stranger cannot forge a vault that claims
 a launch, and an unadmitted venue cannot take a launch's liquidity.
 
-The vault keeps one delayed list of admitted witnesses. `vault::new` requires both the calling
-venue's witness and the witness that sealed the vault's terms to be on it: the launchpad and
-presale are issuers, and each venue is a venue and, for the standalone vaults whose terms it seals
-itself from Blast policy, an issuer. The list does not distinguish the two roles; every entry is
-Blast-reviewed code, and products never create vaults themselves. Because `VaultTerms` is `copy`, an admitted venue obtains
+The vault keeps two delayed lists of admitted witnesses, one of venues and one of issuers (amended
+by [0143](0143-launch-recovery-and-payouts.md); the first release kept one list for both roles).
+`vault::new` requires the calling venue's witness to be on the venue list and the witness that
+sealed the vault's terms to be on the issuer list. The launchpad and presale are issuers. A venue
+that one day seals its own terms is admitted to both lists on purpose. Because `VaultTerms` is `copy`, an admitted venue obtains
 terms only from the migration it redeems or by sealing its own, and never accepts them from its
 caller; otherwise anyone holding a sale's terms could create a second vault for it. Gating issuers
 keeps a stranger package, which could otherwise seal its own terms and migrate through an admitted
@@ -140,7 +140,7 @@ when naming another object, such as an admitted cap or a pool, rather than attes
   `CancelAdmin`) are generic over the package marker in `blast_admin`, so each package's grants stay
   separate.
 - A venue needs two admissions: each product's own venue allowlist, which lets new sales name it,
-  and the vault's witness list, which also lists each product's package witness as an issuer.
+  and the vault's venue list. The vault's issuer list holds each product's package witness.
   Each product checks its venue list when creating a sale and issuing preparation admission
   for a sealed-cap borrow. Removing a venue from a product's list prevents new sales but does
   not change an existing sale's selected venue.
@@ -276,7 +276,9 @@ vault terms. The owner asked on 2026-11-04 for one way to do each thing before t
 
 ### Decision
 
-**Seven packages.** `blast_admin`, `blast_partners` and `blast_core` are published immutable.
+**Seven packages.** `blast_admin`, `blast_partners` and `blast_core` were meant to be published
+immutable. They are published compatible-upgradeable, each UpgradeCap under the shared manager's
+48-hour notice, and immutability is deferred (`deployments/README.md`).
 `blast_fun` (launchpad), `blast_presale`, `blast_vault` and `blast_migrators` are
 compatible-upgradeable. The per-coin templates and the one-off vendors sit outside the seven and
 depend inward. Every boundary of the 2026-11-04 package review stays: everything in one package
@@ -327,8 +329,8 @@ constant is corrected by scheduling the next upgrade under the same notice. A se
 would be a second way to install code, with its own notice to audit.
 
 **No upgrade-policy narrowing.** The additive and dependency-only restrictions are removed. Under
-either policy a release cannot change existing modules, so it cannot compile the next version,
-and after the next `commit_upgrade_and_advance` every version-gated call would abort forever.
+either policy a release cannot change existing modules, so it cannot compile the next version
+and could never activate.
 `make_immutable` is the one terminal action, behind the upgrade notice.
 
 **`make_immutable` is guarded by the package itself** (owner, 2026-11-05).
@@ -361,9 +363,9 @@ that reason, although it has no consumer and was first slated for deletion. `Own
 **The vault is upgradeable now and made immutable after audit** (#195). It publishes
 compatible-upgradeable so an audit finding can still be fixed, and schedules `make_immutable` after
 the audit and a quiet period, executed through its own wrapper. Until then a vault upgrade forces a migrators relink in the same release window: a compatible
-`blast_migrators` upgrade that rebinds the vault address and bumps `constants::version`, since
-every `commit_upgrade_and_advance` advances the stored version. The venues call version-gated
-vault functions, so migration and fee collection abort until the relink lands.
+`blast_migrators` upgrade that rebinds the vault address and bumps `constants::version`. The venues
+call version-gated vault functions, so both activate in one transaction
+([ADR 0149](0149-upgrades-activate-from-new-bytecode.md)).
 
 `blast_sui` and boosts are outside this stack and adopt the generic administration separately
 (#191, #205).

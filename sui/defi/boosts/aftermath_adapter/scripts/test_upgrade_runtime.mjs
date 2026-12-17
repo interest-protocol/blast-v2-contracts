@@ -210,8 +210,8 @@ async function activeGeneration() {
 async function ordinaryOperation(name, packageId, abort) {
   const before = await fields(protocol);
   const tx = new Transaction();
-  tx.moveCall({ target: `${partners}::blast_partners::register`,
-    arguments: [witness(tx, partnerRole), tx.pure.id(adminCap), tx.pure.address(address), tx.pure.u64(0)] });
+  tx.moveCall({ target: `${partners}::blast_partners::register_with_holder`,
+    arguments: [witness(tx, partnerRole), tx.pure.id(adminCap), tx.pure.address(address), tx.pure.address(address), tx.pure.u64(0)] });
   const partner = created(await execute(`${name}-partner`, tx), '::blast_partners::Partner');
   const add = new Transaction();
   add.moveCall({ target: `${packageId}::operations::add_partner`, arguments: [add.object(protocol), witness(add, feeRole), add.object(partner)] });
@@ -252,8 +252,8 @@ async function upgrade(name, generation, abort) {
   const ticket = tx.moveCall({ target: `${admin}::package_admin::authorize_upgrade`, typeArguments: [otw],
     arguments: [tx.object(custody), authority, tx.pure.vector('u8', compiled.digest), tx.object('0x6')] });
   const receipt = tx.upgrade({ modules: compiled.modules, dependencies: compiled.dependencies, package: latest, ticket });
-  tx.moveCall({ target: `${admin}::package_admin::commit_upgrade_and_advance`, typeArguments: [otw],
-    arguments: [tx.object(custody), authority, tx.object(packageVersion), receipt] });
+  tx.moveCall({ target: `${admin}::package_admin::commit_upgrade`, typeArguments: [otw],
+    arguments: [tx.object(custody), authority, receipt] });
   const response = await execute(name, tx);
   assert.deepEqual(await fields(protocol), before, 'Receipt commit must not advance Protocol.');
   latest = published(response, 'blast_boosts_aftermath');

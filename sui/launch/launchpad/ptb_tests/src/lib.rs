@@ -54,6 +54,7 @@ const PINNED_SUI_REVISION: &str = "51d177ad7d65";
 pub const TEST_GENESIS_RECIPIENT: &str = "0xa";
 /// The upgrade delay each package's `package_admin::wrap` applies at publication.
 pub const PUBLICATION_UPGRADE_DELAY_MS: u64 = 172_800_000;
+pub const MIGRATORS_VERSION_UNDER_TEST: u64 = 2;
 
 /// Keep fixture output with its checkout even when Cargo's compiler cache is shared.
 pub fn test_work_dir() -> PathBuf {
@@ -283,8 +284,12 @@ pub fn presale_role(admin: ObjectID, core: ObjectID, presale: ObjectID, role: &s
     Ok(sui_types::parse_sui_type_tag(&tag)?)
 }
 
-/// Appends `creation_policy::unpause`, which clears `bits` only while every presale delay, the
-/// core treasury's delay and the package's upgrade delay are guarded.
+/// The presale's migration pause bit.
+pub const PRESALE_MIGRATION_BIT: u8 = 4;
+
+/// Appends the presale's release, which clears `bits` only while every presale delay, the core
+/// treasury's delay and the package's upgrade delay are guarded: `creation_policy::reopen` when
+/// they include migration, because it records the time, and `creation_policy::unpause` otherwise.
 #[allow(clippy::too_many_arguments)]
 pub fn append_presale_unpause(
     h: &Harness,
@@ -298,13 +303,18 @@ pub fn append_presale_unpause(
     treasury: ObjectID,
     bits: u8,
 ) -> Result<()> {
-    let creation_policy = b.obj(h.shared(creation_policy, false))?;
+    let reopens = bits & PRESALE_MIGRATION_BIT != 0;
+    let creation_policy = b.obj(h.shared(creation_policy, reopens))?;
     let version = b.obj(h.shared(version, true))?;
     let package_admin = b.obj(h.shared(package_admin, false))?;
     let fee_policy = b.obj(h.shared(fee_policy, false))?;
     let treasury = b.obj(h.shared(treasury, false))?;
     let bits = b.pure(bits)?;
-    call(b, presale, "creation_policy", "unpause", vec![], vec![creation_policy, version, witness, package_admin, fee_policy, treasury, bits]);
+    let mut args = vec![creation_policy, version, witness, package_admin, fee_policy, treasury, bits];
+    if reopens {
+        args.push(b.obj(h.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?);
+    }
+    call(b, presale, "creation_policy", if reopens { "reopen" } else { "unpause" }, vec![], args);
     Ok(())
 }
 
@@ -740,6 +750,35 @@ impl Outcome {
             .collect()
     }
 
+    /// Outright payments create Meme coins and owner-bound Quote credits.
+    /// Require the right representation even when Quote is SUI.
+    pub fn payouts_created_for(
+        &self, harness: &Harness, owner: SuiAddress, quote: sui_types::TypeTag,
+    ) -> Vec<(String, u64)> {
+        let mut payments = Vec::new();
+        for (reference, created_owner) in self.effects.created() {
+            if created_owner != Owner::AddressOwner(owner) {
+                continue;
+            }
+            let object = harness.object(reference.0);
+            if let Some(asset) = object.coin_type_maybe() {
+                assert_ne!(asset.to_canonical_string(true), quote.to_canonical_string(true));
+                payments.push((asset.to_canonical_string(true), object.get_coin_value_unsafe()));
+            } else {
+                let value = object.data.try_as_move().expect("payout object");
+                let tag: StructTag = value.type_().clone().into();
+                assert_eq!((tag.module.as_str(), tag.name.as_str()), ("blast_partners", "PayoutCredit"));
+                assert_eq!(tag.type_params.as_slice(), std::slice::from_ref(&quote));
+                let (id, amount): (ObjectID, u64) = bcs::from_bytes(value.contents()).expect("credit balance");
+                assert_eq!(id, reference.0);
+                assert!(amount > 0);
+                payments.push((quote.to_canonical_string(true), amount));
+            }
+        }
+        payments.sort();
+        payments
+    }
+
     /// Canonical coin type and value of every coin this transaction created for `owner`, sorted.
     pub fn coins_created_for(&self, harness: &Harness, owner: SuiAddress) -> Vec<(String, u64)> {
         let mut coins: Vec<_> = self
@@ -1016,14 +1055,15 @@ impl Harness {
         assert!(signers.members.is_empty() && signers.admissions.is_empty(), "publication admits no claim signer");
         assert_eq!(signers.delay_ms, 0, "publication starts the signer delay at zero");
         let config_cap = self.configuration_admin(admin, admin_publication, core, "blast_domain", &["ListingAdmin", "VenueAdmin", "FeeAdmin", "TreasuryAdmin", "ClaimSignerAdmin"])?;
+        let quote_currency = fork::insert_currency(self, &quote)?;
         let mut b = ProgrammableTransactionBuilder::new();
         let config = b.obj(self.shared(config_id, true))?;
         let version_arg = b.obj(self.shared(version[0], false))?;
         let clock = b.obj(self.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?;
         let listing = self.configuration_witness(&mut b, admin, admin_publication, config_cap, core, "blast_domain", "ListingAdmin")?;
         let adapter = self.configuration_witness(&mut b, admin, admin_publication, config_cap, core, "blast_domain", "VenueAdmin")?;
-        let allowed = b.pure(true)?;
-        call(&mut b, package, "launch_config", "set_quote_allowed", vec![quote], vec![config, version_arg, listing, allowed]);
+        let currency = b.obj(self.shared(quote_currency, false))?;
+        call(&mut b, package, "launch_config", "allow_quote", vec![quote], vec![config, version_arg, listing, currency]);
         // At the zero publication delay a venue's schedule and apply share one PTB.
         call(&mut b, package, "launch_config", "schedule_venue", vec![venue.clone()], vec![config, version_arg, adapter, clock]);
         call(&mut b, package, "launch_config", "apply_venue", vec![venue], vec![config, version_arg, clock]);
@@ -1192,6 +1232,7 @@ impl Harness {
         ensure!(unpause_witness.ends_with("::blast_vault_package::PackageWitness"), "{unpause_witness}");
         self.assert_publication_upgrade_delay(package_admin[0])?;
 
+        self.seed_release_version(version[0], 2)?;
         Ok(VaultStack { package: vault, version: version[0], package_admin: package_admin[0], registry: registry[0] })
     }
 
@@ -1210,16 +1251,24 @@ impl Harness {
         let registry = b.obj(self.shared(stack.registry, true))?;
         let version = b.obj(self.shared(stack.version, false))?;
         let clock = b.obj(self.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?;
+        // A product's `PackageWitness` seals vault terms, so it joins the issuer list; every other
+        // witness is a venue.
+        let is_issuer = |witness: &sui_types::TypeTag| {
+            matches!(witness, sui_types::TypeTag::Struct(tag) if tag.name.as_str() == "PackageWitness")
+        };
         for witness in witnesses {
-            call(&mut b, stack.package, "blast_vault_package", "schedule_witness", vec![witness.clone()], vec![registry, adapter, version, clock]);
-            call(&mut b, stack.package, "blast_vault_package", "apply_witness", vec![witness.clone()], vec![registry, version, clock]);
+            let list = if is_issuer(witness) { "issuer" } else { "witness" };
+            call(&mut b, stack.package, "blast_vault_package", &format!("schedule_{list}"), vec![witness.clone()], vec![registry, adapter, version, clock]);
+            call(&mut b, stack.package, "blast_vault_package", &format!("apply_{list}"), vec![witness.clone()], vec![registry, version, clock]);
         }
         let delay = b.pure(PUBLICATION_UPGRADE_DELAY_MS)?;
-        call(&mut b, stack.package, "blast_vault_package", "schedule_witness_delay", vec![], vec![registry, adapter, version, delay, clock]);
-        call(&mut b, stack.package, "blast_vault_package", "apply_witness_delay", vec![], vec![registry, version, clock]);
+        for list in ["issuer", "witness"] {
+            call(&mut b, stack.package, "blast_vault_package", &format!("schedule_{list}_delay"), vec![], vec![registry, adapter, version, delay, clock]);
+            call(&mut b, stack.package, "blast_vault_package", &format!("apply_{list}_delay"), vec![], vec![registry, version, clock]);
+        }
         self.execute(b.finish())?.assert_success();
         let (_, listed): VaultRegistryContents = bcs::from_bytes(&self.contents(stack.registry))?;
-        ensure!(listed.members.len() == witnesses.len(), "every witness is listed");
+        ensure!(listed.members.len() == witnesses.iter().filter(|witness| !is_issuer(witness)).count(), "every venue is listed");
         ensure!((listed.delay_ms, listed.admissions.len(), listed.pending_delay.is_some()) == (PUBLICATION_UPGRADE_DELAY_MS, 0, false),
             "the registry waits 48 hours with nothing pending");
 
@@ -1250,7 +1299,8 @@ impl Harness {
 
     /// Wraps the migrators' publication with its never-upgraded cap through `blast_admin`'s generic
     /// custody. The package defines no pause bits, so its version is shared unpaused at version
-    /// one with nothing to release.
+    /// one with nothing to release. The fork uses the current source, so seed the version
+    /// the migrators upgrade would activate before driving the venue callers.
     pub fn wrap_migrators(&mut self, admin: ObjectID, package: ObjectID, publication: &Outcome) -> Result<ObjectID> {
         ensure!(publication.created(self, "package_version", "PackageVersion").is_empty(), "no version before custody");
         let bootstrap = publication.created(self, "package_version", "Publication");
@@ -1270,16 +1320,31 @@ impl Harness {
         let package_admin = outcome.created(self, "package_admin", "PackageAdmin");
         ensure!(version.len() == 1 && package_admin.len() == 1);
         ensure!(self.object(version[0]).is_shared() && self.object(package_admin[0]).is_shared());
-        let (_, valid, paused, package_witness, stored_version): GenericPackageVersionContents =
+        let (id, valid, paused, package_witness, stored_version): GenericPackageVersionContents =
             bcs::from_bytes(&self.contents(version[0])).context("decode the migrators PackageVersion")?;
         ensure!((valid, paused, stored_version) == (0, 0, 1), "the migrators version defines no pause bits at version 1");
         ensure!(package_witness.ends_with("::blast_migrators::PackageWitness"), "{package_witness}");
         self.assert_publication_upgrade_delay(package_admin[0])?;
+        let mut current = self.object(version[0]);
+        current.data.try_as_move_mut().context("migrators PackageVersion")?
+            .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, package_witness, MIGRATORS_VERSION_UNDER_TEST))?);
+        self.insert(current);
         Ok(version[0])
     }
 
+    /// Fixture only. Keep the published modules intact and simulate the post-upgrade
+    /// version after checking the actual v1 wrap. This does not exercise a native upgrade.
+    pub fn seed_release_version(&mut self, version: ObjectID, target: u64) -> Result<()> {
+        let (id, valid, paused, witness, _): GenericPackageVersionContents = bcs::from_bytes(&self.contents(version))?;
+        let mut current = self.object(version);
+        current.data.try_as_move_mut().context("PackageVersion")?
+            .set_contents_unsafe(bcs::to_bytes(&(id, valid, paused, witness, target))?);
+        self.insert(current);
+        Ok(())
+    }
+
     /// Releases `bits` of the presale through the real ACL: grants a fresh `AdminCap` the generic
-    /// `UnpauseAdmin<BLAST_PRESALE_PACKAGE>` and calls `creation_policy::unpause`, which needs every
+    /// `UnpauseAdmin<BLAST_PRESALE_PACKAGE>` and calls the presale's release, which needs every
     /// presale delay guarded, without advancing the Clock.
     #[allow(clippy::too_many_arguments)]
     pub fn unpause_presale(&mut self, presale: ObjectID, admin: ObjectID, publication: &Outcome,

@@ -1,4 +1,4 @@
-# 0095: Partner codes in one immutable package
+# 0095: Partner codes in one shared package
 
 - Status: accepted (shipped with the 2026-11-06 mainnet launch stack; published with a compatible
   UpgradeCap, and immutability is deferred to the final audit per `deployments/README.md`)
@@ -17,6 +17,10 @@
   values with a fixed seven-day notice, explicit permissionless application and PartnerAdmin
   cancellation; payouts read the applied share without a Clock; `blast_partners` no longer
   depends on the timelock
+- Amended 2026-12-17 (audit): a managing cap takes effect only once the holder Blast named
+  confirms it; objects can redeem Quote credits; the package is compatible-upgradeable and has no
+  version or pause gate; rounding and repricing are stated. See
+  [the amendment](#amendment-2026-12-17-audit-findings), which supersedes the text it names
 
 ## Sources
 
@@ -134,9 +138,10 @@ change; the share and cap lifecycle is `blast_admin::delayed`'s `DelayedCreated`
 `DelayedScheduled`, `DelayedCancelled` and `DelayedApplied`, keyed by `ShareKey`
 or `CapKey` with the partner as `parent`.
 
-The deployed partner package is immutable. This payout change requires a fresh
-partner publication and relinking its consumer packages; the existing mainnet
-package keeps its original payout behavior.
+The deployed partner package is compatible-upgradeable (its UpgradeCap sits in the shared manager
+with a 48-hour notice). Payout changes ship as an upgrade, and each consumer package uses them
+only after its own upgrade links the new version. Earlier versions keep their original behavior and
+stay callable.
 
 **Boosts.** `operations::mint` and `operations::redeem` are unchanged.
 `mint_with_partner` and `redeem_with_partner` take `&Partner` after the
@@ -205,8 +210,9 @@ partner package diverged from every other delayed Blast setting.
 **The partner type inside the Boosts adapter or core.** The launchpad could not
 use it without depending on a peer product, and the core is immutable.
 
-**Upgradeable packages.** An upgrade could shorten the delay. Changing the ABI
-means publishing new packages and registering partners again.
+**Upgradeable packages (accepted for now, 2026-12-17).** An upgrade could shorten the delay.
+Immutability was the original choice; the owner deferred it until after the final audit, and the
+audit's fixes ship as a compatible upgrade, so registered partners keep their objects and IDs.
 
 **The partner recording its product.** A product type set at registration and
 checked by `pay` needs no list, but gives products no control of their own, writes
@@ -258,8 +264,9 @@ partner itself can apply a raise.
   immutable like the share and cap delays: the adapter is upgradeable.
 - Removed partners stay as inert dynamic fields under `Protocol`; only the risk
   administrator adds them, and nothing iterates them.
-- `blast_partners` depends only on immutable `blast_admin`; its own module fixes the
-  notice. Payout APIs across products take no Clock for the partner share.
+- `blast_partners` depends only on `blast_admin`; its own module fixes the
+  notice. Both are compatible-upgradeable today, so the notice is as strong as the custody of
+  their UpgradeCaps. Payout APIs across products take no Clock for the partner share.
 - A ready proposal does not change payouts until someone applies it, so a cut
   Blast proposes keeps paying the old share until applied; anyone can apply it.
 
@@ -297,3 +304,64 @@ partner itself can apply a raise.
   partner entry points cannot run locally against the Aftermath stubs, so the
   rehearsal also covers `mint_with_partner` and `redeem_with_partner` end to end,
   including a partner Boosts does not accept aborting before any venue effect.
+
+## Amendment 2026-12-17: audit findings
+
+### Context
+
+The audit reported that registration and `schedule_cap` accept any ID as the managing cap
+(a824b790, f9925d40, 38-L). A mistyped ID, or a cap held by another party, took control of a
+partner's recipient, at once on registration. It also reported that a `PayoutCredit` sent to an
+object can never be redeemed (7d8126a4), that no version or pause gate covers payments (fcd13e8b),
+that rounding per payout is undocumented (b33875d5), that a share change reprices unclaimed fees
+(a9f159f5), and that documents call the package immutable while it is upgradeable (02db9f66).
+
+### Decision
+
+**A cap is confirmed by its holder before it manages a partner.** Blast nominates a cap ID and the
+address that holds it, with `register_with_holder` or `nominate_cap`. The holder signs
+`confirm_cap` and passes the cap by reference. That proves that the cap exists and that the named
+address controls it. The first cap of a partner applies at that moment: before it, no cap managed
+the partner, so there is nobody a notice would protect. A replacement waits seven days from its
+confirmation, as before. `register` and `schedule_cap` keep only their ABI, which upgrades require.
+They are deprecated and always abort, so a caller moves to `register_with_holder` or `nominate_cap`
+and names the holder.
+
+A nomination never touches the `cap_id` field. Published version 1 bodies stay callable, and they
+read only that field: `set_recipient` compares the applied value, and `apply_cap` applies the
+pending one. An unconfirmed ID stored there, even as pending, would be usable through version 1. It
+is a separate dynamic field instead, and `cap_id` starts as the ID `0x0`, which no cap can have,
+under a zero delay that the first confirmation raises to seven days for good.
+
+Partners registered by version 1 need no migration. A confirmed partner has exactly the state
+version 1 gave it, so their caps, proposals and payments keep working.
+
+**What confirmation does not guarantee.** A `PartnerAdmin` that calls version 1 of `register` or
+`schedule_cap` still binds an unconfirmed cap; no upgrade can remove published code. Blast's tools
+must use the upgraded package ID. Naming a stranger's cap together with that stranger as holder
+passes. The holder can transfer or destroy the cap after confirming it.
+
+**Objects can be payees.** `receive_credit` lets the module that owns an object redeem credits sent
+to the object, under the same deny-list and pause checks, applied to the object's address. The chain
+cannot tell an object that implements this from one that does not, so every entry point that sets a
+payee carries the warning instead of a check.
+
+**No version or pause gate.** A gate would cover only the upgraded functions. The original `pay`
+stays callable and spends only its caller's balance, so a pause would stop nothing and would claim a
+control Blast does not have. Payments are halted in the products that hold Blast's fees; the
+[guide](../partner-codes.md#halting-payments) lists each control and its notice.
+
+**Rounding and repricing stay, and are stated.** Each payout rounds down on the balance it settles,
+so splitting one settlement into several can move less than one atomic unit per extra call and asset
+from the partner to Blast. The applied share prices every unclaimed balance, including fees earned
+under an earlier share. Both follow from the ledgers holding no rate and no per-partner accrual.
+
+### Consequences
+
+- Registering a deal takes two parties: the deal earns at once, and its recipient is fixed until the
+  holder confirms.
+- Replacing a lost cap waits seven days from the confirmation, not from Blast's proposal.
+- A partner that confirms nothing keeps earning at the recipient Blast registered.
+- Tests cover an unconfirmed, replaced, cancelled, wrongly held and repeated nomination, and a
+  version 1 proposal that still applies after the upgrade. `scripts/check_admin_delay.py` rejects
+  any other path that writes the cap term.

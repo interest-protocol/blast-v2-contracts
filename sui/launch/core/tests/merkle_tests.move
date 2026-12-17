@@ -74,7 +74,90 @@ fun an_internal_node_cannot_pass_as_a_leaf_of_a_deeper_tree() {
     assert!(merkle::verify(root, ab, 0, 2, &vector[cd]));
 }
 
+#[test]
+/// Every tree of one to nine leaves proves its own width and no other, with the last leaf and
+/// proof of the tree that was built or with the claimed index's own path.
+fun a_root_proves_only_its_own_leaf_count() {
+    9u64.do!(|i| {
+        let width = i + 1;
+        let leaves = vector::tabulate!(width, |index| test_leaf(index as u8));
+        let root = tree_root(leaves);
+
+        9u64.do!(|j| {
+            let claimed = j + 1;
+            let opened = claimed.min(width) - 1;
+            let proof = tree_proof(leaves, opened);
+
+            assert_eq!(
+                merkle::commits_to_width(root, leaves[opened], claimed, &proof),
+                claimed == width,
+            );
+        });
+    });
+}
+
+#[test]
+/// Three leaves claimed as four: the third leaf's own path verifies at index three, since an odd
+/// node is its own sibling, so only the pairing check refuses the width.
+fun a_duplicated_last_leaf_does_not_prove_a_wider_tree() {
+    let (a, b, c) = (test_leaf(1), test_leaf(2), test_leaf(3));
+    let ab = merkle::node(a, b);
+    let root = merkle::node(ab, merkle::node(c, c));
+
+    assert!(merkle::verify(root, c, 3, 4, &vector[c, ab]));
+    assert!(!merkle::commits_to_width(root, c, 4, &vector[c, ab]));
+    assert!(merkle::commits_to_width(root, c, 3, &vector[c, ab]));
+}
+
+#[test]
+/// Four leaves claimed as three: the third leaf has a real right neighbour.
+fun a_leaf_with_a_right_neighbour_does_not_prove_a_narrower_tree() {
+    let (a, b, c, d) = (test_leaf(1), test_leaf(2), test_leaf(3), test_leaf(4));
+    let ab = merkle::node(a, b);
+    let root = merkle::node(ab, merkle::node(c, d));
+
+    assert!(merkle::verify(root, c, 2, 3, &vector[d, ab]));
+    assert!(!merkle::commits_to_width(root, c, 3, &vector[d, ab]));
+}
+
+#[test]
+fun a_degenerate_root_proves_no_width() {
+    let zero_root = x"0000000000000000000000000000000000000000000000000000000000000000";
+
+    assert!(!merkle::commits_to_width(zero_root, test_leaf(1), 1, &vector[]));
+    assert!(!merkle::commits_to_width(test_leaf(1), test_leaf(1), 0, &vector[]));
+    assert!(merkle::commits_to_width(test_leaf(1), test_leaf(1), 1, &vector[]));
+}
+
 // === Test Helpers ===
+
+/// The level above `nodes`, pairing an odd last node with itself.
+fun parent_level(nodes: vector<vector<u8>>): vector<vector<u8>> {
+    vector::tabulate!(nodes.length().div_ceil(2), |i| {
+        let right = (2 * i + 1).min(nodes.length() - 1);
+        merkle::node(nodes[2 * i], nodes[right])
+    })
+}
+
+fun tree_root(leaves: vector<vector<u8>>): vector<u8> {
+    let mut level = leaves;
+    while (level.length() > 1) level = parent_level(level);
+
+    level[0]
+}
+
+fun tree_proof(leaves: vector<vector<u8>>, mut index: u64): vector<vector<u8>> {
+    let mut level = leaves;
+    let mut proof = vector[];
+    while (level.length() > 1) {
+        let sibling = if (index % 2 == 0) (index + 1).min(level.length() - 1) else index - 1;
+        proof.push_back(level[sibling]);
+        level = parent_level(level);
+        index = index / 2;
+    };
+
+    proof
+}
 
 fun rewards_leaf(vault: ID, index: u64, beneficiary: address, meme: u64, quote: u64): vector<u8> {
     let mut payload = bcs::to_bytes(&vault);

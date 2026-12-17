@@ -19,7 +19,10 @@ const MEME_SUPPLY: u64 = 1_000_000_000_000;
 
 public struct VAULT_FIXTURE() has drop;
 
-public struct QUOTE() has drop;
+/// Registry-created so the fixture can enable issuer restrictions before settlement.
+public struct QUOTE has key {
+    id: UID,
+}
 
 /// The admitted test venue's witness.
 public struct TestVenue() has drop;
@@ -54,6 +57,37 @@ public struct VaultFixture {
 /// Begins a scenario as the fixture's sender.
 public fun begin(): Scenario {
     test_scenario::begin(SENDER)
+}
+
+/// Start with an active issuer restriction before the vault distributes any fees.
+public fun begin_with_restricted_quote(recipient: address): (Scenario, DenyCapV2<QUOTE>) {
+    let mut scenario = test_scenario::begin(@0x0);
+    deny_list::create_for_testing(scenario.ctx());
+    let mut registry = coin_registry::create_coin_data_registry_for_testing(scenario.ctx());
+
+    scenario.next_tx(SENDER);
+    let (mut initializer, treasury) = coin_registry::new_currency<QUOTE>(
+        &mut registry,
+        6,
+        b"USD".to_string(),
+        b"Test Quote".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+        scenario.ctx(),
+    );
+    let mut cap = initializer.make_regulated(false, scenario.ctx());
+
+    destroy(coin_registry::unwrap_for_testing(initializer));
+    destroy(treasury);
+    destroy(registry);
+
+    let mut list = scenario.take_shared<DenyList>();
+    coin::deny_list_v2_add(&mut list, &mut cap, recipient, scenario.ctx());
+    test_scenario::return_shared(list);
+
+    scenario.next_epoch(SENDER);
+
+    (scenario, cap)
 }
 
 /// A fixture whose Meme supply is burn-only.
@@ -207,6 +241,13 @@ public fun share_vault(
     scenario.next_tx(SENDER);
 }
 
+/// Admits `Issuer` to the registry's issuer list at its zero test delay.
+public fun admit_issuer<Issuer: drop>(self: &mut VaultFixture) {
+    let admin = blast_acl::witness_for_testing<VenueAdmin>();
+    self.registry.schedule_issuer<Issuer>(&admin, &self.version, &self.clock);
+    self.registry.apply_issuer<Issuer>(&self.version, &self.clock);
+}
+
 /// Builds an unshared vault for `terms` through the admitted test venue.
 public fun new_vault(
     self: &mut VaultFixture,
@@ -274,6 +315,23 @@ public fun collect_through<Venue>(
     );
 }
 
+/// Splits an emission of `amount` in `Reward` through `venue`.
+public fun collect_emission<Reward, Venue>(
+    self: &mut VaultFixture,
+    vault: &mut Vault<VAULT_FIXTURE, QUOTE>,
+    venue: &Venue,
+    amount: u64,
+    ctx: &mut TxContext,
+) {
+    vault.split_emission(
+        venue,
+        &self.version,
+        &mut self.currency,
+        balance::create_for_testing<Reward>(amount),
+        ctx,
+    );
+}
+
 /// Burns `meme_out` of bought Meme for the buyback `receipt` records, returning `unspent_quote`.
 public fun burn_buyback(
     self: &mut VaultFixture,
@@ -301,9 +359,19 @@ public fun burn_buyback(
 public fun change_treasury(self: &mut VaultFixture, destination: address) {
     let delay_ms = 48 * 60 * 60 * 1_000;
     let treasury_admin: AdminWitness<TreasuryAdmin> = blast_acl::witness_for_testing();
+    self.treasury.accept_destination_for_testing(destination);
     self.treasury.schedule_destination(&treasury_admin, destination, delay_ms, &self.clock);
     self.clock.increment_for_testing(delay_ms);
     self.treasury.apply_destination(&self.clock);
+}
+
+/// Check both the owner and the full deferred amount.
+public fun take_credit_value<Asset>(scenario: &Scenario, owner: address): u64 {
+    let credit = scenario.take_from_address<PayoutCredit<Asset>>(owner);
+    let value = credit.credit_value();
+    destroy(credit);
+
+    value
 }
 
 /// Takes the most recent coin of `Asset` sent to `owner`, returning its value and destroying it.
@@ -350,7 +418,7 @@ public fun clock_mut(self: &mut VaultFixture): &mut Clock { &mut self.clock }
 use blast_admin::{blast_acl::{Self, AdminWitness}, package_version::PackageVersion};
 
 use blast_core::{
-    blast_domain::TreasuryAdmin,
+    blast_domain::{TreasuryAdmin, VenueAdmin},
     blast_treasury::{Self, Treasury},
     bps,
     fee_split::{Self, Destination, FeeSplit},
@@ -358,7 +426,7 @@ use blast_core::{
     owner_proof::{Self, OwnerProof}
 };
 
-use blast_partners::blast_partners::{Self, Partner};
+use blast_partners::blast_partners::{Self, Partner, PayoutCredit};
 
 use blast_vault::{
     blast_vault_package::{Self, BLAST_VAULT_PACKAGE, VaultRegistry},
@@ -370,8 +438,9 @@ use std::{type_name, unit_test::destroy};
 use sui::{
     balance::{Self, Balance},
     clock::{Self, Clock},
-    coin::Coin,
+    coin::{Self, Coin, DenyCapV2},
     coin_registry::{Self, Currency},
+    deny_list::{Self, DenyList},
     derived_object,
     test_scenario::{Self, Scenario},
     test_utils

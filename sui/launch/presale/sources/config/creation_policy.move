@@ -4,8 +4,8 @@
 // Package error macros preserve the module's abort location.
 #[allow(lint(abort_without_constant))]
 /// Blast's allowlists for new presales: the Quote coins a sale may raise, the venues whose tickets
-/// may start a sale, and the Blast partners a sale may name; and the presale's `unpause`, which
-/// reads these and the fee policy's delays.
+/// may start a sale, and the Blast partners a sale may name; and the presale's `unpause` and
+/// `reopen`, which read these and the fee policy's delays.
 ///
 /// A presale is checked once, when it is created. Later changes apply only to later sales, so a
 /// delisting never strands a live sale's commitments, blocks its migration, or stops paying its
@@ -25,6 +25,12 @@ public struct CreationPolicy has key {
 /// Keys the delayed lifecycle of venue admissions and their delay.
 public struct VenueKey() has copy, drop, store;
 
+/// Dynamic-field name marking the venue whose type it holds as one that creates no vault.
+public struct NoVaultKey(TypeName) has copy, drop, store;
+
+/// Dynamic-field name for the time migration last reopened after a pause.
+public struct MigrationReopenedKey() has copy, drop, store;
+
 // === Private Initialization ===
 
 fun init(ctx: &mut TxContext) {
@@ -33,7 +39,32 @@ fun init(ctx: &mut TxContext) {
 
 // === Public Functions ===
 
-/// Allows or disallows `Quote` for presales created afterward; existing ones keep it.
+/// Admits a Quote currency for future presales. The typed registry object proves
+/// that the type names a currency and that its symbol fits the venues' 32-byte limit, so a funded
+/// sale in it can always migrate. ListingAdmin still vets its economic properties.
+public fun allow_quote<Quote>(
+    self: &mut CreationPolicy,
+    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+    _: &AdminWitness<ListingAdmin>,
+    currency: &Currency<Quote>,
+) {
+    package_version.assert_current(constants::version!());
+
+    assert!(
+        currency.symbol().length() <= constants::max_symbol_length!(),
+        blast_presale::errors::quote_symbol_too_long!(),
+    );
+
+    let quote = type_name::with_original_ids<Quote>();
+    assert!(!self.allowed_quotes.contains(&quote), blast_presale::errors::allowance_unchanged!());
+
+    self.allowed_quotes.insert(quote);
+
+    events::quote_allowed<Quote>(true);
+}
+
+/// Delists a Quote for future presales. The original signature remains available for
+/// removal even when a currency object is unavailable. Use `allow_quote` for additions.
 public fun set_quote_allowed<Quote>(
     self: &mut CreationPolicy,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -42,15 +73,14 @@ public fun set_quote_allowed<Quote>(
 ) {
     package_version.assert_current(constants::version!());
 
+    assert!(!allowed, blast_presale::errors::quote_currency_required!());
+
     let quote = type_name::with_original_ids<Quote>();
-    assert!(
-        self.allowed_quotes.contains(&quote) != allowed,
-        blast_presale::errors::allowance_unchanged!(),
-    );
+    assert!(self.allowed_quotes.contains(&quote), blast_presale::errors::allowance_unchanged!());
 
-    if (allowed) self.allowed_quotes.insert(quote) else self.allowed_quotes.remove(&quote);
+    self.allowed_quotes.remove(&quote);
 
-    events::quote_allowed<Quote>(allowed);
+    events::quote_allowed<Quote>(false);
 }
 
 /// Admits a venue's witness type after the applied admission delay. An admitted venue's tickets
@@ -108,6 +138,33 @@ public fun remove_venue<Venue: drop>(
     package_version.assert_current(constants::version!());
 
     self.venues.remove(type_name::with_original_ids<Venue>());
+}
+
+/// Records whether `Venue`'s migrations create a Blast vault. A venue creates one unless marked
+/// otherwise. A sale started afterward on a venue that creates none takes no LP-fee split, no
+/// partner and no Blast LP-fee rate, because that venue would never pay them. Set it before the
+/// venue's admission applies.
+public fun set_venue_creates_vault<Venue: drop>(
+    self: &mut CreationPolicy,
+    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+    _: &AdminWitness<VenueAdmin>,
+    creates_vault: bool,
+) {
+    package_version.assert_current(constants::version!());
+
+    let venue = type_name::with_original_ids<Venue>();
+    assert!(
+        self.creates_vault(venue) != creates_vault,
+        blast_presale::errors::allowance_unchanged!(),
+    );
+
+    if (creates_vault) {
+        dynamic_field::remove<_, bool>(&mut self.id, NoVaultKey(venue));
+    } else {
+        dynamic_field::add(&mut self.id, NoVaultKey(venue), true);
+    };
+
+    events::venue_vault_set<Venue>(creates_vault);
 }
 
 /// Lets new presales name `partner`, at once. Adding a partner whose removal is pending cancels
@@ -176,7 +233,9 @@ public fun cancel_venue_delay(
 /// guarded: nonzero, with no pending change that would set one to zero and no pending admission.
 /// A delay left at its zero publication value therefore blocks release instead of going live; the
 /// generic administration then checks the upgrade delay and the pinned witness. Settlement,
-/// cancellation, refunds and claims never require unpausing.
+/// refunds, claims and the cancellation a day after the LP deadline never require unpausing.
+///
+/// It refuses the migration bit, which only `reopen` clears because it must record the time.
 public fun unpause(
     self: &CreationPolicy,
     package_version: &mut PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -189,11 +248,40 @@ public fun unpause(
     package_version.assert_current(constants::version!());
 
     assert!(
-        self.is_guarded() && fee_policy.is_guarded() && treasury.is_guarded(),
-        blast_presale::errors::unguarded_delay!(),
+        bits & constants::migration_pause_bit!() == 0,
+        blast_presale::errors::migration_reopening_required!(),
     );
 
-    package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits);
+    self.release(package_version, unpause_admin, package_admin, fee_policy, treasury, bits);
+}
+
+/// Clears pause bits that include migration, under the same conditions as `unpause`, and records
+/// the time. Every cancellation notice given earlier stops standing, so a funded sale past its LP
+/// deadline again gets a full hour of open migration before `blast_presale::cancel_after_notice`.
+public fun reopen(
+    self: &mut CreationPolicy,
+    package_version: &mut PackageVersion<BLAST_PRESALE_PACKAGE>,
+    unpause_admin: &AdminWitness<UnpauseAdmin<BLAST_PRESALE_PACKAGE>>,
+    package_admin: &PackageAdmin<BLAST_PRESALE_PACKAGE>,
+    fee_policy: &FeePolicy,
+    treasury: &Treasury,
+    bits: u8,
+    clock: &Clock,
+) {
+    package_version.assert_current(constants::version!());
+
+    assert!(
+        bits & constants::migration_pause_bit!() != 0,
+        blast_presale::errors::migration_reopening_required!(),
+    );
+
+    self.release(package_version, unpause_admin, package_admin, fee_policy, treasury, bits);
+
+    let now = clock.timestamp_ms();
+    let _: Option<u64> = dynamic_field::remove_opt(&mut self.id, MigrationReopenedKey());
+    dynamic_field::add(&mut self.id, MigrationReopenedKey(), now);
+
+    events::migration_reopened(now);
 }
 
 /// The presale's admission of the venue `Venue`, with which that venue borrows a sale token's
@@ -215,6 +303,17 @@ public(package) fun is_guarded(self: &CreationPolicy): bool {
     self.venues.is_guarded()
 }
 
+/// Whether `venue`'s migrations create a Blast vault (see `set_venue_creates_vault`).
+public(package) fun creates_vault(self: &CreationPolicy, venue: TypeName): bool {
+    !dynamic_field::exists(&self.id, NoVaultKey(venue))
+}
+
+/// When migration last reopened after a pause; zero if this version never reopened it.
+public(package) fun migration_reopened_at_ms(self: &CreationPolicy): u64 {
+    let key = MigrationReopenedKey();
+    if (dynamic_field::exists(&self.id, key)) *dynamic_field::borrow(&self.id, key) else 0
+}
+
 /// Aborts unless a new presale may raise `Quote` and migrate to `venue`.
 public(package) fun assert_allowed<Quote>(self: &CreationPolicy, venue: TypeName) {
     assert!(
@@ -230,6 +329,24 @@ public(package) fun assert_partner(self: &CreationPolicy, partner_id: ID, clock:
 }
 
 // === Private Functions ===
+
+/// Clears `bits` once every presale delay and the core treasury's delay are guarded.
+fun release(
+    self: &CreationPolicy,
+    package_version: &mut PackageVersion<BLAST_PRESALE_PACKAGE>,
+    unpause_admin: &AdminWitness<UnpauseAdmin<BLAST_PRESALE_PACKAGE>>,
+    package_admin: &PackageAdmin<BLAST_PRESALE_PACKAGE>,
+    fee_policy: &FeePolicy,
+    treasury: &Treasury,
+    bits: u8,
+) {
+    assert!(
+        self.is_guarded() && fee_policy.is_guarded() && treasury.is_guarded(),
+        blast_presale::errors::unguarded_delay!(),
+    );
+
+    package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits);
+}
 
 fun new(delay_ms: u64, ctx: &mut TxContext): CreationPolicy {
     let id = object::new(ctx);
@@ -340,4 +457,9 @@ use blast_presale::{
 
 use std::type_name::{Self, TypeName};
 
-use sui::{clock::Clock, vec_set::{Self, VecSet}};
+use sui::{
+    clock::Clock,
+    coin_registry::Currency,
+    dynamic_field,
+    vec_set::{Self, VecSet}
+};

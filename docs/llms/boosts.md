@@ -720,7 +720,7 @@ requires guarded upgrade and treasury delays. Exits and risk reduction stay avai
 
 The adapter-scoped upgrade administrator schedules the exact digest, waits the applied
 notice (initially 48 hours), then calls `blast_admin::package_admin::authorize_upgrade`.
-Commit the native receipt with `blast_admin::package_admin::commit_upgrade_and_advance`.
+Commit the native receipt with `blast_admin::package_admin::commit_upgrade`.
 Call `blast_boosts_aftermath::package_admin::activate_upgrade` on the installed successor
 in a second transaction. Each candidate must define a new marker type, including every repair of an
 unactivated candidate. The Protocol's `ActiveBuildKey` stores its defining

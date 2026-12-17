@@ -26,7 +26,7 @@ const DELAY_MS: u64 = 172_800_000;
 
 // === Test-Only Types ===
 
-public struct TEST_QUOTE() has drop;
+public struct TEST_QUOTE has key { id: UID }
 
 public struct TestVenue() has drop;
 
@@ -467,7 +467,7 @@ fun launch_snapshot_rejects_disallowed_decimals() {
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = listing_admin();
 
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         f.allow_test_venue();
         f.config.set_meme_decimals_allowed(&f.package_version, &admin_witness, MEME_DECIMALS, false);
         let (_, _) = f.config.snapshot_for_launch<TEST_QUOTE>(test_venue(), MEME_DECIMALS);
@@ -481,9 +481,7 @@ fun admin_allows_a_venue_for_launch_snapshot() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        let admin_witness = listing_admin();
-
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         f.allow_test_venue();
 
         let (quote_fee_bps, meme_fee_bps) = f
@@ -502,9 +500,7 @@ fun admin_allows_quote_for_launch_snapshot() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        let admin_witness = listing_admin();
-
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         f.allow_test_venue();
 
         let (_, _) = f.config.snapshot_for_launch<TEST_QUOTE>(test_venue(), MEME_DECIMALS);
@@ -523,7 +519,7 @@ fun disallowing_a_quote_removes_it_from_future_launches() {
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = listing_admin();
 
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, false);
 
         let set = collect<QuoteAllowed<TEST_QUOTE>>();
@@ -543,14 +539,82 @@ fun admin_can_readd_a_disallowed_quote() {
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = listing_admin();
 
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, false);
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         f.allow_test_venue();
 
         let (_, _) = f.config.snapshot_for_launch<TEST_QUOTE>(test_venue(), MEME_DECIMALS);
 
         assert_eq!(f.config.allowed_quote_count_for_testing(), 1);
+    });
+
+    fixture.end();
+}
+
+#[test]
+/// 594938b6: the longest symbol every venue accepts.
+fun a_quote_with_a_32_byte_symbol_is_allowed() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        f.allow_quote_with_symbol(b"12345678901234567890123456789012");
+
+        assert_eq!(f.config.allowed_quote_count_for_testing(), 1);
+        assert_eq!(bcs::to_bytes(&collect_one<QuoteAllowed<TEST_QUOTE>>()), quote_allowed_bytes(true));
+    });
+
+    fixture.end();
+}
+
+#[test]
+#[
+    expected_failure(
+        abort_code = blast_fun::errors::EQuoteSymbolTooLong,
+        location = blast_fun::launch_config,
+    ),
+]
+fun a_quote_whose_symbol_a_venue_rejects_is_never_allowed() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        f.allow_quote_with_symbol(b"123456789012345678901234567890123");
+    });
+
+    fixture.end();
+}
+
+#[test]
+#[
+    expected_failure(
+        abort_code = blast_fun::errors::EQuoteCurrencyRequired,
+        location = blast_fun::launch_config,
+    ),
+]
+fun a_quote_is_never_allowed_without_its_currency() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &listing_admin(), true);
+    });
+
+    fixture.end();
+}
+
+#[test]
+#[
+    expected_failure(
+        abort_code = blast_admin::errors::EVersionMismatch,
+        location = blast_admin::package_version,
+    ),
+]
+fun stale_version_cannot_allow_a_quote() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        f.package_version.set_version_for_testing(1);
+
+        f.allow_test_quote();
     });
 
     fixture.end();
@@ -563,23 +627,23 @@ fun many_quotes_can_be_admitted() {
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = listing_admin();
 
-        f.config.set_quote_allowed<QUOTE<Q0>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q1>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q2>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q3>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q4>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q5>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q6>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q7>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q8>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q9>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q10>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q11>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q12>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q13>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q14>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q15>>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<QUOTE<Q16>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q0>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q1>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q2>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q3>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q4>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q5>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q6>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q7>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q8>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q9>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q10>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q11>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q12>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q13>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q14>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q15>>(&f.package_version, &admin_witness, true);
+        f.config.set_quote_allowed_for_testing<QUOTE<Q16>>(&f.package_version, &admin_witness, true);
 
         assert_eq!(f.config.allowed_quote_count_for_testing(), 17);
     });
@@ -598,10 +662,8 @@ fun allowing_an_admitted_quote_aborts() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        let admin_witness = listing_admin();
-
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
+        f.allow_test_quote();
     });
 
     fixture.end();
@@ -659,7 +721,7 @@ fun launch_snapshot_rejects_disallowed_quote() {
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
         let admin_witness = listing_admin();
 
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, false);
         f.allow_test_venue();
         let (_, _) = f.config.snapshot_for_launch<TEST_QUOTE>(test_venue(), MEME_DECIMALS);
@@ -673,7 +735,7 @@ fun admin_sets_trade_fees_for_future_launch_snapshots() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &listing_admin(), true);
+        f.allow_test_quote();
         f.allow_test_venue();
         f
             .config
@@ -848,7 +910,7 @@ fun disallowing_a_venue_does_not_change_an_existing_launch_snapshot() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &listing_admin(), true);
+        f.allow_test_quote();
         f.allow_test_venue();
         let (_, _) = f.config.snapshot_for_launch<TEST_QUOTE>(test_venue(), MEME_DECIMALS);
 
@@ -1066,9 +1128,7 @@ fun launch_snapshot_rejects_an_unlisted_venue() {
     let mut fixture = start();
 
     fixture.next_tx!(PROTOCOL_ADMIN, |f| {
-        let admin_witness = listing_admin();
-
-        f.config.set_quote_allowed<TEST_QUOTE>(&f.package_version, &admin_witness, true);
+        f.allow_test_quote();
         let (_, _) = f.config.snapshot_for_launch<TEST_QUOTE>(test_venue(), MEME_DECIMALS);
     });
 
@@ -1464,6 +1524,34 @@ fun protocol_lp_fees_values(self: &LaunchConfig): vector<u64> {
 }
 
 /// Admits the test venue as the adapter admin.
+fun allow_test_quote(self: &mut ConfigFixture) {
+    self.allow_quote_with_symbol(b"Q");
+}
+
+/// Admits `TEST_QUOTE` through its registered currency.
+fun allow_quote_with_symbol(self: &mut ConfigFixture, symbol: vector<u8>) {
+    // The registry is created by the system; a fresh hint gives each call its own.
+    let id = object::new(self.ctx!());
+    id.delete();
+    let ctx = &mut tx_context::new_from_hint(@0x0, self.ctx!().ids_created(), 0, 0, 0);
+    let mut registry = coin_registry::create_coin_data_registry_for_testing(ctx);
+    let (initializer, treasury_cap) = registry.new_currency<TEST_QUOTE>(
+        6,
+        symbol.to_string(),
+        b"Quote".to_string(),
+        b"".to_string(),
+        b"".to_string(),
+        ctx,
+    );
+    let currency = coin_registry::unwrap_for_testing(initializer);
+
+    self.config.allow_quote(&self.package_version, &listing_admin(), &currency);
+
+    destroy(currency);
+    destroy(treasury_cap);
+    destroy(registry);
+}
+
 fun allow_test_venue(self: &mut ConfigFixture) {
     self
         .config
@@ -1550,7 +1638,7 @@ use blast_partners::{
 
 use std::{bcs, string::String, type_name::{Self, TypeName}, unit_test::{assert_eq, destroy}};
 
-use sui::{clock::{Self, Clock}, event, test_scenario::{Self, Scenario}};
+use sui::{clock::{Self, Clock}, coin_registry, event, test_scenario::{Self, Scenario}};
 
 use fun config_end as ConfigFixture.end;
 
