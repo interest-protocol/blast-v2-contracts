@@ -43,6 +43,10 @@ const ENotNominatedCap: u64 = 7;
 /// Only the address Blast named as the cap's holder may confirm it.
 const ENotNominatedHolder: u64 = 8;
 
+#[test_only]
+/// The function is deprecated and always aborts. Its documentation names the replacement.
+const EDeprecatedFunction: u64 = 9;
+
 macro public(package) fun invalid_recipient(): u64 { 0 }
 
 macro public(package) fun share_above_max(): u64 { 1 }
@@ -60,3 +64,5 @@ macro public(package) fun no_cap_nomination(): u64 { 6 }
 macro public(package) fun not_nominated_cap(): u64 { 7 }
 
 macro public(package) fun not_nominated_holder(): u64 { 8 }
+
+macro public(package) fun deprecated_function(): u64 { 9 }

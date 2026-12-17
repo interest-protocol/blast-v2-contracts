@@ -589,6 +589,8 @@ checks = ('assert!(cap.id.to_inner() == cap_id,', 'assert!(ctx.sender() == holde
 require(body, *checks)
 assert [body.index(check) for check in checks] == sorted(body.index(check) for check in checks)
 assert partners_production.count('self.cap_id.schedule_value(') == 1
+for name in ('register', 'schedule_cap'):
+    assert partner_fs[name][1].strip() == 'abort blast_partners::errors::deprecated_function!()', name
 for name in ('register', 'register_with_holder', 'schedule_cap', 'nominate_cap'):
     signature, body = partner_fs[name]
     require(signature, '&AdminWitness<PartnerAdmin>')

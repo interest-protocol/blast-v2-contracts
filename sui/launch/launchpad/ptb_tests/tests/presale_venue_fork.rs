@@ -954,7 +954,7 @@ impl World {
         let cap_id = call(&mut b, SUI_FRAMEWORK_PACKAGE_ID, "object", "id", vec![cap_type], vec![partner_cap]);
         let recipient = b.pure(SuiAddress::from(recipient))?;
         let share = b.pure(share_bps)?;
-        call(&mut b, self.partners, "blast_partners", "register", vec![], vec![witness, cap_id, recipient, share]);
+        call(&mut b, self.partners, "blast_partners", "register_with_holder", vec![], vec![witness, cap_id, recipient, recipient, share]);
         b.transfer_arg(self.h.sender, partner_cap);
         let registered = self.h.execute(b.finish())?;
         registered.assert_success();

@@ -246,6 +246,7 @@ fun the_zero_root_cannot_be_scheduled() {
 }
 
 #[test]
+#[allow(deprecated_usage)]
 #[expected_failure(abort_code = blast_vault::errors::EUnprovenRound, location = blast_vault::holder_rewards)]
 fun a_round_cannot_be_scheduled_without_its_proof() {
     let mut scenario = vault_fixture::begin();

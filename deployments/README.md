@@ -224,7 +224,9 @@ settings abort; makers can still cancel.
    `commit_upgrade` in one transaction. Put the new ID in `published-at` of
    `sui/launch/partners/Published.toml`, keep `original-id`, and commit it. Then point the admin
    console, the SDK and every script at the new partners package ID: version 1 of `register` and
-   `schedule_cap` stays callable and skips the cap confirmation. The three live partners need no
+   `schedule_cap` stays callable and skips the cap confirmation. In the new package both
+   are deprecated and always abort, so first switch their callers to `register_with_holder` and
+   `nominate_cap`. The three live partners need no
    migration. Check that each one's share, recipient and cap read the same as before, and that
    `cap_nomination` exists in the new package.
 2. **Core.** Rebuild core against the committed partners ID, and repeat the same manager steps. Check

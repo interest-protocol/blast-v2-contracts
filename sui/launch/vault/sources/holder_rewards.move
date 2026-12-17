@@ -43,8 +43,8 @@ public struct Round<phantom Meme, phantom Quote> has key {
 
 // === Public Functions ===
 
-/// Always aborts: a round scheduled here could promise more than its budget. Schedule with
-/// `schedule_proven_round`.
+/// Deprecated: always aborts. A round scheduled here could promise more than its budget.
+#[deprecated(note = b"Use `schedule_proven_round`, which checks the round's total.")]
 public fun schedule_round<Meme, Quote>(
     _: &mut Vault<Meme, Quote>,
     _: &AdminWitness<RewardsAdmin>,

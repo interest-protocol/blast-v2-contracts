@@ -260,7 +260,7 @@ fn assert_initial_partner_payment(
     let cap_id = call(&mut b, framework, "object", "id", vec![cap_type], vec![cap]);
     let recipient_arg = b.pure(recipient)?;
     let share = b.pure(8_000u64)?;
-    call(&mut b, partners, "blast_partners", "register", vec![], vec![witness, cap_id, recipient_arg, share]);
+    call(&mut b, partners, "blast_partners", "register_with_holder", vec![], vec![witness, cap_id, recipient_arg, recipient_arg, share]);
     b.transfer_arg(h.sender, cap);
     let registered = h.execute(b.finish())?;
     registered.assert_success();

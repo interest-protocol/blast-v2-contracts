@@ -142,15 +142,17 @@ public fun new_cap(ctx: &mut TxContext): PartnerCap {
     PartnerCap { id: object::new(ctx) }
 }
 
-/// `register_with_holder` for a company that holds its cap at the address it is paid at.
+/// Deprecated: always aborts. Version 1 bound the cap here without its holder's confirmation, so
+/// a transaction written for it must name the holder instead of silently changing meaning.
+#[deprecated(note = b"Use `register_with_holder`, which names the address that confirms the cap.")]
 public fun register(
-    admin: &AdminWitness<PartnerAdmin>,
-    cap_id: ID,
-    recipient: address,
-    share_bps: u64,
-    ctx: &mut TxContext,
+    _: &AdminWitness<PartnerAdmin>,
+    _: ID,
+    _: address,
+    _: u64,
+    _: &mut TxContext,
 ) {
-    register_with_holder(admin, cap_id, recipient, recipient, share_bps, ctx);
+    abort blast_partners::errors::deprecated_function!()
 }
 
 /// Registers and shares a partner with its share and recipient in force immediately, so it
@@ -207,18 +209,15 @@ public fun cancel_share(self: &mut Partner, _: &AdminWitness<PartnerAdmin>) {
     self.share_bps.cancel();
 }
 
-/// `nominate_cap` for a company that holds the new cap at the address the partner is paid at now.
-/// The delay starts when the holder confirms, not here.
-#[allow(lint(unused_object_with_fields))]
+/// Deprecated: always aborts. Version 1 proposed the cap here without its holder's confirmation.
+#[deprecated(note = b"Use `nominate_cap`, which names the address that confirms the cap.")]
 public fun schedule_cap(
-    self: &mut Partner,
-    admin: &AdminWitness<PartnerAdmin>,
-    cap_id: ID,
+    _: &mut Partner,
+    _: &AdminWitness<PartnerAdmin>,
+    _: ID,
     _: &Clock,
 ) {
-    let holder = self.recipient;
-
-    self.nominate_cap(admin, cap_id, holder);
+    abort blast_partners::errors::deprecated_function!()
 }
 
 /// Nominates the cap `cap_id`, which `holder` must confirm, to manage the partner: to correct

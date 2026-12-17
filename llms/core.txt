@@ -1218,6 +1218,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 6 | `ENoCapNomination` | The partner has no nominated cap to confirm. |
 | 7 | `ENotNominatedCap` | Only the nominated cap confirms the nomination. |
 | 8 | `ENotNominatedHolder` | Only the address Blast named as the cap's holder may confirm it. |
+| 9 | `EDeprecatedFunction` | The function is deprecated and always aborts. Its documentation names the replacement. |
 
 ### `blast_partners::blast_partners`
 
@@ -1311,13 +1312,14 @@ public fun credit_partner<Asset>(self: &Partner, fee: &mut Balance<Asset>, ctx: 
 /// confirms, so anyone may mint one, a company included.
 public fun new_cap(ctx: &mut TxContext): PartnerCap
 
-/// `register_with_holder` for a company that holds its cap at the address it is paid at.
+/// Deprecated: always aborts. Version 1 bound the cap here without its holder's confirmation, so
+/// a transaction written for it must name the holder instead of silently changing meaning.
 public fun register(
-    admin: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
-    cap_id: ID,
-    recipient: address,
-    share_bps: u64,
-    ctx: &mut TxContext,
+    _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
+    _: ID,
+    _: address,
+    _: u64,
+    _: &mut TxContext,
 )
 
 /// Registers and shares a partner with its share and recipient in force immediately, so it
@@ -1352,12 +1354,11 @@ public fun apply_share(self: &mut Partner, clock: &Clock)
 /// Discards the proposed share, even a ready one, keeping the applied share.
 public fun cancel_share(self: &mut Partner, _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>)
 
-/// `nominate_cap` for a company that holds the new cap at the address the partner is paid at now.
-/// The delay starts when the holder confirms, not here.
+/// Deprecated: always aborts. Version 1 proposed the cap here without its holder's confirmation.
 public fun schedule_cap(
-    self: &mut Partner,
-    admin: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
-    cap_id: ID,
+    _: &mut Partner,
+    _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
+    _: ID,
     _: &Clock,
 )
 

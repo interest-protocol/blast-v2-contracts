@@ -323,8 +323,9 @@ address that holds it, with `register_with_holder` or `nominate_cap`. The holder
 `confirm_cap` and passes the cap by reference. That proves that the cap exists and that the named
 address controls it. The first cap of a partner applies at that moment: before it, no cap managed
 the partner, so there is nobody a notice would protect. A replacement waits seven days from its
-confirmation, as before. `register` and `schedule_cap` keep their ABI and nominate with the recipient
-as the holder.
+confirmation, as before. `register` and `schedule_cap` keep only their ABI, which upgrades require.
+They are deprecated and always abort, so a caller moves to `register_with_holder` or `nominate_cap`
+and names the holder.
 
 A nomination never touches the `cap_id` field. Published version 1 bodies stay callable, and they
 read only that field: `set_recipient` compares the applied value, and `apply_cap` applies the

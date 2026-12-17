@@ -32,7 +32,7 @@ fun later_share_and_cap_changes_wait_seven_days() {
 }
 
 #[test]
-/// The public maximum is the bound `register` and `schedule_share` enforce.
+/// The public maximum is the bound `register_with_holder` and `schedule_share` enforce.
 fun the_maximum_share_is_eighty_percent() {
     assert_eq!(partners::max_share_bps(), MAX_SHARE_BPS);
 }
@@ -158,6 +158,33 @@ fun registration_accepts_a_zero_share_and_the_maximum_share() {
 
     zero.destroy_cap();
     top.destroy_cap();
+    fixture.end();
+}
+
+#[test]
+#[allow(deprecated_usage)]
+#[expected_failure(abort_code = blast_partners::errors::EDeprecatedFunction, location = blast_partners::blast_partners)]
+fun the_deprecated_registration_always_aborts() {
+    let mut fixture = start();
+
+    partners::register(&partner_admin(), @0xCAFE.to_id(), RECIPIENT, 2_500, fixture.ctx!());
+
+    fixture.end();
+}
+
+#[test]
+#[allow(deprecated_usage)]
+#[expected_failure(abort_code = blast_partners::errors::EDeprecatedFunction, location = blast_partners::blast_partners)]
+fun the_deprecated_cap_proposal_always_aborts() {
+    let mut fixture = start();
+    fixture.register_confirmed(RECIPIENT, 2_500).destroy_cap();
+
+    fixture.next_tx!(ADMIN, |fixture| {
+        let mut partner = fixture.take_partner();
+        partner.schedule_cap(&partner_admin(), @0xCAFE.to_id(), &fixture.clock);
+        fixture.return_partner(partner);
+    });
+
     fixture.end();
 }
 
@@ -768,7 +795,7 @@ fun an_unconfirmed_replacement_never_applies() {
 
     fixture.next_tx!(ADMIN, |fixture| {
         let mut partner = fixture.take_partner();
-        fixture.schedule_cap(&mut partner, @0xCAFE.to_id());
+        fixture.nominate_at_recipient(&mut partner, @0xCAFE.to_id());
         assert!(partner.pending_cap_id().is_none());
         fixture.advance(10 * delay());
         partner.apply_cap(&fixture.clock);
@@ -1031,7 +1058,7 @@ fun nominating_the_applied_cap_is_refused() {
 
     fixture.next_tx!(ADMIN, |fixture| {
         let mut partner = fixture.take_partner();
-        fixture.schedule_cap(&mut partner, object::id(&cap));
+        fixture.nominate_at_recipient(&mut partner, object::id(&cap));
         fixture.return_partner(partner);
     });
 
@@ -1048,7 +1075,7 @@ fun nominating_the_confirmed_cap_again_is_refused() {
     fixture.next_tx!(ADMIN, |fixture| {
         let mut partner = fixture.take_partner();
         let pending = fixture.reissue_cap(&mut partner);
-        fixture.schedule_cap(&mut partner, object::id(&pending));
+        fixture.nominate_at_recipient(&mut partner, object::id(&pending));
         pending.destroy_cap();
         fixture.return_partner(partner);
     });
@@ -1653,7 +1680,7 @@ fun register_under(self: &mut Fixture, cap: &PartnerCap, recipient: address, sha
 /// Registers a partner with any ID nominated and its initial share in force.
 fun register_under_id(self: &mut Fixture, cap_id: ID, recipient: address, share_bps: u64) {
     let witness = partner_admin();
-    partners::register(&witness, cap_id, recipient, share_bps, self.ctx!());
+    partners::register_with_holder(&witness, cap_id, recipient, recipient, share_bps, self.ctx!());
 }
 
 fun schedule_share(self: &Fixture, partner: &mut Partner, share_bps: u64) {
@@ -1669,9 +1696,11 @@ fun reissue_cap(self: &mut Fixture, partner: &mut Partner): PartnerCap {
     cap
 }
 
-fun schedule_cap(self: &Fixture, partner: &mut Partner, cap_id: ID) {
+/// Nominates a cap held at the current recipient.
+fun nominate_at_recipient(_self: &Fixture, partner: &mut Partner, cap_id: ID) {
     let witness = partner_admin();
-    partner.schedule_cap(&witness, cap_id, &self.clock);
+    let holder = partner.recipient();
+    partner.nominate_cap(&witness, cap_id, holder);
 }
 
 fun set_recipient(_self: &Fixture, partner: &mut Partner, cap: &PartnerCap, recipient: address) {

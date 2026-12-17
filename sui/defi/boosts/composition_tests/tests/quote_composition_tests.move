@@ -45,7 +45,14 @@ fun the_same_fee_admin_and_partner_work_with_independent_product_lists() {
     let cap = scenario.take_from_sender<blast_acl::AdminCap>();
     acl.grant_role<FeeAdmin>(&root, object::id(&cap));
     acl.grant_role<partners::PartnerAdmin>(&root, object::id(&cap));
-    partners::register(&acl.sign_in<partners::PartnerAdmin>(&cap), object::id(&cap), @0xB, 200, scenario.ctx());
+    partners::register_with_holder(
+        &acl.sign_in<partners::PartnerAdmin>(&cap),
+        object::id(&cap),
+        @0xB,
+        @0xB,
+        200,
+        scenario.ctx(),
+    );
     scenario.return_to_sender(cap);
     scenario.next_tx(@0xA);
     let cap = scenario.take_from_sender<blast_acl::AdminCap>();

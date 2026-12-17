@@ -136,8 +136,8 @@ on Boosts and 8% on another product.
 - **Registering a deal.** The partner administrator (the
   `blast_partners::PartnerAdmin` role in the Blast ACL) calls `register_with_holder`
   with the company's cap ID, the address that holds it, the recipient and the
-  share. `register` does the same for a company whose cap sits at its recipient
-  address. For a new company, mint a cap with `new_cap` and send it to them, or
+  share. The older
+  `register` is deprecated and always aborts. For a new company, mint a cap with `new_cap` and send it to them, or
   use a cap they minted. Run `scripts/check_partner_cap.py` on the cap and holder
   first. The deal earns at once; its cap manages it once the holder calls
   `confirm_cap`. A wrong cap ID or holder can never be confirmed by the wrong
@@ -166,10 +166,8 @@ on Boosts and 8% on another product.
 - **Switching a deal off everywhere.** Schedule and apply a zero share. Apps that
   still name it keep working and pay the normal fee to Blast.
 - **Replacing a lost or stolen cap.** `nominate_cap` names the new cap and its
-  holder, one call per deal (`schedule_cap` does it for a cap held at the current
-  recipient; do not use it after a theft, when the recipient may be the thief's).
-  The holder calls `confirm_cap`, and `apply_cap` moves the deal once seven days
-  have passed from that confirmation. A thief holding the old cap can redirect
+  holder, one call per deal. The holder calls `confirm_cap`, and `apply_cap` moves
+  the deal once seven days have passed from that confirmation. A thief holding the old cap can redirect
   payouts until then, so have the company confirm the same day and tell
   integrators to stop naming those deals meanwhile. `cancel_cap` discards a
   nomination or a confirmed cap that has not been applied.

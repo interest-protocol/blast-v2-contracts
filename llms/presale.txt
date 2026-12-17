@@ -2461,7 +2461,7 @@ callable.
 | --- | --- | --- | --- |
 | `blast_partners::blast_partners::Partner` | shared (`key` only, never transferable) | nobody; created by `blast_partners::blast_partners::register_with_holder` or `blast_partners::blast_partners::register` | read by products on every trade; mutated only by the calls below |
 | `blast_partners::blast_partners::PartnerCap` | owned (`key, store`; transferable, wrappable) | the partner company | `blast_partners::blast_partners::confirm_cap` on a `Partner` that nominates this cap, signed by the nominated holder; `blast_partners::blast_partners::set_recipient` on every `Partner` whose applied cap is this cap's ID |
-| `blast_partners::blast_partners::PartnerAdmin` | role type in Blast's ACL | a Blast `AdminCap` granted this role | `blast_partners::blast_partners::register_with_holder`, `blast_partners::blast_partners::register`, `blast_partners::blast_partners::schedule_share`, `blast_partners::blast_partners::nominate_cap`, `blast_partners::blast_partners::schedule_cap`, `blast_partners::blast_partners::cancel_share`, `blast_partners::blast_partners::cancel_cap` |
+| `blast_partners::blast_partners::PartnerAdmin` | role type in Blast's ACL | a Blast `AdminCap` granted this role | `blast_partners::blast_partners::register_with_holder`, `blast_partners::blast_partners::schedule_share`, `blast_partners::blast_partners::nominate_cap`, `blast_partners::blast_partners::cancel_share`, `blast_partners::blast_partners::cancel_cap` |
 
 `Partner` fields:
 
@@ -2500,8 +2500,8 @@ may call `confirm_cap` with the nominated `PartnerCap`; the *cap holder* (the
 applied `PartnerCap`) may call `set_recipient`; the *owner of a credit* may call
 `withdraw_credit` (an address that signs) or `receive_credit` (an object, through
 its own module); a *Blast admin* with the `PartnerAdmin` role (through
-`blast_acl::sign_in`) may call `register_with_holder`, `register`,
-`schedule_share`, `nominate_cap`, `schedule_cap`, `cancel_share`, and
+`blast_acl::sign_in`) may call `register_with_holder`,
+`schedule_share`, `nominate_cap`, `cancel_share`, and
 `cancel_cap`.
 Each product keeps its own list of the partners it accepts, managed by that
 product's admin.
@@ -2663,9 +2663,6 @@ redeemed later.
    `blast_partners::blast_partners::nominate_cap` with the `Partner`, the witness,
    the new cap ID, and its holder; the holder then signs
    `blast_partners::blast_partners::confirm_cap`.
-   `blast_partners::blast_partners::schedule_cap` nominates with the current
-   recipient as the holder; do not use it when a thief may have changed the
-   recipient.
 3. The proposal, or the confirmation, emits `delayed::DelayedScheduled` (after
    `delayed::DelayedCancelled` when it replaces a pending one) with `ready_at_ms`,
    seven days later.
@@ -2771,7 +2768,7 @@ notice still fits in a `u64`. They return false with nothing proposed, before
 `ready_at_ms`, and after a cancel or an apply. The share readers keep the field's name,
 `share_bps`, the repository's term for a partner's share in basis points.
 `blast_partners::blast_partners::max_share_bps` returns the 8,000 BPS ceiling
-`register` and `schedule_share` enforce. Off chain, read the shared `Partner`
+`register_with_holder` and `schedule_share` enforce. Off chain, read the shared `Partner`
 object's content over RPC, or replay the events below.
 
 - Applied share: `share_bps.value`.
@@ -2792,13 +2789,11 @@ object's content over RPC, or replay the events below.
 Every event is emitted directly (no envelope).
 
 - `blast_partners::blast_partners::PartnerUpdated`: emitted by
-  `blast_partners::blast_partners::register_with_holder`,
-  `blast_partners::blast_partners::register` and
+  `blast_partners::blast_partners::register_with_holder` and
   `blast_partners::blast_partners::set_recipient`. Fields: `partner_id`,
   `recipient`. The latest one per `partner_id` gives the recipient.
 - `blast_partners::blast_partners::CapNominated`: emitted at registration and by
-  `blast_partners::blast_partners::nominate_cap` and
-  `blast_partners::blast_partners::schedule_cap`.
+  `blast_partners::blast_partners::nominate_cap`.
   `blast_partners::blast_partners::CapNominationCancelled`: a nomination replaced or
   cancelled before its confirmation. `blast_partners::blast_partners::CapConfirmed`:
   the holder presented the cap. Fields of each: `partner_id`, `cap_id`, `holder`.
@@ -2840,18 +2835,19 @@ Every event is emitted directly (no envelope).
 
 | Code | Constant | Raised by | Fix |
 | --- | --- | --- | --- |
-| 0 | `EInvalidRecipient` | `register_with_holder`, `register`, `set_recipient`, `credit` | use a non-zero recipient |
-| 1 | `EShareAboveMax` | `register_with_holder`, `register`, `schedule_share` | share at most 8,000 BPS |
-| 2 | `EUnchanged` | `schedule_share` (value equals the pending proposal), `nominate_cap`, `schedule_cap` (the cap is applied or confirmed, or the same nomination is open), `set_recipient` (same recipient) | pass a different value; to restart a pending proposal with the same value, cancel it first |
+| 0 | `EInvalidRecipient` | `register_with_holder`, `set_recipient`, `credit` | use a non-zero recipient |
+| 1 | `EShareAboveMax` | `register_with_holder`, `schedule_share` | share at most 8,000 BPS |
+| 2 | `EUnchanged` | `schedule_share` (value equals the pending proposal), `nominate_cap` (the cap is applied or confirmed, or the same nomination is open), `set_recipient` (same recipient) | pass a different value; to restart a pending proposal with the same value, cancel it first |
 | 3 | `ENotLiveCap` | `set_recipient` | use the partner's applied cap; a ready but unapplied cap is refused until `apply_cap` |
 | 4 | `EPartnerNotAccepted` | `partner_list::assert_accepted`, `partner_list::remove` | name a partner the list accepts now |
 | 5 | `EWithdrawalRestricted` | `withdraw_credit`, `receive_credit` | the owner is denied the asset, or its issuer paused it; redeem the same credit later |
 | 6 | `ENoCapNomination` | `confirm_cap` | nothing is nominated: ask Blast to nominate the cap; a confirmed cap needs no second confirmation |
 | 7 | `ENotNominatedCap` | `confirm_cap` | pass the cap whose ID is nominated |
 | 8 | `ENotNominatedHolder` | `confirm_cap` | sign with the nominated holder's address |
+| 9 | `EDeprecatedFunction` | `register`, `schedule_cap` | call `register_with_holder` or `nominate_cap` and name the address that holds the cap |
 
 The codes come from the package registry `blast_partners::errors`. Codes 0 to 3
-and 5 to 8 are raised in module `blast_partners`; `partner_list::add` and
+and 5 to 9 are raised in module `blast_partners`; `partner_list::add` and
 `partner_list::remove` also raise `EUnchanged` (adding an accepted partner, or
 removing one whose removal is pending), and code 4 is raised in module
 `partner_list`. The share and cap calls also
@@ -2882,6 +2878,9 @@ that product's module with that product's own error.
   coins itself.
 - A new partner cannot change its recipient until its holder calls
   `blast_partners::blast_partners::confirm_cap`.
+- `blast_partners::blast_partners::register` and
+  `blast_partners::blast_partners::schedule_cap` are deprecated and always abort with
+  code 9. Use `register_with_holder` and `nominate_cap`.
 - Version 1 of `register` and `schedule_cap` stays callable by a `PartnerAdmin`
   and binds a cap ID without confirmation. A partner made that way has a non-zero
   `cap_id.value` and no `CapConfirmed` event; check on chain who holds that cap.
@@ -5816,8 +5815,7 @@ public struct Round<phantom Meme, phantom Quote> has key {
 #### Functions
 
 ```move
-/// Always aborts: a round scheduled here could promise more than its budget. Schedule with
-/// `schedule_proven_round`.
+/// Deprecated: always aborts. A round scheduled here could promise more than its budget.
 public fun schedule_round<Meme, Quote>(
     _: &mut vault::Vault<Meme, Quote>,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::RewardsAdmin>,
@@ -6329,6 +6327,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 6 | `ENoCapNomination` | The partner has no nominated cap to confirm. |
 | 7 | `ENotNominatedCap` | Only the nominated cap confirms the nomination. |
 | 8 | `ENotNominatedHolder` | Only the address Blast named as the cap's holder may confirm it. |
+| 9 | `EDeprecatedFunction` | The function is deprecated and always aborts. Its documentation names the replacement. |
 
 ### `blast_partners::blast_partners`
 
@@ -6422,13 +6421,14 @@ public fun credit_partner<Asset>(self: &Partner, fee: &mut Balance<Asset>, ctx: 
 /// confirms, so anyone may mint one, a company included.
 public fun new_cap(ctx: &mut TxContext): PartnerCap
 
-/// `register_with_holder` for a company that holds its cap at the address it is paid at.
+/// Deprecated: always aborts. Version 1 bound the cap here without its holder's confirmation, so
+/// a transaction written for it must name the holder instead of silently changing meaning.
 public fun register(
-    admin: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
-    cap_id: ID,
-    recipient: address,
-    share_bps: u64,
-    ctx: &mut TxContext,
+    _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
+    _: ID,
+    _: address,
+    _: u64,
+    _: &mut TxContext,
 )
 
 /// Registers and shares a partner with its share and recipient in force immediately, so it
@@ -6463,12 +6463,11 @@ public fun apply_share(self: &mut Partner, clock: &Clock)
 /// Discards the proposed share, even a ready one, keeping the applied share.
 public fun cancel_share(self: &mut Partner, _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>)
 
-/// `nominate_cap` for a company that holds the new cap at the address the partner is paid at now.
-/// The delay starts when the holder confirms, not here.
+/// Deprecated: always aborts. Version 1 proposed the cap here without its holder's confirmation.
 public fun schedule_cap(
-    self: &mut Partner,
-    admin: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
-    cap_id: ID,
+    _: &mut Partner,
+    _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
+    _: ID,
     _: &Clock,
 )
 
