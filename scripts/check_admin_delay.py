@@ -109,7 +109,7 @@ presale_otw_source = (ROOT / 'sui/launch/presale/sources/blast_presale_package.m
 require(presale_otw_source, 'public struct BLAST_PRESALE_PACKAGE() has drop;', 'public struct PackageWitness() has drop;',
         'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
 presale_otw_fs = functions('presale', 'blast_presale_package')
-assert set(presale_otw_fs) == {'init', 'package_witness'}, presale_otw_fs
+assert set(presale_otw_fs) == {'init', 'make_immutable', 'package_witness'}, presale_otw_fs
 assert presale_otw_fs['package_witness'][1] == 'PackageWitness()', presale_otw_fs['package_witness']
 for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
     for name, (signature, _) in functions('presale', path.stem).items():
@@ -117,7 +117,7 @@ for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
 # Only the presale's unpause clears bits, after checking every presale delay.
 presale_callers = [(path.stem, name) for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move')
                    for name, (_, body) in functions('presale', path.stem).items() if 'clear_pause_bits(' in body]
-assert presale_callers == [('creation_policy', 'unpause')], presale_callers
+assert presale_callers == [('creation_policy', 'release')], presale_callers
 signature, body = functions('presale', 'creation_policy')['unpause']
 assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'self:&CreationPolicy,package_version:&mutPackageVersion<BLAST_PRESALE_PACKAGE>,'
@@ -125,6 +125,13 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'package_admin:&PackageAdmin<BLAST_PRESALE_PACKAGE>,fee_policy:&FeePolicy,treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith(f'package_version.assert_current{PRESALE_CURRENT}'), body
+assert body.index('bits & constants::migration_pause_bit!() == 0') < body.index('self.release('), body
+# Migration reopens only through the call that records when, which invalidates earlier notices.
+signature, body = functions('presale', 'creation_policy')['reopen']
+require(signature, 'unpause_admin: &AdminWitness<UnpauseAdmin<BLAST_PRESALE_PACKAGE>>', 'clock: &Clock')
+assert body.startswith(f'package_version.assert_current{PRESALE_CURRENT}'), body
+assert body.index('bits & constants::migration_pause_bit!() != 0') < body.index('self.release(') < body.index('MigrationReopenedKey(), now'), body
+signature, body = functions('presale', 'creation_policy')['release']
 assert body.index('self.is_guarded() && fee_policy.is_guarded() && treasury.is_guarded()') < body.index('clear_pause_bits('), body
 require(body, 'package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits)')
 for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
@@ -196,6 +203,7 @@ for package, module, current, actions in [
         'new': 'constants::create_pause_bit!()',
         'share': 'constants::create_pause_bit!()',
         'request_cancellation': 'constants::migration_pause_bit!()',
+        'cancel_after_notice': 'constants::migration_pause_bit!()',
         'commit_open': 'constants::commit_pause_bit!()',
         'commit_allowlisted': 'constants::commit_pause_bit!()',
         'commit_uncapped': 'constants::commit_pause_bit!()',
@@ -208,8 +216,9 @@ for package, module, current, actions in [
         assert body.startswith(f'package_version.assert_current{current} package_version.assert_not_paused({bit});'), (package, name)
     for name, (_, body) in fs.items():
         if package == 'presale' and name == 'cancel_unlaunched':
-            require(body, 'if (now - deadline < constants::lp_max_extension_ms!()) { package_version.assert_not_paused(constants::migration_pause_bit!());', '>= constants::lp_notice_ms!()', 'self.cancel();')
-        elif name not in actions: assert 'assert_not_paused' not in body, (package, name)
+            # The unconditional refund exit a day after the LP deadline reads no pause or notice.
+            require(body, 'now - deadline >= constants::lp_max_extension_ms!()', 'self.cancel();')
+        if name not in actions: assert 'assert_not_paused' not in body, (package, name)
 
 # The generic package administration every upgradeable package shares: role-gated, waits the
 # package's own upgrade delay, and keeps the native capabilities sealed.
@@ -232,12 +241,15 @@ for name, action, effect in [('authorize_upgrade', 'Upgrade(digest)', 'upgrade_c
 # Only the package's own code, with its pinned package witness, ends its upgrades; checked first.
 require(generic['make_immutable'][0], '_: PackageWitness', 'package_version: &PackageVersion<OTW>')
 assert generic['make_immutable'][1].startswith('package_version.assert_package_witness<_, PackageWitness>();')
-# The vault (immutable after audit, #195) wraps it on its live version only; the upgradeable
-# products add a wrapper only in a later upgrade if they ever need one.
-signature, body = functions('vault', 'blast_vault_package')['make_immutable']
-require(signature, '&AdminWitness<UpgradeAdmin<BLAST_VAULT_PACKAGE>>', 'package_version: &PackageVersion<BLAST_VAULT_PACKAGE>')
-assert body.startswith('package_version.assert_current(constants::version!());'), body
-require(body, 'package_admin.make_immutable(upgrade_admin, PackageWitness(), package_version, clock)')
+# The vault (#195) and each product wrap it on their live version only.
+for package, module, otw, witness in (
+    ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()'),
+    ('presale', 'blast_presale_package', 'BLAST_PRESALE_PACKAGE', 'package_witness()'),
+):
+    signature, body = functions(package, module)['make_immutable']
+    require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &PackageVersion<{otw}>')
+    assert body.startswith('package_version.assert_current(constants::version!());'), body
+    require(body, f'package_admin.make_immutable(upgrade_admin, {witness}, package_version, clock)')
 # The vault's unpause runs on its live version only and, like the products', refuses while its
 # own admission delay or the core treasury's delay is unguarded.
 vault_callers = [(path.stem, name) for path in (ROOT / 'sui/launch/vault/sources').rglob('*.move')
@@ -269,7 +281,7 @@ assert separate.index('!self.has_issuers()') < separate.index('self.witnesses.co
 require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
 require(registry_fs['assert_package_witness'][1], 'if (self.has_issuers()) self.issuers().contains(')
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
-for package in ('launchpad', 'presale', 'migrators'):
+for package in ('launchpad', 'migrators'):
     for path in (LAUNCH / package / 'sources').rglob('*.move'):
         assert '.make_immutable(' not in path.read_text(), path
 require(generic['cancel_upgrade_action'][0], '&AdminWitness<CancelAdmin<OTW>>')

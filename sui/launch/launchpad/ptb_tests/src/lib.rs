@@ -284,8 +284,12 @@ pub fn presale_role(admin: ObjectID, core: ObjectID, presale: ObjectID, role: &s
     Ok(sui_types::parse_sui_type_tag(&tag)?)
 }
 
-/// Appends `creation_policy::unpause`, which clears `bits` only while every presale delay, the
-/// core treasury's delay and the package's upgrade delay are guarded.
+/// The presale's migration pause bit.
+pub const PRESALE_MIGRATION_BIT: u8 = 4;
+
+/// Appends the presale's release, which clears `bits` only while every presale delay, the core
+/// treasury's delay and the package's upgrade delay are guarded: `creation_policy::reopen` when
+/// they include migration, because it records the time, and `creation_policy::unpause` otherwise.
 #[allow(clippy::too_many_arguments)]
 pub fn append_presale_unpause(
     h: &Harness,
@@ -299,13 +303,18 @@ pub fn append_presale_unpause(
     treasury: ObjectID,
     bits: u8,
 ) -> Result<()> {
-    let creation_policy = b.obj(h.shared(creation_policy, false))?;
+    let reopens = bits & PRESALE_MIGRATION_BIT != 0;
+    let creation_policy = b.obj(h.shared(creation_policy, reopens))?;
     let version = b.obj(h.shared(version, true))?;
     let package_admin = b.obj(h.shared(package_admin, false))?;
     let fee_policy = b.obj(h.shared(fee_policy, false))?;
     let treasury = b.obj(h.shared(treasury, false))?;
     let bits = b.pure(bits)?;
-    call(b, presale, "creation_policy", "unpause", vec![], vec![creation_policy, version, witness, package_admin, fee_policy, treasury, bits]);
+    let mut args = vec![creation_policy, version, witness, package_admin, fee_policy, treasury, bits];
+    if reopens {
+        args.push(b.obj(h.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?);
+    }
+    call(b, presale, "creation_policy", if reopens { "reopen" } else { "unpause" }, vec![], args);
     Ok(())
 }
 
@@ -1334,7 +1343,7 @@ impl Harness {
     }
 
     /// Releases `bits` of the presale through the real ACL: grants a fresh `AdminCap` the generic
-    /// `UnpauseAdmin<BLAST_PRESALE_PACKAGE>` and calls `creation_policy::unpause`, which needs every
+    /// `UnpauseAdmin<BLAST_PRESALE_PACKAGE>` and calls the presale's release, which needs every
     /// presale delay guarded, without advancing the Clock.
     #[allow(clippy::too_many_arguments)]
     pub fn unpause_presale(&mut self, presale: ObjectID, admin: ObjectID, publication: &Outcome,

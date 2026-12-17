@@ -251,8 +251,9 @@ Quote payout. The migration witness, tier,
 allocations, and fee split were fixed before commitments opened and cannot be
 supplied by the migration caller.
 
-If a funded sale is not migrated by the deadline, anyone can cancel it from
-then on. Until someone does, migration stays open, so after the deadline the
+If a funded sale is not migrated by the deadline, anyone can cancel it after a
+notice and one full hour of open migration, or unconditionally a day after the
+deadline ([0143](0143-launch-recovery-and-payouts.md)). Until someone does, migration stays open, so after the deadline the
 first of a migration or a cancellation wins. The window is at least seven
 days, so a sale that nobody settled by its end can be settled and cancelled in
 one transaction only after a week in which nobody migrated or settled it
@@ -262,9 +263,9 @@ only way a funded sale cannot migrate). Settlement cancels only an
 underfunded sale; a sale that met its raise and is first settled after the
 deadline becomes funded and may still migrate or be cancelled. Cancellation never
 releases Quote to the creator; participants receive full refunds, while the cap
-holder may destroy the now-useless `PresaleCap`. Every minted SaleToken
-allocation remains permanently locked in the cancelled presale, and the consumed
-TreasuryCap is never recreated.
+holder may destroy the now-useless `PresaleCap`. No minted SaleToken allocation of
+a cancelled sale ever circulates: it stays in the presale until anyone retires the
+whole supply (0143), and the consumed TreasuryCap is never recreated.
 
 After migration, participant `i` with commitment `c_i` receives:
 

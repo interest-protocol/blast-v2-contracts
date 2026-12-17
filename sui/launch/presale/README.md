@@ -91,8 +91,10 @@ sales refund only overflow. One common fill rate applies to every wallet.
 
 Anyone may migrate a funded sale at any time until it is cancelled: one PTB calls
 `blast_presale::migrate`, then the stored venue's `migrate` with the `Migration` it
-returns. From the LP deadline onward, anyone may instead cancel an unmigrated funded
-sale; whichever transaction lands first wins. The LP window is at least seven days, so
+returns. From the LP deadline onward, anyone may instead give notice and, after one full
+hour of open migration, cancel an unmigrated funded sale; a pause in between restarts that
+hour. A day after the deadline anyone may cancel unconditionally. Whichever transaction
+lands first wins. The LP window is at least seven days, so
 a funded sale reaches that exit only after a week in which nobody migrated it.
 Migration atomically pays Blast its raise and token fees, or holds them for
 `pay_protocol_fees_with_partner` when the sale names a partner, pays the configured
@@ -110,9 +112,9 @@ presale's own leaf domain.
 
 After minting, the contract consumes the matching TreasuryCap into Coin Registry
 `Fixed` or `BurnOnly` state. No mint authority remains after the presale is
-created. On cancellation participant Quote is refundable, but every SaleToken
-allocation remains permanently locked in the presale and the supply mode cannot
-be reversed.
+created. On cancellation participant Quote is refundable, and anyone may retire the
+complete token supply with `retire_cancelled_supply`: burned when burn-only, sent to
+`@0x0` when fixed.
 
 Run `scripts/verify.sh`. Publish to mainnet with `scripts/publish.sh --preview`,
 repeat with `--execute`, then seal custody with
@@ -128,7 +130,7 @@ name, `ListingAdmin` and `VenueAdmin` admit Quote types and venues for new sales
 `blast_admin::package_admin`'s `PauseAdmin`, `UnpauseAdmin`, `UpgradeAdmin` and
 `CancelAdmin` over `BLAST_PRESALE_PACKAGE`. [DEPLOYING.md](DEPLOYING.md) gives the
 complete order: custody verification, ordinary ACL configuration at zero delay,
-enabling each operation's intended notice, then `creation_policy::unpause`. No presale
+enabling each operation's intended notice, then `creation_policy::reopen`. No presale
 can exist under an unsealed cap or before unpause.
 
 The accepted design is [ADR 0099](../../../docs/decisions/0099-standalone-overflow-presale.md);

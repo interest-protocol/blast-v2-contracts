@@ -42,7 +42,8 @@ use std::{collections::{BTreeMap, BTreeSet}, sync::OnceLock, time::Duration};
 use anyhow::{Context, Result, bail, ensure};
 use blast_launchpad_ptb_tests::{
     CompiledPackage, Delayed, DelayedAction, DelayedApplied, Destination, Expected, FeeSplit,
-    GenericPackageVersionContents, Harness, MIGRATORS_VERSION_UNDER_TEST, Outcome, PUBLICATION_UPGRADE_DELAY_MS,
+    GenericPackageVersionContents, Harness, MIGRATORS_VERSION_UNDER_TEST, Outcome, PRESALE_MIGRATION_BIT,
+    PUBLICATION_UPGRADE_DELAY_MS,
     RoundTerms, UnlinkedPackage, VaultStack, append_presale_unpause, build, build_unlinked, call,
     fork::{
         BLUEFIN, BLUEFIN_MAX_SQRT_PRICE, BLUEFIN_MIN_SQRT_PRICE, BluefinPoolCreated, BurnPosition, BurnProof,
@@ -132,7 +133,7 @@ const fn address(suffix: &[u8]) -> ObjectID {
 
 /// Every reachable pause state against every u8 input, through unmodified production bytecode.
 /// Pausing is `blast_admin`'s and reads no consumer version; unpausing is the presale's
-/// `creation_policy::unpause`, which rejects a stale version first.
+/// the presale's release, which rejects a stale version first.
 #[test]
 fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedence() -> Result<()> {
     let mut w = World::new(Route::Bluefin)?;
@@ -184,7 +185,9 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
                         outcome.assert_success();
                         let name = if pausing { "Paused" } else { "Unpaused" };
                         let next: u8 = after.iter().sum();
-                        assert_eq!(outcome.events.len(), 1);
+                        // Reopening migration also records when it reopened.
+                        let reopens = !pausing && bits & PRESALE_MIGRATION_BIT != 0;
+                        assert_eq!(outcome.events.len(), 1 + usize::from(reopens));
                         assert_eq!(outcome.events_of("blast_admin_events", name),
                             [bcs::to_bytes(&(w.version, bits, next))?.as_slice()]);
                         assert_eq!(w.pause_state()?, (w.version, next, version));
@@ -261,9 +264,13 @@ fn presale_pause_roles_revocation_and_failed_sequences_preserve_state_and_events
     let outcome = w.h.execute(b.finish())?;
     outcome.assert_success();
     let names: Vec<_> = steps.iter().map(|(pausing, _, _)| if *pausing { "Paused" } else { "Unpaused" }).collect();
-    assert_eq!(outcome.events.iter().map(|event| event.type_.name.to_string()).collect::<Vec<_>>(), names);
-    assert!(outcome.events.iter().all(|event| event.type_.module.as_str() == "blast_admin_events"));
-    for (event, &(_, bits, next)) in outcome.events.iter().zip(&steps) {
+    // Each release of the migration bit also emits the presale's `MigrationReopened`.
+    let (pauses, reopenings): (Vec<_>, Vec<_>) =
+        outcome.events.iter().partition(|event| event.type_.module.as_str() == "blast_admin_events");
+    assert_eq!(pauses.iter().map(|event| event.type_.name.to_string()).collect::<Vec<_>>(), names);
+    assert_eq!(reopenings.iter().map(|event| event.type_.name.to_string()).collect::<Vec<_>>(),
+        ["MigrationReopened", "MigrationReopened"]);
+    for (event, &(_, bits, next)) in pauses.iter().zip(&steps) {
         assert_eq!(event.contents, bcs::to_bytes(&(w.version, bits, next))?);
     }
     assert_eq!(w.pause_state()?, (w.version, 0, 2));
@@ -975,7 +982,7 @@ impl World {
         Ok(b.finish())
     }
 
-    /// Appends `blast_admin::package_admin::pause` or the presale's `creation_policy::unpause`
+    /// Appends `blast_admin::package_admin::pause` or the presale's release
     /// under `role`'s witness.
     fn append_pause(&self, b: &mut ProgrammableTransactionBuilder, pause: bool, bits: u8, role: &str) -> Result<()> {
         let witness = self.sign_in(b, role)?;

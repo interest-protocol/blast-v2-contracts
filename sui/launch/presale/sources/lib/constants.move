@@ -7,12 +7,13 @@ module blast_presale::constants;
 
 // === Package Constants ===
 
-/// Minimum notice before a funded sale may be cancelled.
+/// The open migration time a cancellation notice leaves before a funded sale may be cancelled.
 macro public(package) fun lp_notice_ms(): u64 {
     60 * 60 * 1_000
 }
 
-/// Absolute limit on extra waiting, even if migration remains paused.
+/// How long after its LP deadline a funded sale may be cancelled unconditionally, even while
+/// migration is paused.
 macro public(package) fun lp_max_extension_ms(): u64 {
     24 * 60 * 60 * 1_000
 }
@@ -69,6 +70,11 @@ macro public(package) fun max_raise_bps(): u64 {
 /// Blast's largest share of a sale's tokens.
 macro public(package) fun max_token_bps(): u64 {
     1_000
+}
+
+/// The longest Quote symbol every reviewed venue's pool creation accepts, in bytes.
+macro public(package) fun max_symbol_length(): u64 {
+    32
 }
 
 /// Byte length of a Blake2b-256 digest: an allowlist's Merkle root.

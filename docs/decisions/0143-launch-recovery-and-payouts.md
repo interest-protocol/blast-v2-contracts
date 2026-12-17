@@ -42,8 +42,12 @@ mask without a history of pauses.
   separately and retain the remainder for Blast.
 - Require a permissionless notice at or after the original LP deadline while
   migration is unpaused. Allow cancellation after an hour if unpaused. After
-  24 hours anyone can cancel even without notice or during a pause. The first
-  notice survives another pause. Time during a later pause counts toward the hour.
+  24 hours anyone can cancel even without notice or during a pause. Only a full
+  hour of open migration counts: reopening migration records the time on the
+  `CreationPolicy`, and a notice older than that no longer stands. The shared
+  version keeps no history of pauses, so the presale's own reopening call is the
+  only one that clears the migration bit. `cancel_unlaunched` cannot read that
+  record through its published signature, so it keeps only the unconditional exit.
 - Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
   for already funded rounds.
 - Keep the existing ACL and upgrade manager. Verify recipients before sending
@@ -64,12 +68,20 @@ mask without a history of pauses.
   first release's single list, without a new notice because both already waited one. Until that call
   the single list answers both checks, so no migration waits for an operator.
 
+- Let anyone retire a cancelled presale's token supply: burned when burn-only, sent to `@0x0` when
+  fixed. Returning shares to their configured recipients would put tokens of a failed sale, which
+  has no pool, into circulation.
+- Hold a listed wallet to no minimum on its own route in every phase, as the raise check already
+  assumes.
+- State no LP-fee terms on a sale whose venue creates no vault. `VenueAdmin` marks such a venue; its
+  sales take no fee split and no partner and no Blast LP-fee rate.
+
 ## Alternatives considered
 
 A refund of curve purchases would need a new accounting policy for secondary buyers.
 An unlimited pause extension could prevent presale refunds. Storing only a per-sale
-pause observation would miss unobserved pauses. The notice therefore applies even to
-an ordinary funded sale. Returning a coin lets an eligible owner merge or spend it in the same
+pause observation would miss unobserved pauses. The presale records each reopening instead,
+and the notice applies even to an ordinary funded sale. Returning a coin lets an eligible owner merge or spend it in the same
 transaction. Checking eligibility before release prevents a restricted signer
 from using a later command to redirect the payment.
 

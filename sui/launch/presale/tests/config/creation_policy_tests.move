@@ -574,11 +574,77 @@ fun stale_version_cannot_accept_partners() {
     abort
 }
 
+#[test]
+/// 594938b6: the longest symbol every venue accepts.
+fun a_quote_with_a_32_byte_symbol_is_allowed() {
+    let version = blast_presale::blast_presale_package::version_for_testing(&mut tx_context::dummy());
+    let mut policy = allowing_nothing();
+
+    allow_quote_with_symbol(&mut policy, &version, b"12345678901234567890123456789012");
+
+    assert!(last_event<QuoteAllowed<QUOTE>>().quote_allowed_fields());
+    destroy(policy);
+    destroy(version);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::EQuoteSymbolTooLong,
+    location = blast_presale::creation_policy,
+)]
+fun a_quote_whose_symbol_a_venue_rejects_is_never_allowed() {
+    let version = blast_presale::blast_presale_package::version_for_testing(&mut tx_context::dummy());
+    let mut policy = allowing_nothing();
+
+    allow_quote_with_symbol(&mut policy, &version, b"123456789012345678901234567890123");
+
+    abort
+}
+
+#[test]
+fun a_venue_creates_a_vault_unless_marked_otherwise() {
+    let version = blast_presale::blast_presale_package::version_for_testing(&mut tx_context::dummy());
+    let mut policy = allowing_nothing();
+    assert!(policy.creates_vault(type_name<VENUE>()));
+
+    policy.set_venue_creates_vault<VENUE>(&version, &venue_admin(), false);
+    assert!(!policy.creates_vault(type_name<VENUE>()));
+    policy.set_venue_creates_vault<VENUE>(&version, &venue_admin(), true);
+    assert!(policy.creates_vault(type_name<VENUE>()));
+
+    let set = event::events_by_type<VenueVaultSet<VENUE>>();
+    assert_eq!(set.map_ref!(|e| e.creates_vault()), vector[false, true]);
+    destroy(policy);
+    destroy(version);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::EAllowanceUnchanged,
+    location = blast_presale::creation_policy,
+)]
+fun marking_a_venue_must_change_it() {
+    let version = blast_presale::blast_presale_package::version_for_testing(&mut tx_context::dummy());
+    let mut policy = allowing_nothing();
+
+    policy.set_venue_creates_vault<VENUE>(&version, &venue_admin(), true);
+
+    abort
+}
+
 // === Test Helpers ===
 
 public fun allow_test_quote(
     policy: &mut CreationPolicy,
     version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+) {
+    allow_quote_with_symbol(policy, version, b"Q");
+}
+
+fun allow_quote_with_symbol(
+    policy: &mut CreationPolicy,
+    version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+    symbol: vector<u8>,
 ) {
     let mut ctx = tx_context::dummy();
     let mut registry = coin_registry::create_coin_data_registry_for_testing(&mut ctx);
@@ -586,7 +652,7 @@ public fun allow_test_quote(
     let (initializer, treasury) = coin_registry::new_currency<QUOTE>(
         &mut registry,
         9,
-        b"Q".to_string(),
+        symbol.to_string(),
         b"Quote".to_string(),
         b"".to_string(),
         b"".to_string(),
@@ -692,7 +758,7 @@ use blast_partners::{
 };
 
 use blast_presale::blast_presale_package::BLAST_PRESALE_PACKAGE;
-use blast_presale::{creation_policy::{Self, CreationPolicy, VenueKey}, events::QuoteAllowed};
+use blast_presale::{creation_policy::{Self, CreationPolicy, VenueKey}, events::{QuoteAllowed, VenueVaultSet}};
 
 use std::{type_name::{Self, TypeName}, unit_test::{assert_eq, destroy}};
 
