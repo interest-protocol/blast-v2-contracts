@@ -581,7 +581,7 @@ require(body, 'self.share_bps.schedule_value(')
 cap_schedule = 'self.cap_id.schedule(cap_id, PARTNER_CHANGE_DELAY_MS, clock);'
 assert re.findall(r'[\w.]+\.schedule\([^;]*;', partners_production) == [cap_schedule]
 signature, body = partner_fs['confirm_cap']
-require(signature, 'cap: &PartnerCap', 'clock: &Clock', 'ctx: &TxContext')
+require(signature, 'cap: &PartnerCap', 'clock: &Clock', 'ctx: &mut TxContext')
 assert 'AdminWitness' not in signature
 checks = ('assert!(cap.id.to_inner() == cap_id,', 'assert!(ctx.sender() == holder,',
           'dynamic_field::remove(&mut self.id, CapNominationKey())', 'if (self.awaits_first_cap())',
