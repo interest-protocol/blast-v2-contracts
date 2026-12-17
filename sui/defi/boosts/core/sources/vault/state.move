@@ -2269,7 +2269,9 @@ fun priced_position<Product>(
     }
 }
 
-/// Rejects an observation whose oracle pair is stale, uncertain, or diverges from the venue mark.
+/// Rejects an observation whose oracle pair is stale, reports too wide a
+/// confidence interval, or diverges from the venue mark. An adapter whose feeds
+/// publish no interval reports zero, so only a zero price fails that bound.
 fun assert_observation_priced(
     vault_policy: &VaultPolicy,
     observation: &PositionObservation,
@@ -2284,7 +2286,7 @@ fun assert_observation_priced(
     );
 }
 
-/// Both valuation sources remain fresh and sufficiently certain, including in emergencies.
+/// Both valuation sources remain fresh and within any interval they report, including in emergencies.
 fun assert_observation_oracles(
     price_policy: &PricePolicy,
     observation: &PositionObservation,
@@ -2294,7 +2296,7 @@ fun assert_observation_oracles(
     price_policy.assert_oracle_admitted(observation.collateral_oracle(), now_at_ms);
 }
 
-/// Rejects one oracle price that is stale or carries too wide a confidence interval.
+/// Rejects one oracle price that is stale, zero, or reports too wide a confidence interval.
 fun assert_oracle_admitted(price_policy: &PricePolicy, oracle: &PriceObservation, now_at_ms: u64) {
     price_policy.assert_price_fresh(oracle.publish_time_ms(), now_at_ms);
     price_policy.assert_confidence_within_bound(oracle.confidence(), oracle.price());

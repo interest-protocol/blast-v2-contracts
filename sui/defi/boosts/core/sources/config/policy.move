@@ -169,6 +169,13 @@ public fun new_rebalance_policy(
 /// a divergence bound admits a zero mark, so the gate would stop constraining
 /// the observation at all.
 ///
+/// The confidence bound constrains only a venue whose adapter reports an
+/// interval with its prices. Where its feeds publish none, the adapter reports
+/// zero, every positive price passes and `max_confidence_bps` has no effect.
+/// Base and collateral prices are then admitted on freshness alone, plus the
+/// mark divergence for the base and whatever the venue itself enforces. Do not
+/// rely on this setting to bound oracle uncertainty there.
+///
 /// No upper millisecond bound is structural. The deployed source cadence,
 /// keeper latency, venue margin parameters, and simulation select every value
 /// here; this package compiles none of them and validates no value against
@@ -528,7 +535,8 @@ public(package) fun assert_price_fresh(
     };
 }
 
-/// Rejects a share-pricing price whose confidence interval is too wide.
+/// Rejects a share-pricing price whose reported confidence interval is too wide.
+/// A source that reports no interval passes zero, which every bound admits.
 ///
 /// `confidence` is the absolute interval reported with `price`, in the same
 /// units and scale as `price`. The gate is

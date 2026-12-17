@@ -28,15 +28,23 @@ retires a product. The single public maintenance band has inclusive healthy
 endpoints and strict outside-band eligibility.
 
 An explicit permissionless shutdown can retire a position only when every
-accessible ordinary burn fails the minimum-order guard. This seals a protected
-settlement mode: recovered reserves and the locked seed's cash share are
-excluded from holder claims and remain in adapter custody with no exposed
-withdrawal path; adapter upgrade governance remains trusted
-([ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md)).
-Under [proposed ADR 0148](../../../../docs/decisions/0148-boosts-closure-and-venue-recovery.md),
-the adapter verifies a 48-hour notice before protected closure. Both modes
-exclude the recorded reserve when shares circulate. This can leave zero
-cash for claimants.
+accessible ordinary burn fails the minimum-order guard. The adapter verifies a
+48-hour notice before it. Both closure modes release the recorded maintenance
+reserve into terminal equity, so circulating shares receive it. Protected
+closure segregates one thing, the locked seed's fraction of the recovered cash,
+which stays in adapter custody with no exposed withdrawal path; adapter upgrade
+governance remains trusted
+([ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md),
+amended by [proposed ADR 0148](../../../../docs/decisions/0148-boosts-closure-and-venue-recovery.md)).
+Claims can still be zero when the position recovers nothing.
+
+A redemption can be owed cash the venue still counts as unrealized profit.
+`state::redemption_realization_base` sizes the close and reopen that frees it,
+and the redeemer alone bears the cost. Minimum-size holder orders stay servable
+at any live order cap; larger orders, rebalances and increases obey the cap.
+
+The confidence bound in `PricePolicy` has no effect with a venue that publishes
+no interval, such as Aftermath. Freshness and mark divergence still apply.
 
 This is pre-publication source preparation, not a deployment or live-parity
 claim. Series1 remains immutable after publication. The

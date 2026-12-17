@@ -515,7 +515,8 @@ fun position_economics(
 /// timestamp, and whether the price fit. The venue's named price is the bound
 /// feed's raw 18-decimal price (`market::*_oracle_price` bytecode); the
 /// equality is asserted so the leg is never valued from a feed the venue is
-/// not reading. Aftermath feeds carry no confidence interval.
+/// not reading. Aftermath feeds carry no confidence interval, so both legs are
+/// observed with zero confidence and the policy's confidence bound never binds.
 fun oracle_leg(feed: &PriceFeed, venue_price: u256): (u64, u64, bool) {
     let (feed_price, price_published_at_ms) = feed.price_and_timestamp_ms();
     oracle_leg_decoded(feed_price, price_published_at_ms, venue_price)
