@@ -662,7 +662,12 @@ public fun cancel_validator(
 ///
 /// Discards a pending admission or unwinds only this member into liquid SUI.
 /// Other pools keep their cached rates. A later sync can delegate the proceeds.
-/// Removal during safe mode can forfeit deferred rewards.
+///
+/// The unwind gives up the reward this pool's stake is earning in the current epoch, on every
+/// pending receipt and active token of both ledgers: native stake withdrawn in an epoch is paid
+/// at that epoch's rate. blastSUI holders bear at most one epoch of yield on one pool's stake,
+/// and principal is untouched. Removal during safe mode can also forfeit rewards deferred from
+/// earlier epochs. Weigh that cost against the urgency of removal.
 public fun remove_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,

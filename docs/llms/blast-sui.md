@@ -121,8 +121,9 @@ Minting, requesting or claiming a deposit, donating, redeeming and calling
    (emits `FunYieldSwept`). Fun principal never moves, and nothing ever moves from
    blast to fun.
 5. If funSUI exists, fun custody holds active pool tokens, and the fun buffer
-   `A_f - F` is at most 900 MIST, every live, current-rate fun position (pending receipts
-   and active pool tokens) unwinds to liquid SUI to protect exact redemptions.
+   `A_f - F` is at most 900 MIST, the active pool tokens of every live, current-rate fun
+   position unwind to liquid SUI to protect exact redemptions. A pending receipt is
+   withdrawn only after its activation epoch, so it keeps that epoch's reward.
 6. The vault asserts `A_f >= F`.
 
 After these operations, idle SUI is delegated across the live pools that have a
@@ -353,7 +354,10 @@ The fee's lifecycle events come from `blast_admin::delayed`, typed by
 4. `blast_sui::vault::remove_validator` immediately discards a pending admission
    or withdraws only the selected member's positions into liquid SUI. Other pools
    keep their cached rates. Call `blast_sui::vault::sync` separately to refresh
-   and delegate idle SUI. Removal during safe mode can forfeit deferred rewards.
+   and delegate idle SUI. The withdrawal always gives up the reward that pool's
+   stake is earning in the current epoch, on pending receipts and active stake of
+   both ledgers. That costs blastSUI holders at most one epoch of yield on one
+   pool's stake. Removal during safe mode can also forfeit deferred rewards.
 5. `blast_sui::vault::schedule_validator_delay`,
    `blast_sui::vault::apply_validator_delay`, and
    `blast_sui::vault::cancel_validator_delay` change the delay.
