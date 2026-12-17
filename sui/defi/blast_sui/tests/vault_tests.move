@@ -1152,6 +1152,43 @@ fun buffer_above_the_low_water_mark_keeps_active_fun_stake() {
     fixture.end();
 }
 
+/// The low-water unwind redeems active stake but leaves a receipt that activates this epoch.
+/// Next epoch the receipt is realized with the reward that an early withdrawal would forfeit.
+#[test]
+fun low_water_unwind_keeps_the_activation_epoch_reward_of_pending_stake() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    let low_water = constants::fun_exit_low_water_mist!();
+    let late_deposit = 40 * MIST_PER_SUI;
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.mint_fun(late_deposit);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().consume_fun_buffer_for_testing(reserve - low_water);
+    });
+
+    let custody = fixture.sync();
+    let (liquid, pending, tokens, _) = custody.fun_totals().ledger_totals_fields();
+    assert_eq!(tokens, 0);
+    assert_eq!(liquid, reserve);
+    assert_eq!(liquid + pending, 20 * MIST_PER_SUI + late_deposit + low_water);
+
+    // Only the kept receipt earned in that epoch. Its reward refills the reserve and the rest
+    // reaches blastSUI. Without it nothing would be swept and the buffer would stay at 900 MIST.
+    fixture.advance_epoch_with_rewards(240);
+    let custody = fixture.sync();
+    let swept = events::collect_one<events::FunYieldSwept>(0);
+    let (_, _, swept_sui, _) = swept.fun_yield_swept_fields();
+    assert!(swept_sui > 0);
+    assert_eq!(
+        custody.fun_totals().pool_assets(),
+        20 * MIST_PER_SUI + late_deposit + reserve,
+    );
+
+    fixture.end();
+}
+
 /// A depleted fun buffer keeps a newly activated receipt for one full reward
 /// epoch while new deposits delegate into their own pending slots, realizes
 /// those rewards, restores the reserve, and resumes conversion.

@@ -211,8 +211,10 @@ fun activate_pending_stops_at_the_first_unarrived_receipt() {
     fixture.end();
 }
 
+/// Two receipts sit at the pool: one activates this epoch, the other next epoch. Neither has
+/// completed its activation epoch, so the protective unwind leaves both earning.
 #[test]
-fun unwind_realizes_every_pending_receipt() {
+fun protective_unwind_keeps_receipts_still_in_their_activation_epoch() {
     let mut fixture = start();
     let mut ledger = option::none();
 
@@ -227,8 +229,69 @@ fun unwind_realizes_every_pending_receipt() {
         let rates = f.current_rates();
         ledger.unwind_current(f.system!(), &rates, f.ctx!());
 
-        assert_eq!(f.pending(ledger), 0);
+        assert_eq!(f.pending(ledger), 5 * MIST_PER_SUI);
+        assert_eq!(ledger.liquid_sui(), 0);
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+
+        // The first receipt has now completed an epoch. The second only reached activation.
+        let rates = f.current_rates();
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
+
+        assert_eq!(f.pending(ledger), 3 * MIST_PER_SUI);
+        assert!(ledger.liquid_sui() >= 2 * MIST_PER_SUI);
+        assert_eq!(ledger.assets(), 3 * MIST_PER_SUI + ledger.liquid_sui());
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+#[test]
+fun protective_unwind_redeems_active_stake_beside_a_kept_receipt() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+
+    fixture.next_tx!(USER, |f| {
+        ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI));
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        f.activate_at_par(ledger);
+        f.stake_more(ledger, 3 * MIST_PER_SUI);
+
+        let rates = f.current_rates();
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
+
+        assert_eq!(f.pending(ledger), 3 * MIST_PER_SUI);
         assert_eq!(ledger.active_pool_tokens(&f.pool()), 0);
+        assert_eq!(ledger.liquid_sui(), 2 * MIST_PER_SUI);
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+/// Retirement destroys the position, so it realizes every receipt whatever its activation epoch.
+#[test]
+fun retirement_realizes_every_pending_receipt() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+
+    fixture.next_tx!(USER, |f| {
+        ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI));
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        f.stake_more(ledger, 3 * MIST_PER_SUI);
+
+        let pool_id = f.pool();
+        ledger.retire_position(f.system!(), &pool_id, f.ctx!());
+
         assert!(ledger.liquid_sui() >= 5 * MIST_PER_SUI);
         assert_eq!(ledger.assets(), ledger.liquid_sui());
     });

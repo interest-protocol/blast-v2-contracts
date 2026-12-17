@@ -346,7 +346,11 @@ public(package) fun withdraw_exact(
     self.liquid_sui.split(amount)
 }
 
-/// Redeem only live positions with current rates during a global refresh.
+/// Protective unwind: redeem active stake only at live pools with current rates.
+///
+/// Withdrawing a receipt during its activation epoch forfeits that epoch's reward without
+/// adding backing, because pending stake already counts at principal. So this realizes only
+/// receipts that activated before this epoch and leaves the rest for a later refresh.
 public(package) fun unwind_current(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -355,7 +359,10 @@ public(package) fun unwind_current(
 ) {
     self.positions.keys().do!(|pool_id| {
         if (pool_rates[&pool_id].is_live_at(ctx.epoch())) {
-            self.unwind_position(system_state, &pool_id, ctx);
+            while (self.has_pending_before(&pool_id, ctx.epoch())) {
+                self.realize_oldest_pending(system_state, &pool_id, ctx);
+            };
+            self.redeem_all_active(system_state, &pool_id, ctx);
         };
     });
 }
@@ -481,7 +488,8 @@ fun redeem_active_largest_first(
     };
 }
 
-/// Withdraws a pool's native stake into liquid SUI, leaving the position empty.
+/// Withdraws a pool's whole native stake into liquid SUI for retirement, whatever each
+/// receipt's activation epoch, leaving the position empty.
 fun unwind_position(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -491,9 +499,7 @@ fun unwind_position(
     while (!self.positions[pool_id].pending_stakes.is_empty()) {
         self.realize_oldest_pending(system_state, pool_id, ctx);
     };
-    if (self.positions[pool_id].active_stake.is_some()) {
-        self.redeem_all_active(system_state, pool_id, ctx);
-    };
+    self.redeem_all_active(system_state, pool_id, ctx);
 }
 
 /// Redeems up to `pool_tokens` of a pool's active tokens and re-floors any remaining position.
@@ -517,7 +523,7 @@ fun redeem_active(
     self.liquid_sui.join(sui_out);
 }
 
-/// Redeems a pool's whole active position, which leaves nothing to revalue.
+/// Redeems a pool's whole active position, if it has one, which leaves nothing to revalue.
 fun redeem_all_active(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -525,6 +531,8 @@ fun redeem_all_active(
     ctx: &TxContext,
 ) {
     let position = &mut self.positions[pool_id];
+    if (position.active_stake.is_none()) return;
+
     let sui_out = system_state.redeem_fungible_staked_sui(position.active_stake.extract(), ctx);
 
     position.active_sui = 0;
