@@ -22,16 +22,27 @@ mask without a history of pauses.
   admission at execution and require redemption in the same transaction. The usual
   route remains available. The notice and its application use the existing generic
   delayed action events. An unprepared Bluefin recovery uses spacing 60 and rate
-  3,000. Cetus still needs a reservation. Neither route guarantees venue acceptance.
+  3,000. Cetus still needs a reservation, which only the creation transaction can make,
+  so a nomination takes the venue's own statement that it is ready for the coin. A venue
+  that can never take the launch is refused before the notice instead of after it.
+  Readiness is true when stated and does not bind the venue later.
 - Require ListingAdmin to present the matching currency object to add a presale
   Quote. Keep the existing setter for delisting. Existing entries require review.
 - Record a typed pair marker alongside each new venue tier. Until the product
   consumes the seal, its holder can request the same ticket again. Repeat the
   venue checks and reuse the original reservation. Never infer a pair from
   legacy tier data alone.
-- Bound both Bluefin symbols at 32 bytes, omit both icons and surrender management
-  to the zero address before opening a position. Forfeit external emissions on
-  locked and auto-LP positions on both venues.
+- Refuse a symbol over 32 bytes before money is at stake: the Meme's when Bluefin prepares
+  it and when a launch is finalized, the Quote's when a product admits it. At migration cut
+  a longer symbol to 32 bytes and never abort on it, because a legacy currency's symbol can
+  change after admission. Omit both icons and surrender management to the zero address
+  before opening a position.
+- Collect a venue's reward emissions for every position the vault holds and divide them over
+  the vault's fee split. Blast takes no share of them. The vault can compound, burn and
+  distribute only the pair, so of a third token the address routes take their parts and the
+  owner takes the rest.
+- Check at preparation that Cetus allows both coins. Its pool list cannot be asked whether a
+  pool exists without aborting when there is none, so that one refusal shows only at migration.
 - Issue key-only credits for outright Quote allocated in multi-party transactions.
   Only the owner can redeem a credit. Check the signer against the Sui deny list
   and global pauses before returning a coin to the transaction. Include both

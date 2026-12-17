@@ -114,6 +114,38 @@ fun the_pool_reservation_records_the_pair_the_capability_and_the_tick_spacing() 
 }
 
 #[test]
+#[expected_failure(abort_code = blast_migrators::errors::EVenueNotPrepared, location = blast_migrators::cetus)]
+/// A coin Cetus never prepared has no reservation to migrate with, and can no longer get one once
+/// its sale started, so the venue refuses to state its readiness for it.
+fun an_unprepared_coin_is_never_ready_for_cetus() {
+    let mut scenario = test_scenario::begin(@0xA);
+    venue_config::init_for_testing(scenario.ctx());
+    scenario.next_tx(@0xA);
+    let venue_config = scenario.take_shared<VenueConfig>();
+
+    cetus::prepared_tick_spacing_for_testing<MEME>(&venue_config);
+
+    abort
+}
+
+#[test]
+fun a_pair_cetus_allows_passes_the_coin_check() {
+    cetus::assert_coins_allowed_for_testing(true, true);
+}
+
+#[test]
+#[expected_failure(abort_code = blast_migrators::errors::ECoinDenied, location = blast_migrators::cetus)]
+fun a_denied_meme_is_rejected_before_the_sale() {
+    cetus::assert_coins_allowed_for_testing(false, true);
+}
+
+#[test]
+#[expected_failure(abort_code = blast_migrators::errors::ECoinDenied, location = blast_migrators::cetus)]
+fun a_denied_quote_is_rejected_before_the_sale() {
+    cetus::assert_coins_allowed_for_testing(true, false);
+}
+
+#[test]
 /// The vault registry admits the Cetus venue's witness at its publication delay of zero.
 fun the_vault_registry_admits_the_cetus_venue() {
     let mut ctx = tx_context::dummy();
@@ -141,10 +173,14 @@ use blast_admin::{blast_acl, delayed_set::SetApplied};
 
 use blast_core::blast_domain::VenueAdmin;
 
-use blast_migrators::{cetus::{Self, Venue}, events::{Self, CetusPoolReserved}};
+use blast_migrators::{
+    cetus::{Self, Venue},
+    events::{Self, CetusPoolReserved},
+    venue_config::{Self, VenueConfig}
+};
 
 use blast_vault::blast_vault_package::{Self, WitnessesKey};
 
 use std::{type_name::{Self, TypeName}, unit_test::{assert_eq, destroy}};
 
-use sui::{balance::{Self, Balance}, clock, event};
+use sui::{balance::{Self, Balance}, clock, event, test_scenario};

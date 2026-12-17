@@ -83,8 +83,8 @@ venue package over `blast_core` that creates no vault.
   `BurnManager` `0x1d94aa32518d0cb00f9de6ed60d450c9a2090761f326752ffad06b2e9404f845`).
   Version 9 links Cetus CLMM version 16, integer_mate 7, move_stl 6, the CLMM
   vester (`0x9d2f067d…`, version 2 at `0x48dcc510…`), and the CETUS token
-  (`0x06864a6f…`); `interfaces/cetus_lp_burn` declares `burn_lp_v2` and
-  `collect_fee` as read from the live bytecode (no type parameters on
+  (`0x06864a6f…`); `interfaces/cetus_lp_burn` declares `burn_lp_v2`,
+  `collect_fee` and `collect_reward` as read from the live bytecode (no type parameters on
   `burn_lp_v2`, unlike the upstream README), and `interfaces/cetus_clmm_vester`
   and `interfaces/cetus_token` exist only so the published linkage covers LP
   Burn's dependencies. The vault keeps the `CetusLPBurnProof`; Cetus auto-LP adds
@@ -105,6 +105,19 @@ venue package over `blast_core` that creates no vault.
   pair's pool without the capability. That is a trust assumption on the venue
   operator: such a pool makes the pair's migration abort, and a graduated launch
   can use delayed venue recovery. Presales retain the refund exit.
+  `prepare` cannot rule out that such a pool already exists: Cetus's
+  `fetch_pools` aborts with code 10 and `pool_simple_info` aborts when the pair
+  has no pool, which is the normal case, so a Move caller cannot ask the question
+  without aborting. That part of the route is established only at `migrate`.
+- **Cetus coin denial.** Cetus's pool managers can deny a coin, and pool creation
+  then aborts. `prepare` and `readiness` read `factory::is_allowed_coin_v2` for
+  both coins and abort with `ECoinDenied`, so a creator learns of a denied coin
+  before the sale. A denial after `prepare` still blocks `migrate`.
+- **Readiness for recovery.** A venue states that it can take a launch with a
+  `blast_core::migration::VenueReadiness` value, which the launchpad requires
+  before it schedules a replacement venue. Cetus states it only for a coin whose
+  reservation this package holds on Cetus, at a spacing Cetus still registers and
+  with both coins allowed. Bluefin creates pools for any pair and always states it.
   The seal closes the window before `prepare` (ADR 0138;
   `venue_fork::cetus_pool_cannot_be_pre_created_before_prepare`, 2026-11-05):
   Cetus `pool_creator::create_pool_v3` refuses a seed range beside the initial
@@ -268,16 +281,17 @@ Only modules that declare a venue-consumed type or function are fingerprinted.
 | `cetus_clmm` | `pool` | `6f68b1ed7a8e8a5a820021000b0cdf51d6c22c3b6d9752607a464e435a5ab1f1` |
 | `cetus_clmm` | `pool_creator` | `23c78096ed45feda5349e098d9827f37cee0fce662544e98ea28de5f6e8c57b6` |
 | `cetus_clmm` | `position` | `78f71fd13a5ab6528509d1a2ceb279e4d6616cd8e6877baf4a5ee25627789cc3` |
+| `cetus_clmm` | `rewarder` | `bb17e90c90e35d03a0706e546fbeb9ce0d641749189a5b2b64b7694b9dcf39ca` |
 | `lp_burn` | `lp_burn` | `cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457` |
 
 ## Normalized ABI coverage
 
 | Venue | Modules | Functions | Structs | Type origins |
 | --- | --- | --- | --- | --- |
-| Bluefin Spot | 4 | 18 | 5 | 5 |
-| Cetus CLMM | 6 | 21 | 7 | 7 |
-| Cetus LP Burn | 1 | 2 | 2 | 2 |
-| **Total** | **11** | **41** | **14** | **14** |
+| Bluefin Spot | 4 | 19 | 5 | 5 |
+| Cetus CLMM | 7 | 25 | 8 | 8 |
+| Cetus LP Burn | 1 | 3 | 2 | 2 |
+| **Total** | **12** | **47** | **15** | **15** |
 
 The list contains only the Bluefin Spot, Cetus CLMM and Cetus LP Burn functions
 and structs the venues actually reference; `node scripts/check_mainnet_abi.mjs`
@@ -437,8 +451,10 @@ disassemble`); the dev-inspect fixtures re-confirm it end to end:
 | Route | Orientation and authority |
 | --- | --- |
 | `prepare` | Records the creator's tick spacing for a coin in `Quote`, reserves the pair's Cetus pool creation, and returns the ticket; the product's `new` then aborts unless its venue list admits `cetus::Venue` and the Quote |
+| `readiness` | Anyone; states that Cetus can take this coin now, for a product's delayed venue recovery |
 | `migrate` | Permissionless; takes the product's `Migration` first; type arguments `<Meme, Quote, CoinA, CoinB>` with the pool's coins in Cetus order (ADR 0100); burns the position through the shared `BurnManager` |
 | `collect_fees` | Permissionless; splits the collection, burns the burn part's Meme, and leaves the auto-LP share in the vault for `compound_auto_lp` |
+| `collect_reward` | Permissionless; collects one reward token from the burned position through LP Burn and from the auto-LP position, once it exists, and divides the whole amount over the vault's fee split, with no Blast share |
 | `compound_auto_lp` | Private entry requiring live `AutoLpAdmin` and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; creates the separate auto-LP position on Cetus's first add |
 | `settle_and_apply_fee_split` | Permissionless ready stored proposal; settles under the applied split, then activates the accepted split and notice |
 | `buyback_and_burn` | Under the core `BuybackAdmin` role (ADR 0091); swaps the administrator's `quote_in` of the vault's burn Quote for Meme in its own pool through `flash_swap` / `swap_pay_amount` / `repay_flash_swap` at the widest sqrt-price limit, then burns the Meme if it reaches the administrator's minimum |
@@ -446,7 +462,7 @@ disassemble`); the dev-inspect fixtures re-confirm it end to end:
 Each Cetus fixture must show:
 
 - `prepare` reads the fee rate Cetus registers for the tick spacing (aborting
-  when Cetus registers none), mints the Meme type's single `PoolCreationCap` from
+  when Cetus registers none), checks that Cetus allows both coins, mints the Meme type's single `PoolCreationCap` from
   the coin's `TreasuryCap` and keeps it as a `VenueConfig` dynamic object
   field, registers the pair at that tick spacing (aborting when Cetus refuses
   it), and emits `CetusPoolReserved`;
@@ -478,8 +494,10 @@ Each Cetus fixture must show:
 | Route | Orientation and authority |
 | --- | --- |
 | `prepare` | Records the creator's tier for a coin in `Quote` and returns the ticket; aborts with `EInvalidTier` outside tick spacing 1–400 and fee rate 1–20,000 and with `ESymbolTooLong` above a 32-byte Meme symbol, and the product's `new` then aborts unless its venue list admits `bluefin::Venue` and the Quote |
+| `readiness` | Anyone; states that Bluefin can take this coin, prepared or not |
 | `migrate` | Permissionless; takes the product's `Migration` first; creates `Pool<Meme, Quote>` with Meme as coin A |
 | `collect_fees` | Permissionless; splits the collection, burns the burn part's Meme, and leaves the auto-LP share in the vault for `compound_auto_lp` |
+| `collect_reward` | Permissionless; collects one reward token from the position and divides the whole amount over the vault's fee split, with no Blast share |
 | `compound_auto_lp` | Private entry requiring live `AutoLpAdmin` and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; adds to the existing migration position |
 | `settle_and_apply_fee_split` | Permissionless ready stored proposal; settles under the applied split, then activates the accepted split and notice |
 | `buyback_and_burn` | Under the core `BuybackAdmin` role (ADR 0091); swaps the administrator's `quote_in` of the vault's burn Quote for Meme in its own pool through `swap` at the widest sqrt-price limit, then burns the Meme if it reaches the administrator's minimum |
@@ -493,10 +511,9 @@ Each Bluefin fixture must show:
   balance-derived `sqrt_price_x64`, full-range ticks aligned inward to the
   sale's spacing, and the caller's whole `Coin<SUI>` as the creation fee, which Bluefin
   accepts only at exactly its configured SUI amount (1038 for an unsupported fee
-  coin, 1039 for any other amount); both symbols fit 32 bytes, both icons are empty,
+  coin, 1039 for any other amount); each symbol is cut to its first 32 bytes, both icons are empty,
   and the sender relinquishes the manager role before opening the position.
   A launch recovered without a Bluefin record uses spacing 60 and fee rate 3,000.
-  The migration and auto-LP positions forfeit external reward emissions on both venues.
 - liquidity is seeded with the exact handed-off balances, fixing the side with
   more atoms (Meme on a tie) unless Bluefin's `pool::get_liquidity_by_amount`
   says it would overdraw the other balance, which nearly equal amounts can do by

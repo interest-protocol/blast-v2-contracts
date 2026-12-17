@@ -59,8 +59,10 @@ public struct CastKey() has copy, drop, store;
 /// The Meme type's single `PoolCreationCap` is minted from the coin's sealed `TreasuryCap`, which
 /// this venue borrows with `admission`, the product's admission of this venue, before any Meme
 /// can leave the sale's custody; the pair is registered at `tick_spacing`, and the spacing is
-/// recorded. Aborts, leaving Cetus unchanged, when Cetus does not register the spacing or refuses
-/// the pair at it, so the creator can choose another tier or venue instead.
+/// recorded. Aborts, leaving Cetus unchanged, when Cetus denies either coin, does not register the
+/// spacing or refuses the pair at it, so the creator can choose another tier or venue instead.
+/// Cetus offers no read of whether the pair's pool already exists that does not abort when it is
+/// absent, so a pool its pool-manager role created first shows only at `migrate`.
 /// If a ticket was consumed without starting the sale, the sealed-cap holder may retry
 /// the original pair and tier. A retry creates no new reservation or tier event.
 public fun prepare<Meme, Quote>(
@@ -77,6 +79,11 @@ public fun prepare<Meme, Quote>(
 
     // Aborts unless Cetus registers the spacing.
     let _ = config::get_fee_rate(tick_spacing, cetus_config);
+
+    assert_coins_allowed(
+        factory::is_allowed_coin_v2<Meme>(pools),
+        factory::is_allowed_coin_v2<Quote>(pools),
+    );
 
     let treasury_cap = sealed_treasury_cap.treasury_cap_mut(admission, Venue());
     let pair = PreparedPairKey<Meme, Quote>();
@@ -113,8 +120,47 @@ public fun prepare<Meme, Quote>(
     migration::issue_ticket(Venue())
 }
 
-/// External emissions on the locked position and auto-LP are forfeited. Do not fund rewards
-/// for vault positions.
+/// States that Cetus can migrate a sale of `Meme` in `Quote` now, for a product that would send an
+/// existing sale here. `CoinA` and `CoinB` name the pair in Cetus's canonical coin order.
+///
+/// Aborts unless this venue prepared the coin, holds the pool reservation of exactly this pair,
+/// Cetus still registers the recorded spacing, and Cetus allows both coins. Only `prepare` makes
+/// the reservation, before the sale starts, so an unprepared coin can never become ready.
+public fun readiness<Meme, Quote, CoinA, CoinB>(
+    migrators_version: &PackageVersion<BLAST_MIGRATORS>,
+    venue_config: &VenueConfig,
+    cetus_config: &GlobalConfig,
+    pools: &mut Pools,
+): VenueReadiness<Meme, Quote> {
+    migrators_version.assert_current(constants::version!());
+
+    is_meme_coin_a<Meme, Quote, CoinA, CoinB>();
+    assert!(
+        factory::is_right_order<CoinA, CoinB>(),
+        blast_migrators::errors::invalid_coin_order!(),
+    );
+
+    let tick_spacing = venue_config.prepared_tick_spacing<Meme>();
+    // Aborts unless Cetus still registers the spacing.
+    let _ = config::get_fee_rate(tick_spacing, cetus_config);
+
+    // The reservation names its pair on Cetus, so it also covers coins prepared before this package
+    // recorded the pair itself.
+    assert!(
+        factory::is_permission_pair<CoinA, CoinB>(pools, tick_spacing)
+            && factory::permission_pair_cap<CoinA, CoinB>(pools, tick_spacing)
+                == object::id(venue_config.pool_creation_cap<Meme>()),
+        blast_migrators::errors::venue_not_prepared!(),
+    );
+
+    assert_coins_allowed(
+        factory::is_allowed_coin_v2<Meme>(pools),
+        factory::is_allowed_coin_v2<Quote>(pools),
+    );
+
+    migration::venue_ready(Venue())
+}
+
 /// Migrates a sale into a Cetus pool and a `blast_vault` vault: `migration` is the hand-off the
 /// launch's or presale's own `migrate` returned earlier in the transaction. `CoinA` and `CoinB`
 /// name the sale's Meme and Quote in Cetus's canonical coin order.
@@ -148,7 +194,7 @@ public fun migrate<Meme, Quote, CoinA, CoinB>(
     let meme_is_a = is_meme_coin_a<Meme, Quote, CoinA, CoinB>();
     let (meme, quote, terms) = migration.redeem(Venue());
 
-    let tick_spacing = *venue_config.value(PoolTierKey<Meme>());
+    let tick_spacing = venue_config.prepared_tick_spacing<Meme>();
     let (tick_lower, tick_upper) = pool_creator::full_range_tick_range(tick_spacing);
 
     let meme_amount = meme.value();
@@ -230,6 +276,44 @@ public fun collect_fees<Meme, Quote, CoinA, CoinB>(
         meme_is_a,
         ctx,
     );
+}
+
+/// Collects the burned migration position's emission in `Reward` and, once it exists, the auto-LP
+/// position's, and divides both by the vault's fee split, with no Blast share. Anyone may call it,
+/// once per reward token; Cetus refuses a token the pool does not emit. An emission follows the
+/// split applied when it is collected. `CoinA` and `CoinB` are the pool's coin order.
+public fun collect_reward<Meme, Quote, CoinA, CoinB, Reward>(
+    self: &mut Vault<Meme, Quote>,
+    migrators_version: &PackageVersion<BLAST_MIGRATORS>,
+    vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    currency: &mut Currency<Meme>,
+    cetus_config: &GlobalConfig,
+    burn_manager: &BurnManager,
+    reward_vault: &mut RewarderGlobalVault,
+    pool: &mut Pool<CoinA, CoinB>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    migrators_version.assert_current(constants::version!());
+    is_meme_coin_a<Meme, Quote, CoinA, CoinB>();
+    assert!(self.pool_id() == object::id(pool), blast_migrators::errors::position_pool_mismatch!());
+
+    let mut reward = lp_burn::collect_reward<_, _, Reward>(
+        burn_manager,
+        cetus_config,
+        pool,
+        self.position_mut<_, _, _, CetusLPBurnProof>(&Venue(), vault_version),
+        reward_vault,
+        clock,
+        ctx,
+    ).into_balance();
+
+    if (self.has_auto_lp_position(&Venue())) {
+        let position = self.auto_lp_position<_, _, _, Position>(&Venue());
+        reward.join(pool::collect_reward(cetus_config, pool, position, reward_vault, true, clock));
+    };
+
+    self.split_emission(&Venue(), vault_version, currency, reward, ctx);
 }
 
 /// Anyone may settle accrued fees under the current split, then apply the stored ready proposal. `CoinA`
@@ -332,6 +416,21 @@ entry fun compound_auto_lp<Meme, Quote, CoinA, CoinB>(
 
     self.compound(vault_version, cetus_config, &mut pool, meme_is_a, clock, ctx);
     transfer::public_share_object(pool);
+}
+
+/// The spacing `prepare` recorded for the coin; aborts when this venue never prepared it.
+fun prepared_tick_spacing<Meme>(venue_config: &VenueConfig): u32 {
+    assert!(
+        venue_config.has_value(PoolTierKey<Meme>()),
+        blast_migrators::errors::venue_not_prepared!(),
+    );
+
+    *venue_config.value(PoolTierKey<Meme>())
+}
+
+/// Aborts when Cetus denies either coin, which would make it refuse the pair's pool.
+fun assert_coins_allowed(is_meme_allowed: bool, is_quote_allowed: bool) {
+    assert!(is_meme_allowed && is_quote_allowed, blast_migrators::errors::coin_denied!());
 }
 
 /// Borrows the Meme type's reserved Cetus `PoolCreationCap` from the venue config.
@@ -631,6 +730,18 @@ fun cast<From: store, To: store>(scratch: &mut UID, value: From): To {
 // === Test-Only Functions ===
 
 #[test_only]
+/// Runs the preparation check `readiness` and `migrate` share.
+public fun prepared_tick_spacing_for_testing<Meme>(venue_config: &VenueConfig): u32 {
+    venue_config.prepared_tick_spacing<Meme>()
+}
+
+#[test_only]
+/// Runs the coin check on explicit answers from Cetus.
+public fun assert_coins_allowed_for_testing(is_meme_allowed: bool, is_quote_allowed: bool) {
+    assert_coins_allowed(is_meme_allowed, is_quote_allowed);
+}
+
+#[test_only]
 /// Runs the seed-side rule on explicit balances and venue requirements.
 public fun seed_fixed_side_for_testing(
     preferred: bool,
@@ -666,7 +777,7 @@ use blast_admin::{blast_acl::{ACL, AdminCap, AdminWitness}, package_version::Pac
 use blast_core::{
     blast_domain::{AutoLpAdmin, BuybackAdmin},
     blast_treasury::Treasury,
-    migration::{Self, Migration, VenueTicket},
+    migration::{Self, Migration, VenueReadiness, VenueTicket},
     sealed_treasury_cap::{SealedTreasuryCap, VenueAdmission}
 };
 
@@ -688,7 +799,8 @@ use cetus_clmm::{
     factory::{Self, PoolCreationCap, Pools},
     pool::{Self, Pool},
     pool_creator,
-    position::Position
+    position::Position,
+    rewarder::RewarderGlobalVault
 };
 
 use integer_mate::i32;
@@ -712,6 +824,8 @@ use fun compound as Vault.compound;
 use fun settle_fees as Vault.settle_fees;
 
 use fun pool_creation_cap as VenueConfig.pool_creation_cap;
+
+use fun prepared_tick_spacing as VenueConfig.prepared_tick_spacing;
 
 use fun cast as UID.cast;
 

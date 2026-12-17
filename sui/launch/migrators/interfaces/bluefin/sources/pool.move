@@ -21,6 +21,13 @@ public fun collect_fee<A, B>(
     _arg3: &mut bluefin_spot::position::Position,
 ): (u64, u64, sui::balance::Balance<A>, sui::balance::Balance<B>) { abort 0 }
 
+public fun collect_reward<A, B, R>(
+    _arg0: &sui::clock::Clock,
+    _arg1: &bluefin_spot::config::GlobalConfig,
+    _arg2: &mut bluefin_spot::pool::Pool<A, B>,
+    _arg3: &mut bluefin_spot::position::Position,
+): sui::balance::Balance<R> { abort 0 }
+
 public fun create_pool_and_get_object<A, B, F>(
     _arg0: &sui::clock::Clock,
     _arg1: &mut bluefin_spot::config::GlobalConfig,

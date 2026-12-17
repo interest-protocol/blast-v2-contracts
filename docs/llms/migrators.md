@@ -62,6 +62,8 @@ vaults), which must also list each product's package witness, for launches
 | `blast_migrators::cetus::prepare`, `blast_migrators::bluefin::prepare` | holder of the coin's sealed `TreasuryCap<Meme>` (the creator), in the sale's creation PTB |
 | `blast_migrators::cetus::migrate`, `blast_migrators::bluefin::migrate` | anyone, with the `Migration` the product's `migrate` returned in the same PTB |
 | `blast_migrators::cetus::collect_fees`, `blast_migrators::bluefin::collect_fees` | anyone |
+| `blast_migrators::cetus::collect_reward`, `blast_migrators::bluefin::collect_reward` | anyone |
+| `blast_migrators::cetus::readiness`, `blast_migrators::bluefin::readiness` | anyone; only a product's delayed venue recovery uses the result |
 | `blast_migrators::cetus::settle_and_apply_fee_split`, `blast_migrators::bluefin::settle_and_apply_fee_split` | anyone, once the vault's proposed split is ready |
 | `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin` |
 | `blast_migrators::cetus::buyback_and_burn`, `blast_migrators::bluefin::buyback_and_burn` | Blast admin: `blast_core::blast_domain::BuybackAdmin` |
@@ -123,7 +125,8 @@ each package checks only its own version.
 `SealedTreasuryCap<Meme>` (owned, by mutable reference), the product's `VenueAdmission` of this
 venue (a value from an earlier command of the same PTB), and `tick_spacing: u32`. It:
 
-1. Checks that Cetus registers a fee rate for `tick_spacing` (Cetus aborts otherwise).
+1. Checks that Cetus registers a fee rate for `tick_spacing` (Cetus aborts otherwise) and that
+   Cetus allows both coins (`blast_migrators::errors::ECoinDenied`).
 2. Borrows the treasury cap from its seal with the admission (core guide: a wrong product or a
    wrong venue aborts there), mints the Meme type's single Cetus `PoolCreationCap` from it, and
    registers the pair at `tick_spacing`. Cetus aborts if it refuses the pair there.
@@ -136,6 +139,10 @@ venue (a value from an earlier command of the same PTB), and `tick_spacing: u32`
 After this, only that cap (or Cetus's pool-manager role) can create the pair's Cetus pool at that
 tick spacing, so no buyer can pre-create the migration pool at a price of their choosing. The fee
 rate is whatever Cetus registers for the tick spacing.
+
+`prepare` cannot tell whether a pool for the pair already exists, because Cetus's own lookups abort
+when there is none. Only `migrate` establishes that. Cetus can also deny a coin after `prepare`.
+In both cases the sale stays ready to migrate and its recovery path applies.
 
 #### Prepare a coin on Bluefin (creator, inside the sale's creation PTB)
 
@@ -201,11 +208,28 @@ Bluefin pools always have Meme as coin A: `Pool<Meme, Quote>`.
    `PackageVersion`, `Treasury`, the `Coin<SUI>` fee (by value), and `Clock`.
 
 The call redeems the hand-off and uses the prepared tier. When a recovered launch has no
-Bluefin record, the tier is spacing 60 and fee rate 3,000. Both symbols must fit 32 bytes.
-The pool uses both symbols and empty icons. Before opening the full-range position, Blast
+Bluefin record, the tier is spacing 60 and fee rate 3,000.
+The pool uses the first 32 bytes of each symbol and empty icons, so a long symbol never blocks a
+migration. Before opening the full-range position, Blast
 sets the pool manager to `0x0`. The caller retains no manager authority. The position and
-residuals follow the vault terms. External reward emissions for locked positions and auto-LP
-are forfeited on both venues. Do not fund those rewards.
+residuals follow the vault terms.
+
+#### State a venue's readiness (anyone, for a delayed venue recovery)
+
+A launch's `VenueAdmin` can move a graduated launch to another venue after a notice (launchpad
+guide). The launchpad takes a `blast_core::migration::VenueReadiness<Meme, Quote>` from that venue,
+in the same PTB, so a venue that cannot take the coin is refused before the notice starts.
+
+- Cetus: `blast_migrators::cetus::readiness`, type arguments `<Meme, Quote, CoinA, CoinB>` with the
+  coins in Cetus's order, takes the migrators `PackageVersion`, `VenueConfig`, Cetus `GlobalConfig`,
+  and Cetus `Pools` (mutable). It aborts with `blast_migrators::errors::EVenueNotPrepared` unless
+  the coin was prepared on Cetus at creation and Cetus still holds that reservation, and with
+  `blast_migrators::errors::ECoinDenied` when Cetus denies a coin. A sale that started on another venue
+  has no Cetus reservation, and can never get one.
+- Bluefin: `blast_migrators::bluefin::readiness<Meme, Quote>` takes only the migrators
+  `PackageVersion`. Bluefin needs no reservation.
+
+The value says the venue is ready now. It can be dropped, and it does not bind the venue later.
 
 #### Collect LP fees (anyone)
 
@@ -234,6 +258,27 @@ Order of operations:
 
 Collection never adds liquidity: the auto-LP share waits in the vault for `compound_auto_lp`
 below, so a venue refusing an add can never block collecting fees.
+
+#### Collect venue rewards (anyone)
+
+A venue can pay reward tokens to the liquidity in a pool. Call `collect_reward` once per reward
+token `Reward`; read the pool's reward list for the tokens it pays.
+
+- Cetus: `blast_migrators::cetus::collect_reward`, type arguments
+  `<Meme, Quote, CoinA, CoinB, Reward>`, with the `Vault<Meme, Quote>` (mutable), migrators
+  `PackageVersion`, vault `PackageVersion`, `Currency<Meme>` (mutable), Cetus `GlobalConfig`,
+  LP Burn `BurnManager`, Cetus `RewarderGlobalVault` (mutable), the vault's `Pool<CoinA, CoinB>`
+  (mutable), and `Clock`. It collects for the burned position and the auto-LP position.
+- Bluefin: `blast_migrators::bluefin::collect_reward`, type arguments `<Meme, Quote, Reward>`, with
+  the `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`,
+  `Currency<Meme>` (mutable), Bluefin `GlobalConfig`, the vault's `Pool<Meme, Quote>` (mutable), and
+  `Clock`.
+
+It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMismatch`), collects,
+and divides the whole amount with `blast_vault::vault::split_emission` (vault guide). Blast takes no
+share. A reward in the Meme or the Quote follows every route of the fee split. Of another token,
+address routes receive their parts and the owner claims the rest with
+`blast_vault::vault::claim_owner_emission`. The vault's current split applies when the call runs.
 
 #### Compound auto-LP (Blast admin: `AutoLpAdmin`)
 
@@ -398,6 +443,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 | the product's migration events | the product's `migrate`, earlier in the same PTB | recipients paid, Blast's one-time fees, pool amounts (product guides) |
 | `blast_vault_events::VaultCreated` | `migrate` | `vault_id`, `pool_id`, `position_id`, `liquidity`, the sealed `terms`, residual amounts; type arguments `<Meme, Quote, Venue>` |
 | `blast_vault_events::FeesCollected` | `collect_fees`, `settle_and_apply_fee_split` | gross amounts, Blast's cut, each route's amounts in route order |
+| `blast_vault_events::EmissionCollected` | `collect_reward` | type arguments `<Meme, Quote, Reward>`; the amount and each route's part in route order |
 | `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded` | `compound_auto_lp` | Cetus's auto-LP position; liquidity added and what still waits |
 | `blast_vault_events::BuybackBurned` | `buyback_and_burn` | `quote_spent`, `meme_burned`, burn Quote still waiting |
 | `blast_core::blast_core_events::ProtocolFeesPaid` | migration and collections on a vault without a partner | Blast's residuals and LP-fee cut paid to the treasury |
@@ -412,14 +458,15 @@ the same transactions.
 | Flow | Abort | Fix |
 | --- | --- | --- |
 | any | code 9 in `blast_admin::package_version` | call the current package ID of the migrators, product, or vault package |
-| Cetus prepare | Cetus aborts in its own modules | choose a tick spacing Cetus registers, for a pair it accepts |
+| Cetus prepare | Cetus aborts in its own modules; 7 `blast_migrators::errors::ECoinDenied` | choose a tick spacing Cetus registers, for a pair it accepts and coins it allows |
+| Cetus readiness | 6 `blast_migrators::errors::EVenueNotPrepared`, 7 `blast_migrators::errors::ECoinDenied` | recover on a venue that can take the coin; Bluefin needs no reservation |
 | Bluefin prepare | 3 `blast_migrators::errors::EInvalidTier`, then 4 `blast_migrators::errors::ESymbolTooLong` | tick spacing 1..=400, fee rate 1..=20,000; a Meme symbol of at most 32 bytes |
 | Cetus migrate, collect, buyback | 0 `blast_migrators::errors::EInvalidCoinOrder` (migrate), 2 `blast_migrators::errors::EWrongCoinPair` | pass the pool's coin order; `CoinA` and `CoinB` must be the sale's Meme and Quote |
 | migrate | `sui::dynamic_field` code 1 reading the tier; 8 `blast_core::errors::EWrongVenue` in `blast_core::migration` | call the migrate of the venue the sale stores, with that sale's `Migration` |
 | migrate | the product's own lifecycle or pause abort in its `migrate` (product guides) | wait until the sale is ready to migrate and its migration is unpaused |
 | migrate | 1 `blast_vault::errors::EUnadmittedVenue`, 33 `blast_vault::errors::EUnadmittedPackageWitness`, 4 `blast_vault::errors::EZeroLiquidity` (vault) | the venue and the product's package witness must be listed in `VaultRegistry`; the seed must give positive liquidity |
 | migrate | Cetus aborts when the pair's pool already exists or the tick spacing is no longer registered; Bluefin aborts on a wrong creation fee | the sale stays ready to migrate; pass the exact Bluefin fee |
-| collect, settle, buyback | 1 `blast_migrators::errors::EPositionPoolMismatch` in the venue's module | pass the vault's own pool |
+| collect fees or rewards, settle, buyback | 1 `blast_migrators::errors::EPositionPoolMismatch` in the venue's module | pass the vault's own pool |
 | settle and apply | 14 `ENoPending` or 13 `ENotReady` from Blast admin's `delayed` module | wait until the scheduled split is ready |
 | buyback | 7 `blast_vault::errors::EBuybackQuoteOutOfRange`, 8 `blast_vault::errors::EBuybackBelowMinimum`; Blast admin `EPaused` when the vault's admin bit is set | spend a positive amount up to the burn Quote; re-quote `min_meme_out` |
 
@@ -441,6 +488,7 @@ the same transactions.
   cannot be dropped, so the transaction aborts; pass it to the stored venue's `migrate`.
 - Forgetting the Bluefin pool-creation fee coin, or passing a different amount.
 - Expecting the burned Cetus position to grow: auto-LP goes to the second position.
+- Expecting `collect_fees` to collect a venue's reward tokens. Call `collect_reward` for each one.
 - Expecting a ready fee split to apply by itself. Someone must call `settle_and_apply_fee_split`.
 - Calling an old package ID after an upgrade.
 

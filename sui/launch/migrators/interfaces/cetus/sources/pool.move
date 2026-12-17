@@ -1,7 +1,7 @@
 /// Minimal Cetus mainnet revision-16 interface. Link stubs must not execute.
 module cetus_clmm::pool;
 
-use cetus_clmm::{config::GlobalConfig, position::Position};
+use cetus_clmm::{config::GlobalConfig, position::Position, rewarder::RewarderGlobalVault};
 use integer_mate::i32::I32;
 use sui::{balance::Balance, clock::Clock};
 
@@ -15,6 +15,15 @@ public fun collect_fee<CoinTypeA, CoinTypeB>(
     position: &Position,
     recalculate: bool,
 ): (Balance<CoinTypeA>, Balance<CoinTypeB>) { abort 0 }
+
+public fun collect_reward<CoinTypeA, CoinTypeB, CoinTypeC>(
+    config: &GlobalConfig,
+    pool: &mut Pool<CoinTypeA, CoinTypeB>,
+    position: &Position,
+    reward_vault: &mut RewarderGlobalVault,
+    recalculate: bool,
+    clock: &Clock,
+): Balance<CoinTypeC> { abort 0 }
 
 public fun current_sqrt_price<CoinTypeA, CoinTypeB>(pool: &Pool<CoinTypeA, CoinTypeB>): u128 { abort 0 }
 

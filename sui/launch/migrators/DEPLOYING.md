@@ -27,11 +27,19 @@ publish from a reviewed commit with the pinned dependencies. The deployer
 receives the raw `UpgradeCap` and an owned
 `blast_admin::package_version::Publication<BLAST_MIGRATORS>`. **Do not upgrade,
 restrict, transfer or destroy the cap before step 2**: `package_admin::wrap`
-accepts only a never-upgraded cap, and an upgraded cap can never be sealed.
+accepts only a never-upgraded cap, and an upgraded cap can never be sealed. An
+upgrade committed first would leave every venue entry unreachable for good,
+because each one needs the shared `PackageVersion` that only `wrap` creates.
+Nothing on chain prevents it. Until the cap is sealed, this procedure is the only
+control: hold the cap in the multisig and sign nothing with it except step 2.
 
 From the publish effects, record the shared `VenueConfig`.
 
 ## 2. Wrap
+
+Do this in the transaction right after the publication. First check the cap, the
+Publication and the published bytecode with the
+[release version check](../../../deployments/README.md#release-version-check).
 
 Call `blast_admin::package_admin::wrap<BLAST_MIGRATORS>(publication,
 upgrade_cap)` in one transaction. It consumes the Publication, seals the cap
@@ -43,7 +51,8 @@ inside a shared `PackageAdmin<BLAST_MIGRATORS>` and shares
 - the version defines no pause bits and nothing is paused;
 - the upgrade notice reads 172,800,000 ms (48 hours).
 
-Record the `PackageAdmin` and `PackageVersion` IDs.
+Confirm the sealing transaction on chain before you build, sign or schedule any
+upgrade. Record the `PackageAdmin` and `PackageVersion` IDs.
 
 ## 3. Configure
 
@@ -103,6 +112,13 @@ digests and the ABI check output. For later upgrades, increment
 `constants::version`, schedule the digest with
 `UpgradeAdmin<BLAST_MIGRATORS>`, wait the applied notice, authorize, upgrade
 natively and call `package_admin::commit_upgrade_and_advance` in the same PTB.
+
+The commit raises the shared version by one without reading the new bytecode. A
+release that compiles any other number closes every venue entry, in the old and
+the new code, until a repair waits a whole notice. Run the
+[release version check](../../../deployments/README.md#release-version-check)
+before scheduling and again before the commit, and stop if it does not pass.
+
 A vault upgrade requires a dependency-only relink of this package in the same
 release window, because the venues call version-gated vault functions; script
 both as one step. A delayed `UpgradeAdmin` action can instead make the package

@@ -138,6 +138,7 @@ const PACKAGES = [
                 functions: [
                     'add_liquidity_with_fixed_amount',
                     'collect_fee',
+                    'collect_reward',
                     'create_pool_and_get_object',
                     'current_sqrt_price',
                     'get_tick_manager',
@@ -205,8 +206,11 @@ const PACKAGES = [
                         '0x157468379cfe5616c063ae39a889dd184ad48350d3e08f8d9b4ade22b8e3fb61',
                 },
                 functions: [
+                    'is_allowed_coin_v2',
+                    'is_permission_pair',
                     'is_right_order',
                     'mint_pool_creation_cap',
+                    'permission_pair_cap',
                     'register_permission_pair',
                 ],
             },
@@ -218,6 +222,7 @@ const PACKAGES = [
                     'add_liquidity_fix_coin',
                     'add_liquidity_pay_amount',
                     'collect_fee',
+                    'collect_reward',
                     'current_sqrt_price',
                     'current_tick_index',
                     'flash_swap',
@@ -239,6 +244,12 @@ const PACKAGES = [
                 sha256: '78f71fd13a5ab6528509d1a2ceb279e4d6616cd8e6877baf4a5ee25627789cc3',
                 structs: ['Position'],
                 functions: ['liquidity', 'pool_id', 'tick_range'],
+            },
+            {
+                name: 'rewarder',
+                sha256: 'bb17e90c90e35d03a0706e546fbeb9ce0d641749189a5b2b64b7694b9dcf39ca',
+                structs: ['RewarderGlobalVault'],
+                functions: [],
             },
         ],
     },
@@ -280,7 +291,7 @@ const PACKAGES = [
                 name: 'lp_burn',
                 sha256: 'cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457',
                 structs: ['BurnManager', 'CetusLPBurnProof'],
-                functions: ['burn_lp_v2', 'collect_fee'],
+                functions: ['burn_lp_v2', 'collect_fee', 'collect_reward'],
             },
         ],
     },
@@ -604,6 +615,8 @@ const ABI = {
         'public fun add_liquidity_with_fixed_amount<$0, $1>(&@sui::clock::Clock, &@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &mut @self::position::Position, @sui::balance::Balance<$0>, @sui::balance::Balance<$1>, u64, bool): (u64, u64, @sui::balance::Balance<$0>, @sui::balance::Balance<$1>)',
     'bluefin_spot::pool::collect_fee':
         'public fun collect_fee<$0, $1>(&@sui::clock::Clock, &@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &mut @self::position::Position): (u64, u64, @sui::balance::Balance<$0>, @sui::balance::Balance<$1>)',
+    'bluefin_spot::pool::collect_reward':
+        'public fun collect_reward<$0, $1, $2>(&@sui::clock::Clock, &@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &mut @self::position::Position): @sui::balance::Balance<$2>',
     'bluefin_spot::pool::create_pool_and_get_object':
         'public fun create_pool_and_get_object<$0, $1, $2>(&@sui::clock::Clock, &mut @self::config::GlobalConfig, vector<u8>, vector<u8>, vector<u8>, u8, vector<u8>, vector<u8>, u8, vector<u8>, u32, u64, u128, @sui::balance::Balance<$2>, &mut @sui::tx_context::TxContext): @self::pool::Pool<$0, $1>',
     'bluefin_spot::pool::current_sqrt_price':
@@ -612,10 +625,10 @@ const ABI = {
         'public fun get_tick_manager<$0, $1>(&@self::pool::Pool<$0, $1>): &@self::tick::TickManager',
     'bluefin_spot::pool::set_manager':
         'public fun set_manager<$0, $1>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, address, &@sui::tx_context::TxContext)',
-    'bluefin_spot::pool::current_tick_index':
-        'public fun current_tick_index<$0, $1>(&@self::pool::Pool<$0, $1>): 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32',
     'bluefin_spot::pool::get_liquidity_by_amount':
         'public fun get_liquidity_by_amount(0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, u128, u64, bool): (u128, u64, u64)',
+    'bluefin_spot::pool::current_tick_index':
+        'public fun current_tick_index<$0, $1>(&@self::pool::Pool<$0, $1>): 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32',
     'bluefin_spot::pool::open_position':
         'public fun open_position<$0, $1>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, u32, u32, &mut @sui::tx_context::TxContext): @self::position::Position',
     'bluefin_spot::pool::share_pool_object':
@@ -650,10 +663,16 @@ const ABI = {
         'struct PoolCreationCap has store, key',
     'cetus_clmm::factory::Pools':
         'struct Pools has store, key',
+    'cetus_clmm::factory::is_allowed_coin_v2':
+        'public fun is_allowed_coin_v2<$0>(&mut @self::factory::Pools): bool',
+    'cetus_clmm::factory::is_permission_pair':
+        'public fun is_permission_pair<$0, $1>(&@self::factory::Pools, u32): bool',
     'cetus_clmm::factory::is_right_order':
         'public fun is_right_order<$0, $1>(): bool',
     'cetus_clmm::factory::mint_pool_creation_cap':
         'public fun mint_pool_creation_cap<$0>(&@self::config::GlobalConfig, &mut @self::factory::Pools, &mut @sui::coin::TreasuryCap<$0>, &mut @sui::tx_context::TxContext): @self::factory::PoolCreationCap',
+    'cetus_clmm::factory::permission_pair_cap':
+        'public fun permission_pair_cap<$0, $1>(&@self::factory::Pools, u32): @sui::object::ID',
     'cetus_clmm::factory::register_permission_pair':
         'public fun register_permission_pair<$0, $1>(&@self::config::GlobalConfig, &mut @self::factory::Pools, u32, &@self::factory::PoolCreationCap, &mut @sui::tx_context::TxContext)',
     'cetus_clmm::pool::AddLiquidityReceipt':
@@ -668,6 +687,8 @@ const ABI = {
         'public fun add_liquidity_pay_amount<$0, $1>(&@self::pool::AddLiquidityReceipt<$0, $1>): (u64, u64)',
     'cetus_clmm::pool::collect_fee':
         'public fun collect_fee<$0, $1>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &@self::position::Position, bool): (@sui::balance::Balance<$0>, @sui::balance::Balance<$1>)',
+    'cetus_clmm::pool::collect_reward':
+        'public fun collect_reward<$0, $1, $2>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &@self::position::Position, &mut @self::rewarder::RewarderGlobalVault, bool, &@sui::clock::Clock): @sui::balance::Balance<$2>',
     'cetus_clmm::pool::current_sqrt_price':
         'public fun current_sqrt_price<$0, $1>(&@self::pool::Pool<$0, $1>): u128',
     'cetus_clmm::pool::current_tick_index':
@@ -696,6 +717,8 @@ const ABI = {
         'public fun pool_id(&@self::position::Position): @sui::object::ID',
     'cetus_clmm::position::tick_range':
         'public fun tick_range(&@self::position::Position): (0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32)',
+    'cetus_clmm::rewarder::RewarderGlobalVault':
+        'struct RewarderGlobalVault has store, key',
     'lp_burn::lp_burn::BurnManager':
         'struct BurnManager has key',
     'lp_burn::lp_burn::CetusLPBurnProof':
@@ -704,6 +727,8 @@ const ABI = {
         'public fun burn_lp_v2(&mut @self::lp_burn::BurnManager, 0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::position::Position, &mut @sui::tx_context::TxContext): @self::lp_burn::CetusLPBurnProof',
     'lp_burn::lp_burn::collect_fee':
         'public fun collect_fee<$0, $1>(&@self::lp_burn::BurnManager, &0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::config::GlobalConfig, &mut 0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::pool::Pool<$0, $1>, &mut @self::lp_burn::CetusLPBurnProof, &mut @sui::tx_context::TxContext): (@sui::coin::Coin<$0>, @sui::coin::Coin<$1>)',
+    'lp_burn::lp_burn::collect_reward':
+        'public fun collect_reward<$0, $1, $2>(&@self::lp_burn::BurnManager, &0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::config::GlobalConfig, &mut 0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::pool::Pool<$0, $1>, &mut @self::lp_burn::CetusLPBurnProof, &mut 0x1eabed72c53feb3805120a081dc15963c204dc8d091542592abaf7a35689b2fb::rewarder::RewarderGlobalVault, &@sui::clock::Clock, &mut @sui::tx_context::TxContext): @sui::coin::Coin<$2>',
 };
 
 // === Failures ===

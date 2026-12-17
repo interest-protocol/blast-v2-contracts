@@ -232,6 +232,34 @@ fun the_vault_registry_admits_the_bluefin_venue() {
 // Auto-LP Side Selection
 
 #[test]
+/// A funded sale can always migrate here, prepared or not, so a launch may be sent to Bluefin.
+fun bluefin_is_ready_for_a_coin_it_never_prepared() {
+    let f = start(b"TEST");
+
+    let readiness = bluefin::readiness<BLUEFIN_TESTS, QUOTE>(&f.migrators_version);
+
+    assert_eq!(readiness.venue(), type_name::with_original_ids<Venue>());
+    f.end();
+}
+
+#[test]
+fun migration_hands_bluefin_a_32_byte_symbol_whole() {
+    let f = start(symbol_of_length(32));
+
+    assert_eq!(bluefin::pool_symbol_for_testing(&f.currency), symbol_of_length(32));
+    f.end();
+}
+
+#[test]
+/// A longer symbol is cut instead of aborting, so it cannot stop a funded sale's migration.
+fun migration_cuts_a_symbol_above_32_bytes() {
+    let f = start(symbol_of_length(33));
+
+    assert_eq!(bluefin::pool_symbol_for_testing(&f.currency), symbol_of_length(32));
+    f.end();
+}
+
+#[test]
 fun balanced_amounts_with_room_for_the_margin_fix_coin_a() {
     // Price 1 in [0.25, 4]: each unit of A pairs with exactly one unit of B.
     assert_selects(ONE / 2, ONE, ONE * 2, 1_000_000, 1_000_010, true, 1_000_000);
