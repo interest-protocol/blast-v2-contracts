@@ -167,6 +167,10 @@ const ECapacityChangePending: u64 = 38;
 /// The trade would leave all circulating shares below the redemption minimum.
 const EWouldLockRedemptions: u64 = 39;
 
+#[test_only]
+/// Protected shutdown needs circulating shares below the redemption minimum: none circulate, or they can still redeem.
+const ERedemptionsNotSizeLocked: u64 = 40;
+
 macro public(package) fun invalid_product_witness_type(): u64 { 0 }
 
 macro public(package) fun admin_cap_account_mismatch(): u64 { 1 }
@@ -246,3 +250,5 @@ macro public(package) fun profit_realization_no_progress(): u64 { 37 }
 macro public(package) fun capacity_change_pending(): u64 { 38 }
 
 macro public(package) fun would_lock_redemptions(): u64 { 39 }
+
+macro public(package) fun redemptions_not_size_locked(): u64 { 40 }

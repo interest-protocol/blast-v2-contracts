@@ -506,12 +506,18 @@ public(package) fun notice_elapsed<Product, Collateral>(
     };
     let ready_at_ms = now_at_ms + POLICY_NOTICE_MS;
     sui::dynamic_field::add(&mut self.id, NoticeKey(), ClosureNotice { base, lot, ready_at_ms });
+    events::closure_notice_started<Product>(self.id(), base, lot, ready_at_ms);
     false
 }
 
+/// Removes a stored notice and announces it; silent when none is stored.
 public(package) fun clear_notice<Product, Collateral>(self: &mut Vault<Product, Collateral>) {
     if (sui::dynamic_field::exists(&self.id, NoticeKey())) {
-        let _: ClosureNotice = sui::dynamic_field::remove(&mut self.id, NoticeKey());
+        let ClosureNotice { base, lot, ready_at_ms } = sui::dynamic_field::remove(
+            &mut self.id,
+            NoticeKey()
+        );
+        events::closure_notice_cleared<Product>(self.id(), base, lot, ready_at_ms);
     };
 }
 

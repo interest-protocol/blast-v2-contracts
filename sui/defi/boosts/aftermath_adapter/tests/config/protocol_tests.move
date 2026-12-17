@@ -69,7 +69,7 @@ fun a_fresh_publish_of_this_bytecode_accepts_its_own_generation() {
 /// build's constant (1). Runtime tests publish and activate actual successors.
 fun activation_uses_the_running_compiled_generation() {
     let mut fixture = start();
-    fixture.protocol.set_version_for_testing(0);
+    fixture.supersede();
 
     fixture.protocol.activate_upgrade(&upgrade_admin());
     fixture.protocol.assert_current_for_testing();
@@ -77,6 +77,22 @@ fun activation_uses_the_running_compiled_generation() {
     let activated = blast_boosts_aftermath::events::collect_one<protocol::GenerationActivated>(0);
     let (id, previous, current) = activated.fields_for_testing();
     assert!(id == object::id(&fixture.protocol) && previous == 0 && current == 1);
+
+    fixture.end();
+}
+
+/// A successor that did not rotate its marker stores the identity it replaces,
+/// so a second candidate at the same generation would stay current beside it.
+#[test]
+#[expected_failure(
+    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EBuildUnchanged,
+    location = blast_boosts_aftermath::blast_boosts_aftermath,
+)]
+fun activation_rejects_a_successor_that_kept_the_active_build_marker() {
+    let mut fixture = start();
+    fixture.protocol.set_version_for_testing(0);
+
+    fixture.protocol.activate_upgrade(&upgrade_admin());
 
     fixture.end();
 }
@@ -101,7 +117,7 @@ fun activation_rejects_a_build_that_kept_the_current_generation() {
 )]
 fun activation_cannot_be_replayed() {
     let mut fixture = start();
-    fixture.protocol.set_version_for_testing(0);
+    fixture.supersede();
     fixture.protocol.activate_upgrade(&upgrade_admin());
 
     fixture.protocol.activate_upgrade(&upgrade_admin());
@@ -197,6 +213,13 @@ fun start(): Fixture {
     let protocol = protocol::new_for_testing(scenario.ctx());
 
     Fixture { scenario, protocol }
+}
+
+/// Puts an earlier generation with another build in service, as a real
+/// predecessor leaves it before this bytecode activates.
+fun supersede(self: &mut Fixture) {
+    self.protocol.set_version_for_testing(0);
+    self.protocol.set_build_for_testing(@0x1234);
 }
 
 fun end(self: Fixture) {

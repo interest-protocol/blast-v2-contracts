@@ -209,6 +209,28 @@ public struct ShutdownBegun<phantom Product> has copy, drop {
     reason: ShutdownReason,
 }
 
+/// The 48-hour protected-shutdown clock started for this exact base and lot
+/// size; `begin_protected_shutdown` closes the Vault from `ready_at_ms`. A
+/// changed position replaces the notice: `ClosureNoticeCleared` for the old
+/// one comes first. Repeated observations of one position emit nothing.
+public struct ClosureNoticeStarted<phantom Product> has copy, drop {
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64,
+}
+
+/// The stored notice was removed: a mint, redemption, rebalance or rebaseline
+/// changed the position, a new notice replaces it, or protected shutdown
+/// consumed it (`ProtectedShutdownBegun` follows). Administrator shutdown
+/// leaves a stored notice in place without effect.
+public struct ClosureNoticeCleared<phantom Product> has copy, drop {
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64,
+}
+
 /// Permissionless protected shutdown authorized by an exact size-locked position.
 public struct ProtectedShutdownBegun<phantom Product> has copy, drop {
     vault_id: ID,
@@ -574,6 +596,24 @@ public(package) fun shutdown_begun<Product>(vault_id: ID, reason: ShutdownReason
     );
 }
 
+public(package) fun closure_notice_started<Product>(
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64
+) {
+    emit_event(ClosureNoticeStarted<Product> { vault_id, base, lot_size, ready_at_ms });
+}
+
+public(package) fun closure_notice_cleared<Product>(
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64
+) {
+    emit_event(ClosureNoticeCleared<Product> { vault_id, base, lot_size, ready_at_ms });
+}
+
 public(package) fun protected_shutdown_begun<Product>(
     vault_id: ID,
     checkpoint: Checkpoint,
@@ -905,6 +945,20 @@ public fun donated_fields<Product>(self: &Donated<Product>): (ID, u64, u64, Chec
 #[test_only]
 public fun shutdown_reason<Product>(self: &ShutdownBegun<Product>): ShutdownReason {
     self.reason
+}
+
+#[test_only]
+public fun closure_notice_started_fields<Product>(
+    self: &ClosureNoticeStarted<Product>
+): (ID, u64, u64, u64) {
+    (self.vault_id, self.base, self.lot_size, self.ready_at_ms)
+}
+
+#[test_only]
+public fun closure_notice_cleared_fields<Product>(
+    self: &ClosureNoticeCleared<Product>
+): (ID, u64, u64, u64) {
+    (self.vault_id, self.base, self.lot_size, self.ready_at_ms)
 }
 
 #[test_only]

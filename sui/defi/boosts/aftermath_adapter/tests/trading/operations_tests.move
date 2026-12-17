@@ -179,6 +179,52 @@ fun protected_notice_cannot_be_accelerated_or_survive_a_supply_change() {
     fixture.end();
 }
 
+/// Every edge of the closure clock is replayable: the start, the silent repeat,
+/// the replacement on a changed lot, the clearing by a supply change, and the
+/// removal that shutdown itself performs.
+#[test]
+fun the_closure_clock_announces_every_start_and_removal_exactly_once() {
+    let mut fixture = start();
+    let checkpoint = protected_checkpoint(100_000_000_000, 1, 0, 0, 0);
+    let regridded = protected_checkpoint(100_000_000_000, 2, 0, 0, 0);
+    let mut vault = issue_and_activate(&mut fixture, checkpoint);
+    let id = vault.id();
+    let shares = vault.mint_shares(1, fixture.ctx!());
+    assert!(events::collect<events::ClosureNoticeCleared<Product>>().is_empty());
+
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 0);
+    assert_closure_notices(id, vector[vector[100, 1, 172_800_000]], vector[]);
+
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 1);
+    assert_closure_notices(id, vector[vector[100, 1, 172_800_000]], vector[]);
+
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, regridded, 2);
+    assert_closure_notices(
+        id,
+        vector[vector[100, 1, 172_800_000], vector[100, 2, 172_800_002]],
+        vector[vector[100, 1, 172_800_000]],
+    );
+
+    vault.burn_redeemed_shares(shares);
+    let shares = vault.mint_shares(1, fixture.ctx!());
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 3);
+    vault.begin_protected_shutdown_for_testing(&fixture.protocol, checkpoint, 172_800_003);
+    vault.state().assert_unwinding();
+    assert_closure_notices(
+        id,
+        vector[
+            vector[100, 1, 172_800_000], vector[100, 2, 172_800_002], vector[100, 1, 172_800_003],
+        ],
+        vector[
+            vector[100, 1, 172_800_000], vector[100, 2, 172_800_002], vector[100, 1, 172_800_003],
+        ],
+    );
+
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
 #[test]
 fun protected_exit_long_replays_and_keeps_cash_locked_after_all_claims() {
     protected_exit(Product(), policy::long(), 1_001);
@@ -224,13 +270,13 @@ fun protected_cash_cannot_be_withdrawn_by_the_admin() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInvalidUnwindExposure, location = blast_boosts_aftermath::operations)]
+#[expected_failure(abort_code = errors::ERedemptionsNotSizeLocked, location = blast_boosts_aftermath::operations)]
 fun protected_exit_rejects_seed_only_supply() {
     protected_trigger_case(100_000_000_000, 1, 0, 0, 0, 0, false);
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInvalidUnwindExposure, location = blast_boosts_aftermath::operations)]
+#[expected_failure(abort_code = errors::ERedemptionsNotSizeLocked, location = blast_boosts_aftermath::operations)]
 fun protected_exit_rejects_an_available_minimum_order() {
     protected_trigger_case(200_000_000_000, 1, 0, 0, 0, 900_000, false);
 }
@@ -5237,6 +5283,26 @@ fun a4_protected_close(short: bool, cost: bool) {
 fun protected_checkpoint(base: u256, lot: u64, asks: u256, bids: u256, orders: u64): Checkpoint {
     checkpoint::checkpoint_for_testing(0, 0, base, 0, RATE, RATE, RATE, RATE, lot,
         asks, bids, orders, 0, false, 0, 0, 0)
+}
+
+/// Asserts the complete notice history as `[base, lot_size, ready_at_ms]` rows.
+fun assert_closure_notices(
+    vault_id: ID,
+    started: vector<vector<u64>>,
+    cleared: vector<vector<u64>>
+) {
+    let started_rows = events::collect<events::ClosureNoticeStarted<Product>>().map!(|event| {
+        let (id, base, lot_size, ready_at_ms) = event.closure_notice_started_fields();
+        assert_eq!(id, vault_id);
+        vector[base, lot_size, ready_at_ms]
+    });
+    let cleared_rows = events::collect<events::ClosureNoticeCleared<Product>>().map!(|event| {
+        let (id, base, lot_size, ready_at_ms) = event.closure_notice_cleared_fields();
+        assert_eq!(id, vault_id);
+        vector[base, lot_size, ready_at_ms]
+    });
+    assert_eq!(started_rows, started);
+    assert_eq!(cleared_rows, cleared);
 }
 
 fun protected_policy_case(pause: u8, frozen: bool, base: u256, lot: u64) {

@@ -1783,7 +1783,7 @@ fun begin_protected_shutdown_from_checkpoint<Product, Collateral>(
     let (total_supply, locked) = (vault.total_share_supply(), vault.locked_shares());
     assert!(
         vault.state().is_redemption_size_locked(base, checkpoint.lot_size(), total_supply, locked),
-        blast_boosts_aftermath::errors::invalid_unwind_exposure!(),
+        blast_boosts_aftermath::errors::redemptions_not_size_locked!(),
     );
     if (!vault.notice_elapsed(base, checkpoint.lot_size(), now_at_ms)) return;
     vault

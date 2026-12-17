@@ -13,8 +13,9 @@ public struct BLAST_BOOSTS_AFTERMATH() has drop;
 
 public struct PackageWitness() has drop;
 
-/// Each upgrade adds a new marker type. Its defining ID identifies the
-/// installed package even when two candidates target the same generation.
+/// Each upgrade adds a new marker type and points `build_id` at it. Its
+/// defining ID identifies the installed package even when two candidates
+/// target the same generation; activation refuses an identity already stored.
 public struct Build1() has drop;
 
 public struct ActiveBuildKey() has copy, drop, store;
@@ -52,12 +53,18 @@ public(package) fun assert_current(self: &Protocol) {
     assert!(*active == build_id(), EGenerationMismatch);
 }
 
+/// Serves this build next. The compiled generation must be the stored one plus
+/// one, and the build identity must differ from the one it replaces: two
+/// candidates that kept an old marker would otherwise both stay current.
 public(package) fun activate(self: &mut Protocol) {
     assert!(self.generation < std::u64::max_value!(), EGenerationOverflow);
     let previous = self.generation;
     assert!(previous + 1 == PACKAGE_VERSION, EGenerationMismatch);
+    let build = build_id();
+    let active_build: &mut address = sui::dynamic_field::borrow_mut(&mut self.id, ActiveBuildKey());
+    assert!(*active_build != build, EBuildUnchanged);
+    *active_build = build;
     self.generation = PACKAGE_VERSION;
-    *sui::dynamic_field::borrow_mut(&mut self.id, ActiveBuildKey()) = build_id();
     blast_boosts_aftermath::blast_events::emit_event(GenerationActivated { protocol: self.id.to_inner(), previous, current: PACKAGE_VERSION });
 }
 
@@ -119,6 +126,7 @@ public fun fields_for_testing(self: &GenerationActivated): (ID, u64, u64) {
 
 const EGenerationMismatch: u64 = 0;
 const EGenerationOverflow: u64 = 1;
+const EBuildUnchanged: u64 = 2;
 
 // === Imports ===
 
