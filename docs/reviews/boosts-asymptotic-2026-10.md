@@ -942,6 +942,12 @@ deployment. This records the required mitigation, not a completed transfer or
 verified signer setup. The auditor's recommendations on upgrade delays,
 deployment records and source verification remain outstanding. Products-package
 custody is also acknowledged under A-6. This finding is not marked resolved.
+Update 2026-12-17: the repository part is done. The products package publishes
+immutable, the immutable core and products carry a `sourceDigest` gate that CI
+runs, the 2026-10-14 adapter upgrade is recorded, and the
+[Boosts runbook](../../deployments/README.md#boosts-publication) requires multisig
+custody, the upgrade notice and bytecode verification. Moving the keys remains
+with the owner.
 
 **The problem (audit-time findings).** The mainnet deployer address holds the `SuperAdminCap`, the
 only `AdminCap` (roles `VAULT_ISSUER` and `PACKAGE_ADMIN`) and the products
