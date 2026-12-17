@@ -42,5 +42,5 @@ the full 256-checkpoint vector were created, decoded, claimed at their first,
 middle, and final checkpoints, canceled, and closed.
 [`3wvDSfNADFGP9SvxWPuiBGvdYMvzf7BabUBpGWKD1FWu`](https://suiscan.xyz/mainnet/tx/3wvDSfNADFGP9SvxWPuiBGvdYMvzf7BabUBpGWKD1FWu)
 then consumed the package `UpgradeCap` with `0x2::package::make_immutable`.
-The [deployment record](../../../deployments/sui/mainnet/2026-09-24-otc-and-vesting.json)
+The [deployment record](../../../deployments/sui/mainnet/2026-09-24-vesting.json)
 holds every digest, gas cost, object size, and reconciliation.

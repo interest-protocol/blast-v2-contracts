@@ -31,8 +31,8 @@ dedicated `pending_burn: Balance<Meme>` owned by `Launch<Meme, Quote>`. The
 amount does not enter the meme curve reserve and is not a fee, claim, migration
 asset, or withdrawable balance.
 
-During bonding, `Sold` records the pending-burn delta and final pending-burn
-total. It does not report a supply decrease. At migration, after trading is
+During bonding, `Sold.pending_burn` records the amount set aside on that sell.
+Summing those deltas gives the pending balance before graduation. At migration, after trading is
 closed, Launch version 1 disposed of pending burn and the unsold curve balance together.
 Starting in version 2, the graduated launch retains the unsold curve balance in `meme_reserve`.
 The existing lifecycle guards close both trading paths and the allocation plan still determines

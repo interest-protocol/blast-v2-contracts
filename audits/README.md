@@ -1,6 +1,6 @@
 # Security audits
 
-This directory preserves seven reports, each tied to its reviewed source:
+Each report identifies the source revision it covers.
 
 | Report | Reviewed revision | Coverage |
 | --- | --- | --- |
@@ -11,8 +11,9 @@ This directory preserves seven reports, each tied to its reviewed source:
 | [Claude (Fable 5.1) using the Cloudflare security-audit skill - November 2026](blast-launch-stack-claude-cloudflare-nov-2026.pdf) | `d80f2834` | AI source-only security review of the shared launch stack's production Move code; no confirmed findings, one operational upgrade-sequencing lead with an owner-defined mitigation |
 | [Claude (Fable 5.1) targeted review of #225 - November 2026](blast-launch-stack-claude-pr225-nov-2026.pdf) | `af0765da` (deployed source, identical to `86ee8cf9`) | AI targeted security review of the auto-LP compounding hardening, launchpad seed-price check and context reservations in #225, cross-checked against the GiveRep remediation review; no release blocker, two informational notes, one operational gap; F-1 recorded in ADR 0139 by owner decision |
 | [Claude (Fable 5.1) using the Cloudflare security-audit skill, UpgradeCap manager - November 2026](blast-upgrade-cap-manager-claude-cloudflare-nov-2026.pdf) | `b049ef72` (PR #232 head), hardening merged in `6adf41b9` | AI source-only security review of the standalone `blast_upgrade_cap_manager` module; no confirmed findings, no leads; hardening notes implemented on the PR branch and delta-reviewed |
+| [Astra targeted Launch v2 upgrade review, December 2026](blast-launch-v2-astra-dec-2026.pdf) | `aec8174e` (PR #296) | AI review of unsold reserve custody, package compatibility and the refreshed mainnet multisig schedule |
 
-The Claude and Astra reports are AI-conducted reviews. The Astra review applies
+The Claude and Astra reports are AI-conducted reviews. The November Astra review applies
 Trail of Bits' public skills; it was not performed or endorsed by Trail of Bits.
 The second and third Claude reviews apply Cloudflare's public security-audit skill;
 they were not performed or endorsed by Cloudflare.
@@ -579,3 +580,11 @@ SHA-256 of the PDF:
 ```text
 03765f9f6cb7187b8fb6b32e73a1a2d68be3f84a6c754bf14812698ad2553717
 ```
+
+## Astra targeted review of Launch v2, December 2026
+
+Three GPT-6.2 Astra reviewers compared the [reviewed Move commit](https://github.com/interest-protocol/blast-v2-contracts/commit/aec8174e184d2dd731c815cae35b7dc86c3a87de) with the deployed v1 modules, rebuilt the v2 package and decoded the refreshed schedule and execution template. They found no added withdrawal path or lasting upgrade grant. The graduated Launch keeps its unsold reserve and settles only pending sell-burn. The architecture guide and ADR 0026 now distinguish reserve custody from the per-sale burn delta.
+
+The schedule simulation succeeded. Execution still requires a finalized schedule, its 48-hour notice and current object references. The report records the specific checkpoints and distinguishes the native upgrade fixture from a historical v1 launch graduating through v2. [Download the three-page PDF](blast-launch-v2-astra-dec-2026.pdf).
+
+PDF SHA-256 `874d8f69df7454bc7926e199d78f7b98c101d6b22961dd51b6bb50ed6659d59d`.
