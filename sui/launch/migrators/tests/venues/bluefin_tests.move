@@ -243,6 +243,14 @@ fun bluefin_is_ready_for_a_coin_it_never_prepared() {
 }
 
 #[test]
+fun migration_hands_bluefin_a_short_symbol_whole() {
+    let f = start(symbol_of_length(4));
+
+    assert_eq!(bluefin::pool_symbol_for_testing(&f.currency), symbol_of_length(4));
+    f.end();
+}
+
+#[test]
 fun migration_hands_bluefin_a_32_byte_symbol_whole() {
     let f = start(symbol_of_length(32));
 

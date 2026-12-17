@@ -331,7 +331,10 @@ fun full_range_tick_range(bluefin_config: &GlobalConfig, tick_spacing: u32): (u3
 /// The coin's symbol cut to its first 32 bytes. A currency whose metadata is synchronized again can
 /// grow its symbol after the sale started.
 fun pool_symbol<CoinType>(currency: &Currency<CoinType>): vector<u8> {
-    currency.symbol().into_bytes().take(constants::max_symbol_length!())
+    let symbol = currency.symbol().into_bytes();
+    let length = symbol.length().min(constants::max_symbol_length!());
+
+    symbol.take(length)
 }
 
 /// Names the pool by the two coin symbols around a one-byte separator.
