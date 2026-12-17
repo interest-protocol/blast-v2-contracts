@@ -41,7 +41,8 @@ with positions or gone, so there is no retiring state and no unwind-only vault.
 
 **Routing is the vault's, never the caller's.** Idle SUI splits evenly when each eligible pool
 gets the native minimum, and otherwise goes to the smallest position. Exits take liquid, then
-pending by principal, then active by `active_sui`, largest first, ties by list order.
+pending by principal, then active by `active_sui`, largest first, ties by list order. Departed
+pools come last, as specified in [ADR 0145](0145-blast-sui-isolated-retirement.md).
 
 **Departure.** A pool has departed when its validator address left the active set, or when it has
 no raw entry this epoch while another listed pool has one. Only safe mode leaves every pool
@@ -53,7 +54,9 @@ stale, and `remove_validator` is the way out.
 assets and would over-mint. A removed pool's receipt cannot be claimed; native cancel stays open.
 
 **Fun safety.** One redemption touches at most `N = max_validators` positions and loses at most
-the native margin `m` on each. `fun_exit_low_water_mist` is `2·N·m`, written against the
+the native margin `m` on each. The unwind redeems active stake and the receipts that activated
+before the current epoch. A receipt still in its activation epoch already counts at principal, and
+withdrawing it would only forfeit that epoch's reward. `fun_exit_low_water_mist` is `2·N·m`, written against the
 compile-time cap so a change in the live count cannot invalidate it. The sweep recomputes the
 surplus after every pool, because decrementing by the moved value could over-sweep.
 

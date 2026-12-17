@@ -36,6 +36,12 @@ ACL. Require the current package version and borrow the matching sealed
 capability inside the vault. Emit the object IDs and all written fields.
 The role has no treasury, staking, validator or upgrade powers.
 
+Check every field before writing it. Names and descriptions must be non-empty.
+URLs must start with `https://` or `http://` and contain only printable ASCII
+without spaces. Wallets read a coin's icon through a conversion to the ASCII `Url`
+type, which aborts on other bytes. Creation writes its Display defaults through
+the same checks, and a test applies them to both coins' initial fields.
+
 ## Consequences
 
 Creation requires at least 11.1 SUI, covering the 10 SUI blast reserve,
