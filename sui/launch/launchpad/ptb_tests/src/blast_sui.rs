@@ -281,6 +281,20 @@ impl BlastSui {
         h.execute(b.finish())
     }
 
+    /// Moves every receipt and up to `pool_tokens` active tokens per ledger of a departed pool
+    /// to liquid SUI, keeping the pool listed.
+    pub fn withdraw_departed(&self, h: &mut Harness, pool: ObjectID, pool_tokens: u64) -> Result<Outcome> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let (vault, version, system) = self.inputs(h, &mut b)?;
+        let pool_id = b.pure(pool)?;
+        let pool_tokens = b.pure(pool_tokens)?;
+        call(
+            &mut b, self.package, "vault", "withdraw_departed_stake", vec![],
+            vec![vault, version, system, pool_id, pool_tokens],
+        );
+        h.execute(b.finish())
+    }
+
     /// The sender's coins of a package coin type, largest set first in store order.
     pub fn coins_of(&self, h: &Harness, coin: &str) -> Vec<ObjectID> {
         let needle = format!("{}::{coin}", self.package);

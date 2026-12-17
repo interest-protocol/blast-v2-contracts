@@ -21,6 +21,12 @@ const MIST_PER_SUI: u64 = 1_000_000_000;
 /// OWNER's blast bootstrap: locked blastSUI supply and its permanent backing.
 const BOOTSTRAP: u64 = 10 * MIST_PER_SUI;
 
+/// Enough backing with `DEPOSIT` for a ten-SUI instant limit.
+const DEEP_BOOTSTRAP: u64 = 92 * MIST_PER_SUI;
+
+/// Computation charge, in SUI, that a rewarded vault's epochs post.
+const EPOCH_REWARD: u64 = 2;
+
 /// USER's ordinary blast deposit: the only redeemable shares in a funded vault.
 const DEPOSIT: u64 = 8 * MIST_PER_SUI;
 
@@ -2266,55 +2272,58 @@ fun stale_package_version_rejects_vault_mutation() {
 
 #[test]
 fun instant_mint_retains_the_whole_fee_for_seed_and_existing_user() {
-    let mut fixture = start_vault_with_deposit();
+    let mut fixture = start_deep_vault();
     let before = fixture.sync();
     let pick = fixture.pool_id();
-    let minted = fixture.instant(DEPOSIT + 1, 7_994_223_505);
-    let (pool, amount, bps, fee, shares, delegated, after) = minted.instant_minted_fields();
+    let minted = fixture.instant(DEPOSIT + 1, 7_995_680_172);
+    let (pool, amount, bps, fee, charge, shares, delegated, after) = minted.instant_minted_fields();
 
     assert_eq!(pool, pick);
     assert_eq!(amount, DEPOSIT + 1);
     assert_eq!(bps, 5);
     assert_eq!(fee, 4_000_001);
+    // Recent epochs posted no rewards, so there is no next posting to pay for.
+    assert_eq!(charge, 0);
     assert_eq!(delegated, amount);
-    assert_eq!(shares, 7_994_223_505);
+    assert_eq!(shares, 7_995_680_172);
     assert_eq!(before.blast_reserve_sui(), after.blast_reserve_sui());
     assert_eq!(before.fun_totals(), after.fun_totals());
     let (_, blast, _, fun_supply, supply) = after.vault_custody_fields();
     assert_eq!(fun_supply, 0);
-    assert_eq!(supply, 25_994_223_505);
+    assert_eq!(supply, 107_995_680_172);
     let assets = blast.pool_assets();
-    assert_eq!(assets, 26_000_000_001);
+    assert_eq!(assets, 108_000_000_001);
     // Independently floor each owner's marked value. The seed and USER split the fee.
-    assert_eq!(assets.mul_div(BOOTSTRAP, supply), 10_002_222_222);
-    assert_eq!(assets.mul_div(DEPOSIT, supply), 8_001_777_778);
+    assert_eq!(assets.mul_div(DEEP_BOOTSTRAP, supply), 92_003_680_001);
+    assert_eq!(assets.mul_div(DEPOSIT, supply), 8_000_320_000);
     assert_eq!(assets.mul_div(shares, supply), 7_995_999_999);
     assert_eq!(fixture.sync(), after);
     let (paid, _) = fixture.redeem_blast(DEPOSIT);
-    assert_eq!(paid, 8_000_177_422);
+    assert_eq!(paid, 7_998_719_936);
     fixture.end();
 }
 
 #[test]
 fun instant_mint_refreshes_both_ledgers_before_pricing_and_sync_is_idempotent() {
-    let mut fixture = start_vault_with_deposit();
+    let mut fixture = start_deep_vault();
     fixture.mint_fun(5 * MIST_PER_SUI);
     fixture.advance_epoch();
     fixture.advance_epoch_with_rewards(130);
     fixture.advance_epoch_with_rewards(130);
 
     let minted = fixture.instant(DEPOSIT, 1);
-    let (_, _, _, fee, shares, _, after) = minted.instant_minted_fields();
+    let (_, _, _, fee, charge, shares, _, after) = minted.instant_minted_fields();
     let (fun_ledger, blast, _, fun_supply, supply) = after.vault_custody_fields();
     assert_eq!(fun_supply, 5 * MIST_PER_SUI);
     assert!(fun_ledger.pool_assets() >= fun_supply);
     let old_assets = blast.pool_assets() - DEPOSIT;
-    let old_supply = BOOTSTRAP + DEPOSIT;
+    let old_supply = DEEP_BOOTSTRAP + DEPOSIT;
     assert!(old_assets > old_supply);
     assert_eq!(supply, old_supply + shares);
     assert_eq!(fee, 4_000_000);
-    let num = ((DEPOSIT - fee) as u128) * (old_supply as u128);
-    let price = ((old_assets + fee) as u128);
+    assert!(charge > 0);
+    let num = ((DEPOSIT - fee - charge) as u128) * (old_supply as u128);
+    let price = ((old_assets + fee + charge) as u128);
     assert!((shares as u128) * price <= num);
     assert!(((shares + 1) as u128) * price > num);
     assert_eq!(fixture.sync(), after);
@@ -2324,20 +2333,127 @@ fun instant_mint_refreshes_both_ledgers_before_pricing_and_sync_is_idempotent() 
 
 #[test]
 fun instant_repeat_depositor_earns_the_second_fee_only_on_earlier_shares() {
-    let mut fixture = start_vault();
+    let mut fixture = start_deep_vault();
     let first = fixture.instant(MIST_PER_SUI, 1);
-    let (_, _, _, _, first_out, _, _) = first.instant_minted_fields();
-    assert_eq!(first_out, 999_450_027);
+    let (_, _, _, _, _, first_out, _, _) = first.instant_minted_fields();
+    assert_eq!(first_out, 999_495_002);
     let second = fixture.instant(MIST_PER_SUI, 1);
-    let (_, _, _, _, second_out, _, after) = second.instant_minted_fields();
-    assert_eq!(second_out, 999_404_599);
+    let (_, _, _, _, _, second_out, _, after) = second.instant_minted_fields();
+    assert_eq!(second_out, 999_490_054);
     let (_, blast, _, _, supply) = after.vault_custody_fields();
-    assert_eq!(supply, BOOTSTRAP + first_out + second_out);
-    assert_eq!(blast.pool_assets(), 12 * MIST_PER_SUI);
+    assert_eq!(supply, DEEP_BOOTSTRAP + DEPOSIT + first_out + second_out);
+    assert_eq!(blast.pool_assets(), 102 * MIST_PER_SUI);
     fixture.advance_epoch();
     let settled = fixture.sync();
-    assert_eq!(settled.blast_totals().pool_assets(), 12 * MIST_PER_SUI);
+    assert_eq!(settled.blast_totals().pool_assets(), 102 * MIST_PER_SUI);
     assert_eq!(fixture.sync(), settled);
+    fixture.end();
+}
+
+/// A late deposit leaves earlier shares worth at least what they would be had nobody deposited.
+/// Most of the posting comes from funSUI backing, which blast backing alone would not show.
+#[test]
+fun an_instant_deposit_leaves_earlier_shares_their_next_posting() {
+    let mut fixture = start_rewarded_vault();
+    let deposit = 10 * MIST_PER_SUI;
+    let (_, blast, _, _, supply) = fixture.sync().vault_custody_fields();
+    let assets = blast.pool_assets();
+
+    let minted = fixture.instant(deposit, 1);
+    let (_, _, _, fee, charge, shares, _, _) = minted.instant_minted_fields();
+    fixture.advance_epoch_with_rewards(EPOCH_REWARD);
+    let (_, blast, _, _, _) = fixture.sync().vault_custody_fields();
+
+    // The deposit was still pending, so earlier stake earned all of this.
+    let posting = blast.pool_assets() - assets - deposit;
+    assert!(posting > 5 * fee);
+    let waiting_value = assets + posting;
+    assert!(blast.pool_assets().mul_div(supply, supply + shares) >= waiting_value);
+    assert!(blast.pool_assets().mul_div(shares, supply + shares) <= deposit);
+
+    // The flat fee alone would have sold part of that posting to the depositor.
+    assert!(charge > fee);
+    let flat_shares = math::blast_shares_out_down(deposit - fee, assets + fee, supply);
+    assert!(blast.pool_assets().mul_div(supply, supply + flat_shares) < waiting_value);
+
+    fixture.end();
+}
+
+/// The estimate takes the largest of several epochs, so a quiet one does not hide the rewards.
+#[test]
+fun one_epoch_without_rewards_does_not_lower_the_posting_charge() {
+    let mut fixture = start_rewarded_vault();
+    let (_, _, _, _, usual, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+    fixture.advance_epoch_with_rewards(EPOCH_REWARD);
+    fixture.advance_epoch();
+    let (_, _, _, _, after_quiet, _, _, _) = fixture
+        .instant(MIST_PER_SUI, 1)
+        .instant_minted_fields();
+
+    assert!(usual > 0);
+    // Only the slightly larger backing moves it.
+    assert!(after_quiet.diff(usual) <= usual / 10);
+    fixture.end();
+}
+
+/// The limit counts every deposit of the epoch and leaves them out of its own base, so neither
+/// repeated calls nor a second account gets past ten percent.
+#[test]
+fun instant_deposits_fill_the_epoch_limit_exactly_and_it_renews() {
+    let mut fixture = start_deep_vault();
+    fixture.instant(6 * MIST_PER_SUI, 1);
+    fixture.instant(4 * MIST_PER_SUI, 1);
+
+    fixture.advance_epoch();
+    // The base now includes the earlier ten SUI.
+    fixture.instant(11 * MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInstantDepositLimitExceeded, location = blast_sui::vault)]
+fun one_instant_deposit_cannot_exceed_the_epoch_limit() {
+    let mut fixture = start_deep_vault();
+    fixture.instant(10 * MIST_PER_SUI + 1, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInstantDepositLimitExceeded, location = blast_sui::vault)]
+fun splitting_instant_deposits_cannot_exceed_the_epoch_limit() {
+    let mut fixture = start_deep_vault();
+    fixture.instant(9 * MIST_PER_SUI, 1);
+    fixture.instant(MIST_PER_SUI + 1, 1);
+    fixture.end();
+}
+
+/// With a single rate entry no posting was ever seen, so the route stays shut instead of
+/// assuming that the next one is zero.
+#[test]
+#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
+fun instant_mint_requires_reward_history() {
+    let mut fixture = start_vault();
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+/// Safe mode writes no rates, so only a gap longer than the lookback leaves one usable entry.
+#[test]
+#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
+fun instant_mint_stays_shut_after_a_gap_longer_than_the_lookback() {
+    let mut fixture = start_deep_vault();
+    constants::posting_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch();
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+#[test]
+fun instant_mint_counts_a_gap_inside_the_lookback_as_one_posting() {
+    let mut fixture = start_deep_vault();
+    (constants::posting_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch();
+    fixture.instant(MIST_PER_SUI, 1);
     fixture.end();
 }
 
@@ -2352,6 +2468,7 @@ fun instant_mint_requires_an_admitted_pool() {
 #[test]
 fun instant_fee_replacement_restarts_the_wait_and_does_not_change_other_fees() {
     let mut fixture = start_vault();
+    fixture.advance_epoch();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
         f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 1, &clock);
@@ -2369,7 +2486,8 @@ fun instant_fee_replacement_restarts_the_wait_and_does_not_change_other_fees() {
         clock.destroy_for_testing();
     });
     let minted = fixture.instant(MIST_PER_SUI, 989_010_989);
-    let (_, _, bps, fee, shares, _, _) = minted.instant_minted_fields();
+    let (_, _, bps, fee, charge, shares, _, _) = minted.instant_minted_fields();
+    assert_eq!(charge, 0);
     assert_eq!(bps, 100);
     assert_eq!(fee, 10_000_000);
     assert_eq!(shares, 989_010_989);
@@ -2388,11 +2506,13 @@ fun instant_stop_keeps_ordinary_receipt_mint_free() {
 #[test]
 fun instant_mint_can_reopen_independently_after_an_emergency_stop() {
     let mut fixture = start_vault();
+    fixture.advance_epoch();
     fixture.set_validator_delay(DELAY_MS);
     fixture.pause(constants::instant_mint_pause_bit!());
     fixture.unpause(constants::instant_mint_pause_bit!());
     let minted = fixture.instant(MIST_PER_SUI, 999_450_027);
-    let (_, _, bps, fee, shares, _, _) = minted.instant_minted_fields();
+    let (_, _, bps, fee, charge, shares, _, _) = minted.instant_minted_fields();
+    assert_eq!(charge, 0);
     assert_eq!(bps, 5);
     assert_eq!(fee, 500_000);
     assert_eq!(shares, 999_450_027);
@@ -2468,6 +2588,7 @@ fun instant_mint_rejects_small_inputs() {
 #[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
 fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
     let mut fixture = start_vault();
+    fixture.advance_epoch();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
         f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 100, &clock);
@@ -2484,6 +2605,7 @@ fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
 #[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
 fun instant_mint_enforces_output_limit() {
     let mut fixture = start_vault();
+    fixture.advance_epoch();
     fixture.instant(MIST_PER_SUI, 999_450_028);
     fixture.end();
 }
@@ -3112,6 +3234,7 @@ fun a_paused_deployment_can_open_deposits_after_vault_creation() {
     fixture.unpause(constants::valid_pause_bits!());
     assert_eq!(fixture.version.paused_for_testing(), 0);
     fixture.mint_fun(MIST_PER_SUI);
+    fixture.advance_epoch();
     fixture.instant(MIST_PER_SUI, 999_450_027);
 
     fixture.end();
@@ -3508,6 +3631,27 @@ fun start_vault_with_deposit(): VaultFixture {
     assert_pool(&blast_custody, 0, 0, BOOTSTRAP + DEPOSIT, BOOTSTRAP + DEPOSIT);
     assert_eq!(blast_supply, BOOTSTRAP + DEPOSIT);
 
+    fixture
+}
+
+/// The standard vault with 100 SUI of active backing and two posted rates, so the instant route
+/// takes ten SUI per epoch.
+fun start_deep_vault(): VaultFixture {
+    let mut fixture = start_vault_with_bootstrap(DEEP_BOOTSTRAP);
+    let (shares, _) = fixture.mint_blast(DEPOSIT);
+    assert_eq!(shares, DEPOSIT);
+    fixture
+}
+
+/// The deep vault beside ten times as much funSUI backing, after three equal postings.
+fun start_rewarded_vault(): VaultFixture {
+    let mut fixture = start_deep_vault();
+    fixture.mint_fun(1_000 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    3u64.do!(|_| {
+        fixture.advance_epoch_with_rewards(EPOCH_REWARD);
+        fixture.sync();
+    });
     fixture
 }
 
@@ -3991,7 +4135,7 @@ fun instant(
             min_out, f.ctx!(),
         );
         let minted = events::collect_one<events::BlastSuiInstantMinted>(0);
-        let (_, _, _, _, shares, _, custody) = minted.instant_minted_fields();
+        let (_, _, _, _, _, shares, _, custody) = minted.instant_minted_fields();
         assert_eq!(shares, coin.value());
         assert_custody_matches(&custody, f.vault!());
         transfer::public_transfer(coin, OWNER);

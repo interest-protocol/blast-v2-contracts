@@ -109,6 +109,14 @@ const EEmptyMetadataField: u64 = 24;
 /// A wallet URL is not printable ASCII with an http or https scheme.
 const EInvalidMetadataUrl: u64 = 25;
 
+#[test_only]
+/// Instant deposits this epoch would exceed their share of earlier blast backing.
+const EInstantDepositLimitExceeded: u64 = 26;
+
+#[test_only]
+/// No live pool shows two recent rates, so the next reward posting cannot be estimated.
+const EMissingRewardHistory: u64 = 27;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -160,3 +168,7 @@ macro public(package) fun invalid_instant_fee(): u64 { 23 }
 macro public(package) fun empty_metadata_field(): u64 { 24 }
 
 macro public(package) fun invalid_metadata_url(): u64 { 25 }
+
+macro public(package) fun instant_deposit_limit_exceeded(): u64 { 26 }
+
+macro public(package) fun missing_reward_history(): u64 { 27 }

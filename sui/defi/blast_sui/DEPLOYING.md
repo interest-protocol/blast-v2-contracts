@@ -30,7 +30,8 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    shares, initial redemption fee, 48-hour fee delay, zero validator delay, and that
    the vault holds all three sealed capabilities. Record the shared Currency
    and receipt Display IDs. Monitor `CoinMetadataUpdated` and
-   `ReceiptDisplayUpdated` for immediate changes to wallet fields.
+   `ReceiptDisplayUpdated` for immediate changes to wallet fields. Corrections
+   require non-empty texts and `https://` or `http://` URLs in printable ASCII.
 6. List the remaining validators while the validator delay is still zero:
    `vault::schedule_validator`, then `vault::apply_validator`, once each. Each pool
    must be active with a current exchange-rate entry.
@@ -41,12 +42,24 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    instant fee with its fixed 48-hour delay. Call `vault::unpause` with mask
    15 to open all four deposit paths. Confirm all bits are clear. Check a
    direct mint against the net share quote and confirm the receipt route
-   has no entry fee. Bit 8 can stop and resume instant minting separately.
+   has no entry fee. The direct route opens once blast backing reaches 10 SUI and
+   a listed pool shows two usable rates; until then it aborts with code 26 or 27.
+   Bit 8 can stop and resume instant minting separately.
    See [proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md).
    Release refuses while
    either delay is zero, a pending change would make one zero, or an admission
    scheduled at the zero delay is still pending.
-9. Run the complete `scripts/verify.sh` gate and record publication, source
+9. Monitor the instant route while it is open. Read `posting_charge_sui / sui_in`
+   from `BlastSuiInstantMinted`. Above 20 basis points the 5 basis point fee covers
+   a reward posting less than 25% above the estimate, so raise the fee or pause
+   with bit 8. Also pause it before a known increase in staking rewards. The receipt route stays open.
+10. Monitor departed validators. Retire each in its own transaction. If the
+   framework aborts because the pool is a few MIST short of rewards, call
+   `vault::withdraw_departed_stake`, with smaller amounts whenever one aborts, until
+   each ledger's remainder is worth at most 30 MIST. Then retire the pool again.
+   `vault::remove_validator` on a live pool gives up that pool's current epoch of
+   rewards, so use it only when removal is urgent.
+11. Run the complete `scripts/verify.sh` gate and record publication, source
    verification, object IDs, transaction digests, and post-deploy checks.
 
 The package behavior and exact callable signatures live in source. The rationale

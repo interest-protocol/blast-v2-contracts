@@ -4,6 +4,15 @@
 #[test_only]
 module blast_sui::math_tests;
 
+// === Constants ===
+
+const MIST_PER_SUI: u64 = 1_000_000_000;
+
+/// Blast backing and supply before the example's instant deposit, one SUI per share.
+const EXAMPLE_BACKING: u64 = 10_000 * MIST_PER_SUI;
+
+const EXAMPLE_DEPOSIT: u64 = 1_000 * MIST_PER_SUI;
+
 // === Tests ===
 
 #[test]
@@ -188,49 +197,122 @@ fun zero_gross_fee_is_rejected() {
     math::blast_redeem_fee_up(0, 2);
 }
 
-/// Synthetic one-epoch posting on both ledgers. The instant fee is fixed at mint,
-/// while the next credit depends on how much stake backs both coins.
+/// One epoch of rewards at a 2% simple yearly rate on 10,000 SUI of blast backing and 355,000
+/// SUI of funSUI backing posts 20 SUI, just after a 1,000 SUI instant deposit.
+///
+/// With the flat fee alone the depositor redeems 1,001.117 SUI at once, paid by earlier shares.
 #[test]
-fun earlier_rewards_can_exceed_both_fees_when_fun_backing_is_large() {
-    let backing = 10_000_000_000_000;
-    let deposit = 1_000_000_000_000;
-    let (fee, shares) = math::instant_mint_quote(
-        deposit, backing, backing, constants::default_instant_fee_bps!(),
-    );
+fun the_flat_fee_alone_sells_a_share_of_the_next_posting() {
+    let posting = expected_example_posting();
+    assert_eq!(posting, 20 * MIST_PER_SUI);
+
+    let (fee, charge, shares) = example_quote(0);
     assert_eq!(fee, 500_000_000);
+    assert_eq!(charge, 0);
     assert_eq!(shares, 999_450_027_498);
 
-    // At a hypothetical 2% simple APR, 365,000 SUI of prior stake earns 20 SUI in a day.
-    let credit = 20_000_000_000;
-    let assets = backing + deposit + credit;
-    let (gross, exit_fee, net) = math::blast_redemption_quote(
-        shares, assets, backing + shares, constants::default_redeem_fee_bps!(),
-    );
+    let (gross, exit_fee, net, earlier_value) = example_exit(shares, posting);
     assert_eq!(gross, 1_001_317_272_726);
     assert_eq!(exit_fee, 200_263_455);
     assert_eq!(net, 1_001_117_009_271);
-    assert_eq!(backing + credit - (assets - net), net - deposit);
+    assert!(net > EXAMPLE_DEPOSIT);
+    assert!(earlier_value < EXAMPLE_BACKING + posting);
+}
+
+/// The posting charge closes that trade: the depositor gets back less than it paid in and
+/// earlier shares keep the whole 20 SUI, plus the flat fee.
+#[test]
+fun the_posting_charge_leaves_earlier_shares_the_next_posting() {
+    let posting = expected_example_posting();
+
+    let (fee, charge, shares) = example_quote(posting);
+    assert_eq!(fee, 500_000_000);
+    assert_eq!(charge, 1_814_056_900);
+    assert_eq!(shares, 997_455_126_308);
+
+    let (gross, exit_fee, net, earlier_value) = example_exit(shares, posting);
+    assert_eq!(gross, 999_499_917_541);
+    assert_eq!(exit_fee, 199_899_984);
+    assert_eq!(net, 999_300_017_557);
+    assert_eq!(earlier_value, 10_020_500_082_458);
+}
+
+/// The estimate is not a guarantee. The flat fee covers a posting a quarter above it here;
+/// a posting half above it costs earlier shares 0.407 SUI.
+#[test]
+fun the_flat_fee_absorbs_a_posting_a_quarter_above_the_estimate() {
+    let (_, _, shares) = example_quote(expected_example_posting());
+
+    let covered = 25 * MIST_PER_SUI;
+    let (_, _, _, earlier_value) = example_exit(shares, covered);
+    assert!(earlier_value >= EXAMPLE_BACKING + covered);
+
+    let larger = 30 * MIST_PER_SUI;
+    let (_, _, _, earlier_value) = example_exit(shares, larger);
+    assert_eq!(EXAMPLE_BACKING + larger - earlier_value, 406_904_763);
+}
+
+#[test]
+fun posting_credit_rounds_up_and_never_goes_below_zero() {
+    // Growth of 1/3 on 10 MIST credits 3.33 MIST.
+    assert_eq!(math::posting_credit_up(10, 3, 3, 4, 3), 4);
+    assert_eq!(math::posting_credit_up(10, 4, 3, 4, 3), 0);
+    assert_eq!(math::posting_credit_up(10, 4, 3, 3, 3), 0);
+    assert_eq!(math::posting_credit_up(0, 3, 3, 4, 3), 0);
+    // Both sides stay exact far past 128 bits.
+    let large = 10_000_000_000_000_000_000;
+    assert_eq!(math::posting_credit_up(large, large, large, large + 1, large), 1);
 }
 
 #[test]
 fun instant_quote_handles_wide_products_and_full_scale_amounts() {
-    let (fee, shares) = math::instant_mint_quote(
-        10_000_000_000_000_000_000, 8_000_000_000_000_000_000, 8_000_000_000_000_000_000, 100,
+    let (fee, charge, shares) = math::instant_mint_quote(
+        10_000_000_000_000_000_000, 8_000_000_000_000_000_000, 8_000_000_000_000_000_000, 100, 0,
     );
     assert_eq!(fee, 100_000_000_000_000_000);
+    assert_eq!(charge, 0);
     assert_eq!(shares, 9_777_777_777_777_777_777);
 }
 
 #[test]
 #[expected_failure(abort_code = errors::EBlastAssetsDepleted, location = blast_sui::math)]
 fun instant_fee_cannot_mask_depleted_assets() {
-    math::instant_mint_quote(1_000_000_000, 0, 1, 30);
+    math::instant_mint_quote(1_000_000_000, 0, 1, 30, 0);
 }
 
 #[test]
 #[expected_failure(abort_code = errors::EZeroBlastShares, location = blast_sui::math)]
 fun instant_quote_rejects_dust() {
-    math::instant_mint_quote(1_000_000_000, 2_000_000_000_000_000_000, 1_000_000_000, 30);
+    math::instant_mint_quote(1_000_000_000, 2_000_000_000_000_000_000, 1_000_000_000, 30, 0);
+}
+
+// === Test Helpers ===
+
+/// The example's expected posting: one day's growth of a 2% yearly rate on all 365,000 SUI.
+fun expected_example_posting(): u64 {
+    math::posting_credit_up(365_000 * MIST_PER_SUI, 365_000, 365_000, 365_020, 365_000)
+}
+
+fun example_quote(posting: u64): (u64, u64, u64) {
+    math::instant_mint_quote(
+        EXAMPLE_DEPOSIT,
+        EXAMPLE_BACKING,
+        EXAMPLE_BACKING,
+        constants::default_instant_fee_bps!(),
+        posting,
+    )
+}
+
+/// Posts `posting` after the deposit. Returns the depositor's gross, exit fee and net, then the
+/// value of the earlier shares before the exit.
+fun example_exit(shares: u64, posting: u64): (u64, u64, u64, u64) {
+    let assets = EXAMPLE_BACKING + EXAMPLE_DEPOSIT + posting;
+    let supply = EXAMPLE_BACKING + shares;
+    let (gross, exit_fee, net) = math::blast_redemption_quote(
+        shares, assets, supply, constants::default_redeem_fee_bps!(),
+    );
+
+    (gross, exit_fee, net, assets.mul_div(EXAMPLE_BACKING, supply))
 }
 
 // === Imports ===

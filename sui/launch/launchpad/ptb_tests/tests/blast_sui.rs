@@ -183,46 +183,79 @@ fn a_minted_coin_feeds_a_redemption_in_one_ptb() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> Result<()> {
-    let (mut h, stack, pools) = deploy("blast_sui_instant")?;
-    let mut b = ProgrammableTransactionBuilder::new();
-    let (vault, version, system) = stack.inputs(&h, &mut b)?;
-    let pool = b.pure(pools[0].pool_id)?;
-    let deposit = split_gas(&mut b, MIST_PER_SUI)?;
-    // One SUI backing one blastSUI. The 500,000 MIST fee goes to existing shares.
-    let minimum = b.pure(999_000_499u64)?;
+/// Adds 9 SUI of claimed backing to the 1 SUI seed. The instant route then takes 1 SUI per epoch
+/// and sees two posted rates.
+fn deepen_backing(h: &mut Harness, stack: &BlastSui, pool: ObjectID) -> Result<()> {
+    stack.request_and_keep(h, pool, 9 * MIST_PER_SUI)?.assert_success();
+    advance_epoch(h);
+    let receipt = receipts(h)[0];
+    stack.claim_and_keep(h, receipt)?.assert_success();
+    Ok(())
+}
+
+fn mint_instant(
+    h: &Harness,
+    stack: &BlastSui,
+    b: &mut ProgrammableTransactionBuilder,
+    pool: ObjectID,
+    amount: u64,
+    minimum: u64,
+) -> Result<()> {
+    let (vault, version, system) = stack.inputs(h, b)?;
+    let pool = b.pure(pool)?;
+    let deposit = split_gas(b, amount)?;
+    let minimum = b.pure(minimum)?;
     let shares = call(
-        &mut b, stack.package, "vault", "mint_blast_sui_instant", vec![],
+        b, stack.package, "vault", "mint_blast_sui_instant", vec![],
         vec![vault, version, system, pool, deposit, minimum],
     );
     b.transfer_arg(h.sender, shares);
+    Ok(())
+}
+
+/// Ten SUI back ten blastSUI and no rewards were posted, so a 1 SUI deposit pays only the
+/// 500,000 MIST fee, all of it to existing shares.
+const INSTANT_SHARES: u64 = 999_450_027;
+
+#[test]
+fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_instant")?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+    let held = stack.coins_of(&h, "blast_sui::BLAST_SUI");
+
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, INSTANT_SHARES)?;
     let outcome = h.execute(b.finish())?;
     outcome.assert_success();
     assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
-    let coins = stack.coins_of(&h, "blast_sui::BLAST_SUI");
+    let mut coins = stack.coins_of(&h, "blast_sui::BLAST_SUI");
+    coins.retain(|coin| !held.contains(coin));
     assert_eq!(coins.len(), 1);
-    assert_eq!(h.object(coins[0]).get_coin_value_unsafe(), 999_000_499);
+    assert_eq!(h.object(coins[0]).get_coin_value_unsafe(), INSTANT_SHARES);
     assert!(receipts(&h).is_empty());
+
+    // The epoch's limit is used up, for every sender and however the deposit is split.
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, 0)?;
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.package, module: "vault", code: 26 }, // EInstantDepositLimitExceeded
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
     Ok(())
 }
 
 #[test]
 fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Result<()> {
     let (mut h, stack, pools) = deploy("blast_sui_instant_minimum")?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
     let mut b = ProgrammableTransactionBuilder::new();
-    let (vault, version, system) = stack.inputs(&h, &mut b)?;
+    let (vault, version, _) = stack.inputs(&h, &mut b)?;
     // Include a preceding accounting change to check transaction-wide rollback.
     let top_up = split_gas(&mut b, 1)?;
     call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
-    let pool = b.pure(pools[0].pool_id)?;
-    let deposit = split_gas(&mut b, MIST_PER_SUI)?;
-    let minimum = b.pure(999_000_500u64)?;
-    let shares = call(
-        &mut b, stack.package, "vault", "mint_blast_sui_instant", vec![],
-        vec![vault, version, system, pool, deposit, minimum],
-    );
-    b.transfer_arg(h.sender, shares);
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, INSTANT_SHARES + 1)?;
     h.assert_rolled_back(
         b.finish(),
         Expected::Abort { package: stack.package, module: "vault", code: 7 }, // ESlippageExceeded
@@ -283,6 +316,14 @@ fn a_departed_validator_leaves_the_list_and_the_rest_keep_running() -> Result<()
     let departed = stack.mint_and_keep(&mut h, pools[1].pool_id, 2 * MIST_PER_SUI)?;
     assert_failed_with(&departed, "MoveAbort");
     stack.mint_and_keep(&mut h, pools[2].pool_id, 2 * MIST_PER_SUI)?.assert_success();
+
+    // Anyone can take part of the stake first. The pool stays listed until it is retired.
+    let live = stack.withdraw_departed(&mut h, pools[2].pool_id, MIST_PER_SUI)?;
+    assert_failed_with(&live, "MoveAbort");
+    let partial = stack.withdraw_departed(&mut h, pools[1].pool_id, MIST_PER_SUI)?;
+    partial.assert_success();
+    assert_eq!(emitted(&partial, "VaultSynced"), 1);
+    assert_eq!(emitted(&partial, "PoolUnwound"), 0);
 
     let retired = stack.retire_departed(&mut h, pools[1].pool_id)?;
     retired.assert_success();

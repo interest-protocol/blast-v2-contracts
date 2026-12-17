@@ -181,6 +181,27 @@ public(package) fun active_pool_tokens(self: &Custody, pool_id: &ID): u64 {
     self.positions[pool_id].active_tokens()
 }
 
+/// Returns the SUI value of stake that earns a reward in this epoch: active tokens at live
+/// pools, plus receipts that have activated but are not converted yet.
+public(package) fun earning_sui(
+    self: &Custody,
+    pool_rates: &VecMap<ID, PoolRate>,
+    epoch: u64,
+): u64 {
+    let mut total = 0;
+    self.positions.length().do!(|index| {
+        let (pool_id, position) = self.positions.get_entry_by_idx(index);
+        if (pool_rates[pool_id].is_live_at(epoch)) {
+            total = total + position.active_sui;
+            position.pending_stakes.do_ref!(|stake| {
+                if (stake.activation_epoch() <= epoch) total = total + stake.amount();
+            });
+        };
+    });
+
+    total
+}
+
 /// Whether any position holds active stake.
 public(package) fun has_active_stake(self: &Custody): bool {
     let mut has_active = false;

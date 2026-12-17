@@ -20,6 +20,8 @@ module blast_sui::vault;
 /// admitted pool's last usable exchange-rate entry; its keys always equal the admitted members,
 /// and refresh can backfill a missing rate without treating it as current.
 /// `redeem_fee` is the blastSUI redemption fee; every change waits its applied delay.
+/// `instant_epoch_sui` totals the instant deposits made in `instant_epoch`, against the
+/// per-epoch limit.
 public struct Vault has key {
     id: UID,
     validators: DelayedSet<ValidatorKey, ID>,
@@ -28,6 +30,8 @@ public struct Vault has key {
     blast_custody: Custody,
     blast_reserve: Balance<SUI>,
     instant_fee: Delayed<BlastSuiInstantFeeKey, u64>,
+    instant_epoch: u64,
+    instant_epoch_sui: u64,
     redeem_fee: Delayed<RedeemFeeKey, u64>,
 }
 
@@ -120,6 +124,8 @@ public fun create(
         blast_custody: custody::new(),
         blast_reserve,
         instant_fee,
+        instant_epoch: 0,
+        instant_epoch_sui: 0,
         redeem_fee,
     };
 
@@ -381,10 +387,17 @@ public fun claim_blast_sui(
     blast_coin
 }
 
-/// Mints immediately for a fee retained by pre-existing shares, including locked seed.
-/// The caller sets `min_blast_out` on shares after the applied fee and rounding.
+/// Mints immediately for charges retained by pre-existing shares, including locked seed.
+///
+/// New shares take part in the next reward posting, which their stake did not earn. The vault
+/// therefore prices them as if that posting had already landed, estimated from the rewards the
+/// listed pools posted recently and all stake now earning for blastSUI, funSUI backing included.
+/// The applied instant fee comes on top, as the margin for a posting that beats the estimate.
+/// Beyond that margin a larger posting still dilutes earlier shares, which the per-epoch
+/// deposit limit bounds.
+///
+/// The caller sets `min_blast_out` on shares after both charges and rounding.
 /// The request, claim and instant pause bits must all be clear.
-/// Current rates settle posted rewards. They cannot bound the next epoch's rewards.
 public fun mint_blast_sui_instant(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -406,16 +419,18 @@ public fun mint_blast_sui_instant(
     self.refresh(system_state, ctx);
     self.assert_deposit_pool(&pool_id);
     assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
+    self.count_instant_deposit(amount, ctx.epoch());
 
-    let (fee, blast_out) = math::instant_mint_quote(
+    let (fee, posting_charge, blast_out) = math::instant_mint_quote(
         amount,
         self.blast_custody.assets(),
         self.treasury_cap<BLAST_SUI>().total_supply(),
         fee_bps,
+        self.expected_posting(system_state, ctx.epoch()),
     );
     assert!(blast_out >= min_blast_out, blast_sui::errors::slippage_exceeded!());
 
-    // The price already includes the fee. Book the gross input exactly once.
+    // The price already includes both charges. Book the gross input exactly once.
     self.blast_custody.deposit(sui_in.into_balance());
     let coin = self.treasury_cap_mut<BLAST_SUI>().mint(blast_out, ctx);
     let delegated = self.blast_custody.stake_pick(
@@ -429,7 +444,7 @@ public fun mint_blast_sui_instant(
     self.stake_idle(system_state, ctx);
 
     events::blast_sui_instant_minted(
-        pool_id, amount, fee_bps, fee, blast_out, delegated, self.custody(),
+        pool_id, amount, fee_bps, fee, posting_charge, blast_out, delegated, self.custody(),
     );
     coin
 }
@@ -531,7 +546,8 @@ public fun redeem_blast_sui(
     sui_out.into_coin(ctx)
 }
 
-/// Schedules an instant fee of 1 to 100 basis points. Replacement restarts the fixed wait.
+/// Schedules an instant fee of 1 to 100 basis points, charged on top of the estimated next
+/// posting. Replacement restarts the fixed wait.
 public fun schedule_instant_fee(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -999,13 +1015,77 @@ fun resolve_fun_receipts(
     };
 }
 
+/// Adds an instant deposit to this epoch's total and enforces the limit on it.
+///
+/// The limit is a share of the backing without this epoch's instant deposits, so they cannot
+/// raise their own limit.
+fun count_instant_deposit(self: &mut Vault, amount: u64, epoch: u64) {
+    if (self.instant_epoch != epoch) {
+        self.instant_epoch = epoch;
+        self.instant_epoch_sui = 0;
+    };
+    let limit = self
+        .blast_custody
+        .assets()
+        .saturating_sub(self.instant_epoch_sui)
+        .mul_div(constants::max_instant_epoch_bps!(), constants::basis_points_denominator!());
+    let total = self.instant_epoch_sui + amount;
+    assert!(total <= limit, blast_sui::errors::instant_deposit_limit_exceeded!());
+
+    self.instant_epoch_sui = total;
+}
+
+/// Estimates the credit blastSUI receives at the next epoch change from stake already earning.
+///
+/// Applies the largest reward that any live pool posted within the lookback to all earning stake
+/// of both ledgers, because funSUI yield reaches blast custody too. Native rate tables keep this
+/// history for every pool, so it predates the vault, and donations, deposits and shares cannot
+/// move it. Taking the largest over pools and epochs stops one validator from hiding its rewards
+/// with a temporary commission. Rewards held back by safe mode post together, so a gap between
+/// two entries counts as one posting. The funSUI rounding reserve may keep part of the yield,
+/// which only makes the estimate higher.
+fun expected_posting(self: &Vault, system_state: &mut SuiSystemState, epoch: u64): u64 {
+    let earning_sui = self.fun_custody.earning_sui(&self.pool_rates, epoch)
+        + self.blast_custody.earning_sui(&self.pool_rates, epoch);
+    let mut largest = option::none();
+
+    self.pool_rates.keys().do!(|pool_id| {
+        let mut later = self.pool_rates[&pool_id];
+        if (later.is_live_at(epoch)) {
+            let rates = system_state.pool_exchange_rates(&pool_id);
+            constants::posting_lookback_epochs!().min(epoch).do!(|age| {
+                let entry = rates.rate_entry(epoch - age - 1);
+                if (is_usable_entry(&entry)) {
+                    let earlier = entry.destroy_some();
+                    let credit = math::posting_credit_up(
+                        earning_sui,
+                        earlier.sui(),
+                        earlier.pool_tokens(),
+                        later.sui(),
+                        later.pool_tokens(),
+                    );
+                    largest = option::some(credit.max(largest.destroy_or!(0)));
+                    later = earlier;
+                };
+            });
+        };
+    });
+    assert!(largest.is_some(), blast_sui::errors::missing_reward_history!());
+
+    largest.destroy_some()
+}
+
 /// Returns the pool's raw exchange-rate entry for `epoch`, if the table has one.
 fun exchange_rate_at(
     system_state: &mut SuiSystemState,
     pool_id: &ID,
     epoch: u64,
 ): Option<PoolRate> {
-    let rates = system_state.pool_exchange_rates(pool_id);
+    system_state.pool_exchange_rates(pool_id).rate_entry(epoch)
+}
+
+/// Reads one raw entry of a pool's exchange-rate table, if present.
+fun rate_entry(rates: &Table<u64, PoolTokenExchangeRate>, epoch: u64): Option<PoolRate> {
     if (!rates.contains(epoch)) return option::none();
 
     let rate = &rates[epoch];
@@ -1345,10 +1425,11 @@ use sui::{
     display_registry::{Display, DisplayCap, DisplayRegistry},
     dynamic_object_field,
     sui::SUI,
+    table::Table,
     vec_map::{Self, VecMap},
 };
 
-use sui_system::sui_system::SuiSystemState;
+use sui_system::{staking_pool::PoolTokenExchangeRate, sui_system::SuiSystemState};
 
 use fun dynamic_object_field::add as UID.add_dynamic_object_field;
 
@@ -1360,3 +1441,5 @@ use fun dynamic_object_field::borrow_mut as UID.dynamic_object_field_mut;
 use fun dynamic_object_field::exists_with_type as UID.has_dynamic_object_field_with_type;
 
 use fun exchange_rate_at as SuiSystemState.exchange_rate_at;
+
+use fun rate_entry as Table.rate_entry;

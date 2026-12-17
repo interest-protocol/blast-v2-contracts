@@ -63,10 +63,21 @@ macro public(package) fun max_redeem_fee_bps(): u64 {
 }
 
 /// Initial instant fee in basis points. The route starts paused.
+///
+/// It is charged on top of the estimated next posting, as the margin for postings that
+/// exceed the estimate.
 macro public(package) fun default_instant_fee_bps(): u64 { 5 }
 
 /// Hard ceiling for the instant fee.
 macro public(package) fun max_instant_fee_bps(): u64 { 100 }
+
+/// Most SUI the instant route takes per epoch, in basis points of the blast backing that was
+/// there without this epoch's instant deposits. A total per epoch, rather than a limit per
+/// deposit, means that splitting a deposit cannot get around it.
+macro public(package) fun max_instant_epoch_bps(): u64 { 1_000 }
+
+/// Epochs of posted rewards behind the instant route's estimate of the next posting.
+macro public(package) fun posting_lookback_epochs(): u64 { 7 }
 
 /// Every instant fee change waits two days. The delay is fixed.
 macro public(package) fun instant_fee_delay_ms(): u64 { 172_800_000 }

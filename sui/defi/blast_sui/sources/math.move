@@ -38,19 +38,50 @@ public(package) fun blast_shares_out_down(
     shares
 }
 
-/// Returns the instant fee in MIST and the new atomic shares. The vault checks the
-/// one-SUI minimum and enforces 1 to 100 bps. Price the net against old assets plus
-/// the entire fee so the new shares receive none of their own fee.
+/// Returns the instant fee, the posting charge, both in MIST, and the new atomic shares.
+///
+/// `posting` is the credit that earlier stake is expected to post at the next epoch change. The
+/// deposit shares in it without having earned any. With `net` left after the fee, the charge
+///
+/// ```text
+/// ceil(net × posting / (assets + net + posting))
+/// ```
+///
+/// prices the new shares as if that credit were already in `assets`, so earlier shares keep what
+/// waiting would have given them. The fee comes on top: it absorbs a posting that beats the
+/// estimate by up to about `assets × fee_bps / 10,000`.
+///
+/// The vault checks the one-SUI minimum and enforces 1 to 100 bps. The net is priced against old
+/// assets plus both charges, so the new shares receive none of their own payment.
 public(package) fun instant_mint_quote(
     amount: u64,
     assets: u64,
     supply: u64,
     fee_bps: u64,
-): (u64, u64) {
+    posting: u64,
+): (u64, u64, u64) {
     assert!(assets > 0, blast_sui::errors::blast_assets_depleted!());
     let fee = amount.mul_div_ceil(fee_bps, constants::basis_points_denominator!());
-    let shares = blast_shares_out_down(amount - fee, assets + fee, supply);
-    (fee, shares)
+    let net = amount - fee;
+    let charge = net.mul_div_ceil(posting, assets + net + posting);
+    let shares = blast_shares_out_down(net - charge, assets + fee + charge, supply);
+
+    (fee, charge, shares)
+}
+
+/// Returns the credit that `stake_sui` earns when a pool's rate grows as it did between two
+/// usable entries, rounding up. A rate that did not grow credits nothing.
+public(package) fun posting_credit_up(
+    stake_sui: u64,
+    earlier_sui: u64,
+    earlier_pool_tokens: u64,
+    later_sui: u64,
+    later_pool_tokens: u64,
+): u64 {
+    let grown = (stake_sui as u256) * (later_sui as u256) * (earlier_pool_tokens as u256);
+    let base = (later_pool_tokens as u256) * (earlier_sui as u256);
+
+    (grown.div_ceil(base) as u64).saturating_sub(stake_sui)
 }
 
 /// Returns the gross SUI claim of blastSUI shares on blast custody, rounding down.
