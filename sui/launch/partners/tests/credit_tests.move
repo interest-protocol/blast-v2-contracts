@@ -13,6 +13,11 @@ const OTHER: address = @0xBEEF;
 
 public struct CREDIT_TESTS() has drop;
 
+/// A payee that cannot sign and lends its UID to `receive_credit`.
+public struct Safe has key {
+    id: UID,
+}
+
 // === Tests ===
 
 #[test]
@@ -77,7 +82,110 @@ fun a_lifted_pause_still_blocks_until_the_epoch_changes() {
     restricted_withdrawal(true, true);
 }
 
+#[test]
+/// The finding's stranded payout: Quote sent to an object address, the object being no signer.
+fun an_object_redeems_a_credit_sent_to_its_address() {
+    let (mut scenario, cap, safe_id) = setup_safe();
+
+    let mut safe = scenario.take_shared<Safe>();
+    let list = scenario.take_shared<DenyList>();
+    let credit = test_scenario::most_recent_receiving_ticket<PayoutCredit<CREDIT_TESTS>>(&safe_id);
+    let coin = safe.id.receive_credit(credit, &list, scenario.ctx());
+
+    assert_eq!(coin.value(), 11);
+    destroy(coin);
+    test_scenario::return_shared(list);
+    test_scenario::return_shared(safe);
+
+    scenario.next_tx(@0xA);
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<CREDIT_TESTS>>(safe_id.to_address()));
+
+    destroy(cap);
+    scenario.end();
+}
+
+#[test]
+/// The object owns the credit, so its restriction counts and the transaction sender's does not.
+fun a_restricted_sender_does_not_block_the_object_it_acts_for() {
+    let (mut scenario, mut cap, safe_id) = setup_safe();
+    restrict(&mut scenario, &mut cap, PAYEE);
+
+    scenario.next_tx(PAYEE);
+    let mut safe = scenario.take_shared<Safe>();
+    let list = scenario.take_shared<DenyList>();
+    let credit = test_scenario::most_recent_receiving_ticket<PayoutCredit<CREDIT_TESTS>>(&safe_id);
+    let coin = safe.id.receive_credit(credit, &list, scenario.ctx());
+
+    assert_eq!(coin.value(), 11);
+    destroy(coin);
+    test_scenario::return_shared(list);
+    test_scenario::return_shared(safe);
+    destroy(cap);
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_partners::errors::EWithdrawalRestricted,
+    location = blast_partners::blast_partners,
+)]
+fun a_restricted_object_cannot_redeem_its_credit() {
+    let (mut scenario, mut cap, safe_id) = setup_safe();
+    restrict(&mut scenario, &mut cap, safe_id.to_address());
+
+    destroy(cap);
+    receive_into_abort(scenario, safe_id);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_partners::errors::EWithdrawalRestricted,
+    location = blast_partners::blast_partners,
+)]
+fun a_pause_blocks_an_object_from_redeeming_its_credit() {
+    let (mut scenario, mut cap, safe_id) = setup_safe();
+    let mut list = scenario.take_shared<DenyList>();
+    coin::deny_list_v2_enable_global_pause(&mut list, &mut cap, scenario.ctx());
+    test_scenario::return_shared(list);
+
+    destroy(cap);
+    receive_into_abort(scenario, safe_id);
+}
+
 // === Test Helpers ===
+
+/// `setup` with a credit of 11 sent to the address of a shared `Safe`.
+fun setup_safe(): (Scenario, DenyCapV2<CREDIT_TESTS>, ID) {
+    let (mut scenario, cap) = setup();
+    let safe = Safe { id: object::new(scenario.ctx()) };
+    let safe_id = object::id(&safe);
+
+    transfer::share_object(safe);
+    partners::credit(
+        balance::create_for_testing<CREDIT_TESTS>(11),
+        safe_id.to_address(),
+        scenario.ctx(),
+    );
+    scenario.next_tx(@0xA);
+
+    (scenario, cap, safe_id)
+}
+
+fun restrict(scenario: &mut Scenario, cap: &mut DenyCapV2<CREDIT_TESTS>, payee: address) {
+    let mut list = scenario.take_shared<DenyList>();
+    coin::deny_list_v2_add(&mut list, cap, payee, scenario.ctx());
+    test_scenario::return_shared(list);
+}
+
+fun receive_into_abort(mut scenario: Scenario, safe_id: ID) {
+    scenario.next_tx(@0xA);
+    let mut safe = scenario.take_shared<Safe>();
+    let list = scenario.take_shared<DenyList>();
+    let credit = test_scenario::most_recent_receiving_ticket<PayoutCredit<CREDIT_TESTS>>(&safe_id);
+
+    destroy(safe.id.receive_credit(credit, &list, scenario.ctx()));
+    abort
+}
 
 fun setup(): (Scenario, DenyCapV2<CREDIT_TESTS>) {
     let mut scenario = test_scenario::begin(@0x0);
@@ -139,4 +247,12 @@ use blast_partners::blast_partners::{Self as partners, PayoutCredit};
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{coin::{Self, Coin, DenyCapV2}, coin_registry, deny_list::{Self, DenyList}, test_scenario::{Self, Scenario}};
+use sui::{
+    balance,
+    coin::{Self, Coin, DenyCapV2},
+    coin_registry,
+    deny_list::{Self, DenyList},
+    test_scenario::{Self, Scenario}
+};
+
+use fun partners::receive_credit as UID.receive_credit;
