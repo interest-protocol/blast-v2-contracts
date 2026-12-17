@@ -40,6 +40,7 @@ PACKAGES = {
     "vault": "sui/launch/vault",
     "migrators": "sui/launch/migrators",
     "blast_sui": "sui/defi/blast_sui",
+    "orders": "sui/utilities/orders",
 }
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 FRESH_VERSION = 1

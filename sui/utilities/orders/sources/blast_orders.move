@@ -9,7 +9,7 @@
 /// `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_ORDERS>` and
 /// `PackageVersion<BLAST_ORDERS>`, fully paused. Pausing and upgrades go through
 /// `blast_admin::package_admin` under the package-scoped roles; `unpause` releases pause bits once
-/// the core treasury's delay is guarded.
+/// the core treasury's delay is guarded, and `activate_upgrade` makes a committed upgrade live.
 module blast_orders::blast_orders;
 
 // === Public Types ===
@@ -50,6 +50,21 @@ public fun unpause(
     package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits);
 }
 
+/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
+/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+public fun activate_upgrade(
+    package_admin: &PackageAdmin<BLAST_ORDERS>,
+    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_ORDERS>>,
+    package_version: &mut PackageVersion<BLAST_ORDERS>,
+) {
+    package_admin.activate_upgrade(
+        upgrade_admin,
+        PackageWitness(),
+        package_version,
+        constants::version!(),
+    );
+}
+
 // === Test-Only Functions ===
 
 #[test_only]
@@ -82,7 +97,7 @@ public fun package_admin_for_testing(ctx: &mut TxContext): PackageAdmin<BLAST_OR
 
 use blast_admin::{
     blast_acl::AdminWitness,
-    package_admin::{Self, PackageAdmin, UnpauseAdmin},
+    package_admin::{Self, PackageAdmin, UnpauseAdmin, UpgradeAdmin},
     package_version::{Self, PackageVersion},
 };
 
