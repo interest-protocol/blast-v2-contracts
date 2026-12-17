@@ -232,8 +232,8 @@ the seal, so no one mints Meme before the launch
 creator sets the graduation target, allocation plan, LP-fee split, and optional
 opening round, and `finalize` checks them all. Because a generated package's
 initializer cannot read launch policy, starting checks the decimals, the Quote,
-and the venue against the current policy, and finalization checks the Meme symbol against its
-32-byte bound and, since a ticket may come from an older launchpad version, the
+and the venue against the current policy, and finalization checks the Meme symbol against the
+32-byte bound every venue accepts and, since a ticket may come from an older launchpad version, the
 sell-burn rate and the whole minted supply again, then consumes the treasury cap into the
 selected mode, so no mint authority survives finalization. The native `Currency` is delivered to the Coin Registry
 address, and completing its registration is permissionless; intake needs it.
@@ -297,8 +297,9 @@ handoff. V2 retains that property but narrows it:
 
 1. An exact-target buy returns excess Quote and closes trading.
 2. Anyone calls `launch::migrate`. The launch pays every recipient, burns the
-   curve's unsold Meme and the pending sell-burn (or sends them to `@0x0` under
-   a fixed supply), marks the launch `Migrated`, and returns a sealed
+   pending sell-burn (or sends it to `@0x0` under a fixed supply), keeps the
+   curve's unsold Meme for good and reports its amount in `UnsoldMemeRetained`,
+   marks the launch `Migrated`, and returns a sealed
    `Migration` holding only the pool's Meme and Quote and the vault's terms.
    Only the stored venue's witness can redeem it.
 3. The next PTB command passes the `Migration` to the stored venue's `migrate`,

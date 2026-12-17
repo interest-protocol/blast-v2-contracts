@@ -37,6 +37,13 @@ closed, Launch version 1 disposed of pending burn and the unsold curve balance t
 Starting in version 2, the graduated launch retains the unsold curve balance in `meme_reserve`.
 The existing lifecycle guards close both trading paths and the allocation plan still determines
 the DEX seed. Only the pending sell-burn enters disposal.
+Nobody can take the retained balance out. `UnsoldMemeRetained` reports it at migration, because the
+registry supply still counts it.
+
+A launch that never graduates would never reach that disposal. From version 2 anyone can call
+`launch::dispose_pending_burn` at any time before migration, which settles the waiting amount the same
+way and emits `PendingBurnDisposed`. It takes the `Currency<Meme>` in its own call, so `sell` keeps
+its published signature and its price.
 A `BurnOnly` launch passes the balance to `Currency<Meme>.burn_balance`, which
 decreases registry supply
 (`sui@06734f6:crates/sui-framework/packages/sui-framework/sources/registries/coin_registry.move:399-411`).

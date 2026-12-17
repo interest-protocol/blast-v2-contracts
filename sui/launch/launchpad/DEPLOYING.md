@@ -137,7 +137,8 @@ do not weaken intake checks.
 Use the root to grant the approved role-specific AdminCaps. Sign in through the
 live ACL for ordinary policy operations with the current PackageVersion. Configure
 protocol fee share, trade/creation fees, allocation and claim signer;
-admit each approved Quote and reviewed adapter. Protected policies use ordinary
+admit each reviewed adapter and each approved Quote (`launch_config::allow_quote` needs the Quote's
+`Currency` object and refuses a symbol over 32 bytes, which Bluefin could not pool). Protected policies use ordinary
 schedule/apply calls with Clock. At zero notice both calls can share a PTB;
 Quote-listing changes are immediate. Claim-signer admission waits the signer
 set's notice (zero during setup) and revocation is immediate. Build validated
@@ -157,9 +158,11 @@ adapter or claim-signer admission is still pending. Initial setup may span trans
 Complete the remaining release requirements, including approved destinations,
 nonempty approved Quote/adapter allowlists, consumer bindings and ACL/key custody
 from the deployment-record guidance. Keep root, cancellation and unpause powers
-under the approved independent multisig arrangement: grant CancelAdmin and
-PauseAdmin to it before release so incident response can cancel pending proposals
-and pause. Grant `UnpauseAdmin<BLAST_FUN>` through the shared Blast ACL, sign in
+under the approved independent multisig arrangement: grant `blast_domain::CancelAdmin`,
+`CancelAdmin<BLAST_FUN>` and PauseAdmin to a signer set other than the one holding VenueAdmin and the
+root, record its address, threshold and signers, and re-read the ACL to confirm it. The only veto of a
+venue recovery is CancelAdmin, so one signer set holding both has no check on it. Do this before
+release so incident response can cancel pending proposals and pause. Grant `UnpauseAdmin<BLAST_FUN>` through the shared Blast ACL, sign in
 with its AdminCap, and call `launch_config::unpause` with the LaunchConfig, the
 RuntimeConfig, the core Treasury, the witness, the shared `PackageAdmin<BLAST_FUN>`,
 the mutable `PackageVersion<BLAST_FUN>` and the selected bits (all = 7). It refuses
@@ -180,6 +183,16 @@ through `blast_admin::package_admin::commit_upgrade_and_advance` in the same
 PTB. It advances the stored version by one, so the new bytecode must compile
 `constants::version!()` one higher. There
 is no separate activation transaction or raw-cap escape path.
+
+The upgrade to version 2 also needs these operator steps:
+
+- Until it lands, do not reassign only one cap of a launch whose creator has not claimed. Version 1
+  clears the creator's claim on the other cap too, and after the upgrade only another CreatorAdmin
+  reassignment can issue it.
+- Read the symbol of every Quote admitted under version 1 once. `launch_config::allow_quote` bounds new
+  admissions only; remove any Quote whose symbol exceeds 32 bytes.
+- `launch::dispose_pending_burn` needs no role. Run it once for each launch with a nonzero
+  `pending_burn` to settle the sell-burn version 1 left waiting.
 
 The generic PackageAdmin is tested in `blast_admin`; the launchpad's publication,
 wrap, and unpause guard are tested here. Use `scripts/test_admin_delay.sh`,
