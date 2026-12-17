@@ -39,21 +39,25 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    `vault::apply_validator_delay`. Apply or cancel every scheduled admission first.
 8. Recheck policy 0 and independent validator and cancellation authority.
    Verify the 2 basis point redemption fee and the instant terms with their fixed
-   48-hour delay: a 20 basis point fee, a 1,000 basis point limit per epoch and a
-   10,500 basis point reward multiplier. Call `vault::unpause` with mask
-   15 to open all four deposit paths. Confirm all bits are clear. Check a
+   48-hour delay: a 20 basis point fee, a 1,000 basis point limit per epoch, a
+   10,500 basis point reward multiplier and a 30-epoch lookback. Record the reward
+   growth with three calls of `vault::record_reward_growth` for ten epochs each. Call
+   `vault::unpause` with mask 15 to open all four deposit paths. Confirm all bits are clear. Check a
    direct mint against the net share quote and confirm the receipt route
    has no entry fee. The direct route opens once blast backing reaches 10 SUI and
-   a listed pool shows two usable rates; until then it aborts with code 26 or 27.
+   the reward growth of the whole lookback is recorded, from at least two usable
+   rates of a listed pool. Until then it aborts with code 26 or 27.
    Bit 8 can stop and resume instant minting separately.
    See [proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md).
    Release refuses while
    either delay is zero, a pending change would make one zero, or an admission
    scheduled at the zero delay is still pending.
 9. Run a keeper that calls `vault::record_reward_growth` once after every epoch
-   change. It also syncs the vault. In safe mode it aborts with code 13, so retry
-   in the next epoch and use `vault::sync` meanwhile. A missed call leaves the route open: the
-   next instant deposit records the growth and pays the extra gas.
+   change, with `max_epochs` 10. It records only what is missing, so a normal day reads one
+   rate per listed pool and a missed day is caught up. It works in safe mode and does not
+   sync the vault. An instant deposit records up to ten missed epochs itself. After more than
+   ten the route stays shut until someone records them. After a longer lookback is applied,
+   repeat the call until it emits nothing.
    Monitor the instant route while it is open. Read `posting_charge_sui / sui_in`
    from `BlastSuiInstantMinted`. Above 80 basis points the 20 basis point fee covers
    a reward posting less than 25% above the estimate, so raise the fee or the

@@ -255,34 +255,104 @@ fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> R
     Ok(())
 }
 
-/// The widest read: fifteen listed pools, each with a full lookback of rates. Both the keeper's
-/// call and a deposit that finds no record fit the protocol limits.
+fn report(name: &str, outcome: &Outcome) {
+    println!("{name}: {:?}", outcome.effects.gas_cost_summary());
+}
+
+/// Records one batch, which must record something.
+fn record_batch(h: &mut Harness, stack: &BlastSui, name: &str, max_epochs: u64) -> Result<()> {
+    let outcome = stack.record_reward_growth(h, max_epochs)?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "RewardGrowthRecorded"), 1);
+    report(name, &outcome);
+    Ok(())
+}
+
+/// Nothing is left to record, so the call changes nothing.
+fn assert_recorded(h: &mut Harness, stack: &BlastSui) -> Result<()> {
+    let outcome = stack.record_reward_growth(h, 30)?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "RewardGrowthRecorded"), 0);
+    report("repeat", &outcome);
+    Ok(())
+}
+
+/// The cap of fifteen listed pools. The first record takes three batches of ten epochs, then a
+/// keeper adds one epoch a day. A deposit adds up to ten missed epochs itself and no more.
 #[test]
-fn reward_growth_reads_every_listed_pool_over_the_whole_lookback() -> Result<()> {
+fn reward_growth_is_recorded_in_batches_for_every_listed_pool() -> Result<()> {
     let (mut h, stack, pools) = deploy_listing("blast_sui_reward_growth", 15)?;
     deepen_backing(&mut h, &stack, pools[0].pool_id)?;
     for _ in 0..31 {
         advance_epoch(&mut h);
     }
-
-    let recorded = stack.record_reward_growth(&mut h)?;
-    recorded.assert_success();
-    assert_eq!(emitted(&recorded, "RewardGrowthRecorded"), 1);
-    let repeated = stack.record_reward_growth(&mut h)?;
-    repeated.assert_success();
-    assert_eq!(emitted(&repeated, "RewardGrowthRecorded"), 0);
+    for name in ["first batch of 10", "second batch of 10", "third batch of 10"] {
+        record_batch(&mut h, &stack, name, 10)?;
+    }
+    assert_recorded(&mut h, &stack)?;
 
     advance_epoch(&mut h);
+    record_batch(&mut h, &stack, "daily", 1)?;
+    deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
+
+    for _ in 0..10 {
+        advance_epoch(&mut h);
+    }
     let mut b = ProgrammableTransactionBuilder::new();
     mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, 1)?;
     let minted = h.execute(b.finish())?;
     minted.assert_success();
     assert_eq!(emitted(&minted, "RewardGrowthRecorded"), 1);
-    for (name, outcome) in [("record", &recorded), ("repeat", &repeated), ("mint", &minted)] {
-        println!("{name}: {:?}", outcome.effects.gas_cost_summary());
-    }
+    report("deposit after ten missed epochs", &minted);
 
+    for _ in 0..11 {
+        advance_epoch(&mut h);
+    }
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, 1)?;
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.package, module: "vault", code: 27 }, // EMissingRewardHistory
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
+    record_batch(&mut h, &stack, "one missed epoch", 1)?;
+    deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
     Ok(())
+}
+
+/// The same thirty epochs in one transaction, for comparison with three batches.
+#[test]
+fn reward_growth_reads_the_default_lookback_at_once() -> Result<()> {
+    let (mut h, stack, _) = deploy_listing("blast_sui_reward_growth_once", 15)?;
+    for _ in 0..31 {
+        advance_epoch(&mut h);
+    }
+    record_batch(&mut h, &stack, "30 at once", 30)?;
+    assert_recorded(&mut h, &stack)
+}
+
+/// The longest lookback and the cap of pools need 1,365 entries. Batches stay within the limits
+/// of one transaction, and so does each daily call after them.
+#[test]
+fn the_longest_lookback_is_recorded_in_batches() -> Result<()> {
+    let (mut h, stack, pools) = deploy_listing("blast_sui_longest_lookback", 15)?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+    for _ in 0..92 {
+        advance_epoch(&mut h);
+    }
+    stack.set_reward_lookback(&mut h, 90)?;
+    let at_once = stack.record_reward_growth(&mut h, 90)?;
+    // One transaction may load 1,000 dynamic fields.
+    assert!(!at_once.effects.status().is_ok());
+    for _ in 0..3 {
+        record_batch(&mut h, &stack, "30 out of 90", 30)?;
+    }
+    assert_recorded(&mut h, &stack)?;
+    deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
+
+    advance_epoch(&mut h);
+    record_batch(&mut h, &stack, "daily at 90", 1)
 }
 
 #[test]

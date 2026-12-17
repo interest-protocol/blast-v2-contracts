@@ -98,7 +98,7 @@ const EValidatorStillActive: u64 = 21;
 const EIncompatibleUpgradePolicy: u64 = 22;
 
 #[test_only]
-/// The instant fee, per-epoch limit or reward multiplier is outside its bounds.
+/// The instant fee, per-epoch limit, reward multiplier or lookback is outside its bounds.
 const EInvalidInstantTerms: u64 = 23;
 
 #[test_only]
@@ -114,7 +114,7 @@ const EInvalidMetadataUrl: u64 = 25;
 const EInstantDepositLimitExceeded: u64 = 26;
 
 #[test_only]
-/// No live pool shows two recent rates, so the next reward posting cannot be estimated.
+/// The reward history is not recorded through this epoch, or no pool shows two recent rates.
 const EMissingRewardHistory: u64 = 27;
 
 macro public(package) fun zero_amount(): u64 { 0 }

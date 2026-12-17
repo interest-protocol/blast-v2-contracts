@@ -303,7 +303,8 @@ for phase, role, action in [('schedule', 'FeeAdmin', 'schedule_value(terms, cloc
         assert 'AdminWitness' not in signature, signature
     require(body, f'self.instant_terms.{action}')
 require(blast_sui_vault['schedule_instant_terms'][1], 'constants::max_instant_fee_bps!()',
-        'constants::max_instant_epoch_limit_bps!()', 'constants::max_reward_multiplier_bps!()')
+        'constants::max_instant_epoch_limit_bps!()', 'constants::max_reward_multiplier_bps!()',
+        'constants::min_reward_lookback_epochs!()', 'constants::max_reward_lookback_epochs!()')
 signature, body = blast_sui_vault['record_reward_growth']
 assert 'AdminWitness' not in signature and body.startswith(blast_sui_current), signature
 for name, (_, body) in blast_sui_vault.items():

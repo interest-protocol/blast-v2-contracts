@@ -22,7 +22,7 @@ module blast_sui::vault;
 /// `redeem_fee` is the blastSUI redemption fee; every change waits its applied delay.
 /// `instant_terms` price and limit the instant route; every change waits a fixed delay.
 /// `instant_epoch_sui` totals the instant deposits made in `instant_epoch`, against the
-/// per-epoch limit. `reward_growth` is the last recorded estimate of reward growth.
+/// per-epoch limit. `reward_history` holds the reward growth recorded for recent epochs.
 public struct Vault has key {
     id: UID,
     validators: DelayedSet<ValidatorKey, ID>,
@@ -33,23 +33,38 @@ public struct Vault has key {
     instant_terms: Delayed<BlastSuiInstantTermsKey, BlastSuiInstantTerms>,
     instant_epoch: u64,
     instant_epoch_sui: u64,
-    reward_growth: Option<RewardGrowth>,
+    reward_history: RewardHistory,
     redeem_fee: Delayed<RedeemFeeKey, u64>,
 }
 
-/// Terms of the instant route, all in basis points.
+/// Every adjustable parameter of the instant route.
 ///
 /// `fee_bps` is the flat fee on a deposit. `epoch_limit_bps` caps all instant deposits of one
 /// epoch, as a share of the blast backing without them. `reward_multiplier_bps` scales the
-/// largest recent reward growth into the estimate of the next posting.
+/// largest reward growth of the last `reward_lookback_epochs` epochs into the estimate of the
+/// next posting. The route stays shut until that many epochs are recorded.
 public struct BlastSuiInstantTerms has copy, drop, store {
     fee_bps: u64,
     epoch_limit_bps: u64,
     reward_multiplier_bps: u64,
+    reward_lookback_epochs: u64,
 }
 
-/// Largest growth of a live pool's rate in one posting within the lookback, as seen in `epoch`.
-public struct RewardGrowth has copy, drop, store {
+/// Reward growth recorded epoch by epoch, so that each call reads only the epochs it adds.
+///
+/// Every epoch from `from_epoch` through `checked_through_epoch` is recorded. `rates` holds each
+/// pool's latest usable rate up to the last one, which the next posting is measured against.
+/// `postings` spans the longest lookback allowed, so that a longer one can often apply at once.
+/// It keeps only postings larger than every later one, which hold the largest of any lookback.
+public struct RewardHistory has store {
+    from_epoch: u64,
+    checked_through_epoch: u64,
+    rates: VecMap<ID, PoolRate>,
+    postings: vector<RewardPosting>,
+}
+
+/// Largest growth of any listed pool's rate that landed at the start of `epoch`.
+public struct RewardPosting has copy, drop, store {
     epoch: u64,
     growth: u64,
 }
@@ -129,6 +144,7 @@ public fun create(
             fee_bps: constants::default_instant_fee_bps!(),
             epoch_limit_bps: constants::default_instant_epoch_limit_bps!(),
             reward_multiplier_bps: constants::default_reward_multiplier_bps!(),
+            reward_lookback_epochs: constants::default_reward_lookback_epochs!(),
         },
         constants::instant_terms_delay_ms!(),
     );
@@ -149,7 +165,12 @@ public fun create(
         instant_terms,
         instant_epoch: 0,
         instant_epoch_sui: 0,
-        reward_growth: option::none(),
+        reward_history: RewardHistory {
+            from_epoch: 0,
+            checked_through_epoch: 0,
+            rates: vec_map::empty(),
+            postings: vector[],
+        },
         redeem_fee,
     };
 
@@ -415,8 +436,9 @@ public fun claim_blast_sui(
 ///
 /// New shares take part in the next reward posting, which their stake did not earn. The vault
 /// therefore prices them as if that posting had already landed, estimated from the largest recent
-/// reward growth and all stake now earning for blastSUI, funSUI backing included. The first
-/// deposit of an epoch records that growth if nobody called `record_reward_growth` before it.
+/// reward growth and all stake now earning for blastSUI, funSUI backing included. A deposit
+/// records up to ten epochs that `record_reward_growth` has not covered yet, and aborts if more
+/// are missing.
 /// The applied instant fee comes on top, as the margin for a posting that beats the estimate.
 /// Beyond that margin a larger posting still dilutes earlier shares, which the per-epoch
 /// deposit limit bounds.
@@ -444,7 +466,9 @@ public fun mint_blast_sui_instant(
     let fee_bps = terms.fee_bps;
     self.refresh(system_state, ctx);
     self.assert_deposit_pool(&pool_id);
-    let growth = self.current_reward_growth(system_state, ctx.epoch());
+    assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
+    self.record_postings(system_state, constants::instant_catch_up_epochs!(), ctx.epoch());
+    let growth = self.recorded_reward_growth(ctx.epoch());
     self.count_instant_deposit(amount, terms.epoch_limit_bps, ctx.epoch());
 
     let (fee, posting_charge, blast_out) = math::instant_mint_quote(
@@ -572,11 +596,13 @@ public fun redeem_blast_sui(
     sui_out.into_coin(ctx)
 }
 
-/// Schedules the three instant terms together. Replacement restarts the fixed wait.
+/// Schedules the four instant terms together. Replacement restarts the fixed wait.
 ///
 /// The fee is at most 100 basis points, the per-epoch limit 1 to 2,500 and the reward multiplier
 /// 10,000 to 20,000, which is one to two times. A zero fee leaves only the posting charge, with
-/// the multiplier as its margin. To close the route, pause it instead.
+/// the multiplier as its margin. The reward lookback is 7 to 90 epochs. One that reaches back
+/// before the recorded history shuts the route until `record_reward_growth` has covered it. To
+/// close the route, pause it instead.
 public fun schedule_instant_terms(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -584,6 +610,7 @@ public fun schedule_instant_terms(
     fee_bps: u64,
     epoch_limit_bps: u64,
     reward_multiplier_bps: u64,
+    reward_lookback_epochs: u64,
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
@@ -593,10 +620,17 @@ public fun schedule_instant_terms(
             && epoch_limit_bps > 0
             && epoch_limit_bps <= constants::max_instant_epoch_limit_bps!()
             && reward_multiplier_bps >= constants::basis_points_denominator!()
-            && reward_multiplier_bps <= constants::max_reward_multiplier_bps!(),
+            && reward_multiplier_bps <= constants::max_reward_multiplier_bps!()
+            && reward_lookback_epochs >= constants::min_reward_lookback_epochs!()
+            && reward_lookback_epochs <= constants::max_reward_lookback_epochs!(),
         blast_sui::errors::invalid_instant_terms!(),
     );
-    let terms = BlastSuiInstantTerms { fee_bps, epoch_limit_bps, reward_multiplier_bps };
+    let terms = BlastSuiInstantTerms {
+        fee_bps,
+        epoch_limit_bps,
+        reward_multiplier_bps,
+        reward_lookback_epochs,
+    };
     self.instant_terms.schedule_value(terms, clock);
 }
 
@@ -862,24 +896,23 @@ public fun sync(
     events::vault_synced(self.custody());
 }
 
-/// Anyone may sync and record the largest reward growth of the last 30 epochs for the instant
-/// route. A keeper calls it once after every epoch change.
+/// Anyone may record the reward growth of up to `max_epochs` more epochs for the instant route.
 ///
-/// Later calls in the epoch only sync. An instant deposit records the growth itself if this has
-/// not run, so a missed call costs that depositor gas and never closes the route.
+/// The first recording covers the whole lookback, initially 30 epochs. Split it over several
+/// calls, for example three of ten: each call continues where the previous one stopped. After
+/// that a keeper calls it once per epoch, which reads one rate per listed pool. Calls with
+/// nothing left to record do nothing. It neither syncs the vault nor needs current rates, so it
+/// also works in safe mode.
 public fun record_reward_growth(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
     system_state: &mut SuiSystemState,
+    max_epochs: u64,
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.refresh(system_state, ctx);
-    self.current_reward_growth(system_state, ctx.epoch());
-    self.stake_idle(system_state, ctx);
-
-    events::vault_synced(self.custody());
+    self.record_postings(system_state, max_epochs, ctx.epoch());
 }
 
 // === Private Functions ===
@@ -1103,63 +1136,107 @@ fun expected_posting(self: &Vault, growth: u64, multiplier_bps: u64, epoch: u64)
     math::expected_posting_up(earning_sui, growth, multiplier_bps)
 }
 
-/// Returns this epoch's reward growth, recording it on the first call of the epoch.
+/// Records the largest posting of each of the next `max_epochs` unrecorded epochs.
 ///
-/// Every listed pool must be settled at this epoch, so the caller cannot influence the value.
-fun current_reward_growth(
+/// Native rate tables keep this history for every pool, so it predates the vault and a missed
+/// call loses nothing. An epoch's entries are final once it starts, so neither the caller, the
+/// batch size nor donations, deposits and shares can move the values. Rewards held back by safe
+/// mode post together, so a gap between two entries counts as one posting. A newly listed pool
+/// counts from the next recorded epoch. Recording starts over at the oldest epoch of the lookback
+/// when the history begins after it or stopped before it.
+fun record_postings(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
+    max_epochs: u64,
     epoch: u64,
-): u64 {
-    assert!(self.has_claim_rates(epoch), blast_sui::errors::stale_exchange_rate!());
-    if (self.reward_growth.is_some_and!(|recorded| recorded.epoch == epoch)) {
-        return self.reward_growth.borrow().growth
+) {
+    if (max_epochs == 0) return;
+
+    let oldest = self.oldest_lookback_epoch(epoch);
+    let history = &mut self.reward_history;
+    if (history.from_epoch > oldest || history.checked_through_epoch + 1 < oldest) {
+        // Measuring across skipped epochs would add their postings together.
+        history.rates = vec_map::empty();
+        history.postings = vector[];
+        history.from_epoch = oldest;
+        history.checked_through_epoch = oldest - 1;
     };
+    let next = history.checked_through_epoch + 1;
+    let count = max_epochs.min((epoch + 1).saturating_sub(next));
+    if (count == 0) return;
 
-    let growth = self.largest_reward_growth(system_state, epoch);
-    self.reward_growth = option::some(RewardGrowth { epoch, growth });
-    events::reward_growth_recorded(epoch, growth);
-
-    growth
-}
-
-/// Returns the largest growth that any live pool posted at once within the lookback.
-///
-/// Native rate tables keep this history for every pool, so it predates the vault, covers epochs
-/// in which nobody recorded anything, and donations, deposits and shares cannot move it. Taking
-/// the largest over pools and epochs stops one validator from hiding its rewards with a
-/// temporary commission. Rewards held back by safe mode post together, so a gap between two
-/// entries counts as one posting.
-fun largest_reward_growth(
-    self: &Vault,
-    system_state: &mut SuiSystemState,
-    epoch: u64,
-): u64 {
-    let mut largest = option::none();
-
+    let mut growths = vector::tabulate!(count, |_| option::none<u64>());
+    let mut latest = vec_map::empty();
     self.pool_rates.keys().do!(|pool_id| {
-        let mut later = self.pool_rates[&pool_id];
-        if (later.is_live_at(epoch)) {
-            let rates = system_state.pool_exchange_rates(&pool_id);
-            constants::reward_lookback_epochs!().min(epoch).do!(|age| {
-                let entry = rates.rate_entry(epoch - age - 1);
-                if (is_usable_entry(&entry)) {
-                    let earlier = entry.destroy_some();
+        let rates = system_state.pool_exchange_rates(&pool_id);
+        let mut earlier = self
+            .reward_history
+            .rates
+            .try_get(&pool_id)
+            .or!(rates.usable_rate_entry(next - 1));
+        count.do!(|i| {
+            rates.usable_rate_entry(next + i).do!(|later| {
+                earlier.do_ref!(|rate| {
                     let growth = math::reward_growth_up(
-                        earlier.sui(),
-                        earlier.pool_tokens(),
+                        rate.sui(),
+                        rate.pool_tokens(),
                         later.sui(),
                         later.pool_tokens(),
                     );
-                    largest = option::some(growth.max(largest.destroy_or!(0)));
-                    later = earlier;
-                };
+                    let slot = &mut growths[i];
+                    *slot = option::some(growth.max((*slot).destroy_or!(0)));
+                });
+                earlier = option::some(later);
             });
-        };
+        });
+        earlier.do!(|rate| latest.insert(pool_id, rate));
     });
-    assert!(largest.is_some(), blast_sui::errors::missing_reward_history!());
+
+    let history = &mut self.reward_history;
+    history.checked_through_epoch = next + count - 1;
+    history.rates = latest;
+    let kept = epoch.saturating_sub(constants::max_reward_lookback_epochs!() - 1);
+    history.postings = history.postings.filter!(|posting| posting.epoch >= kept);
+    history.from_epoch = history.from_epoch.max(kept);
+    growths.length().do!(|i| growths[i].do!(|growth| history.add_posting(next + i, growth)));
+
+    events::reward_growth_recorded(
+        history.checked_through_epoch,
+        history.largest_growth(oldest).destroy_or!(0),
+    );
+}
+
+/// Returns the largest recorded growth, once every epoch of the lookback is recorded.
+fun recorded_reward_growth(self: &Vault, epoch: u64): u64 {
+    let history = &self.reward_history;
+    let largest = history.largest_growth(self.oldest_lookback_epoch(epoch));
+    assert!(
+        history.checked_through_epoch == epoch && largest.is_some(),
+        blast_sui::errors::missing_reward_history!(),
+    );
 
     largest.destroy_some()
+}
+
+/// The first epoch of the applied lookback. Epoch zero has no earlier entry to measure against.
+fun oldest_lookback_epoch(self: &Vault, epoch: u64): u64 {
+    epoch.saturating_sub(self.instant_terms.value().reward_lookback_epochs - 1).max(1)
+}
+
+/// Appends the next posting and drops the earlier ones it reaches, which no lookback ending at
+/// or after `epoch` can need again. Growth therefore always falls from one posting to the next.
+fun add_posting(self: &mut RewardHistory, epoch: u64, growth: u64) {
+    while (!self.postings.is_empty() && self.postings[self.postings.length() - 1].growth <= growth) {
+        self.postings.pop_back();
+    };
+    self.postings.push_back(RewardPosting { epoch, growth });
+}
+
+/// The largest growth posted since `oldest`, or none if no posting was seen. Growth falls along
+/// `postings`, so it is the first one in range. Taking the largest over pools and epochs stops
+/// one validator from hiding its rewards with a temporary commission.
+fun largest_growth(self: &RewardHistory, oldest: u64): Option<u64> {
+    self.postings.find_index!(|posting| posting.epoch >= oldest).map!(|i| self.postings[i].growth)
 }
 
 /// Returns the pool's raw exchange-rate entry for `epoch`, if the table has one.
@@ -1178,6 +1255,14 @@ fun rate_entry(rates: &Table<u64, PoolTokenExchangeRate>, epoch: u64): Option<Po
     let rate = &rates[epoch];
 
     option::some(custody::new_rate(epoch, rate.sui_amount(), rate.pool_token_amount()))
+}
+
+/// Reads one raw entry that can value stake.
+fun usable_rate_entry(
+    rates: &Table<u64, PoolTokenExchangeRate>,
+    epoch: u64,
+): Option<PoolRate> {
+    rates.rate_entry(epoch).filter!(|rate| math::is_usable_rate(rate.sui(), rate.pool_tokens()))
 }
 
 /// Whether an entry can value stake. An entry with a zero component counts as missing for
@@ -1441,13 +1526,43 @@ public fun instant_terms_for_testing(
     fee_bps: u64,
     epoch_limit_bps: u64,
     reward_multiplier_bps: u64,
+    reward_lookback_epochs: u64,
 ): BlastSuiInstantTerms {
-    BlastSuiInstantTerms { fee_bps, epoch_limit_bps, reward_multiplier_bps }
+    BlastSuiInstantTerms { fee_bps, epoch_limit_bps, reward_multiplier_bps, reward_lookback_epochs }
 }
 
 #[test_only]
 public fun applied_instant_terms_for_testing(self: &Vault): BlastSuiInstantTerms {
     self.instant_terms.value()
+}
+
+#[test_only]
+public fun recorded_reward_growth_for_testing(self: &Vault, epoch: u64): u64 {
+    self.recorded_reward_growth(epoch)
+}
+
+#[test_only]
+public fun reward_postings_kept_for_testing(self: &Vault): u64 {
+    self.reward_history.postings.length()
+}
+
+/// Feeds one growth per epoch, from epoch one, and returns the largest one since each epoch.
+#[test_only]
+public fun largest_growths_for_testing(growths: vector<u64>): vector<u64> {
+    let mut history = RewardHistory {
+        from_epoch: 1,
+        checked_through_epoch: 0,
+        rates: vec_map::empty(),
+        postings: vector[],
+    };
+    growths.length().do!(|i| history.add_posting(i + 1, growths[i]));
+    let largest = vector::tabulate!(
+        growths.length(),
+        |i| history.largest_growth(i + 1).destroy_some(),
+    );
+    let RewardHistory { .. } = history;
+
+    largest
 }
 
 #[test_only]
@@ -1544,3 +1659,5 @@ use fun dynamic_object_field::exists_with_type as UID.has_dynamic_object_field_w
 use fun exchange_rate_at as SuiSystemState.exchange_rate_at;
 
 use fun rate_entry as Table.rate_entry;
+
+use fun usable_rate_entry as Table.usable_rate_entry;

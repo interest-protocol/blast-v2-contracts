@@ -65,13 +65,14 @@ mints 997.800439912 blastSUI. The vault holds 11,000 SUI against
 
 ## Authority
 
-FeeAdmin schedules three terms in one proposal:
+FeeAdmin schedules four terms in one proposal:
 
 | Term | Start | Allowed |
 | --- | --- | --- |
 | Flat fee | 20 basis points (0.2%) | 0 to 100 basis points |
 | Limit per epoch | 1,000 basis points (10%) | 1 to 2,500 basis points |
 | Reward multiplier | 10,500 basis points (1.05 times) | 10,000 to 20,000 basis points |
+| Reward lookback | 30 epochs | 7 to 90 epochs |
 
 Each proposal waits 48 hours, including replacements. CancelAdmin can cancel
 until application. Anyone can apply a ready proposal. The delay is fixed
@@ -89,8 +90,8 @@ from existing blast stake and from SUI backing funSUI. A flat fee cannot price
 that: it depends on the ratio of the two balances, not only on the yield.
 
 **Charge for the next posting.** Estimate it before pricing. Find the largest
-growth between two consecutive usable rates that any live pool posted in the
-last 30 epochs. Multiply it by the reward multiplier and by all stake that earns in
+growth between two consecutive usable rates that any listed pool posted within the
+reward lookback, initially 30 epochs. Multiply it by the reward multiplier and by all stake that earns in
 this epoch at live pools, across both ledgers, and round up. This gives P. The
 charge C makes the new shares cost what they would if P had already landed. With
 no other flows, if the actual posting R is at most P, the old cohort keeps at least
@@ -100,21 +101,34 @@ its waiting value:
 (A + D + R) × B / (B + M) ≥ A + R
 ```
 
-**Record the growth once per epoch.** It depends only on rates that are fixed for the
-epoch. `record_reward_growth` is public: a keeper calls it after each epoch change,
-and later calls in that epoch reuse the value. If nobody called it, the first instant
-deposit records it and pays the extra gas. No keeper can close the route by
-failing, or change the value by choosing when to call.
+**Record each epoch once.** The vault keeps the growth already recorded and the rate each
+pool ended on, so it never reads an epoch twice. `record_reward_growth` is public and takes
+the most epochs to add in one call. The first record of 30 epochs can take three calls
+of ten. After that a keeper adds one epoch a day, which reads one rate per pool. Fifteen
+pools at the longest lookback need 1,365 rates. One transaction may load 1,000 dynamic
+fields, so only batches make that lookback possible. Rates of a past epoch never change, so the
+batch size and the moment of a call cannot change the result.
 
-The growth comes from native rate tables, so it needs no vault history and covers epochs
-in which nobody touched the vault. The stake is read at the deposit, so the charge
+An instant deposit records up to ten missed epochs itself. If more are missing, it aborts
+until anyone records them, so its own reads stay bounded.
+
+The vault keeps only postings larger than every later one. Any other posting can never again
+be the largest of a lookback. The first kept posting in range is therefore the answer, for
+every lookback up to 90 epochs. A shorter lookback applies at once. A longer one also does if
+the record reaches back far enough. Otherwise the route stays shut until the record is
+made again from further back.
+
+The growth comes from native rate tables, so it covers epochs in which nobody touched the
+vault. A newly listed pool counts from the next recorded epoch. A removed pool's postings stay
+until they leave the lookback. The stake is read at the deposit, so the charge
 follows the current ratio of fun to blast backing. Donations, deposits and share supply
 cannot lower the growth. Taking the largest over pools and epochs
 keeps one quiet epoch or one validator's temporary commission from hiding the rewards.
-Without two usable rates at any live pool the route stays shut instead of assuming zero.
+Without two usable rates at any listed pool the route stays shut instead of assuming zero.
 
 The long window has a cost. After safe mode, several epochs of rewards post
-together and count as one growth. The charge then stays high for 30 epochs.
+together and count as one growth. The charge then stays high for the whole lookback.
+A shorter one ends that sooner, but also forgets a real peak sooner.
 The receipt route is unaffected.
 
 **Keep the flat fee on top.** P is an estimate. The fee b absorbs a posting that

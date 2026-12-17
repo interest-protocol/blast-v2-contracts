@@ -2438,13 +2438,14 @@ fun instant_mint_requires_reward_history() {
     fixture.end();
 }
 
-/// Safe mode writes no rates, so only a gap longer than the lookback leaves one usable entry.
+/// Safe mode writes no rates, so a gap longer than the lookback leaves one usable entry.
 #[test]
 #[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
 fun instant_mint_stays_shut_after_a_gap_longer_than_the_lookback() {
     let mut fixture = start_deep_vault();
-    constants::reward_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    constants::default_reward_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
     fixture.advance_epoch();
+    fixture.record_growth();
     fixture.instant(MIST_PER_SUI, 1);
     fixture.end();
 }
@@ -2452,8 +2453,9 @@ fun instant_mint_stays_shut_after_a_gap_longer_than_the_lookback() {
 #[test]
 fun instant_mint_counts_a_gap_inside_the_lookback_as_one_posting() {
     let mut fixture = start_deep_vault();
-    (constants::reward_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch_safe_mode());
+    (constants::default_reward_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch_safe_mode());
     fixture.advance_epoch();
+    fixture.record_growth();
     fixture.instant(MIST_PER_SUI, 1);
     fixture.end();
 }
@@ -2472,13 +2474,13 @@ fun instant_fee_replacement_restarts_the_wait_and_does_not_change_other_fees() {
     fixture.advance_epoch();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 1, 1_000, 10_500, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 1, 1_000, 10_500, 30, &clock);
         clock.set_for_testing(10);
-        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 100, 1_000, 10_500, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 100, 1_000, 10_500, 30, &clock);
         let proposals = event::events_by_type<DelayedScheduled<vault::BlastSuiInstantTermsKey, vault::BlastSuiInstantTerms>>();
         let (parent, _, value, delay, ready) = proposals[1].delayed_scheduled_fields();
         assert_eq!(parent, object::id(f.vault!()));
-        assert_eq!(value, vault::instant_terms_for_testing(100, 1_000, 10_500));
+        assert_eq!(value, vault::instant_terms_for_testing(100, 1_000, 10_500, 30));
         assert_eq!(delay, DELAY_MS);
         assert_eq!(ready, DELAY_MS + 10);
         clock.set_for_testing(ready);
@@ -2592,7 +2594,7 @@ fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
     fixture.advance_epoch();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 100, 1_000, 10_500, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 100, 1_000, 10_500, 30, &clock);
         clock.set_for_testing(DELAY_MS);
         f.vault!().apply_instant_terms(&f.version, &clock);
         clock.destroy_for_testing();
@@ -2626,7 +2628,7 @@ fun instant_fee_rejects_above_cap() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 101, 1_000, 10_500, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 101, 1_000, 10_500, 30, &clock);
         clock.destroy_for_testing();
     });
     fixture.end();
@@ -2638,7 +2640,7 @@ fun instant_fee_waits_the_full_delay() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 50, 1_000, 10_500, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 50, 1_000, 10_500, 30, &clock);
         clock.set_for_testing(DELAY_MS - 1);
         f.vault!().apply_instant_terms(&f.version, &clock);
         clock.destroy_for_testing();
@@ -2652,7 +2654,7 @@ fun instant_fee_can_be_cancelled_when_ready() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 50, 1_000, 10_500, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 50, 1_000, 10_500, 30, &clock);
         clock.set_for_testing(DELAY_MS);
         f.vault!().cancel_instant_terms(&f.version, &cancel_admin());
         f.vault!().apply_instant_terms(&f.version, &clock);
@@ -2668,7 +2670,7 @@ fun instant_terms_start_at_their_defaults() {
     fixture.next_tx!(OWNER, |f| {
         assert_eq!(
             f.vault!().applied_instant_terms_for_testing(),
-            vault::instant_terms_for_testing(20, 1_000, 10_500),
+            vault::instant_terms_for_testing(20, 1_000, 10_500, 30),
         );
     });
     fixture.end();
@@ -2677,8 +2679,8 @@ fun instant_terms_start_at_their_defaults() {
 #[test]
 fun instant_terms_accept_both_ends_of_every_range() {
     let mut fixture = start_vault();
-    fixture.set_instant_terms(0, 1, 10_000);
-    fixture.set_instant_terms(100, 2_500, 20_000);
+    fixture.set_all_instant_terms(0, 1, 10_000, 7);
+    fixture.set_all_instant_terms(100, 2_500, 20_000, 90);
     fixture.end();
 }
 
@@ -2711,6 +2713,91 @@ fun instant_terms_reject_a_multiplier_below_one() {
 fun instant_terms_reject_a_multiplier_above_two() {
     let mut fixture = start_vault();
     fixture.set_instant_terms(5, 1_000, 20_001);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantTerms, location = blast_sui::vault)]
+fun instant_terms_reject_a_lookback_below_a_week() {
+    let mut fixture = start_vault();
+    fixture.set_lookback(6);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantTerms, location = blast_sui::vault)]
+fun instant_terms_reject_a_lookback_above_ninety_epochs() {
+    let mut fixture = start_vault();
+    fixture.set_lookback(91);
+    fixture.end();
+}
+
+/// A shorter lookback forgets an older posting at once. The vault keeps the record, so returning
+/// to the longer one needs no new recording.
+#[test]
+fun the_lookback_can_shrink_and_grow_back_over_the_kept_history() {
+    let mut fixture = start_rewarded_vault();
+    10u64.do!(|_| fixture.advance_epoch());
+    fixture.record_growth();
+    let (_, _, _, _, charge, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+    assert!(charge > 0);
+
+    fixture.set_lookback(7);
+    let (_, _, _, _, charge, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+    assert_eq!(charge, 0);
+
+    fixture.set_lookback(30);
+    let (_, _, _, _, charge, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+    assert!(charge > 0);
+    fixture.end();
+}
+
+/// A lookback that reaches past the recorded history restarts the recording further back.
+/// Batches then complete it and bring an older posting into the estimate.
+#[test]
+fun a_lookback_beyond_the_history_is_recorded_again_in_batches() {
+    let mut fixture = start_rewarded_vault();
+    40u64.do!(|_| fixture.advance_epoch());
+    let (epoch, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert_eq!(growth, 0);
+
+    fixture.set_lookback(60);
+    let (mut reached, mut growth) =
+        fixture.record_growth_up_to(10)[0].reward_growth_recorded_fields();
+    assert!(reached < epoch);
+    loop {
+        let recorded = fixture.record_growth_up_to(10);
+        if (recorded.is_empty()) break;
+        (reached, growth) = recorded[0].reward_growth_recorded_fields();
+    };
+    assert_eq!(reached, epoch);
+    assert!(growth > 0);
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
+fun a_lookback_beyond_the_history_shuts_the_route_until_recorded() {
+    let mut fixture = start_rewarded_vault();
+    40u64.do!(|_| fixture.advance_epoch());
+    fixture.record_growth();
+    fixture.set_lookback(60);
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+/// After 100 recorded epochs the vault serves the longest lookback without a new pass.
+#[test]
+fun the_kept_history_serves_the_longest_lookback() {
+    let mut fixture = start_rewarded_vault();
+    10u64.do!(|_| {
+        10u64.do!(|_| fixture.advance_epoch());
+        fixture.record_growth();
+    });
+    fixture.set_lookback(90);
+    assert!(fixture.record_growth().is_empty());
+    fixture.instant(MIST_PER_SUI, 1);
     fixture.end();
 }
 
@@ -2794,7 +2881,7 @@ fun reward_growth_forgets_a_posting_after_the_lookback() {
     let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
 
     // The last posting landed at this epoch, so it stays through the next 29.
-    (constants::reward_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch());
+    (constants::default_reward_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch());
     let (_, last) = fixture.record_growth()[0].reward_growth_recorded_fields();
     assert!(last > 0 && last <= growth);
 
@@ -2804,12 +2891,123 @@ fun reward_growth_forgets_a_posting_after_the_lookback() {
     fixture.end();
 }
 
+/// Batches of any size end at the same value as one call, and each resumes after the last.
 #[test]
-#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
-fun reward_growth_is_not_recorded_in_safe_mode() {
-    let mut fixture = start_deep_vault();
-    fixture.advance_epoch_safe_mode();
+fun reward_growth_recorded_in_batches_matches_one_call() {
+    let mut fixture = start_rewarded_vault();
+    (constants::default_reward_lookback_epochs!() - 3).do!(|_| fixture.advance_epoch());
+    let mut batches = 0u64;
+    let (mut reached, mut growth) = (0u64, 0u64);
+    loop {
+        let recorded = fixture.record_growth_up_to(7);
+        if (recorded.is_empty()) break;
+        let (through, largest) = recorded[0].reward_growth_recorded_fields();
+        assert!(reached == 0 || through - reached <= 7);
+        (reached, growth) = (through, largest);
+        batches = batches + 1;
+    };
+    // Thirty epochs take five calls of seven.
+    assert_eq!(batches, 5);
+    assert_eq!(growth, fixture.largest_native_growth());
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+/// For random runs of postings, the kept ones give the same maximum as all of them, for every
+/// lookback. Small values make ties common.
+#[test]
+fun kept_postings_hold_the_largest_of_every_lookback() {
+    let mut seed = 3;
+    40u64.do!(|length| {
+        let growths = vector::tabulate!(length, |_| {
+            seed = next_random(seed);
+            (seed >> 32) % 16
+        });
+        let largest = vault::largest_growths_for_testing(growths);
+        length.do!(|start| {
+            let mut expected = 0;
+            (length - start).do!(|i| expected = growths[start + i].max(expected));
+            assert_eq!(largest[start], expected);
+        });
+    });
+}
+
+/// Steady or rising rewards need one kept posting. Falling ones need them all.
+#[test]
+fun kept_postings_stay_few() {
+    let mut fixture = start_rewarded_vault();
     fixture.record_growth();
+    20u64.do!(|_| {
+        fixture.advance_epoch();
+        fixture.record_growth_up_to(1);
+    });
+    // The last rewarded posting and the latest empty one.
+    fixture.next_tx!(USER, |f| assert!(f.vault!().reward_postings_kept_for_testing() <= 4));
+    fixture.end();
+}
+
+/// The largest argument records only up to this epoch.
+#[test]
+fun a_batch_larger_than_the_history_stops_at_this_epoch() {
+    let mut fixture = start_rewarded_vault();
+    let recorded = fixture.record_growth_up_to(std::u64::max_value!());
+    let (through, growth) = recorded[0].reward_growth_recorded_fields();
+    fixture.next_tx!(USER, |f| assert_eq!(through, f.ctx!().epoch()));
+    assert_eq!(growth, fixture.largest_native_growth());
+    assert!(fixture.record_growth_up_to(std::u64::max_value!()).is_empty());
+    fixture.end();
+}
+
+#[test]
+fun an_empty_batch_records_nothing() {
+    let mut fixture = start_rewarded_vault();
+    assert!(fixture.record_growth_up_to(0).is_empty());
+    assert_eq!(fixture.record_growth().length(), 1);
+    fixture.end();
+}
+
+/// Ten missed epochs are within what one deposit reads by itself.
+#[test]
+fun an_instant_deposit_catches_up_ten_epochs() {
+    let mut fixture = start_rewarded_vault();
+    fixture.record_growth();
+    constants::instant_catch_up_epochs!().do!(|_| fixture.advance_epoch());
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
+fun an_instant_deposit_refuses_to_catch_up_eleven_epochs() {
+    let mut fixture = start_rewarded_vault();
+    fixture.record_growth();
+    (constants::instant_catch_up_epochs!() + 1).do!(|_| fixture.advance_epoch());
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+/// After a pause longer than the lookback, recording restarts from the native tables. Rewards of
+/// the skipped epochs are not added to the first recorded posting.
+#[test]
+fun reward_growth_restarts_after_a_pause_longer_than_the_lookback() {
+    let mut fixture = start_rewarded_vault();
+    fixture.record_growth();
+    3u64.do!(|_| fixture.advance_epoch_with_rewards(EPOCH_REWARD));
+    constants::default_reward_lookback_epochs!().do!(|_| fixture.advance_epoch());
+    let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert_eq!(growth, 0);
+    fixture.end();
+}
+
+/// Safe mode writes no entry, so the epoch is recorded as empty and the keeper call still works.
+#[test]
+fun reward_growth_can_be_recorded_in_safe_mode() {
+    let mut fixture = start_rewarded_vault();
+    let (epoch, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    fixture.advance_epoch_safe_mode();
+    let (next_epoch, next_growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert_eq!(next_epoch, epoch + 1);
+    assert_eq!(next_growth, growth);
     fixture.end();
 }
 
@@ -4272,35 +4470,91 @@ fun mint_fun(self: &mut VaultFixture, amount: u64): events::VaultCustody {
     custody
 }
 
-/// Schedules and applies new instant terms after their delay.
+/// Applies new terms with the default lookback.
 fun set_instant_terms(
     self: &mut VaultFixture,
     fee_bps: u64,
     epoch_limit_bps: u64,
     reward_multiplier_bps: u64,
 ) {
+    let lookback = constants::default_reward_lookback_epochs!();
+    self.set_all_instant_terms(fee_bps, epoch_limit_bps, reward_multiplier_bps, lookback);
+}
+
+/// Applies the default terms with another lookback.
+fun set_lookback(self: &mut VaultFixture, reward_lookback_epochs: u64) {
+    self.set_all_instant_terms(20, 1_000, 10_500, reward_lookback_epochs);
+}
+
+/// Schedules and applies new instant terms after their delay.
+fun set_all_instant_terms(
+    self: &mut VaultFixture,
+    fee_bps: u64,
+    epoch_limit_bps: u64,
+    reward_multiplier_bps: u64,
+    reward_lookback_epochs: u64,
+) {
     self.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
         f.vault!().schedule_instant_terms(
-            &f.version, &fee_admin(), fee_bps, epoch_limit_bps, reward_multiplier_bps, &clock,
+            &f.version,
+            &fee_admin(),
+            fee_bps,
+            epoch_limit_bps,
+            reward_multiplier_bps,
+            reward_lookback_epochs,
+            &clock,
         );
         clock.set_for_testing(DELAY_MS);
         f.vault!().apply_instant_terms(&f.version, &clock);
         clock.destroy_for_testing();
         assert_eq!(
             f.vault!().applied_instant_terms_for_testing(),
-            vault::instant_terms_for_testing(fee_bps, epoch_limit_bps, reward_multiplier_bps),
+            vault::instant_terms_for_testing(
+                fee_bps,
+                epoch_limit_bps,
+                reward_multiplier_bps,
+                reward_lookback_epochs,
+            ),
         );
     });
 }
 
-/// USER makes the keeper's call. Returns the growth it recorded, if any.
+/// USER records every epoch still missing. Returns the event, if anything was recorded.
 fun record_growth(self: &mut VaultFixture): vector<events::RewardGrowthRecorded> {
+    self.record_growth_up_to(constants::default_reward_lookback_epochs!())
+}
+
+/// USER makes the keeper's call for at most `max_epochs` epochs.
+fun record_growth_up_to(
+    self: &mut VaultFixture,
+    max_epochs: u64,
+): vector<events::RewardGrowthRecorded> {
     self.next_tx!(USER, |f| {
-        f.vault!().record_reward_growth(&f.version, f.system!(), f.ctx!());
+        f.vault!().record_reward_growth(&f.version, f.system!(), max_epochs, f.ctx!());
     });
 
     events::collect()
+}
+
+/// The largest growth between neighbouring native entries of the lookback, read directly. The
+/// genesis entry is empty, so it is no base.
+fun largest_native_growth(self: &mut VaultFixture): u64 {
+    let pool_id = self.pool_id();
+    let mut largest: u64 = 0;
+    self.next_tx!(USER, |f| {
+        let epoch = f.ctx!().epoch();
+        let rates = f.system!().pool_exchange_rates(&pool_id);
+        constants::default_reward_lookback_epochs!().min(epoch).do!(|age| {
+            let (later, earlier) = (&rates[epoch - age], &rates[epoch - age - 1]);
+            if (earlier.sui_amount() > 0) largest = largest.max(math::reward_growth_up(
+                earlier.sui_amount(), earlier.pool_token_amount(),
+                later.sui_amount(), later.pool_token_amount(),
+            ));
+        });
+    });
+
+    largest
 }
 
 /// OWNER deposits directly while USER keeps any earlier receipt shares.

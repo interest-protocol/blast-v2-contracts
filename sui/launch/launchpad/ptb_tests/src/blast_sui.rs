@@ -273,12 +273,40 @@ impl BlastSui {
         h.execute(b.finish())
     }
 
-    /// The keeper's call after an epoch change: sync and record the reward growth.
-    pub fn record_reward_growth(&self, h: &mut Harness) -> Result<Outcome> {
+    /// The keeper's call: record the reward growth of up to `max_epochs` more epochs.
+    pub fn record_reward_growth(&self, h: &mut Harness, max_epochs: u64) -> Result<Outcome> {
         let mut b = ProgrammableTransactionBuilder::new();
         let (vault, version, system) = self.inputs(h, &mut b)?;
-        call(&mut b, self.package, "vault", "record_reward_growth", vec![], vec![vault, version, system]);
+        let max_epochs = b.pure(max_epochs)?;
+        call(
+            &mut b, self.package, "vault", "record_reward_growth", vec![],
+            vec![vault, version, system, max_epochs],
+        );
         h.execute(b.finish())
+    }
+
+    /// Schedules the default instant terms with another lookback and applies them after 48 hours.
+    pub fn set_reward_lookback(&self, h: &mut Harness, epochs: u64) -> Result<()> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let witness = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("FeeAdmin")?)?;
+        let vault = b.obj(h.shared(self.vault, true))?;
+        let version = b.obj(h.shared(self.version, false))?;
+        let mut args = vec![vault, version, witness];
+        for term in [20u64, 1_000, 10_500, epochs] {
+            args.push(b.pure(term)?);
+        }
+        args.push(b.obj(h.shared(SUI_CLOCK_OBJECT_ID, false))?);
+        call(&mut b, self.package, "vault", "schedule_instant_terms", vec![], args);
+        h.execute(b.finish())?.assert_success();
+
+        h.sim.advance_clock(std::time::Duration::from_secs(48 * 60 * 60));
+        let mut b = ProgrammableTransactionBuilder::new();
+        let vault = b.obj(h.shared(self.vault, true))?;
+        let version = b.obj(h.shared(self.version, false))?;
+        let clock = b.obj(h.shared(SUI_CLOCK_OBJECT_ID, false))?;
+        call(&mut b, self.package, "vault", "apply_instant_terms", vec![], vec![vault, version, clock]);
+        h.execute(b.finish())?.assert_success();
+        Ok(())
     }
 
     pub fn retire_departed(&self, h: &mut Harness, pool: ObjectID) -> Result<Outcome> {

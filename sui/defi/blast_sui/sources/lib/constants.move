@@ -85,8 +85,18 @@ macro public(package) fun default_reward_multiplier_bps(): u64 { 10_500 }
 /// Hard ceiling for the reward multiplier. Its floor is one, so it never lowers the estimate.
 macro public(package) fun max_reward_multiplier_bps(): u64 { 20_000 }
 
-/// Epochs of posted rewards behind the instant route's estimate of the next posting.
-macro public(package) fun reward_lookback_epochs(): u64 { 30 }
+/// Initial epochs of posted rewards behind the instant route's estimate of the next posting.
+macro public(package) fun default_reward_lookback_epochs(): u64 { 30 }
+
+/// Shortest reward lookback: one week keeps a few quiet epochs from hiding the rewards.
+macro public(package) fun min_reward_lookback_epochs(): u64 { 7 }
+
+/// Longest reward lookback, and how many epochs of recorded postings the vault keeps.
+macro public(package) fun max_reward_lookback_epochs(): u64 { 90 }
+
+/// Unrecorded epochs one instant deposit records by itself. This bounds its dynamic reads at
+/// eleven rates per listed pool.
+macro public(package) fun instant_catch_up_epochs(): u64 { 10 }
 
 /// Fixed-point one for reward growth.
 macro public(package) fun reward_growth_scale(): u64 { 1_000_000_000_000_000_000 }

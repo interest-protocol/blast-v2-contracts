@@ -181,18 +181,19 @@ public struct FunYieldSwept has copy, drop {
     custody: VaultCustody,
 }
 
-/// Full custody after a sync, growth record, admission, removal or partial withdrawal from a
-/// departed pool. Only `sync` and `record_reward_growth` refresh all pools. The others leave the remaining pools at their cached rates.
+/// Full custody after a sync, admission, removal or partial withdrawal from a departed pool.
+/// Only `sync` refreshes all pools. The others leave the remaining pools at their cached rates.
 public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }
 
-/// Emitted once per epoch, when the instant route's estimate of reward growth is recorded.
+/// Emitted when one or more epochs of reward growth are recorded for the instant route.
 ///
-/// `growth` is the largest one-posting growth of a live pool's rate within the lookback, as a
-/// fraction of 10^18, before the reward multiplier.
+/// The history is complete once `checked_through_epoch` is the current epoch. `growth` is the
+/// largest one-posting growth recorded within the lookback so far, as a fraction of 10^18,
+/// before the reward multiplier.
 public struct RewardGrowthRecorded has copy, drop {
-    epoch: u64,
+    checked_through_epoch: u64,
     growth: u64,
 }
 
@@ -436,14 +437,14 @@ public(package) fun fun_yield_swept(
     });
 }
 
-/// Emits custody after a sync, growth record, admission, removal or departed withdrawal.
+/// Emits custody after a sync, admission, removal or departed withdrawal. Only sync refreshes.
 public(package) fun vault_synced(custody: VaultCustody) {
     blast_sui::blast_events::emit_event(VaultSynced { custody });
 }
 
-/// Emits the reward growth recorded for `epoch`.
-public(package) fun reward_growth_recorded(epoch: u64, growth: u64) {
-    blast_sui::blast_events::emit_event(RewardGrowthRecorded { epoch, growth });
+/// Emits how far the reward history reaches and its largest growth.
+public(package) fun reward_growth_recorded(checked_through_epoch: u64, growth: u64) {
+    blast_sui::blast_events::emit_event(RewardGrowthRecorded { checked_through_epoch, growth });
 }
 
 /// Emits custody after a pool left the vault and its native positions were unwound.
@@ -691,7 +692,7 @@ public fun vault_synced_custody(self: &VaultSynced): VaultCustody {
 
 #[test_only]
 public fun reward_growth_recorded_fields(self: &RewardGrowthRecorded): (u64, u64) {
-    (self.epoch, self.growth)
+    (self.checked_through_epoch, self.growth)
 }
 
 #[test_only]

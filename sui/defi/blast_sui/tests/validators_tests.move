@@ -981,6 +981,137 @@ fun stake_of_a_live_pool_cannot_be_withdrawn_by_anyone() {
     fixture.end();
 }
 
+/// Pools with commissions from 0 to 90% post different growth. Over random rewards, missed
+/// epochs and batch sizes, the record always equals a full read of the native tables.
+#[test]
+fun random_batches_match_a_full_read_of_every_pool() {
+    let mut fixture = start_with_commission(vector[9_000, 0, 5_000]);
+    let mut seed = 7;
+    60u64.do!(|_| {
+        seed = next_random(seed);
+        match ((seed >> 32) % 8) {
+            0 => fixture.advance_epoch(),
+            1 => fixture.advance_epoch_safe_mode(),
+            reward => fixture.advance_epoch_with_rewards(reward * 3),
+        };
+        seed = next_random(seed);
+        // Sometimes the keeper misses an epoch, and it catches up in batches of one to four.
+        let keeper_calls = (seed >> 32) % 3 != 0;
+        if (keeper_calls) {
+            let batch = 1 + (seed >> 40) % 4;
+            while (!fixture.record(batch).is_empty()) {};
+        };
+        if (keeper_calls) fixture.assert_growth_matches_native();
+    });
+    while (!fixture.record(1).is_empty()) {};
+    fixture.assert_growth_matches_native();
+    fixture.end();
+}
+
+/// At every allowed lookback, the kept postings give what a full read would.
+#[test]
+fun every_lookback_matches_a_full_read_of_every_pool() {
+    let mut fixture = start_with_commission(vector[2_000, 0]);
+    fixture.record(30);
+    let mut seed = 11;
+    95u64.do!(|_| {
+        seed = next_random(seed);
+        fixture.advance_epoch_with_rewards((seed >> 32) % 40);
+        fixture.record(1);
+    });
+    // The record began at epoch one, so it already covers the longest lookback.
+    vector[7, 8, 13, 29, 30, 31, 60, 89, 90].do!(|lookback| {
+        fixture.set_lookback(lookback);
+        assert!(fixture.record(90).is_empty());
+        fixture.assert_growth_over_matches_native(lookback);
+    });
+    fixture.end();
+}
+
+/// The cap of fifteen pools, ten epochs a call. Daily calls then add one epoch each.
+#[test]
+fun fifteen_pools_record_in_three_batches_and_then_daily() {
+    let max = constants::max_validators!();
+    let mut fixture = start(max, max);
+    35u64.do!(|i| fixture.advance_epoch_with_rewards(i % 7));
+    3u64.do!(|_| assert_eq!(fixture.record(10).length(), 1));
+    assert!(fixture.record(10).is_empty());
+    fixture.assert_growth_matches_native();
+
+    3u64.do!(|i| {
+        fixture.advance_epoch_with_rewards(20 + i);
+        assert_eq!(fixture.record(1).length(), 1);
+        fixture.assert_growth_matches_native();
+    });
+    fixture.end();
+}
+
+/// A pool listed later joins from the next recorded epoch, with the entry before it as its base.
+#[test]
+fun a_newly_listed_pool_counts_from_the_next_epoch() {
+    let mut fixture = start_listing_with_commission(vector[10_000, 0], 1);
+    fixture.advance_epoch_with_rewards(20);
+    fixture.record(30);
+    // The only listed pool gives all its rewards to its validator.
+    assert_eq!(fixture.recorded_growth(), 0);
+
+    let added = fixture.pool_of(1);
+    fixture.admit(added);
+    assert!(fixture.record(30).is_empty());
+    assert_eq!(fixture.recorded_growth(), 0);
+
+    fixture.advance_epoch_with_rewards(20);
+    fixture.record(1);
+    assert!(fixture.recorded_growth() > 0);
+    fixture.end();
+}
+
+/// Removing the best pool never lowers the charge before its postings leave the lookback.
+#[test]
+fun a_removed_pool_keeps_its_recorded_postings() {
+    let mut fixture = start_with_commission(vector[10_000, 0]);
+    fixture.advance_epoch_with_rewards(20);
+    fixture.record(30);
+    let growth = fixture.recorded_growth();
+    assert!(growth > 0);
+
+    let best = fixture.pools()[1];
+    fixture.remove(best);
+    fixture.advance_epoch_with_rewards(20);
+    fixture.record(1);
+    assert_eq!(fixture.recorded_growth(), growth);
+    fixture.end();
+}
+
+/// A listed pool with no usable rate yet adds nothing and has no base for its next posting.
+#[test]
+fun a_pool_without_a_rate_does_not_stop_the_record() {
+    let mut fixture = start_with_pending_rate_gap();
+    while (!fixture.record(30).is_empty()) {};
+    fixture.assert_growth_matches_native();
+    3u64.do!(|_| {
+        fixture.advance_epoch_with_rewards(20);
+        assert_eq!(fixture.record(1).length(), 1);
+        fixture.assert_growth_matches_native();
+    });
+    fixture.end();
+}
+
+/// A departed pool writes no more entries. It must not stop the record of the others.
+#[test]
+fun a_departed_pool_does_not_stop_the_record() {
+    let mut fixture = start(5, 3);
+    fixture.advance_epoch_with_rewards(20);
+    fixture.record(30);
+    fixture.depart(2);
+    3u64.do!(|_| {
+        fixture.advance_epoch_with_rewards(20);
+        assert_eq!(fixture.record(1).length(), 1);
+        assert!(fixture.recorded_growth() > 0);
+    });
+    fixture.end();
+}
+
 #[test]
 #[expected_failure(
     abort_code = blast_admin::errors::EVersionMismatch,
@@ -2125,6 +2256,12 @@ fun start_with_stuck_departure(): (Fixture, ID) {
 /// Every validator listed, each charging its given commission in basis points.
 fun start_with_commission(commissions: vector<u64>): Fixture {
     let members = commissions.length();
+
+    start_listing_with_commission(commissions, members)
+}
+
+/// The first `members` validators listed, each charging its given commission in basis points.
+fun start_listing_with_commission(commissions: vector<u64>, members: u64): Fixture {
     let builders = commissions.map!(|commission| {
         validator_builder::new().initial_stake(100).commission_rate(commission)
     });
@@ -2319,6 +2456,71 @@ fun advance_epoch_safe_mode(self: &mut Fixture) {
     self.runner.advance_epoch_safe_mode();
 }
 
+/// USER makes the keeper's call for at most `max_epochs` epochs.
+fun record(self: &mut Fixture, max_epochs: u64): vector<events::RewardGrowthRecorded> {
+    self.next_tx!(USER, |f| {
+        f.vault!().record_reward_growth(&f.version, f.system!(), max_epochs, f.ctx!());
+    });
+
+    events::collect()
+}
+
+/// The growth an instant deposit would use in this epoch.
+fun recorded_growth(self: &mut Fixture): u64 {
+    let growth;
+    self.next_tx!(USER, |f| {
+        let epoch = f.ctx!().epoch();
+        growth = f.vault!().recorded_reward_growth_for_testing(epoch);
+    });
+
+    growth
+}
+
+fun assert_growth_matches_native(self: &mut Fixture) {
+    self.assert_growth_over_matches_native(constants::default_reward_lookback_epochs!());
+}
+
+/// Recomputes the largest posting from every entry of every listed pool, from epoch zero, so a
+/// safe-mode gap before the lookback is measured from the entry before the gap.
+fun assert_growth_over_matches_native(self: &mut Fixture, lookback: u64) {
+    let pools = self.pools();
+    let mut largest: u64 = 0;
+    self.next_tx!(USER, |f| {
+        let now = f.ctx!().epoch();
+        pools.do!(|pool_id| {
+            let rates = f.system!().pool_exchange_rates(&pool_id);
+            let mut earlier = option::none<u64>();
+            now.do_eq!(|epoch| {
+                if (rates.contains(epoch) && rates[epoch].sui_amount() > 0) {
+                    earlier.do!(|base| if (epoch + lookback > now) {
+                        largest = largest.max(math::reward_growth_up(
+                            rates[base].sui_amount(),
+                            rates[base].pool_token_amount(),
+                            rates[epoch].sui_amount(),
+                            rates[epoch].pool_token_amount(),
+                        ));
+                    });
+                    earlier = option::some(epoch);
+                };
+            });
+        });
+    });
+    assert_eq!(self.recorded_growth(), largest);
+}
+
+/// Applies the default instant terms with another lookback.
+fun set_lookback(self: &mut Fixture, reward_lookback_epochs: u64) {
+    self.next_tx!(OWNER, |f| {
+        let mut clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_terms(
+            &f.version, &fee_admin(), 20, 1_000, 10_500, reward_lookback_epochs, &clock,
+        );
+        clock.set_for_testing(DELAY_MS);
+        f.vault!().apply_instant_terms(&f.version, &clock);
+        clock.destroy_for_testing();
+    });
+}
+
 fun set_validator_delay(self: &mut Fixture, delay_ms: u64) {
     self.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
@@ -2341,6 +2543,10 @@ fun unpause(self: &mut Fixture) {
 }
 
 fun validator_admin(): AdminWitness<ValidatorAdmin> {
+    blast_acl::witness_for_testing()
+}
+
+fun fee_admin(): AdminWitness<FeeAdmin> {
     blast_acl::witness_for_testing()
 }
 
@@ -2548,7 +2754,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::{Self as blast_coin, BLAST_SUI},
-    blast_sui_domain::{CancelAdmin, ValidatorAdmin},
+    blast_sui_domain::{CancelAdmin, FeeAdmin, ValidatorAdmin},
     blast_sui_package::{Self, BLAST_SUI_PACKAGE},
     constants,
     deposit_receipt::BlastSuiDepositReceipt,

@@ -26,7 +26,7 @@ Registry.
 
 | Object | Kind | Notes |
 | --- | --- | --- |
-| `blast_sui::vault::Vault` | shared singleton | holds both treasury caps (as dynamic object fields keyed `blast_sui::vault::TreasuryKey<CoinType>`), both coins' metadata caps and the receipt's display cap (keyed `blast_sui::vault::CapabilityKey<Capability>`), the delayed `validators` list, each listed pool's cached exchange rate (`pool_rates`), the fun and blast custody ledgers, `blast_reserve`, and the separately delayed `redeem_fee` and `instant_terms`, and the last recorded `reward_growth`. Only one can exist: `blast_sui::vault::create` consumes both treasury caps. No call releases any capability. `blast_sui::vault::unpause`, `blast_sui::vault::update_coin_metadata` and `blast_sui::vault::update_receipt_display` borrow it read-only. |
+| `blast_sui::vault::Vault` | shared singleton | holds both treasury caps (as dynamic object fields keyed `blast_sui::vault::TreasuryKey<CoinType>`), both coins' metadata caps and the receipt's display cap (keyed `blast_sui::vault::CapabilityKey<Capability>`), the delayed `validators` list, each listed pool's cached exchange rate (`pool_rates`), the fun and blast custody ledgers, `blast_reserve`, and the separately delayed `redeem_fee` and `instant_terms`, and the recorded `reward_history`. Only one can exist: `blast_sui::vault::create` consumes both treasury caps. No call releases any capability. `blast_sui::vault::unpause`, `blast_sui::vault::update_coin_metadata` and `blast_sui::vault::update_receipt_display` borrow it read-only. |
 | `package_version::PackageVersion<BLAST_SUI_PACKAGE>` | shared singleton | holds the active package version and four deposit pause bits. Every vault call checks the compiled version first. |
 | `deposit_receipt::BlastSuiDepositReceipt` | owned, `key` only | a pending blastSUI deposit: `vault_id` and the native `StakedSui`. It cannot be transferred, wrapped, or deleted except by this package's calls. |
 | `blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>` | shared | seals the package `Publisher` and `UpgradeCap`, and holds the delayed upgrade slot |
@@ -253,8 +253,9 @@ Instant deposits in one epoch, from all accounts together, are limited to a shar
 (`instant_terms.epoch_limit_bps`, initially 1,000 BPS or 10%) of the blast assets that were
 there without them. A larger deposit aborts with `EInstantDepositLimitExceeded` until the next
 epoch. At 10% the route therefore needs at least 10 SUI of blast backing. It also needs
-two usable rates of one live pool within the last 30 epochs, or it aborts with
-`EMissingRewardHistory`. Offer the free receipt route in both cases.
+a complete record of the reward growth over `instant_terms.reward_lookback_epochs` (initially
+30), with two usable rates of one listed pool. It adds up to ten missing epochs itself. If more
+are missing it aborts with `EMissingRewardHistory`. Offer the free receipt route in both cases.
 
 A quote that rounds down to zero shares aborts with `EZeroBlastShares`.
 A positive output after both charges and rounding below `min_blast_out` aborts with
@@ -266,15 +267,18 @@ posting. The posting charge pays earlier holders for it in advance, from an
 estimate. The flat fee covers a posting somewhat above the estimate. A posting
 far above it still dilutes earlier holders by a small, bounded amount.
 
-#### Record the reward growth (anyone, once per epoch)
+#### Record the reward growth (anyone, after each epoch change)
 
-1. `blast_sui::vault::record_reward_growth` with the vault, version and system
-   state. It syncs the vault, then stores the largest growth in one posting of any live
-   pool's rate over the last 30 epochs. Emits `RewardGrowthRecorded` on the first call of an
-   epoch and `VaultSynced` on every call.
-2. A keeper calls it after each epoch change. It needs the same rates as a claim, so it
-   aborts with code 13 in safe mode. If nobody called it, the first instant deposit
-   of the epoch records the same value and pays the extra gas.
+1. `blast_sui::vault::record_reward_growth` with the vault, version, system state and
+   `max_epochs`. It adds the next `max_epochs` epochs that are not recorded yet: for each, the
+   largest growth in one posting of any listed pool's rate. Every call continues where the last
+   one stopped. Record the first 30 epochs with, for example, three calls of 10.
+2. A keeper then calls it after each epoch change. That reads one rate per listed pool. It does
+   not sync the vault and also works in safe mode.
+3. Each call that adds an epoch emits `RewardGrowthRecorded`. The record is complete once
+   `checked_through_epoch` is the current epoch. A call with nothing to add changes nothing and
+   emits nothing. If a lookback is applied that reaches back before the record, the next call
+   starts the record again from there.
 
 #### Cancel a deposit (receipt owner)
 
@@ -353,8 +357,8 @@ far above it still dilutes earlier holders by a small, bounded amount.
 #### Change the instant terms (Blast admin, `FeeAdmin`)
 
 1. Call `blast_sui::vault::schedule_instant_terms` with the vault, version,
-   role witness, `fee_bps`, `epoch_limit_bps`, `reward_multiplier_bps` and Clock. One
-   proposal sets all three, so repeat the current value of a term that should stay. A
+   role witness, `fee_bps`, `epoch_limit_bps`, `reward_multiplier_bps`,
+   `reward_lookback_epochs` and Clock. One proposal sets all four, so repeat the current value of a term that should stay. A
    replacement restarts the fixed 48-hour wait.
 2. Anyone can call `blast_sui::vault::apply_instant_terms` with the vault,
    version and Clock once ready. Before application, `CancelAdmin` can call
@@ -365,6 +369,7 @@ far above it still dilutes earlier holders by a small, bounded amount.
 | `fee_bps` | 20 | 0 to 100 |
 | `epoch_limit_bps` | 1,000 | 1 to 2,500 |
 | `reward_multiplier_bps` | 10,500 (1.05 times) | 10,000 to 20,000 |
+| `reward_lookback_epochs` | 30 | 7 to 90 |
 
 The shared delayed events carry `blast_sui::vault::BlastSuiInstantTermsKey`, the
 `BlastSuiInstantTerms` value and the vault ID. These changes leave all pause bits intact. To stop the
@@ -477,8 +482,8 @@ blastSUI). BPS are out of 10,000.
   postings accrue to all shares, including those just minted.
 - **Posting estimate `P`**. Take all stake now earning at live pools, in fun and
   blast custody together, because fun yield reaches blastSUI. Multiply it by the
-  recorded `reward_growth` (a fraction of 10^18, the largest growth between two
-  consecutive usable rates that any live pool posted in the last 30 epochs) and by
+  largest recorded growth (a fraction of 10^18, between two consecutive usable rates of
+  any listed pool within the last `reward_lookback_epochs` epochs) and by
   `reward_multiplier_bps / 10,000`, rounded up. Donations and share supply do not change it.
   Dev-inspect the mint and read `posting_charge_sui` instead of rebuilding it.
 - **Instant example**. `A_b` = 10,000 SUI, `B` = 10,000 blastSUI, 355,000 SUI of fun
@@ -532,8 +537,10 @@ The vault has no public getters; read object content over RPC, or use events.
   delay), `pool_rates`, `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
   `active_stake`, `active_sui`), `blast_reserve`, `redeem_fee` and `instant_terms` (each
-  with `value`, `delay_ms` and any pending change), and `reward_growth` (`epoch` and `growth`, or
-  empty before the first record).
+  with `value`, `delay_ms` and any pending change), and `reward_history` (`from_epoch`,
+  `checked_through_epoch`, `rates`, the latest usable rate of each pool, and `postings`, each
+  with `epoch` and `growth`). `postings` holds only those larger than every later one, so the
+  first with `epoch` in the lookback is the largest.
 - Each entry in `pool_rates` stores `sui`, `pool_tokens` and `departed`.
   `epoch` identifies the applied rate. `checked_through_epoch` records how far
   the vault has checked for a newer rate, including epochs with no usable entry.
@@ -589,8 +596,8 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
 | `blast_sui::events::PoolUnwound` | `retire_departed_validator` or removal of an admitted pool by `remove_validator` | `pool_id`, `custody` after it left |
-| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, once per epoch | `epoch`, `growth` |
-| `blast_sui::events::VaultSynced` | `sync` and `record_reward_growth` (after refresh), `remove_validator`, `apply_validator` and `withdraw_departed_stake` (without refresh) | `custody` |
+| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, when it adds epochs | `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
+| `blast_sui::events::VaultSynced` | `sync` (after refresh), `remove_validator`, `apply_validator` and `withdraw_departed_stake` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 
 Events for the redemption fee, the instant terms, the validator list, pauses and upgrades come from `blast_admin`
@@ -619,7 +626,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | refresh, funSUI mint or redeem, pool retirement or removal | fun custody fell below supply; `blast_sui::vault::top_up_fun_reserve` restores it, and with active stake must exceed the gap by more than `fun_exit_low_water_mist` (901 MIST over the gap) |
-| 13 | `EStaleExchangeRate` | claim, instant mint, record reward growth, create, apply validator, redeem blastSUI | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
+| 13 | `EStaleExchangeRate` | claim, instant mint, create, apply validator, redeem blastSUI | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request, instant mint | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |
 | 16 | `EWrongReceiptVault` | claim | the receipt belongs to another vault |
@@ -633,7 +640,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 24 | `EEmptyMetadataField` | update coin metadata, update receipt display | pass a non-empty name and description |
 | 25 | `EInvalidMetadataUrl` | update coin metadata, update receipt display | pass an `https://` or `http://` URL in printable ASCII without spaces |
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
-| 27 | `EMissingRewardHistory` | instant mint, record reward growth | wait until a live pool has two usable rates or use the receipt route |
+| 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. If no listed pool has two usable rates yet, wait or use the receipt route |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared
