@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "network": "sui:mainnet",
+  "chainId": "35834a8a",
+  "environment": "mainnet",
+  "timestampUtc": "2026-12-17T12:54:03.768Z",
+  "repository": {
+    "url": "https://github.com/interest-protocol/blast-v2-contracts",
+    "commit": "94f8efbe0ffec5caa4c0f1142dfa363e4cb94d26",
+    "dirty": false
+  },
+  "sourceCommit": "94f8efbe0ffec5caa4c0f1142dfa363e4cb94d26",
+  "sourceDirtyAtPublication": false,
+  "toolchain": "sui 1.77.2",
+  "deployer": "0x1dd93b4bb9a733c30da8a3c4a49177ab3ab4ab4a602a89a72b24f63b68e53534",
+  "status": "success",
+  "packageName": "blast_orders",
+  "packageId": "0x3548cc77f3703e2a5ede355be462537b6ec636972bcc3faf2fd19b203444017d",
+  "originalPackageId": "0x3548cc77f3703e2a5ede355be462537b6ec636972bcc3faf2fd19b203444017d",
+  "version": 1,
+  "canonicalLaunchStackRecord": "2026-11-06-canonical-launch-stack.json",
+  "dependencies": {
+    "blastAdmin": "0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd",
+    "blastCore": "0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc"
+  },
+  "publication": {
+    "digest": "JsmfYoHJ16Bm4Var6toa5JzUSbR7s6ZFTNf6LduNwJN",
+    "checkpoint": 356945902,
+    "status": "success",
+    "gasUsedMist": 1211859200
+  },
+  "genesisSharedObjects": [
+    {
+      "name": "FeeRate",
+      "objectId": "0xa6d2c017120096b0d86ccc32dc4bb25724c9c89c6fa414807fab1c24f6c5848d",
+      "initialSharedVersion": 1,
+      "initialFeeBps": 5
+    }
+  ],
+  "publicationObjectId": "0xe6805126da51696344cb127f227d338aa1df2ce29091107062c504324aad47a7",
+  "publisherId": "0x1ed0a66db9ed15f4400f47b111756155cd7a04dbe2d327ebdb0dd0d010b3a845",
+  "wrap": {
+    "digest": "9xSx1BvbSzY3rPKjrpPRCBf5ZmTyW99R74D7squkg5cW",
+    "checkpoint": 356945977,
+    "timestampUtc": "2026-12-17T12:54:21.689Z",
+    "status": "success",
+    "gasUsedMist": 1278505,
+    "call": "0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd::package_admin::wrap<0x3548cc77f3703e2a5ede355be462537b6ec636972bcc3faf2fd19b203444017d::blast_orders::BLAST_ORDERS>"
+  },
+  "upgradeCap": {
+    "objectId": "0x095ebe83afe672dc8c7a26ed20c08ea0eb085d48dd4e74198930459db4e9a04d",
+    "nativeVersion": 1,
+    "policy": "compatible",
+    "custody": "wrapped in PackageAdmin<BLAST_ORDERS>",
+    "upgradeNoticeMs": 172800000
+  },
+  "packageAdminId": "0x417916b063bf231f9cc74cdc69e165d20d3c71b065c238c0b4d392109297f6c2",
+  "packageAdminInitialSharedVersion": 2,
+  "packageVersionId": "0xe09b98036bb636336b5dee15b3c7e510a3743bf98d51904a2b5ade123d5f084b",
+  "packageVersionInitialSharedVersion": 2,
+  "pauseBits": {
+    "create": 1,
+    "fill": 2,
+    "pausedAtPublication": 3
+  },
+  "adminCaps": [],
+  "verification": {
+    "build": "passed",
+    "unitTestsPassed": 46,
+    "publishDryRun": "passed",
+    "sharedObjectsReadBack": "PackageAdmin holds the UpgradeCap with a 48-hour notice; PackageVersion paused = 3"
+  },
+  "releaseGatesRemaining": [
+    "multisig grants an OrderKeeper AdminCap to the keeper address",
+    "multisig grants UnpauseAdmin<BLAST_ORDERS> to a multisig AdminCap",
+    "unpause (requires the core Treasury delay to be guarded)",
+    "mainnet-fork keeper PTB rehearsal (ADR 0146)"
+  ],
+  "recordKind": "orders-deployment"
+}
