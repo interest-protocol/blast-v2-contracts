@@ -514,7 +514,7 @@ bluefin_migrate_body="$(bluefin_body migrate)"
 # (the reader masks string contents); migration cuts each symbol to the same 32 bytes `prepare`
 # bounds the Meme symbol to, so it never aborts on one, and no mutable Meme metadata may join them.
 [[ "$(bluefin_body pool_name)" == 'meme_symbol.append(b"_");meme_symbol.append(quote_symbol);meme_symbol' \
-    && "$(bluefin_body pool_symbol)" == 'currency.symbol().into_bytes().take(constants::max_symbol_length!())' \
+    && "$(bluefin_body pool_symbol)" == 'letsymbol=currency.symbol().into_bytes();letlength=symbol.length().min(constants::max_symbol_length!());symbol.take(length)' \
     && "$(grep -o 'pool_name' <<<"$bluefin_migrate_body" | wc -l)" -eq 1 \
     && "$(move_norm "$BLUEFIN_SOURCE" | grep -o 'create_pool_and_get_object' | wc -l)" -eq 1 \
     && "$(move_norm "$BLUEFIN_SOURCE")" != *'icon_url()'* ]] || \
