@@ -12,6 +12,7 @@ const MIST_PER_SUI: u64 = 1_000_000_000;
 const EXAMPLE_BACKING: u64 = 10_000 * MIST_PER_SUI;
 
 const EXAMPLE_DEPOSIT: u64 = 1_000 * MIST_PER_SUI;
+const EXAMPLE_POSTING: u64 = 20 * MIST_PER_SUI;
 
 // === Tests ===
 
@@ -200,68 +201,97 @@ fun zero_gross_fee_is_rejected() {
 /// One epoch of rewards at a 2% simple yearly rate on 10,000 SUI of blast backing and 355,000
 /// SUI of funSUI backing posts 20 SUI, just after a 1,000 SUI instant deposit.
 ///
-/// With the flat fee alone the depositor redeems 1,001.117 SUI at once, paid by earlier shares.
+/// With a flat 5 basis point fee alone the depositor redeems 1,001.117 SUI at once, paid by earlier shares.
 #[test]
-fun the_flat_fee_alone_sells_a_share_of_the_next_posting() {
-    let posting = expected_example_posting();
-    assert_eq!(posting, 20 * MIST_PER_SUI);
-
-    let (fee, charge, shares) = example_quote(0);
+fun a_flat_fee_alone_sells_a_share_of_the_next_posting() {
+    let (fee, charge, shares) = example_quote(5, 0);
     assert_eq!(fee, 500_000_000);
     assert_eq!(charge, 0);
     assert_eq!(shares, 999_450_027_498);
 
-    let (gross, exit_fee, net, earlier_value) = example_exit(shares, posting);
+    let (gross, exit_fee, net, earlier_value) = example_exit(shares, EXAMPLE_POSTING);
     assert_eq!(gross, 1_001_317_272_726);
     assert_eq!(exit_fee, 200_263_455);
     assert_eq!(net, 1_001_117_009_271);
     assert!(net > EXAMPLE_DEPOSIT);
-    assert!(earlier_value < EXAMPLE_BACKING + posting);
+    assert!(earlier_value < EXAMPLE_BACKING + EXAMPLE_POSTING);
 }
 
 /// The posting charge closes that trade: the depositor gets back less than it paid in and
-/// earlier shares keep the whole 20 SUI, plus the flat fee.
+/// earlier shares keep the whole 20 SUI, plus the flat fee and the multiplier's margin.
 #[test]
 fun the_posting_charge_leaves_earlier_shares_the_next_posting() {
-    let posting = expected_example_posting();
+    let estimate = expected_example_posting();
+    // The estimate is 1.05 times the same growth. Rounding up twice adds one MIST.
+    assert_eq!(estimate, 21 * MIST_PER_SUI + 1);
 
-    let (fee, charge, shares) = example_quote(posting);
-    assert_eq!(fee, 500_000_000);
-    assert_eq!(charge, 1_814_056_900);
-    assert_eq!(shares, 997_455_126_308);
+    let (fee, charge, shares) = example_quote(constants::default_instant_fee_bps!(), estimate);
+    assert_eq!(fee, 2_000_000_000);
+    assert_eq!(charge, 1_901_987_477);
+    assert_eq!(shares, 995_709_487_927);
 
-    let (gross, exit_fee, net, earlier_value) = example_exit(shares, posting);
-    assert_eq!(gross, 999_499_917_541);
-    assert_eq!(exit_fee, 199_899_984);
-    assert_eq!(net, 999_300_017_557);
-    assert_eq!(earlier_value, 10_020_500_082_458);
+    let (gross, exit_fee, net, earlier_value) = example_exit(shares, EXAMPLE_POSTING);
+    assert_eq!(gross, 997_909_099_817);
+    assert_eq!(exit_fee, 199_581_820);
+    assert_eq!(net, 997_709_517_997);
+    assert_eq!(earlier_value, 10_022_090_900_182);
 }
 
-/// The estimate is not a guarantee. The flat fee covers a posting a quarter above it here;
-/// a posting half above it costs earlier shares 0.407 SUI.
+/// The estimate is not a guarantee. The default fee and multiplier cover a posting of twice the
+/// recorded growth here; one of three times it costs earlier shares 1.531 SUI.
 #[test]
-fun the_flat_fee_absorbs_a_posting_a_quarter_above_the_estimate() {
-    let (_, _, shares) = example_quote(expected_example_posting());
+fun the_default_margins_absorb_twice_the_recorded_growth() {
+    let (_, _, shares) = example_quote(
+        constants::default_instant_fee_bps!(),
+        expected_example_posting(),
+    );
 
-    let covered = 25 * MIST_PER_SUI;
+    let double = 2 * EXAMPLE_POSTING;
+    let (_, _, _, earlier_value) = example_exit(shares, double);
+    assert!(earlier_value >= EXAMPLE_BACKING + double);
+
+    let triple = 3 * EXAMPLE_POSTING;
+    let (_, _, _, earlier_value) = example_exit(shares, triple);
+    assert_eq!(EXAMPLE_BACKING + triple - earlier_value, 1_531_274_409);
+}
+
+/// Without a flat fee the multiplier is the whole margin, here five percent.
+#[test]
+fun the_multiplier_alone_absorbs_a_posting_up_to_its_margin() {
+    let estimate = expected_example_posting();
+    let (fee, charge, shares) = example_quote(0, estimate);
+    assert_eq!(fee, 0);
+    assert!(charge > 0);
+
+    let covered = EXAMPLE_POSTING * 21 / 20;
     let (_, _, _, earlier_value) = example_exit(shares, covered);
     assert!(earlier_value >= EXAMPLE_BACKING + covered);
 
-    let larger = 30 * MIST_PER_SUI;
+    let larger = EXAMPLE_POSTING * 11 / 10;
     let (_, _, _, earlier_value) = example_exit(shares, larger);
-    assert_eq!(EXAMPLE_BACKING + larger - earlier_value, 406_904_763);
+    assert!(earlier_value < EXAMPLE_BACKING + larger);
 }
 
 #[test]
-fun posting_credit_rounds_up_and_never_goes_below_zero() {
-    // Growth of 1/3 on 10 MIST credits 3.33 MIST.
-    assert_eq!(math::posting_credit_up(10, 3, 3, 4, 3), 4);
-    assert_eq!(math::posting_credit_up(10, 4, 3, 4, 3), 0);
-    assert_eq!(math::posting_credit_up(10, 4, 3, 3, 3), 0);
-    assert_eq!(math::posting_credit_up(0, 3, 3, 4, 3), 0);
+fun reward_growth_rounds_up_and_never_goes_below_zero() {
+    let third = math::reward_growth_up(3, 3, 4, 3);
+    assert_eq!(third, 333_333_333_333_333_334);
+    assert_eq!(math::reward_growth_up(4, 3, 4, 3), 0);
+    assert_eq!(math::reward_growth_up(4, 3, 3, 3), 0);
     // Both sides stay exact far past 128 bits.
     let large = 10_000_000_000_000_000_000;
-    assert_eq!(math::posting_credit_up(large, large, large, large + 1, large), 1);
+    assert_eq!(math::reward_growth_up(large, large, large + 1, large), 1);
+}
+
+#[test]
+fun expected_posting_applies_the_multiplier_and_rounds_up() {
+    let third = math::reward_growth_up(3, 3, 4, 3);
+    // 3.33 MIST, then 3.50 at 1.05 times and 6.67 at twice.
+    assert_eq!(math::expected_posting_up(10, third, 10_000), 4);
+    assert_eq!(math::expected_posting_up(100, third, 10_500), 36);
+    assert_eq!(math::expected_posting_up(10, third, 20_000), 7);
+    assert_eq!(math::expected_posting_up(0, third, 20_000), 0);
+    assert_eq!(math::expected_posting_up(10, 0, 20_000), 0);
 }
 
 #[test]
@@ -288,17 +318,19 @@ fun instant_quote_rejects_dust() {
 
 // === Test Helpers ===
 
-/// The example's expected posting: one day's growth of a 2% yearly rate on all 365,000 SUI.
+/// The example's estimate: one day's growth of a 2% yearly rate on all 365,000 SUI, multiplied.
 fun expected_example_posting(): u64 {
-    math::posting_credit_up(365_000 * MIST_PER_SUI, 365_000, 365_000, 365_020, 365_000)
+    let growth = math::reward_growth_up(365_000, 365_000, 365_020, 365_000);
+
+    math::expected_posting_up(365_000 * MIST_PER_SUI, growth, constants::default_reward_multiplier_bps!())
 }
 
-fun example_quote(posting: u64): (u64, u64, u64) {
+fun example_quote(fee_bps: u64, posting: u64): (u64, u64, u64) {
     math::instant_mint_quote(
         EXAMPLE_DEPOSIT,
         EXAMPLE_BACKING,
         EXAMPLE_BACKING,
-        constants::default_instant_fee_bps!(),
+        fee_bps,
         posting,
     )
 }

@@ -273,6 +273,14 @@ impl BlastSui {
         h.execute(b.finish())
     }
 
+    /// The keeper's call after an epoch change: sync and record the reward growth.
+    pub fn record_reward_growth(&self, h: &mut Harness) -> Result<Outcome> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let (vault, version, system) = self.inputs(h, &mut b)?;
+        call(&mut b, self.package, "vault", "record_reward_growth", vec![], vec![vault, version, system]);
+        h.execute(b.finish())
+    }
+
     pub fn retire_departed(&self, h: &mut Harness, pool: ObjectID) -> Result<Outcome> {
         let mut b = ProgrammableTransactionBuilder::new();
         let (vault, version, system) = self.inputs(h, &mut b)?;

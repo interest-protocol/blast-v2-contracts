@@ -20,8 +20,9 @@ module blast_sui::vault;
 /// admitted pool's last usable exchange-rate entry; its keys always equal the admitted members,
 /// and refresh can backfill a missing rate without treating it as current.
 /// `redeem_fee` is the blastSUI redemption fee; every change waits its applied delay.
+/// `instant_terms` price and limit the instant route; every change waits a fixed delay.
 /// `instant_epoch_sui` totals the instant deposits made in `instant_epoch`, against the
-/// per-epoch limit.
+/// per-epoch limit. `reward_growth` is the last recorded estimate of reward growth.
 public struct Vault has key {
     id: UID,
     validators: DelayedSet<ValidatorKey, ID>,
@@ -29,10 +30,28 @@ public struct Vault has key {
     fun_custody: Custody,
     blast_custody: Custody,
     blast_reserve: Balance<SUI>,
-    instant_fee: Delayed<BlastSuiInstantFeeKey, u64>,
+    instant_terms: Delayed<BlastSuiInstantTermsKey, BlastSuiInstantTerms>,
     instant_epoch: u64,
     instant_epoch_sui: u64,
+    reward_growth: Option<RewardGrowth>,
     redeem_fee: Delayed<RedeemFeeKey, u64>,
+}
+
+/// Terms of the instant route, all in basis points.
+///
+/// `fee_bps` is the flat fee on a deposit. `epoch_limit_bps` caps all instant deposits of one
+/// epoch, as a share of the blast backing without them. `reward_multiplier_bps` scales the
+/// largest recent reward growth into the estimate of the next posting.
+public struct BlastSuiInstantTerms has copy, drop, store {
+    fee_bps: u64,
+    epoch_limit_bps: u64,
+    reward_multiplier_bps: u64,
+}
+
+/// Largest growth of a live pool's rate in one posting within the lookback, as seen in `epoch`.
+public struct RewardGrowth has copy, drop, store {
+    epoch: u64,
+    growth: u64,
 }
 
 /// Keys the validator admissions' delayed lifecycle.
@@ -41,8 +60,8 @@ public struct ValidatorKey() has copy, drop, store;
 /// Keys the redemption fee's delayed lifecycle.
 public struct RedeemFeeKey() has copy, drop, store;
 
-/// Identifies instant fee changes in the shared delayed-value events.
-public struct BlastSuiInstantFeeKey() has copy, drop, store;
+/// Identifies changes of the instant terms in the shared delayed-value events.
+public struct BlastSuiInstantTermsKey() has copy, drop, store;
 
 /// Type-derived key for a treasury cap owned as a discoverable child object.
 public struct TreasuryKey<phantom CoinType>() has copy, drop, store;
@@ -103,11 +122,15 @@ public fun create(
     let blast_reserve = seed.split(blast_reserve_sui);
     let bootstrap_sui = seed.value();
     let id = object::new(ctx);
-    let instant_fee = delayed::new(
-        BlastSuiInstantFeeKey(),
+    let instant_terms = delayed::new(
+        BlastSuiInstantTermsKey(),
         &id,
-        constants::default_instant_fee_bps!(),
-        constants::instant_fee_delay_ms!(),
+        BlastSuiInstantTerms {
+            fee_bps: constants::default_instant_fee_bps!(),
+            epoch_limit_bps: constants::default_instant_epoch_limit_bps!(),
+            reward_multiplier_bps: constants::default_reward_multiplier_bps!(),
+        },
+        constants::instant_terms_delay_ms!(),
     );
     let redeem_fee = delayed::new(
         RedeemFeeKey(),
@@ -123,9 +146,10 @@ public fun create(
         fun_custody: custody::new(),
         blast_custody: custody::new(),
         blast_reserve,
-        instant_fee,
+        instant_terms,
         instant_epoch: 0,
         instant_epoch_sui: 0,
+        reward_growth: option::none(),
         redeem_fee,
     };
 
@@ -390,8 +414,9 @@ public fun claim_blast_sui(
 /// Mints immediately for charges retained by pre-existing shares, including locked seed.
 ///
 /// New shares take part in the next reward posting, which their stake did not earn. The vault
-/// therefore prices them as if that posting had already landed, estimated from the rewards the
-/// listed pools posted recently and all stake now earning for blastSUI, funSUI backing included.
+/// therefore prices them as if that posting had already landed, estimated from the largest recent
+/// reward growth and all stake now earning for blastSUI, funSUI backing included. The first
+/// deposit of an epoch records that growth if nobody called `record_reward_growth` before it.
 /// The applied instant fee comes on top, as the margin for a posting that beats the estimate.
 /// Beyond that margin a larger posting still dilutes earlier shares, which the per-epoch
 /// deposit limit bounds.
@@ -415,18 +440,19 @@ public fun mint_blast_sui_instant(
         amount >= constants::native_min_stake_mist!(),
         blast_sui::errors::blast_deposit_below_native_minimum!(),
     );
-    let fee_bps = self.instant_fee.value();
+    let terms = self.instant_terms.value();
+    let fee_bps = terms.fee_bps;
     self.refresh(system_state, ctx);
     self.assert_deposit_pool(&pool_id);
-    assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
-    self.count_instant_deposit(amount, ctx.epoch());
+    let growth = self.current_reward_growth(system_state, ctx.epoch());
+    self.count_instant_deposit(amount, terms.epoch_limit_bps, ctx.epoch());
 
     let (fee, posting_charge, blast_out) = math::instant_mint_quote(
         amount,
         self.blast_custody.assets(),
         self.treasury_cap<BLAST_SUI>().total_supply(),
         fee_bps,
-        self.expected_posting(system_state, ctx.epoch()),
+        self.expected_posting(growth, terms.reward_multiplier_bps, ctx.epoch()),
     );
     assert!(blast_out >= min_blast_out, blast_sui::errors::slippage_exceeded!());
 
@@ -546,44 +572,54 @@ public fun redeem_blast_sui(
     sui_out.into_coin(ctx)
 }
 
-/// Schedules an instant fee of 1 to 100 basis points, charged on top of the estimated next
-/// posting. Replacement restarts the fixed wait.
-public fun schedule_instant_fee(
+/// Schedules the three instant terms together. Replacement restarts the fixed wait.
+///
+/// The fee is at most 100 basis points, the per-epoch limit 1 to 2,500 and the reward multiplier
+/// 10,000 to 20,000, which is one to two times. A zero fee leaves only the posting charge, with
+/// the multiplier as its margin. To close the route, pause it instead.
+public fun schedule_instant_terms(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
     _: &AdminWitness<FeeAdmin>,
     fee_bps: u64,
+    epoch_limit_bps: u64,
+    reward_multiplier_bps: u64,
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
 
     assert!(
-        fee_bps > 0 && fee_bps <= constants::max_instant_fee_bps!(),
-        blast_sui::errors::invalid_instant_fee!(),
+        fee_bps <= constants::max_instant_fee_bps!()
+            && epoch_limit_bps > 0
+            && epoch_limit_bps <= constants::max_instant_epoch_limit_bps!()
+            && reward_multiplier_bps >= constants::basis_points_denominator!()
+            && reward_multiplier_bps <= constants::max_reward_multiplier_bps!(),
+        blast_sui::errors::invalid_instant_terms!(),
     );
-    self.instant_fee.schedule_value(fee_bps, clock);
+    let terms = BlastSuiInstantTerms { fee_bps, epoch_limit_bps, reward_multiplier_bps };
+    self.instant_terms.schedule_value(terms, clock);
 }
 
-/// Anyone may apply a ready instant fee. This leaves every pause bit unchanged.
-public fun apply_instant_fee(
+/// Anyone may apply ready instant terms. This leaves every pause bit unchanged.
+public fun apply_instant_terms(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.instant_fee.apply(clock);
+    self.instant_terms.apply(clock);
 }
 
-/// Cancels an instant fee proposal at any time before application.
-public fun cancel_instant_fee(
+/// Cancels proposed instant terms at any time before application.
+public fun cancel_instant_terms(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
     _: &AdminWitness<CancelAdmin>,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.instant_fee.cancel();
+    self.instant_terms.cancel();
 }
 
 /// Schedules a redemption fee of at most `max_redeem_fee_bps` and the delay in force once it
@@ -826,6 +862,26 @@ public fun sync(
     events::vault_synced(self.custody());
 }
 
+/// Anyone may sync and record the largest reward growth of the last 30 epochs for the instant
+/// route. A keeper calls it once after every epoch change.
+///
+/// Later calls in the epoch only sync. An instant deposit records the growth itself if this has
+/// not run, so a missed call costs that depositor gas and never closes the route.
+public fun record_reward_growth(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    system_state: &mut SuiSystemState,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+
+    self.refresh(system_state, ctx);
+    self.current_reward_growth(system_state, ctx.epoch());
+    self.stake_idle(system_state, ctx);
+
+    events::vault_synced(self.custody());
+}
+
 // === Private Functions ===
 
 fun add_treasury_cap<CoinType>(
@@ -1019,7 +1075,7 @@ fun resolve_fun_receipts(
 ///
 /// The limit is a share of the backing without this epoch's instant deposits, so they cannot
 /// raise their own limit.
-fun count_instant_deposit(self: &mut Vault, amount: u64, epoch: u64) {
+fun count_instant_deposit(self: &mut Vault, amount: u64, limit_bps: u64, epoch: u64) {
     if (self.instant_epoch != epoch) {
         self.instant_epoch = epoch;
         self.instant_epoch_sui = 0;
@@ -1028,7 +1084,7 @@ fun count_instant_deposit(self: &mut Vault, amount: u64, epoch: u64) {
         .blast_custody
         .assets()
         .saturating_sub(self.instant_epoch_sui)
-        .mul_div(constants::max_instant_epoch_bps!(), constants::basis_points_denominator!());
+        .mul_div(limit_bps, constants::basis_points_denominator!());
     let total = self.instant_epoch_sui + amount;
     assert!(total <= limit, blast_sui::errors::instant_deposit_limit_exceeded!());
 
@@ -1037,34 +1093,65 @@ fun count_instant_deposit(self: &mut Vault, amount: u64, epoch: u64) {
 
 /// Estimates the credit blastSUI receives at the next epoch change from stake already earning.
 ///
-/// Applies the largest reward that any live pool posted within the lookback to all earning stake
-/// of both ledgers, because funSUI yield reaches blast custody too. Native rate tables keep this
-/// history for every pool, so it predates the vault, and donations, deposits and shares cannot
-/// move it. Taking the largest over pools and epochs stops one validator from hiding its rewards
-/// with a temporary commission. Rewards held back by safe mode post together, so a gap between
-/// two entries counts as one posting. The funSUI rounding reserve may keep part of the yield,
-/// which only makes the estimate higher.
-fun expected_posting(self: &Vault, system_state: &mut SuiSystemState, epoch: u64): u64 {
+/// Applies the recorded growth and the multiplier to all earning stake of both ledgers, because
+/// funSUI yield reaches blast custody too. The funSUI rounding reserve may keep part of the
+/// yield, which only makes the estimate higher.
+fun expected_posting(self: &Vault, growth: u64, multiplier_bps: u64, epoch: u64): u64 {
     let earning_sui = self.fun_custody.earning_sui(&self.pool_rates, epoch)
         + self.blast_custody.earning_sui(&self.pool_rates, epoch);
+
+    math::expected_posting_up(earning_sui, growth, multiplier_bps)
+}
+
+/// Returns this epoch's reward growth, recording it on the first call of the epoch.
+///
+/// Every listed pool must be settled at this epoch, so the caller cannot influence the value.
+fun current_reward_growth(
+    self: &mut Vault,
+    system_state: &mut SuiSystemState,
+    epoch: u64,
+): u64 {
+    assert!(self.has_claim_rates(epoch), blast_sui::errors::stale_exchange_rate!());
+    if (self.reward_growth.is_some_and!(|recorded| recorded.epoch == epoch)) {
+        return self.reward_growth.borrow().growth
+    };
+
+    let growth = self.largest_reward_growth(system_state, epoch);
+    self.reward_growth = option::some(RewardGrowth { epoch, growth });
+    events::reward_growth_recorded(epoch, growth);
+
+    growth
+}
+
+/// Returns the largest growth that any live pool posted at once within the lookback.
+///
+/// Native rate tables keep this history for every pool, so it predates the vault, covers epochs
+/// in which nobody recorded anything, and donations, deposits and shares cannot move it. Taking
+/// the largest over pools and epochs stops one validator from hiding its rewards with a
+/// temporary commission. Rewards held back by safe mode post together, so a gap between two
+/// entries counts as one posting.
+fun largest_reward_growth(
+    self: &Vault,
+    system_state: &mut SuiSystemState,
+    epoch: u64,
+): u64 {
     let mut largest = option::none();
 
     self.pool_rates.keys().do!(|pool_id| {
         let mut later = self.pool_rates[&pool_id];
         if (later.is_live_at(epoch)) {
             let rates = system_state.pool_exchange_rates(&pool_id);
-            constants::posting_lookback_epochs!().min(epoch).do!(|age| {
+            constants::reward_lookback_epochs!().min(epoch).do!(|age| {
                 let entry = rates.rate_entry(epoch - age - 1);
                 if (is_usable_entry(&entry)) {
                     let earlier = entry.destroy_some();
-                    let credit = math::posting_credit_up(
-                        earning_sui,
+                    let growth = math::reward_growth_up(
                         earlier.sui(),
                         earlier.pool_tokens(),
                         later.sui(),
                         later.pool_tokens(),
                     );
-                    largest = option::some(credit.max(largest.destroy_or!(0)));
+                    largest = option::some(growth.max(largest.destroy_or!(0)));
                     later = earlier;
                 };
             });
@@ -1347,6 +1434,20 @@ public fun pools_for_testing(self: &Vault): vector<ID> {
 #[test_only]
 public fun validators_for_testing(self: &Vault): &DelayedSet<ValidatorKey, ID> {
     &self.validators
+}
+
+#[test_only]
+public fun instant_terms_for_testing(
+    fee_bps: u64,
+    epoch_limit_bps: u64,
+    reward_multiplier_bps: u64,
+): BlastSuiInstantTerms {
+    BlastSuiInstantTerms { fee_bps, epoch_limit_bps, reward_multiplier_bps }
+}
+
+#[test_only]
+public fun applied_instant_terms_for_testing(self: &Vault): BlastSuiInstantTerms {
+    self.instant_terms.value()
 }
 
 #[test_only]

@@ -2275,31 +2275,31 @@ fun instant_mint_retains_the_whole_fee_for_seed_and_existing_user() {
     let mut fixture = start_deep_vault();
     let before = fixture.sync();
     let pick = fixture.pool_id();
-    let minted = fixture.instant(DEPOSIT + 1, 7_995_680_172);
+    let minted = fixture.instant(DEPOSIT + 1, 7_982_722_764);
     let (pool, amount, bps, fee, charge, shares, delegated, after) = minted.instant_minted_fields();
 
     assert_eq!(pool, pick);
     assert_eq!(amount, DEPOSIT + 1);
-    assert_eq!(bps, 5);
-    assert_eq!(fee, 4_000_001);
+    assert_eq!(bps, 20);
+    assert_eq!(fee, 16_000_001);
     // Recent epochs posted no rewards, so there is no next posting to pay for.
     assert_eq!(charge, 0);
     assert_eq!(delegated, amount);
-    assert_eq!(shares, 7_995_680_172);
+    assert_eq!(shares, 7_982_722_764);
     assert_eq!(before.blast_reserve_sui(), after.blast_reserve_sui());
     assert_eq!(before.fun_totals(), after.fun_totals());
     let (_, blast, _, fun_supply, supply) = after.vault_custody_fields();
     assert_eq!(fun_supply, 0);
-    assert_eq!(supply, 107_995_680_172);
+    assert_eq!(supply, 107_982_722_764);
     let assets = blast.pool_assets();
     assert_eq!(assets, 108_000_000_001);
     // Independently floor each owner's marked value. The seed and USER split the fee.
-    assert_eq!(assets.mul_div(DEEP_BOOTSTRAP, supply), 92_003_680_001);
-    assert_eq!(assets.mul_div(DEPOSIT, supply), 8_000_320_000);
-    assert_eq!(assets.mul_div(shares, supply), 7_995_999_999);
+    assert_eq!(assets.mul_div(DEEP_BOOTSTRAP, supply), 92_014_720_001);
+    assert_eq!(assets.mul_div(DEPOSIT, supply), 8_001_280_000);
+    assert_eq!(assets.mul_div(shares, supply), 7_983_999_999);
     assert_eq!(fixture.sync(), after);
     let (paid, _) = fixture.redeem_blast(DEPOSIT);
-    assert_eq!(paid, 7_998_719_936);
+    assert_eq!(paid, 7_999_679_744);
     fixture.end();
 }
 
@@ -2320,7 +2320,7 @@ fun instant_mint_refreshes_both_ledgers_before_pricing_and_sync_is_idempotent() 
     let old_supply = DEEP_BOOTSTRAP + DEPOSIT;
     assert!(old_assets > old_supply);
     assert_eq!(supply, old_supply + shares);
-    assert_eq!(fee, 4_000_000);
+    assert_eq!(fee, 16_000_000);
     assert!(charge > 0);
     let num = ((DEPOSIT - fee - charge) as u128) * (old_supply as u128);
     let price = ((old_assets + fee + charge) as u128);
@@ -2336,10 +2336,10 @@ fun instant_repeat_depositor_earns_the_second_fee_only_on_earlier_shares() {
     let mut fixture = start_deep_vault();
     let first = fixture.instant(MIST_PER_SUI, 1);
     let (_, _, _, _, _, first_out, _, _) = first.instant_minted_fields();
-    assert_eq!(first_out, 999_495_002);
+    assert_eq!(first_out, 997_980_040);
     let second = fixture.instant(MIST_PER_SUI, 1);
     let (_, _, _, _, _, second_out, _, after) = second.instant_minted_fields();
-    assert_eq!(second_out, 999_490_054);
+    assert_eq!(second_out, 997_960_278);
     let (_, blast, _, _, supply) = after.vault_custody_fields();
     assert_eq!(supply, DEEP_BOOTSTRAP + DEPOSIT + first_out + second_out);
     assert_eq!(blast.pool_assets(), 102 * MIST_PER_SUI);
@@ -2366,14 +2366,15 @@ fun an_instant_deposit_leaves_earlier_shares_their_next_posting() {
 
     // The deposit was still pending, so earlier stake earned all of this.
     let posting = blast.pool_assets() - assets - deposit;
-    assert!(posting > 5 * fee);
+    assert!(posting > fee);
     let waiting_value = assets + posting;
     assert!(blast.pool_assets().mul_div(supply, supply + shares) >= waiting_value);
     assert!(blast.pool_assets().mul_div(shares, supply + shares) <= deposit);
 
-    // The flat fee alone would have sold part of that posting to the depositor.
-    assert!(charge > fee);
-    let flat_shares = math::blast_shares_out_down(deposit - fee, assets + fee, supply);
+    // A 5 bps fee alone would have sold part of that posting to the depositor.
+    let flat_fee = deposit / 2_000;
+    assert!(charge > flat_fee);
+    let flat_shares = math::blast_shares_out_down(deposit - flat_fee, assets + flat_fee, supply);
     assert!(blast.pool_assets().mul_div(supply, supply + flat_shares) < waiting_value);
 
     fixture.end();
@@ -2442,7 +2443,7 @@ fun instant_mint_requires_reward_history() {
 #[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
 fun instant_mint_stays_shut_after_a_gap_longer_than_the_lookback() {
     let mut fixture = start_deep_vault();
-    constants::posting_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
+    constants::reward_lookback_epochs!().do!(|_| fixture.advance_epoch_safe_mode());
     fixture.advance_epoch();
     fixture.instant(MIST_PER_SUI, 1);
     fixture.end();
@@ -2451,7 +2452,7 @@ fun instant_mint_stays_shut_after_a_gap_longer_than_the_lookback() {
 #[test]
 fun instant_mint_counts_a_gap_inside_the_lookback_as_one_posting() {
     let mut fixture = start_deep_vault();
-    (constants::posting_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch_safe_mode());
+    (constants::reward_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch_safe_mode());
     fixture.advance_epoch();
     fixture.instant(MIST_PER_SUI, 1);
     fixture.end();
@@ -2471,17 +2472,17 @@ fun instant_fee_replacement_restarts_the_wait_and_does_not_change_other_fees() {
     fixture.advance_epoch();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 1, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 1, 1_000, 10_500, &clock);
         clock.set_for_testing(10);
-        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 100, &clock);
-        let proposals = event::events_by_type<DelayedScheduled<vault::BlastSuiInstantFeeKey, u64>>();
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 100, 1_000, 10_500, &clock);
+        let proposals = event::events_by_type<DelayedScheduled<vault::BlastSuiInstantTermsKey, vault::BlastSuiInstantTerms>>();
         let (parent, _, value, delay, ready) = proposals[1].delayed_scheduled_fields();
         assert_eq!(parent, object::id(f.vault!()));
-        assert_eq!(value, 100);
+        assert_eq!(value, vault::instant_terms_for_testing(100, 1_000, 10_500));
         assert_eq!(delay, DELAY_MS);
         assert_eq!(ready, DELAY_MS + 10);
         clock.set_for_testing(ready);
-        f.vault!().apply_instant_fee(&f.version, &clock);
+        f.vault!().apply_instant_terms(&f.version, &clock);
         assert_eq!(f.vault!().redeem_fee_bps_for_testing(), 2);
         clock.destroy_for_testing();
     });
@@ -2510,12 +2511,12 @@ fun instant_mint_can_reopen_independently_after_an_emergency_stop() {
     fixture.set_validator_delay(DELAY_MS);
     fixture.pause(constants::instant_mint_pause_bit!());
     fixture.unpause(constants::instant_mint_pause_bit!());
-    let minted = fixture.instant(MIST_PER_SUI, 999_450_027);
+    let minted = fixture.instant(MIST_PER_SUI, 997_800_439);
     let (_, _, bps, fee, charge, shares, _, _) = minted.instant_minted_fields();
     assert_eq!(charge, 0);
-    assert_eq!(bps, 5);
-    assert_eq!(fee, 500_000);
-    assert_eq!(shares, 999_450_027);
+    assert_eq!(bps, 20);
+    assert_eq!(fee, 2_000_000);
+    assert_eq!(shares, 997_800_439);
     fixture.end();
 }
 
@@ -2591,13 +2592,13 @@ fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
     fixture.advance_epoch();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 100, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 100, 1_000, 10_500, &clock);
         clock.set_for_testing(DELAY_MS);
-        f.vault!().apply_instant_fee(&f.version, &clock);
+        f.vault!().apply_instant_terms(&f.version, &clock);
         clock.destroy_for_testing();
     });
-    // The original 5 bps quote exceeds the new 100 bps output of 989,010,989.
-    fixture.instant(MIST_PER_SUI, 999_450_027);
+    // The original 20 bps quote exceeds the new 100 bps output of 989,010,989.
+    fixture.instant(MIST_PER_SUI, 997_800_439);
     fixture.end();
 }
 
@@ -2606,7 +2607,7 @@ fun instant_mint_rejects_an_old_minimum_after_a_fee_increase() {
 fun instant_mint_enforces_output_limit() {
     let mut fixture = start_vault();
     fixture.advance_epoch();
-    fixture.instant(MIST_PER_SUI, 999_450_028);
+    fixture.instant(MIST_PER_SUI, 997_800_440);
     fixture.end();
 }
 
@@ -2620,24 +2621,12 @@ fun instant_mint_requires_current_rates() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EInvalidInstantFee, location = blast_sui::vault)]
-fun instant_fee_rejects_zero() {
-    let mut fixture = start_vault();
-    fixture.next_tx!(OWNER, |f| {
-        let clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 0, &clock);
-        clock.destroy_for_testing();
-    });
-    fixture.end();
-}
-
-#[test]
-#[expected_failure(abort_code = errors::EInvalidInstantFee, location = blast_sui::vault)]
+#[expected_failure(abort_code = errors::EInvalidInstantTerms, location = blast_sui::vault)]
 fun instant_fee_rejects_above_cap() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 101, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 101, 1_000, 10_500, &clock);
         clock.destroy_for_testing();
     });
     fixture.end();
@@ -2649,9 +2638,9 @@ fun instant_fee_waits_the_full_delay() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 50, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 50, 1_000, 10_500, &clock);
         clock.set_for_testing(DELAY_MS - 1);
-        f.vault!().apply_instant_fee(&f.version, &clock);
+        f.vault!().apply_instant_terms(&f.version, &clock);
         clock.destroy_for_testing();
     });
     fixture.end();
@@ -2663,12 +2652,173 @@ fun instant_fee_can_be_cancelled_when_ready() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_instant_fee(&f.version, &fee_admin(), 50, &clock);
+        f.vault!().schedule_instant_terms(&f.version, &fee_admin(), 50, 1_000, 10_500, &clock);
         clock.set_for_testing(DELAY_MS);
-        f.vault!().cancel_instant_fee(&f.version, &cancel_admin());
-        f.vault!().apply_instant_fee(&f.version, &clock);
+        f.vault!().cancel_instant_terms(&f.version, &cancel_admin());
+        f.vault!().apply_instant_terms(&f.version, &clock);
         clock.destroy_for_testing();
     });
+    fixture.end();
+}
+
+/// The three terms start at 0.2%, 10% and 1.05 times.
+#[test]
+fun instant_terms_start_at_their_defaults() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        assert_eq!(
+            f.vault!().applied_instant_terms_for_testing(),
+            vault::instant_terms_for_testing(20, 1_000, 10_500),
+        );
+    });
+    fixture.end();
+}
+
+#[test]
+fun instant_terms_accept_both_ends_of_every_range() {
+    let mut fixture = start_vault();
+    fixture.set_instant_terms(0, 1, 10_000);
+    fixture.set_instant_terms(100, 2_500, 20_000);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantTerms, location = blast_sui::vault)]
+fun instant_terms_reject_a_zero_limit() {
+    let mut fixture = start_vault();
+    fixture.set_instant_terms(5, 0, 10_500);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantTerms, location = blast_sui::vault)]
+fun instant_terms_reject_a_limit_above_a_quarter() {
+    let mut fixture = start_vault();
+    fixture.set_instant_terms(5, 2_501, 10_500);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantTerms, location = blast_sui::vault)]
+fun instant_terms_reject_a_multiplier_below_one() {
+    let mut fixture = start_vault();
+    fixture.set_instant_terms(5, 1_000, 9_999);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidInstantTerms, location = blast_sui::vault)]
+fun instant_terms_reject_a_multiplier_above_two() {
+    let mut fixture = start_vault();
+    fixture.set_instant_terms(5, 1_000, 20_001);
+    fixture.end();
+}
+
+/// Twenty percent of the 100 SUI backing.
+#[test]
+fun a_higher_limit_admits_more_instant_deposits() {
+    let mut fixture = start_deep_vault();
+    fixture.set_instant_terms(5, 2_000, 10_500);
+    fixture.instant(20 * MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+/// A new limit also counts what the epoch already took.
+#[test]
+#[expected_failure(abort_code = errors::EInstantDepositLimitExceeded, location = blast_sui::vault)]
+fun a_lower_limit_counts_earlier_deposits_of_the_epoch() {
+    let mut fixture = start_deep_vault();
+    fixture.instant(5 * MIST_PER_SUI, 1);
+    fixture.set_instant_terms(5, 500, 10_500);
+    fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+/// Doubling the multiplier doubles the estimate, so the charge nearly doubles.
+#[test]
+fun the_reward_multiplier_scales_the_posting_charge() {
+    let mut fixture = start_rewarded_vault();
+    fixture.set_instant_terms(5, 1_000, 10_000);
+    let (_, _, _, _, single, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+    fixture.set_instant_terms(5, 1_000, 20_000);
+    let (_, _, _, _, double, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+
+    assert!(single > 0);
+    assert!(double > single * 19 / 10 && double <= single * 2);
+    fixture.end();
+}
+
+/// The keeper call records once. Later calls and deposits of the epoch reuse the value.
+#[test]
+fun reward_growth_is_recorded_once_per_epoch() {
+    let mut fixture = start_rewarded_vault();
+    let first = fixture.record_growth();
+    assert_eq!(first.length(), 1);
+    let (epoch, growth) = first[0].reward_growth_recorded_fields();
+    assert!(growth > 0);
+    assert!(fixture.record_growth().is_empty());
+
+    fixture.instant(MIST_PER_SUI, 1);
+    assert!(events::collect<events::RewardGrowthRecorded>().is_empty());
+
+    fixture.advance_epoch();
+    let next = fixture.record_growth();
+    let (next_epoch, next_growth) = next[0].reward_growth_recorded_fields();
+    assert_eq!(next_epoch, epoch + 1);
+    // The epoch without rewards does not lower it.
+    assert_eq!(next_growth, growth);
+    fixture.end();
+}
+
+/// A missed keeper call changes nothing: the first deposit records the same growth itself.
+#[test]
+fun an_instant_deposit_records_the_growth_when_no_keeper_did() {
+    let mut fixture = start_rewarded_vault();
+    let (epoch, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+
+    fixture.advance_epoch();
+    fixture.instant(MIST_PER_SUI, 1);
+    let recorded = events::collect<events::RewardGrowthRecorded>();
+    assert_eq!(recorded.length(), 1);
+    let (next_epoch, next_growth) = recorded[0].reward_growth_recorded_fields();
+    assert_eq!(next_epoch, epoch + 1);
+    assert_eq!(next_growth, growth);
+    assert!(fixture.record_growth().is_empty());
+    fixture.end();
+}
+
+/// A posting counts for exactly 30 epochs and then leaves the window.
+#[test]
+fun reward_growth_forgets_a_posting_after_the_lookback() {
+    let mut fixture = start_rewarded_vault();
+    let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
+
+    // The last posting landed at this epoch, so it stays through the next 29.
+    (constants::reward_lookback_epochs!() - 1).do!(|_| fixture.advance_epoch());
+    let (_, last) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert!(last > 0 && last <= growth);
+
+    fixture.advance_epoch();
+    let (_, expired) = fixture.record_growth()[0].reward_growth_recorded_fields();
+    assert_eq!(expired, 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun reward_growth_is_not_recorded_in_safe_mode() {
+    let mut fixture = start_deep_vault();
+    fixture.advance_epoch_safe_mode();
+    fixture.record_growth();
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
+fun reward_growth_requires_the_current_version() {
+    let mut fixture = start_vault();
+    fixture.version.set_version_for_testing(2);
+    fixture.record_growth();
     fixture.end();
 }
 
@@ -3235,7 +3385,7 @@ fun a_paused_deployment_can_open_deposits_after_vault_creation() {
     assert_eq!(fixture.version.paused_for_testing(), 0);
     fixture.mint_fun(MIST_PER_SUI);
     fixture.advance_epoch();
-    fixture.instant(MIST_PER_SUI, 999_450_027);
+    fixture.instant(MIST_PER_SUI, 997_800_439);
 
     fixture.end();
 }
@@ -4120,6 +4270,37 @@ fun mint_fun(self: &mut VaultFixture, amount: u64): events::VaultCustody {
     let (_, sui_in, _, custody) = minted.fun_sui_minted_fields();
     assert_eq!(sui_in, amount);
     custody
+}
+
+/// Schedules and applies new instant terms after their delay.
+fun set_instant_terms(
+    self: &mut VaultFixture,
+    fee_bps: u64,
+    epoch_limit_bps: u64,
+    reward_multiplier_bps: u64,
+) {
+    self.next_tx!(OWNER, |f| {
+        let mut clock = clock::create_for_testing(f.ctx!());
+        f.vault!().schedule_instant_terms(
+            &f.version, &fee_admin(), fee_bps, epoch_limit_bps, reward_multiplier_bps, &clock,
+        );
+        clock.set_for_testing(DELAY_MS);
+        f.vault!().apply_instant_terms(&f.version, &clock);
+        clock.destroy_for_testing();
+        assert_eq!(
+            f.vault!().applied_instant_terms_for_testing(),
+            vault::instant_terms_for_testing(fee_bps, epoch_limit_bps, reward_multiplier_bps),
+        );
+    });
+}
+
+/// USER makes the keeper's call. Returns the growth it recorded, if any.
+fun record_growth(self: &mut VaultFixture): vector<events::RewardGrowthRecorded> {
+    self.next_tx!(USER, |f| {
+        f.vault!().record_reward_growth(&f.version, f.system!(), f.ctx!());
+    });
+
+    events::collect()
 }
 
 /// OWNER deposits directly while USER keeps any earlier receipt shares.

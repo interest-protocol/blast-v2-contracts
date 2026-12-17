@@ -15,10 +15,14 @@ const LISTED: usize = 3;
 /// A deployment listing the first three of five validators, enough that one can still leave
 /// the minimum committee; the others stay unlisted.
 fn deploy(name: &str) -> Result<(Harness, BlastSui, Vec<Pool>)> {
-    let mut h = Harness::with_committee(LISTED + 2)?;
+    deploy_listing(name, LISTED)
+}
+
+fn deploy_listing(name: &str, listed: usize) -> Result<(Harness, BlastSui, Vec<Pool>)> {
+    let mut h = Harness::with_committee(listed + 2)?;
     advance_epoch(&mut h);
     let pools = active_pools(&h);
-    let stack = BlastSui::deploy(&mut h, &test_work_dir().join(name), &pools[..LISTED])?;
+    let stack = BlastSui::deploy(&mut h, &test_work_dir().join(name), &pools[..listed])?;
 
     Ok((h, stack, pools))
 }
@@ -235,9 +239,9 @@ fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> R
     deepen_backing(&mut h, &stack, pools[0].pool_id)?;
 
     let shares = deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
-    // At one SUI per share the 500,000 MIST fee alone would leave 999,475,013. The simulator
+    // At one SUI per share the 2,000,000 MIST fee alone would leave 997,900,209. The simulator
     // posts staking rewards, so the price is higher and the next posting costs extra.
-    assert!(shares > 0 && shares < 999_475_013);
+    assert!(shares > 0 && shares < 997_900_209);
 
     // Each deposit fits the limit on its own. The epoch's total does not.
     let mut b = ProgrammableTransactionBuilder::new();
@@ -248,6 +252,36 @@ fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> R
         &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
         &[h.sender],
     )?;
+    Ok(())
+}
+
+/// The widest read: fifteen listed pools, each with a full lookback of rates. Both the keeper's
+/// call and a deposit that finds no record fit the protocol limits.
+#[test]
+fn reward_growth_reads_every_listed_pool_over_the_whole_lookback() -> Result<()> {
+    let (mut h, stack, pools) = deploy_listing("blast_sui_reward_growth", 15)?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+    for _ in 0..31 {
+        advance_epoch(&mut h);
+    }
+
+    let recorded = stack.record_reward_growth(&mut h)?;
+    recorded.assert_success();
+    assert_eq!(emitted(&recorded, "RewardGrowthRecorded"), 1);
+    let repeated = stack.record_reward_growth(&mut h)?;
+    repeated.assert_success();
+    assert_eq!(emitted(&repeated, "RewardGrowthRecorded"), 0);
+
+    advance_epoch(&mut h);
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, 1)?;
+    let minted = h.execute(b.finish())?;
+    minted.assert_success();
+    assert_eq!(emitted(&minted, "RewardGrowthRecorded"), 1);
+    for (name, outcome) in [("record", &recorded), ("repeat", &repeated), ("mint", &minted)] {
+        println!("{name}: {:?}", outcome.effects.gas_cost_summary());
+    }
+
     Ok(())
 }
 

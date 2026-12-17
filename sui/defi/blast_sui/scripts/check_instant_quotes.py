@@ -57,33 +57,37 @@ def vectors():
 def check_residual_exposure():
     """Pin the documented loss of earlier shares when the posting beats its estimate."""
     assets, posting = 10_000 * SUI, 20 * SUI
+    # The default multiplier is 1.05.
+    estimate = posting * 21 // 20
 
-    def earlier_gain(deposit, posted, charged_posting):
-        fee = ceil(Fraction(deposit * 5, 10_000))
+    def earlier_gain(deposit, posted, charged_posting, bps=20):
+        fee = ceil(Fraction(deposit * bps, 10_000))
         net = deposit - fee
         charge = ceil(Fraction(net * charged_posting, assets + net + charged_posting))
         issued = floor(Fraction((net - charge) * assets, assets + fee + charge))
         return Fraction((assets + deposit + posted) * assets, assets + issued) - assets - posted
 
     deposit = assets // 10
-    # The flat fee alone, then the charge at the estimate and at 1.25 and 1.5 times it.
-    assert round(earlier_gain(deposit, posting, 0) / SUI, 3) == Fraction('-1.317')
-    assert round(earlier_gain(deposit, posting, posting) / SUI, 3) == Fraction('0.500')
-    assert earlier_gain(deposit, posting * 5 // 4, posting) >= 0
-    assert round(earlier_gain(deposit, posting * 3 // 2, posting) / SUI, 3) == Fraction('-0.407')
+    # A 5 bps fee alone, then the defaults with postings of 1, 2 and 3 times the growth.
+    assert round(earlier_gain(deposit, posting, 0, bps=5) / SUI, 3) == Fraction('-1.317')
+    assert round(earlier_gain(deposit, posting, estimate) / SUI, 3) == Fraction('2.091')
+    assert earlier_gain(deposit, posting * 2, estimate) >= 0
+    assert round(earlier_gain(deposit, posting * 3, estimate) / SUI, 3) == Fraction('-1.531')
+    # At the highest limit the administrators can set, the same triple posting costs more.
+    assert round(earlier_gain(assets // 4, posting * 3, estimate) / SUI, 3) == Fraction('-2.770')
 
     # Split in ten, later fees partly return to the depositor's own earlier shares. That saves
     # it a little, but it still redeems less than it paid in.
     book, supply = assets, assets
     for _ in range(10):
         part = deposit // 10
-        fee = ceil(Fraction(part * 5, 10_000))
+        fee = ceil(Fraction(part * 20, 10_000))
         net = part - fee
-        charge = ceil(Fraction(net * posting, book + net + posting))
+        charge = ceil(Fraction(net * estimate, book + net + estimate))
         supply += floor(Fraction((net - charge) * supply, book + fee + charge))
         book += part
     split = Fraction((book + posting) * (supply - assets), supply)
-    whole = assets + deposit + posting - (assets + posting + earlier_gain(deposit, posting, posting))
+    whole = assets + deposit + posting - (assets + posting + earlier_gain(deposit, posting, estimate))
     assert whole < split < deposit
     print(f'Redeemable right after the posting: whole {float(whole / SUI):.6f} SUI, '
           f'split in ten {float(split / SUI):.6f} SUI, deposit {deposit // SUI} SUI')

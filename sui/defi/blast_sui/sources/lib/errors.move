@@ -98,8 +98,8 @@ const EValidatorStillActive: u64 = 21;
 const EIncompatibleUpgradePolicy: u64 = 22;
 
 #[test_only]
-/// The instant fee must be between 1 and 100 basis points.
-const EInvalidInstantFee: u64 = 23;
+/// The instant fee, per-epoch limit or reward multiplier is outside its bounds.
+const EInvalidInstantTerms: u64 = 23;
 
 #[test_only]
 /// A wallet text or URL is empty.
@@ -163,7 +163,7 @@ macro public(package) fun validator_still_active(): u64 { 21 }
 
 macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
 
-macro public(package) fun invalid_instant_fee(): u64 { 23 }
+macro public(package) fun invalid_instant_terms(): u64 { 23 }
 
 macro public(package) fun empty_metadata_field(): u64 { 24 }
 

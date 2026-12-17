@@ -38,8 +38,9 @@ result in the format required by [`deployments/README.md`](../../../deployments/
 7. Raise the validator delay to 48 hours: `vault::schedule_validator_delay`, then
    `vault::apply_validator_delay`. Apply or cancel every scheduled admission first.
 8. Recheck policy 0 and independent validator and cancellation authority.
-   Verify the 2 basis point redemption fee and the separate 5 basis point
-   instant fee with its fixed 48-hour delay. Call `vault::unpause` with mask
+   Verify the 2 basis point redemption fee and the instant terms with their fixed
+   48-hour delay: a 20 basis point fee, a 1,000 basis point limit per epoch and a
+   10,500 basis point reward multiplier. Call `vault::unpause` with mask
    15 to open all four deposit paths. Confirm all bits are clear. Check a
    direct mint against the net share quote and confirm the receipt route
    has no entry fee. The direct route opens once blast backing reaches 10 SUI and
@@ -49,10 +50,14 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    Release refuses while
    either delay is zero, a pending change would make one zero, or an admission
    scheduled at the zero delay is still pending.
-9. Monitor the instant route while it is open. Read `posting_charge_sui / sui_in`
-   from `BlastSuiInstantMinted`. Above 20 basis points the 5 basis point fee covers
-   a reward posting less than 25% above the estimate, so raise the fee or pause
-   with bit 8. Also pause it before a known increase in staking rewards. The receipt route stays open.
+9. Run a keeper that calls `vault::record_reward_growth` once after every epoch
+   change. It also syncs the vault. In safe mode it aborts with code 13, so retry
+   in the next epoch and use `vault::sync` meanwhile. A missed call leaves the route open: the
+   next instant deposit records the growth and pays the extra gas.
+   Monitor the instant route while it is open. Read `posting_charge_sui / sui_in`
+   from `BlastSuiInstantMinted`. Above 80 basis points the 20 basis point fee covers
+   a reward posting less than 25% above the estimate, so raise the fee or the
+   multiplier, or pause with bit 8. Also pause it before a known increase in staking rewards. The receipt route stays open.
 10. Monitor departed validators. Retire each in its own transaction. If the
    framework aborts because the pool is a few MIST short of rewards, call
    `vault::withdraw_departed_stake`, with smaller amounts whenever one aborts, until

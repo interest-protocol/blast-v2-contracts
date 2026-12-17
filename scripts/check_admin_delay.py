@@ -293,15 +293,19 @@ for name, bit in [('mint_fun_sui', 'fun_mint'), ('request_blast_sui', 'blast_req
         f'{blast_sui_current} package_version.assert_not_paused(constants::{bit}_pause_bit!());'), name
 assert blast_sui_vault['mint_blast_sui_instant'][1].startswith(
     f'{blast_sui_current} package_version.assert_not_paused(constants::instant_mint_pause_mask!());')
-for phase, role, action in [('schedule', 'FeeAdmin', 'schedule_value(fee_bps, clock)'),
+for phase, role, action in [('schedule', 'FeeAdmin', 'schedule_value(terms, clock)'),
                             ('apply', None, 'apply(clock)'), ('cancel', 'CancelAdmin', 'cancel()')]:
-    signature, body = blast_sui_vault[f'{phase}_instant_fee']
+    signature, body = blast_sui_vault[f'{phase}_instant_terms']
     assert body.startswith(blast_sui_current) and 'delay_ms' not in signature, signature
     if role:
         require(signature, f'&AdminWitness<{role}>')
     else:
         assert 'AdminWitness' not in signature, signature
-    require(body, f'self.instant_fee.{action}')
+    require(body, f'self.instant_terms.{action}')
+require(blast_sui_vault['schedule_instant_terms'][1], 'constants::max_instant_fee_bps!()',
+        'constants::max_instant_epoch_limit_bps!()', 'constants::max_reward_multiplier_bps!()')
+signature, body = blast_sui_vault['record_reward_growth']
+assert 'AdminWitness' not in signature and body.startswith(blast_sui_current), signature
 for name, (_, body) in blast_sui_vault.items():
     if name not in ('mint_fun_sui', 'request_blast_sui', 'claim_blast_sui', 'mint_blast_sui_instant'):
         assert 'assert_not_paused' not in body, name

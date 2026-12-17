@@ -58,18 +58,25 @@ charge and less than one atomic share of issuance rounding. Subsequent native st
 conversions and redemptions have their own rounding rules under
 [0146](0146-blast-sui-conversion-budget-and-metadata.md).
 
-For example, start with 10,000 SUI backing 10,000 blastSUI. At 5 basis
-points and with no expected posting, a deposit of 1,000 SUI pays 0.5 SUI and
-mints 999.450027498 blastSUI. The vault holds 11,000 SUI against
-10,999.450027498 blastSUI. The original 10,000 shares now represent at least 10,000.5 SUI.
+For example, start with 10,000 SUI backing 10,000 blastSUI. At 20 basis
+points and with no expected posting, a deposit of 1,000 SUI pays 2 SUI and
+mints 997.800439912 blastSUI. The vault holds 11,000 SUI against
+10,997.800439912 blastSUI. The original 10,000 shares now represent at least 10,002 SUI.
 
 ## Authority
 
-Start at 5 basis points. FeeAdmin may schedule 1 through 100 basis points.
+FeeAdmin schedules three terms in one proposal:
+
+| Term | Start | Allowed |
+| --- | --- | --- |
+| Flat fee | 20 basis points (0.2%) | 0 to 100 basis points |
+| Limit per epoch | 1,000 basis points (10%) | 1 to 2,500 basis points |
+| Reward multiplier | 10,500 basis points (1.05 times) | 10,000 to 20,000 basis points |
+
 Each proposal waits 48 hours, including replacements. CancelAdmin can cancel
 until application. Anyone can apply a ready proposal. The delay is fixed
 and independent of redemption settings. The instant call respects the
-request and claim stops as well as its own stop.
+request and claim stops as well as its own stop, which takes effect at once.
 
 ## Reward timing and dilution
 
@@ -81,69 +88,82 @@ next, pays for an epoch in which the deposit earned nothing. It includes rewards
 from existing blast stake and from SUI backing funSUI. A flat fee cannot price
 that: it depends on the ratio of the two balances, not only on the yield.
 
-**Charge for the next posting.** Estimate it before pricing. Take all stake that
-earns in this epoch at live pools, across both ledgers. Multiply it by the largest
+**Charge for the next posting.** Estimate it before pricing. Find the largest
 growth between two consecutive usable rates that any live pool posted in the
-last 7 epochs, and round up. This gives P. The charge C makes the new shares
-cost what they would if P had already landed. With no other flows, if the
-actual posting R is at most P, the old cohort keeps at least its waiting value:
+last 30 epochs. Multiply it by the reward multiplier and by all stake that earns in
+this epoch at live pools, across both ledgers, and round up. This gives P. The
+charge C makes the new shares cost what they would if P had already landed. With
+no other flows, if the actual posting R is at most P, the old cohort keeps at least
+its waiting value:
 
 ```text
 (A + D + R) × B / (B + M) ≥ A + R
 ```
 
-The estimate uses native rate tables, so it needs no vault history, covers epochs
-in which nobody touched the vault, and follows the current ratio of fun to blast
-backing. Donations, deposits and share supply cannot lower it. Taking the largest
-growth over pools and epochs keeps one quiet epoch or one validator's temporary
-commission from hiding the rewards. Without two usable rates at any live pool the
-route stays shut instead of assuming zero.
+**Record the growth once per epoch.** It depends only on rates that are fixed for the
+epoch. `record_reward_growth` is public: a keeper calls it after each epoch change,
+and later calls in that epoch reuse the value. If nobody called it, the first instant
+deposit records it and pays the extra gas. No keeper can close the route by
+failing, or change the value by choosing when to call.
+
+The growth comes from native rate tables, so it needs no vault history and covers epochs
+in which nobody touched the vault. The stake is read at the deposit, so the charge
+follows the current ratio of fun to blast backing. Donations, deposits and share supply
+cannot lower the growth. Taking the largest over pools and epochs
+keeps one quiet epoch or one validator's temporary commission from hiding the rewards.
+Without two usable rates at any live pool the route stays shut instead of assuming zero.
+
+The long window has a cost. After safe mode, several epochs of rewards post
+together and count as one growth. The charge then stays high for 30 epochs.
+The receipt route is unaffected.
 
 **Keep the flat fee on top.** P is an estimate. The fee b absorbs a posting that
-exceeds it by up to about A × b / 10,000.
+exceeds it by up to about A × b / 10,000. At zero, the multiplier is the only margin.
 
 **Limit the remainder.** Instant deposits in one epoch may total at most 10% of
-the blast assets that were there without them. The total is per vault, so
-splitting across calls or accounts does not raise it.
+the blast assets that were there without them, unless the administrators change the
+limit. The total is per vault, so splitting across calls or accounts does not raise it.
 
 For example, assume 10,000 SUI of blast backing, 355,000 SUI of fun backing
 and a flat 2% simple annual staking rate. One day on 365,000 SUI produces
-20 SUI. The [synthetic quote tests](../../sui/defi/blast_sui/tests/math_tests.move)
-deposit 1,000 SUI just before that credit and redeem just after it, excluding gas
+20 SUI, so P is 21 SUI. The [synthetic quote tests](../../sui/defi/blast_sui/tests/math_tests.move)
+deposit 1,000 SUI just before the 20 SUI credit and redeem just after it, excluding gas
 and native conversion effects.
 
-| | Flat fee alone | With the posting charge |
+| | Flat 5 basis points alone | Default terms |
 | --- | --- | --- |
-| Flat fee | 0.5 SUI | 0.5 SUI |
-| Posting charge | none | 1.814056900 SUI |
-| Minted | 999.450027498 blastSUI | 997.455126308 blastSUI |
-| Redeemed after both charges and the exit fee | 1,001.117009271 SUI | 999.300017557 SUI |
-| Old shares against waiting, before the exit | −1.317 SUI | +0.500 SUI |
+| Flat fee | 0.5 SUI | 2 SUI |
+| Posting charge | none | 1.901987477 SUI |
+| Minted | 999.450027498 blastSUI | 995.709487927 blastSUI |
+| Redeemed after both charges and the exit fee | 1,001.117009271 SUI | 997.709517997 SUI |
+| Old shares against waiting, before the exit | −1.317 SUI | +2.091 SUI |
 
 ## Residual exposure
 
 The exposure is bounded, not gone. At the ratio above, with the 10% limit filled:
 
-- A posting up to 25% above the estimate costs old shares nothing.
-- A posting 50% above it, 30 SUI instead of 20, costs them 0.407 SUI in total.
-- A posting twice the estimate costs them 1.314 SUI, 0.013% of their value.
+- A posting up to twice the recorded growth costs old shares nothing.
+- A posting of three times it, 60 SUI instead of 20, costs them 1.531 SUI in total,
+  0.015% of their value.
+- With the limit raised to its 25% ceiling, the same posting costs them 2.770 SUI.
 
-In general new shares hold at most 1/11 of supply, so old shares lose at most about
-9.1% of the excess over the estimate, less the fee. An estimate can fall short when
+In general new shares hold at most 1/11 of supply at the default limit and 1/5 at the
+ceiling, so old shares lose at most that part of the excess over the estimate, less
+the fee. An estimate can fall short when
 rewards rise sharply between epochs. Set bit 8 before a known increase. It can also
 fall short when safe mode begins right after a mint and several epochs of rewards
-post together. Nobody can foresee that, so only the limit bounds it. The tolerance is about
-A × b / (10,000 × P), so it shrinks as funSUI backing grows relative to blastSUI.
-Once P exceeds 20 basis points of A, which puts the tolerance of a 5 basis point fee
-below 25%, raise the fee or pause the route.
+post together. Nobody can foresee that, so only the limit bounds it. The flat fee covers
+an excess of about A × b / (10,000 × P) over the estimate, so that margin shrinks as
+funSUI backing grows relative to blastSUI. Once P exceeds 80 basis points of A, a
+20 basis point fee covers less than 25%. Then raise the fee or the multiplier, or pause the route.
 
 Splitting a deposit lets the depositor's earlier shares collect part of its
-later fees. Ten equal deposits in the example return 999.521 SUI before the exit
-fee instead of 999.500, still below the 1,000 SUI paid in.
+later fees. Ten equal deposits in the example return 997.994 SUI before the exit
+fee instead of 997.909, still below the 1,000 SUI paid in.
 
 The limit has costs. One account can use up an epoch's allowance by paying the
 charges on it. The route opens only once blast backing reaches 10 SUI,
-because the native minimum deposit is 1 SUI. The receipt route has neither limit.
+because the native minimum deposit is 1 SUI, or 1 SUI divided by another limit. The receipt route has neither limit.
 
 The [Move tests](../../sui/defi/blast_sui/tests/vault_tests.move) exercise
 the quote, custody, owner values, repeated synchronization, fee administration

@@ -66,21 +66,33 @@ macro public(package) fun max_redeem_fee_bps(): u64 {
 ///
 /// It is charged on top of the estimated next posting, as the margin for postings that
 /// exceed the estimate.
-macro public(package) fun default_instant_fee_bps(): u64 { 5 }
+macro public(package) fun default_instant_fee_bps(): u64 { 20 }
 
 /// Hard ceiling for the instant fee.
 macro public(package) fun max_instant_fee_bps(): u64 { 100 }
 
-/// Most SUI the instant route takes per epoch, in basis points of the blast backing that was
-/// there without this epoch's instant deposits. A total per epoch, rather than a limit per
-/// deposit, means that splitting a deposit cannot get around it.
-macro public(package) fun max_instant_epoch_bps(): u64 { 1_000 }
+/// Initial limit on the SUI the instant route takes per epoch, in basis points of the blast
+/// backing that was there without this epoch's instant deposits. A total per epoch, rather than
+/// a limit per deposit, means that splitting a deposit cannot get around it.
+macro public(package) fun default_instant_epoch_limit_bps(): u64 { 1_000 }
+
+/// Hard ceiling for the per-epoch limit. New shares then hold at most a fifth of the supply.
+macro public(package) fun max_instant_epoch_limit_bps(): u64 { 2_500 }
+
+/// Initial multiplier on the largest recent reward growth, in basis points: 1.05 times.
+macro public(package) fun default_reward_multiplier_bps(): u64 { 10_500 }
+
+/// Hard ceiling for the reward multiplier. Its floor is one, so it never lowers the estimate.
+macro public(package) fun max_reward_multiplier_bps(): u64 { 20_000 }
 
 /// Epochs of posted rewards behind the instant route's estimate of the next posting.
-macro public(package) fun posting_lookback_epochs(): u64 { 7 }
+macro public(package) fun reward_lookback_epochs(): u64 { 30 }
 
-/// Every instant fee change waits two days. The delay is fixed.
-macro public(package) fun instant_fee_delay_ms(): u64 { 172_800_000 }
+/// Fixed-point one for reward growth.
+macro public(package) fun reward_growth_scale(): u64 { 1_000_000_000_000_000_000 }
+
+/// Every change of the instant terms waits two days. The delay is fixed.
+macro public(package) fun instant_terms_delay_ms(): u64 { 172_800_000 }
 
 /// Smallest SUI amount the native validator set accepts as one new stake request.
 ///
