@@ -50,7 +50,7 @@ their own shared PackageAdmins and 48-hour upgrade notices.
 
 The owner deferred making admin, partners, core and vault immutable until
 the final audit. Vault also requires its quiet period. Preserve all seven
-upgrade authorities until the owner authorizes that step. The earlier partial
+launch-stack upgrade authorities until the owner authorizes that step. The earlier partial
 launch-stack publication was superseded before any MVR package assignment.
 
 On 2026-12-17, Blast published the on-chain managed orders package

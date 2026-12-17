@@ -21,7 +21,13 @@
   "canonicalLaunchStackRecord": "2026-11-06-canonical-launch-stack.json",
   "dependencies": {
     "blastAdmin": "0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd",
-    "blastCore": "0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc"
+    "blastCore": "0xd70a8d11582fd1997380bc59bfd56a2f9028ebe11da74514ea3d386258d932fc",
+    "blastPartners": "0x2998c10c91e46082548b2f3205f84f09377bbbedf2b0f617f70575a09ec69a54",
+    "blastFunVesting": "0x85fdb7e3d28162b99e0df758069a3d23cff874c400b2160fc0d4618aefd3ec5c",
+    "framework": [
+      "0x1",
+      "0x2"
+    ]
   },
   "publication": {
     "digest": "JsmfYoHJ16Bm4Var6toa5JzUSbR7s6ZFTNf6LduNwJN",
@@ -44,8 +50,8 @@
     "checkpoint": 356945977,
     "timestampUtc": "2026-12-17T12:54:21.689Z",
     "status": "success",
-    "gasUsedMist": 1278505,
-    "call": "0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd::package_admin::wrap<0x3548cc77f3703e2a5ede355be462537b6ec636972bcc3faf2fd19b203444017d::blast_orders::BLAST_ORDERS>"
+    "call": "0xb4c52669d7a07ce26d8fc91ba577b0a05f1f3d0cb9b1ba230c6419fb7ddd55fd::package_admin::wrap<0x3548cc77f3703e2a5ede355be462537b6ec636972bcc3faf2fd19b203444017d::blast_orders::BLAST_ORDERS>",
+    "gasNetMist": 1278505
   },
   "upgradeCap": {
     "objectId": "0x095ebe83afe672dc8c7a26ed20c08ea0eb085d48dd4e74198930459db4e9a04d",
@@ -68,13 +74,16 @@
     "build": "passed",
     "unitTestsPassed": 46,
     "publishDryRun": "passed",
-    "sharedObjectsReadBack": "PackageAdmin holds the UpgradeCap with a 48-hour notice; PackageVersion paused = 3"
+    "sharedObjectsReadBack": "PackageAdmin holds the UpgradeCap with a 48-hour notice; PackageVersion paused = 3",
+    "sourceVerification": "not run"
   },
   "releaseGatesRemaining": [
+    "sui client verify-source against the published package",
     "multisig grants an OrderKeeper AdminCap to the keeper address",
     "multisig grants UnpauseAdmin<BLAST_ORDERS> to a multisig AdminCap",
     "unpause (requires the core Treasury delay to be guarded)",
     "mainnet-fork keeper PTB rehearsal (ADR 0146)"
   ],
-  "recordKind": "orders-deployment"
+  "recordKind": "orders-deployment",
+  "deployerNote": "A dedicated deployer key on the owner's machine; it holds no Blast authority after the wrap."
 }

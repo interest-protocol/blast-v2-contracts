@@ -5,6 +5,9 @@ without the owner signing each fill. The owner escrows the coin to spend in a
 shared order with a price floor. A Blast keeper fills it on any venue when the
 trigger is met, and every fill must pay at least the floor the owner signed.
 
+The package is published but fully paused: creation and fills abort until
+Blast grants the `OrderKeeper` role and clears both pause bits.
+
 ### Objects and authority
 
 - `order::Order` is the shared escrow, typed by the coin it spends and the coin
