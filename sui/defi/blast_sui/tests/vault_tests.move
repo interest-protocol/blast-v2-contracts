@@ -218,6 +218,93 @@ fun stale_package_version_rejects_receipt_display_updates() {
     fixture.end();
 }
 
+/// Every creation default obeys the rules that later corrections must meet.
+#[test]
+fun creation_defaults_meet_the_wallet_field_rules() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        f.assert_currency_rules<FUN_SUI>();
+        f.assert_currency_rules<BLAST_SUI>();
+        let display = f.runner.scenario_mut().take_shared<Display<BlastSuiDepositReceipt>>();
+        let fields = display.fields();
+        assert_eq!(fields.length(), 4);
+        metadata::assert_text(&fields[&b"name".to_string()]);
+        metadata::assert_text(&fields[&b"description".to_string()]);
+        metadata::assert_url(&fields[&b"image_url".to_string()]);
+        metadata::assert_url(&fields[&b"link".to_string()]);
+        test_scenario::return_shared(display);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun coin_metadata_rejects_a_non_ascii_icon_url() {
+    let mut fixture = start_vault();
+    // "https://www.blast.fun/café.png" in UTF-8.
+    let icon = x"68747470733a2f2f7777772e626c6173742e66756e2f636166c3a92e706e67".to_string();
+    fixture.next_tx!(OWNER, |f| {
+        f.write_currency<FUN_SUI>(b"funSUI".to_string(), b"Quote coin".to_string(), icon);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EEmptyMetadataField, location = blast_sui::metadata)]
+fun coin_metadata_rejects_an_empty_name() {
+    let mut fixture = start_vault();
+    let icon = b"https://www.blast.fun/coin.png".to_string();
+    fixture.next_tx!(OWNER, |f| {
+        f.write_currency<BLAST_SUI>(b"".to_string(), b"Share".to_string(), icon);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EEmptyMetadataField, location = blast_sui::metadata)]
+fun coin_metadata_rejects_an_empty_description() {
+    let mut fixture = start_vault();
+    let icon = b"https://www.blast.fun/coin.png".to_string();
+    fixture.next_tx!(OWNER, |f| {
+        f.write_currency<BLAST_SUI>(b"blastSUI".to_string(), b"".to_string(), icon);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EEmptyMetadataField, location = blast_sui::metadata)]
+fun receipt_display_rejects_an_empty_name() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| f.write_display(b"", b"Deposit", b"https://a/b.png", b"https://a"));
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EEmptyMetadataField, location = blast_sui::metadata)]
+fun receipt_display_rejects_an_empty_description() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| f.write_display(b"Deposit", b"", b"https://a/b.png", b"https://a"));
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun receipt_display_rejects_an_image_without_a_web_scheme() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| f.write_display(b"Deposit", b"Pending", b"a/b.png", b"https://a"));
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun receipt_display_rejects_a_link_without_a_web_scheme() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        f.write_display(b"Deposit", b"Pending", b"https://a/b.png", b"javascript:alert(1)");
+    });
+    fixture.end();
+}
+
 /// A safe-mode epoch writes no pool entry, so the cache cannot be initialized.
 #[test]
 #[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
@@ -3558,6 +3645,56 @@ fun fee_scheduled(): DelayedScheduled<RedeemFeeKey, u64> {
     scheduled.pop_back()
 }
 
+/// Checks one currency's stored fields, then proves the framework's legacy reader accepts them.
+fun assert_currency_rules<CoinType>(self: &mut VaultFixture) {
+    let scenario = self.runner.scenario_mut();
+    let mut currency = scenario.take_from_address<Currency<CoinType>>(COIN_REGISTRY);
+    metadata::assert_text(&currency.name());
+    metadata::assert_text(&currency.description());
+    metadata::assert_url(&currency.icon_url());
+    let (legacy, borrow) = currency.borrow_legacy_metadata(scenario.ctx());
+    currency.return_borrowed_legacy_metadata(legacy, borrow, scenario.ctx());
+    test_scenario::return_to_address(COIN_REGISTRY, currency);
+}
+
+fun write_currency<CoinType>(
+    self: &mut VaultFixture,
+    name: String,
+    description: String,
+    icon_url: String,
+) {
+    let mut currency = self.runner.scenario_mut().take_from_address<Currency<CoinType>>(COIN_REGISTRY);
+    self.vault!().update_coin_metadata(
+        &self.version,
+        &blast_acl::witness_for_testing<MetadataAdmin>(),
+        &mut currency,
+        name,
+        description,
+        icon_url,
+    );
+    test_scenario::return_to_address(COIN_REGISTRY, currency);
+}
+
+fun write_display(
+    self: &mut VaultFixture,
+    name: vector<u8>,
+    description: vector<u8>,
+    image_url: vector<u8>,
+    link: vector<u8>,
+) {
+    let mut display = self.runner.scenario_mut().take_shared<Display<BlastSuiDepositReceipt>>();
+    self.vault!().update_receipt_display(
+        &self.version,
+        &blast_acl::witness_for_testing<MetadataAdmin>(),
+        &mut display,
+        name.to_string(),
+        description.to_string(),
+        image_url.to_string(),
+        link.to_string(),
+    );
+    test_scenario::return_shared(display);
+}
+
 fun correct_currency<CoinType>(self: &mut VaultFixture) {
     let mut currency = self.runner.scenario_mut().take_from_address<Currency<CoinType>>(COIN_REGISTRY);
     let symbol = currency.symbol();
@@ -3579,6 +3716,8 @@ fun correct_currency<CoinType>(self: &mut VaultFixture) {
     assert_eq!(currency.name(), name);
     assert_eq!(currency.description(), description);
     assert_eq!(currency.icon_url(), icon_url);
+    let (legacy, borrow) = currency.borrow_legacy_metadata(self.ctx!());
+    currency.return_borrowed_legacy_metadata(legacy, borrow, self.ctx!());
     let event = events::collect_one<events::CoinMetadataUpdated<CoinType>>(0);
     let (vault_id, currency_id, written_name, written_description, written_icon) =
         event.coin_metadata_fields();
@@ -4039,10 +4178,11 @@ use blast_sui::{
     events,
     fun_sui::{Self, FUN_SUI},
     math,
+    metadata,
     vault::{Self, RedeemFeeKey, Vault},
 };
 
-use std::unit_test::{assert_eq, destroy};
+use std::{string::String, unit_test::{assert_eq, destroy}};
 
 use sui::{
     clock,

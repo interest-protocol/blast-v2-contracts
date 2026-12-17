@@ -32,6 +32,8 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::validator_still_active!(), 21);
     assert_eq!(errors::incompatible_upgrade_policy!(), 22);
     assert_eq!(errors::invalid_instant_fee!(), 23);
+    assert_eq!(errors::empty_metadata_field!(), 24);
+    assert_eq!(errors::invalid_metadata_url!(), 25);
 }
 
 // === Imports ===

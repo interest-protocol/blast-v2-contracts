@@ -124,12 +124,18 @@ public(package) fun destroy(self: BlastSuiDepositReceipt): StakedSui {
     staked_sui
 }
 
-/// Creation and corrections use the same four wallet fields in the same order.
+/// Creation and corrections use the same four wallet fields in the same order, under the
+/// same rules: a name and description, then an image URL and a link.
 public(package) fun configure_display(
     display: &mut Display<BlastSuiDepositReceipt>,
     cap: &DisplayCap<BlastSuiDepositReceipt>,
     values: vector<String>,
 ) {
+    metadata::assert_text(&values[0]);
+    metadata::assert_text(&values[1]);
+    metadata::assert_url(&values[2]);
+    metadata::assert_url(&values[3]);
+
     display_fields().zip_do!(values, |field, value| display.set(cap, field, value));
 }
 
@@ -173,7 +179,7 @@ public fun fields_for_testing(self: &BlastSuiDepositReceipt): (ID, ID, ID, u64, 
 
 // === Imports ===
 
-use blast_sui::events;
+use blast_sui::{events, metadata};
 
 use std::string::String;
 

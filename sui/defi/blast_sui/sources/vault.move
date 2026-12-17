@@ -151,7 +151,8 @@ public fun create(
 }
 
 /// Corrects the name, description and icon of funSUI or blastSUI. Only these
-/// two currencies have a matching sealed cap. Symbols remain fixed.
+/// two currencies have a matching sealed cap. Symbols remain fixed. Both texts
+/// must be non-empty and the icon an ASCII http or https URL.
 public fun update_coin_metadata<CoinType>(
     self: &Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -162,6 +163,10 @@ public fun update_coin_metadata<CoinType>(
     icon_url: String,
 ) {
     package_version.assert_current(constants::version!());
+
+    metadata::assert_text(&name);
+    metadata::assert_text(&description);
+    metadata::assert_url(&icon_url);
 
     let cap = self.id.dynamic_object_field(CapabilityKey<MetadataCap<CoinType>>());
     currency.set_name(cap, name);
@@ -178,6 +183,7 @@ public fun update_coin_metadata<CoinType>(
 }
 
 /// Corrects the shared receipt Display without changing any outstanding receipt.
+/// Both texts must be non-empty and both links ASCII http or https URLs.
 public fun update_receipt_display(
     self: &Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -1273,6 +1279,7 @@ use blast_sui::{
     events,
     fun_sui::FUN_SUI,
     math,
+    metadata,
 };
 
 use std::string::String;

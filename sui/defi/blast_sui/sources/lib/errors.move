@@ -101,6 +101,14 @@ const EIncompatibleUpgradePolicy: u64 = 22;
 /// The instant fee must be between 1 and 100 basis points.
 const EInvalidInstantFee: u64 = 23;
 
+#[test_only]
+/// A wallet text or URL is empty.
+const EEmptyMetadataField: u64 = 24;
+
+#[test_only]
+/// A wallet URL is not printable ASCII with an http or https scheme.
+const EInvalidMetadataUrl: u64 = 25;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -148,3 +156,7 @@ macro public(package) fun validator_still_active(): u64 { 21 }
 macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
 
 macro public(package) fun invalid_instant_fee(): u64 { 23 }
+
+macro public(package) fun empty_metadata_field(): u64 { 24 }
+
+macro public(package) fun invalid_metadata_url(): u64 { 25 }
