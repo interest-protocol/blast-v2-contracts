@@ -16,8 +16,10 @@ fun error_registry_is_stable() {
         errors::invalid_tier!(),
         errors::symbol_too_long!(),
         errors::invalid_auto_lp_price!(),
+        errors::venue_not_prepared!(),
+        errors::coin_denied!(),
     ];
-    assert_eq!(codes.length(), 6);
+    assert_eq!(codes.length(), 8);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

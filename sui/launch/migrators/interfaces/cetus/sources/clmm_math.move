@@ -1,4 +1,4 @@
-/// Minimal Cetus mainnet revision-15 interface. Link stubs must not execute.
+/// Minimal Cetus mainnet revision-16 interface. Link stubs must not execute.
 module cetus_clmm::clmm_math;
 
 use integer_mate::i32::I32;

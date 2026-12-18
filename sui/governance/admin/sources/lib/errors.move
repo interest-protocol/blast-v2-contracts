@@ -88,6 +88,12 @@ const EWrongUnpauseWitness: u64 = 25;
 #[test_only]
 const EWrongPackageWitness: u64 = 26;
 
+#[test_only]
+const ENotNextVersion: u64 = 27;
+
+#[test_only]
+const EDeprecatedFunction: u64 = 28;
+
 macro public(package) fun invalid_super_admin_cap(): u64 { 0 }
 
 macro public(package) fun invalid_admin_cap(): u64 { 1 }
@@ -141,3 +147,7 @@ macro public(package) fun invalid_package_witness(): u64 { 24 }
 macro public(package) fun wrong_unpause_witness(): u64 { 25 }
 
 macro public(package) fun wrong_package_witness(): u64 { 26 }
+
+macro public(package) fun not_next_version(): u64 { 27 }
+
+macro public(package) fun deprecated_function(): u64 { 28 }

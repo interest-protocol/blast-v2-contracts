@@ -16,6 +16,22 @@ public(package) fun quote_allowed<Quote>(allowed: bool) {
     sui::event::emit(QuoteAllowed<Quote> { allowed });
 }
 
+public(package) fun pending_burn_disposed<Meme, Quote>(
+    launch_id: ID,
+    disposed_meme: u64,
+    total_supply_after: u64,
+) {
+    sui::event::emit(PendingBurnDisposed<Meme, Quote> {
+        launch_id,
+        disposed_meme,
+        total_supply_after,
+    });
+}
+
+public(package) fun unsold_meme_retained<Meme, Quote>(launch_id: ID, meme_amount: u64) {
+    sui::event::emit(UnsoldMemeRetained<Meme, Quote> { launch_id, meme_amount });
+}
+
 public(package) fun creator_caps_claimed<Meme, Quote>(
     curve_fee_cap_id: ID,
     creator_metadata_cap_id: ID,
@@ -392,6 +408,20 @@ public struct Migrated<phantom Meme, phantom Quote> has copy, drop {
     quote_amount: u64,
     disposed_meme: u64,
     total_supply_after: u64,
+}
+
+/// Waiting sell-burn Meme was burned (or sent to `@0x0` under a fixed supply) before migration.
+public struct PendingBurnDisposed<phantom Meme, phantom Quote> has copy, drop {
+    launch_id: ID,
+    disposed_meme: u64,
+    total_supply_after: u64,
+}
+
+/// The curve Meme nobody bought, which stays in the migrated launch for good. The total supply still
+/// counts it; subtract it to get the supply that can circulate.
+public struct UnsoldMemeRetained<phantom Meme, phantom Quote> has copy, drop {
+    launch_id: ID,
+    meme_amount: u64,
 }
 
 public struct CreatorFeesClaimed<phantom Meme, phantom Quote> has copy, drop {

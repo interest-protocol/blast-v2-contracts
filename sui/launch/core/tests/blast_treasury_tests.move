@@ -19,6 +19,7 @@ fun a_new_destination_waits_the_applied_delay_and_anyone_applies_it() {
     let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
     assert!(treasury.is_guarded());
 
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
     assert_eq!(treasury.destination(), GENESIS);
 
@@ -39,6 +40,7 @@ fun the_treasury_reads_its_delay_and_pending_destination() {
     assert_eq!(treasury.delay_ms(), DELAY_MS);
     assert!(treasury.pending_destination().is_none());
 
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
     assert_eq!(treasury.pending_destination().destroy_some().value(), NEXT);
 
@@ -56,6 +58,7 @@ fun a_destination_cannot_apply_before_its_delay() {
     let ctx = &mut tx_context::dummy();
     let mut clock = clock::create_for_testing(ctx);
     let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
 
     clock.increment_for_testing(DELAY_MS - 1);
@@ -73,6 +76,7 @@ fun destination_readiness_follows_the_schedule_and_its_delay() {
     let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
     assert!(!treasury.is_destination_ready(&clock));
 
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
     clock.increment_for_testing(DELAY_MS - 1);
     assert!(!treasury.is_destination_ready(&clock));
@@ -84,6 +88,7 @@ fun destination_readiness_follows_the_schedule_and_its_delay() {
     treasury.cancel_destination(&blast_acl::witness_for_testing<CancelAdmin>());
     assert!(!treasury.is_destination_ready(&clock));
 
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
     clock.increment_for_testing(DELAY_MS);
     treasury.apply_destination(&clock);
@@ -100,6 +105,7 @@ fun a_destination_is_not_ready_once_its_next_delay_would_overflow() {
     let ctx = &mut tx_context::dummy();
     let mut clock = clock::create_for_testing(ctx);
     let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
 
     clock.set_for_testing(std::u64::max_value!() - DELAY_MS);
@@ -117,6 +123,7 @@ fun a_destination_cannot_apply_once_its_next_delay_would_overflow() {
     let ctx = &mut tx_context::dummy();
     let mut clock = clock::create_for_testing(ctx);
     let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
 
     clock.set_for_testing(std::u64::max_value!() - DELAY_MS + 1);
@@ -131,6 +138,7 @@ fun a_cancelled_destination_cannot_apply() {
     let ctx = &mut tx_context::dummy();
     let mut clock = clock::create_for_testing(ctx);
     let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+    treasury.accept_destination_for_testing(NEXT);
     treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
     treasury.cancel_destination(&blast_acl::witness_for_testing<CancelAdmin>());
 
@@ -153,6 +161,108 @@ fun a_destination_must_be_a_nonzero_address() {
     treasury.schedule_destination(&treasury_admin(), @0x0, DELAY_MS, &clock);
 
     abort
+}
+
+#[test]
+/// The finding: an address nobody signs for, such as a mistyped one, was accepted and later paid.
+#[expected_failure(
+    abort_code = blast_core::errors::EDestinationNotAccepted,
+    location = blast_core::blast_treasury,
+)]
+fun a_destination_that_never_accepted_cannot_be_scheduled() {
+    let ctx = &mut tx_context::dummy();
+    let clock = clock::create_for_testing(ctx);
+    let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+
+    treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
+
+    abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_core::errors::EDestinationNotAccepted,
+    location = blast_core::blast_treasury,
+)]
+fun one_accounts_acceptance_does_not_cover_another_destination() {
+    let ctx = &mut tx_context::dummy();
+    let clock = clock::create_for_testing(ctx);
+    let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+    treasury.accept_destination_for_testing(NEXT);
+
+    treasury.schedule_destination(&treasury_admin(), @0xBAD, DELAY_MS, &clock);
+
+    abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_core::errors::EDestinationNotAccepted,
+    location = blast_core::blast_treasury,
+)]
+fun an_acceptance_serves_one_schedule() {
+    let ctx = &mut tx_context::dummy();
+    let clock = clock::create_for_testing(ctx);
+    let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+    treasury.accept_destination_for_testing(NEXT);
+    treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
+    treasury.cancel_destination(&blast_acl::witness_for_testing<CancelAdmin>());
+
+    treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
+
+    abort
+}
+
+#[test]
+fun accepting_records_the_signer_until_a_schedule_consumes_it() {
+    let ctx = &mut tx_context::dummy();
+    let clock = clock::create_for_testing(ctx);
+    let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+    assert!(!treasury.is_destination_accepted(NEXT));
+
+    treasury.accept_destination(&mut tx_context::new_from_hint(NEXT, 0, 0, 0, 0));
+    assert!(treasury.is_destination_accepted(NEXT));
+    assert_eq!(treasury.destination(), GENESIS);
+    let events = event::events_by_type<TreasuryDestinationAccepted>();
+    assert_eq!(events.length(), 1);
+    let (treasury_id, destination) = events[0].treasury_destination_accepted_fields();
+    assert_eq!(treasury_id, object::id(&treasury));
+    assert_eq!(destination, NEXT);
+
+    treasury.schedule_destination(&treasury_admin(), NEXT, DELAY_MS, &clock);
+    assert!(!treasury.is_destination_accepted(NEXT));
+
+    destroy(treasury);
+    destroy(clock);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_core::errors::EAlreadyAccepted,
+    location = blast_core::blast_treasury,
+)]
+fun an_account_cannot_accept_twice() {
+    let mut treasury = blast_treasury::new_for_testing(GENESIS, &mut tx_context::dummy());
+
+    treasury.accept_destination_for_testing(NEXT);
+    treasury.accept_destination_for_testing(NEXT);
+
+    abort
+}
+
+#[test]
+fun changing_only_the_delay_needs_no_acceptance() {
+    let ctx = &mut tx_context::dummy();
+    let mut clock = clock::create_for_testing(ctx);
+    let mut treasury = blast_treasury::new_for_testing(GENESIS, ctx);
+
+    treasury.schedule_destination(&treasury_admin(), GENESIS, 2 * DELAY_MS, &clock);
+    clock.increment_for_testing(DELAY_MS);
+    treasury.apply_destination(&clock);
+    assert_eq!(treasury.delay_ms(), 2 * DELAY_MS);
+
+    destroy(treasury);
+    destroy(clock);
 }
 
 #[test]
@@ -184,8 +294,12 @@ fun treasury_admin(): AdminWitness<TreasuryAdmin> { blast_acl::witness_for_testi
 
 use blast_admin::blast_acl::{Self, AdminWitness};
 
-use blast_core::{blast_domain::{CancelAdmin, TreasuryAdmin}, blast_treasury};
+use blast_core::{
+    blast_core_events::TreasuryDestinationAccepted,
+    blast_domain::{CancelAdmin, TreasuryAdmin},
+    blast_treasury
+};
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::clock;
+use sui::{clock, event};

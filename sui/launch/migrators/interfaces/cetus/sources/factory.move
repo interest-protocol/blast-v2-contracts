@@ -1,4 +1,4 @@
-/// Minimal Cetus mainnet revision-15 interface. Link stubs must not execute.
+/// Minimal Cetus mainnet revision-16 interface. Link stubs must not execute.
 module cetus_clmm::factory;
 
 use cetus_clmm::config::GlobalConfig;
@@ -8,6 +8,12 @@ public struct Pools has key, store { id: UID }
 public struct PoolCreationCap has key, store { id: UID }
 
 public fun is_right_order<CoinTypeA, CoinTypeB>(): bool { abort 0 }
+
+public fun is_allowed_coin_v2<CoinType>(pools: &mut Pools): bool { abort 0 }
+
+public fun is_permission_pair<CoinTypeA, CoinTypeB>(pools: &Pools, tick_spacing: u32): bool { abort 0 }
+
+public fun permission_pair_cap<CoinTypeA, CoinTypeB>(pools: &Pools, tick_spacing: u32): ID { abort 0 }
 
 public fun mint_pool_creation_cap<CoinType>(
     config: &GlobalConfig,

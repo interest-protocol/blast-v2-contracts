@@ -49,8 +49,16 @@ fun error_registry_is_stable() {
         errors::sale_token_not_unregulated!(),
         errors::above_fee_policy!(),
         errors::protocol_fees_increased!(),
+        errors::quote_currency_required!(),
+        errors::unproven_allowlist!(),
+        errors::no_cancellation_notice!(),
+        errors::migration_reopening_required!(),
+        errors::fee_split_already_set!(),
+        errors::venue_creates_no_vault!(),
+        errors::supply_already_retired!(),
+        errors::quote_symbol_too_long!(),
     ];
-    assert_eq!(codes.length(), 39);
+    assert_eq!(codes.length(), 47);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

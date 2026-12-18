@@ -39,7 +39,7 @@ creation transaction can reach it. As amended for Asymptotic L-5 (2026-10-12),
 `new`, every initializer setter, `finalize`, and `share` each check
 `PackageVersion` first. The initializer cannot leave its transaction, but that
 transaction can mix current and superseded bytecode; intake alone is insufficient. The lifecycle is `Live`, `MigrationReady`, `Migrated`. **One
-migration call.** `migrate` pays the recipients, disposes of the unsold Meme, sets `Migrated`, and hands the pool's
+migration call.** `migrate` pays the recipients, disposes of the pending sell-burn ([0143](0143-launch-recovery-and-payouts.md) keeps the unsold Meme in the launch), sets `Migrated`, and hands the pool's
 share to the adapter; the `Migration` hot potato and `complete_migration` are
 removed. The launch could not verify what an adapter reported about its pool:
 the allowlisted adapter is the only caller, the version and witness were

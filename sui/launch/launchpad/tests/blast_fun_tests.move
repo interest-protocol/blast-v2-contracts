@@ -44,7 +44,79 @@ fun wrapping_the_publication_shares_a_fully_paused_version() {
     assert_eq!(version, 1);
 }
 
+#[test]
+/// The new bytecode takes over from the version before its own.
+fun the_launchpad_activates_its_own_next_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let package_admin = otw::package_admin_for_testing(ctx);
+    version.set_version_for_testing(constants::version!() - 1);
+
+    otw::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    version.assert_current(constants::version!());
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::ENotNextVersion,
+    location = blast_admin::package_version,
+)]
+/// Bytecode that kept the live version cannot take over.
+fun the_launchpad_cannot_activate_the_live_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let package_admin = otw::package_admin_for_testing(ctx);
+
+    otw::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
+
+    abort
+}
+
+#[test]
+/// After its delay, the launchpad's own make_immutable on the live version destroys the cap.
+fun the_launchpad_makes_itself_immutable_after_the_delay() {
+    let ctx = &mut tx_context::dummy();
+    let version = otw::version_for_testing(ctx);
+    let mut package_admin = otw::package_admin_for_testing(ctx);
+    let mut clock = clock::create_for_testing(ctx);
+    package_admin.schedule_make_immutable(&upgrade_admin(), &clock);
+    clock.increment_for_testing(package_admin.upgrade_delay_ms());
+
+    otw::make_immutable(&mut package_admin, &upgrade_admin(), &version, &clock);
+
+    assert!(!package_admin.has_upgrade_cap());
+    destroy(clock);
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun make_immutable_rejects_a_stale_version() {
+    let ctx = &mut tx_context::dummy();
+    let mut version = otw::version_for_testing(ctx);
+    let mut package_admin = otw::package_admin_for_testing(ctx);
+    let mut clock = clock::create_for_testing(ctx);
+    package_admin.schedule_make_immutable(&upgrade_admin(), &clock);
+    clock.increment_for_testing(package_admin.upgrade_delay_ms());
+    version.set_version_for_testing(1);
+
+    otw::make_immutable(&mut package_admin, &upgrade_admin(), &version, &clock);
+
+    abort
+}
+
 // === Test Helpers ===
+
+fun upgrade_admin(): AdminWitness<UpgradeAdmin<BLAST_FUN>> {
+    blast_acl::witness_for_testing()
+}
 
 macro fun next_tx(
     $fixture: &mut PublicationFixture,
@@ -98,10 +170,14 @@ fun end(self: PublicationFixture) {
 
 // === Imports ===
 
-use blast_admin::{package_admin::{Self, PackageAdmin}, package_version::{PackageVersion, Publication}};
+use blast_admin::{
+    blast_acl::{Self, AdminWitness},
+    package_admin::{Self, PackageAdmin, UpgradeAdmin},
+    package_version::{PackageVersion, Publication}
+};
 
 use blast_fun::{blast_fun::{Self as otw, BLAST_FUN}, constants};
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::test_scenario::{Self, Scenario};
+use sui::{clock, test_scenario::{Self, Scenario}};

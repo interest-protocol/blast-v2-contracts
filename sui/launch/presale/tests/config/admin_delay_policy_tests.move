@@ -245,7 +245,8 @@ fun start(): AdminDelayFixture {
     let cap = sui::package::test_publish(@blast_presale.to_id(), scenario.ctx());
     package_admin::wrap(publication, cap, scenario.ctx());
     scenario.next_tx(PUBLISHER);
-    let version = scenario.take_shared();
+    let mut version = scenario.take_shared<PackageVersion<BLAST_PRESALE_PACKAGE>>();
+    version.set_version_for_testing(blast_presale::constants::version!());
     let clock = sui::clock::create_for_testing(scenario.ctx());
     AdminDelayFixture {
         version,

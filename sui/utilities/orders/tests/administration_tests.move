@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jose Manuel Vasconcelos Cerqueira
 
 #[test_only]
-/// The fee role's changes to the fee for new orders, and the package's unpause, which waits for
-/// the core treasury's delay to be guarded.
+/// The fee role's changes to the fee for new orders, the package's unpause, which waits for the
+/// core treasury's delay to be guarded, and the activation of its upgrades.
 module blast_orders::administration_tests;
 
 // === Constants ===
@@ -100,6 +100,7 @@ fun unpause_waits_while_the_treasury_could_change_without_notice() {
     let package_admin = blast_orders::blast_orders::package_admin_for_testing(&mut ctx);
     let mut treasury = blast_treasury::new_for_testing(TREASURY, &mut ctx);
     let clock = clock::create_for_testing(&mut ctx);
+    treasury.accept_destination_for_testing(@0x7EA6);
     // A pending change to a zero delay leaves the treasury unguarded.
     treasury.schedule_destination(
         &blast_acl::witness_for_testing<TreasuryAdmin>(),
@@ -118,11 +119,49 @@ fun unpause_waits_while_the_treasury_could_change_without_notice() {
     abort
 }
 
+#[test]
+/// The new bytecode takes over from the version before its own.
+fun orders_activate_their_own_next_version() {
+    let mut ctx = tx_context::dummy();
+    let mut version = blast_orders::blast_orders::version_for_testing(&mut ctx);
+    let package_admin = blast_orders::blast_orders::package_admin_for_testing(&mut ctx);
+    version.set_version_for_testing(constants::version!() - 1);
+
+    blast_orders::blast_orders::activate_upgrade(
+        &package_admin,
+        &blast_acl::witness_for_testing<UpgradeAdmin<BLAST_ORDERS>>(),
+        &mut version,
+    );
+
+    version.assert_current(constants::version!());
+    destroy(version);
+    destroy(package_admin);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::ENotNextVersion,
+    location = blast_admin::package_version,
+)]
+/// Bytecode that kept the live version cannot take over.
+fun orders_cannot_activate_the_live_version() {
+    let mut ctx = tx_context::dummy();
+    let mut version = blast_orders::blast_orders::version_for_testing(&mut ctx);
+    let package_admin = blast_orders::blast_orders::package_admin_for_testing(&mut ctx);
+
+    blast_orders::blast_orders::activate_upgrade(
+        &package_admin,
+        &blast_acl::witness_for_testing<UpgradeAdmin<BLAST_ORDERS>>(),
+        &mut version,
+    );
+    abort
+}
+
 // === Imports ===
 
 use blast_admin::{
     blast_acl,
-    package_admin::{Self, PauseAdmin, UnpauseAdmin},
+    package_admin::{Self, PauseAdmin, UnpauseAdmin, UpgradeAdmin},
     package_version::Publication,
 };
 

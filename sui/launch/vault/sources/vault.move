@@ -43,8 +43,18 @@ public struct ProtocolBpsKey() has copy, drop, store;
 /// Keys the holder-reward round publication's delayed lifecycle; its action is the round's terms.
 public struct RoundPublicationKey() has copy, drop, store;
 
+/// Keys the root of the last round scheduled with a proof of what it allocates.
+public struct ProvenRootKey() has copy, drop, store;
+
 /// The witness that creates every vault's protocol ledger; only this module constructs it.
 public struct VaultWitness() has drop;
+
+/// Dynamic-field name of the owner's waiting share of emissions paid in `Reward`, a token other
+/// than Meme and Quote.
+public struct OwnerEmissionKey<phantom Reward>() has copy, drop, store;
+
+/// Transient dynamic-field name `cast` uses to retype a balance.
+public struct CastKey() has copy, drop, store;
 
 /// What a venue took from one vault's burn Quote for a buyback; `burn_buyback` on the same vault
 /// consumes it, so the Quote spent is measured here, not reported by the venue.
@@ -292,7 +302,9 @@ public fun split_fees<Meme, Quote, Venue>(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::admin_pause_bit!());
     self.assert_position<_, _, Venue>();
+
     let (gross_meme, gross_quote) = (meme.value(), quote.value());
     if (gross_meme == 0 && gross_quote == 0) {
         meme.destroy_zero();
@@ -304,18 +316,10 @@ public fun split_fees<Meme, Quote, Venue>(
     let (protocol_meme, protocol_quote) = self
         .protocol
         .take_cut(&mut meme, &mut quote, meme_bps, quote_bps);
+
     if (self.terms.partner_id().is_none()) self.protocol.pay(treasury, ctx);
 
-    let fee_split = self.fee_split.value();
-    let route_meme = fee_split.apportion(meme.value());
-    let route_quote = fee_split.apportion(quote.value());
-    fee_split.routes().length().do!(|i| {
-        let destination = fee_split.routes()[i].destination();
-        let (meme_part, quote_part) = (meme.split(route_meme[i]), quote.split(route_quote[i]));
-        self.route_fees(destination, currency, meme_part, quote_part, ctx);
-    });
-    meme.destroy_zero();
-    quote.destroy_zero();
+    let (route_meme, route_quote) = self.route_all(currency, meme, quote, ctx);
 
     blast_vault_events::fees_collected<Meme, Quote>(
         self.id.to_inner(),
@@ -325,6 +329,46 @@ public fun split_fees<Meme, Quote, Venue>(
         protocol_quote,
         route_meme,
         route_quote,
+    );
+}
+
+/// Divides a reward emission the venue collected on the vault's positions across the applied fee
+/// split, taking no Blast share. Meme and Quote follow every route exactly as fees do. In any other
+/// token the address routes are credited and the rest waits for the owner, who claims it with
+/// `claim_owner_emission`. A zero emission moves and emits nothing.
+public fun split_emission<Meme, Quote, Venue, Reward>(
+    self: &mut Vault<Meme, Quote>,
+    _: &Venue,
+    package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    currency: &mut Currency<Meme>,
+    reward: Balance<Reward>,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::admin_pause_bit!());
+    self.assert_position<_, _, Venue>();
+
+    let amount = reward.value();
+    if (amount == 0) return reward.destroy_zero();
+
+    let reward_type = type_name::with_original_ids<Reward>();
+
+    let route_amounts = if (reward_type == type_name::with_original_ids<Meme>()) {
+        let meme = cast<_, Balance<Meme>>(&mut self.id, reward);
+        let (route_meme, _) = self.route_all(currency, meme, balance::zero(), ctx);
+        route_meme
+    } else if (reward_type == type_name::with_original_ids<Quote>()) {
+        let quote = cast<_, Balance<Quote>>(&mut self.id, reward);
+        let (_, route_quote) = self.route_all(currency, balance::zero(), quote, ctx);
+        route_quote
+    } else {
+        self.route_emission(reward, ctx)
+    };
+
+    blast_vault_events::emission_collected<Meme, Quote, Reward>(
+        self.id.to_inner(),
+        amount,
+        route_amounts,
     );
 }
 
@@ -444,9 +488,11 @@ public fun burn_buyback<Meme, Quote, Venue>(
 ) {
     package_version.assert_current(constants::version!());
     self.assert_position<_, _, Venue>();
+
     let BuybackReceipt { vault_id, taken_quote } = receipt;
     assert!(vault_id == self.id.to_inner(), blast_vault::errors::wrong_vault!());
     assert!(unspent_quote.value() <= taken_quote, blast_vault::errors::returned_exceeds_taken!());
+
     let meme_burned = meme.value();
     assert!(meme_burned >= min_meme_out, blast_vault::errors::buyback_below_minimum!());
 
@@ -492,7 +538,35 @@ public fun claim_owner_balances<Meme, Quote>(
     (meme, quote)
 }
 
-/// Proposes a new fee split with an owner proof, ready after the fixed 48-hour delay.
+/// Claims the owner's waiting share of emissions in `Reward`, a token other than Meme and Quote,
+/// with an owner proof from the sale's product. Aborts when none waits. The owner's share of Meme
+/// and Quote emissions is in `claim_owner_balances`.
+public fun claim_owner_emission<Meme, Quote, Reward>(
+    self: &mut Vault<Meme, Quote>,
+    proof: OwnerProof,
+    package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    ctx: &mut TxContext,
+): Coin<Reward> {
+    package_version.assert_current(constants::version!());
+    proof.assert_terms(&self.terms);
+
+    let key = OwnerEmissionKey<Reward>();
+    assert!(self.id.has_dynamic_field(key), blast_vault::errors::nothing_to_claim!());
+
+    let waiting: Balance<Reward> = self.id.remove_dynamic_field(key);
+    let reward = waiting.into_coin(ctx);
+
+    blast_vault_events::owner_emission_claimed<Meme, Quote, Reward>(
+        self.id.to_inner(),
+        reward.value(),
+    );
+
+    reward
+}
+
+/// Proposes a new fee split with an owner proof, ready after the fixed 48-hour delay. Name only
+/// signing accounts in address routes: Quote arrives there as a `PayoutCredit`, and an object
+/// address can redeem one only if its own module calls the partners package's receiving function.
 public fun schedule_fee_split<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     proof: OwnerProof,
@@ -606,17 +680,20 @@ public(package) fun new_round_terms(
         leaf_count > 0 && leaf_count <= constants::max_reward_leaves!(),
         blast_vault::errors::invalid_leaf_count!(),
     );
+
     assert!(meme_amount > 0 || quote_amount > 0, blast_vault::errors::empty_budget!());
     assert!(start_checkpoint < end_checkpoint, blast_vault::errors::empty_interval!());
     assert!(
         quote_amount.checked_add(gas_reserve_amount).is_some(),
         blast_vault::errors::budget_overflow!(),
     );
+
     assert!(
         (gas_reserve_amount as u128) * (blast_core::constants::basis_points_denominator!() as u128)
             <= (quote_amount as u128) * (constants::max_gas_reserve_bps!() as u128),
         blast_vault::errors::gas_reserve_too_large!(),
     );
+
     assert!(expected_treasury != @0x0, blast_vault::errors::zero_treasury!());
     assert!(claim_window_duration_ms > 0, blast_vault::errors::zero_claim_window!());
 
@@ -643,6 +720,19 @@ public(package) fun schedule_round_publication<Meme, Quote>(
     clock: &Clock,
 ) {
     self.round_publication.schedule(terms, clock);
+}
+
+/// Records `root` as the one whose tree was checked against the round being scheduled.
+public(package) fun set_proven_root<Meme, Quote>(self: &mut Vault<Meme, Quote>, root: vector<u8>) {
+    self.take_proven_root();
+    dynamic_field::add(&mut self.id, ProvenRootKey(), root);
+}
+
+/// Removes the recorded root, or returns none when no round was checked since the last one.
+public(package) fun take_proven_root<Meme, Quote>(
+    self: &mut Vault<Meme, Quote>,
+): Option<vector<u8>> {
+    dynamic_field::remove_opt(&mut self.id, ProvenRootKey())
 }
 
 /// Consumes the scheduled round once its delay has elapsed and returns its terms.
@@ -758,6 +848,84 @@ public(package) fun expected_treasury(self: &RoundTerms): address { self.expecte
 
 // === Private Functions ===
 
+/// Divides both balances across the applied fee split and returns each route's part, in route
+/// order.
+fun route_all<Meme, Quote>(
+    self: &mut Vault<Meme, Quote>,
+    currency: &mut Currency<Meme>,
+    mut meme: Balance<Meme>,
+    mut quote: Balance<Quote>,
+    ctx: &mut TxContext,
+): (vector<u64>, vector<u64>) {
+    let fee_split = self.fee_split.value();
+    let route_meme = fee_split.apportion(meme.value());
+    let route_quote = fee_split.apportion(quote.value());
+
+    fee_split.routes().length().do!(|i| {
+        let destination = fee_split.routes()[i].destination();
+        let (meme_part, quote_part) = (meme.split(route_meme[i]), quote.split(route_quote[i]));
+        self.route_fees(destination, currency, meme_part, quote_part, ctx);
+    });
+
+    meme.destroy_zero();
+    quote.destroy_zero();
+
+    (route_meme, route_quote)
+}
+
+/// Divides an emission in a third token: each address route is credited its part, and every other
+/// route's part waits for the owner, because the vault can add no liquidity, burn nothing and fund
+/// no round in that token. Returns each route's part, in route order.
+fun route_emission<Meme, Quote, Reward>(
+    self: &mut Vault<Meme, Quote>,
+    mut reward: Balance<Reward>,
+    ctx: &mut TxContext,
+): vector<u64> {
+    let fee_split = self.fee_split.value();
+    let route_amounts = fee_split.apportion(reward.value());
+    let mut owner_part = balance::zero();
+
+    fee_split.routes().length().do!(|i| {
+        let part = reward.split(route_amounts[i]);
+        let route_address = fee_split.routes()[i].destination().address_of();
+
+        if (route_address.is_some()) {
+            blast_partners::blast_partners::credit(part, route_address.destroy_some(), ctx);
+        } else {
+            owner_part.join(part);
+        }
+    });
+
+    reward.destroy_zero();
+    self.keep_owner_emission(owner_part);
+
+    route_amounts
+}
+
+/// Adds `owner_part` to the owner's waiting emissions in its token; a zero part stores nothing.
+fun keep_owner_emission<Meme, Quote, Reward>(
+    self: &mut Vault<Meme, Quote>,
+    owner_part: Balance<Reward>,
+) {
+    if (owner_part.value() == 0) return owner_part.destroy_zero();
+
+    let key = OwnerEmissionKey<Reward>();
+
+    if (self.id.has_dynamic_field(key)) {
+        let waiting: &mut Balance<Reward> = self.id.dynamic_field_mut(key);
+        waiting.join(owner_part);
+    } else {
+        self.id.add_dynamic_field(key, owner_part);
+    };
+}
+
+/// Retypes `value` through a dynamic field. The framework aborts unless `From` and `To` are the
+/// same type, which every caller has already checked.
+fun cast<From: store, To: store>(id: &mut UID, value: From): To {
+    id.add_dynamic_field(CastKey(), value);
+    id.remove_dynamic_field(CastKey())
+}
+
 /// Blast's per-vault share, each asset at most `blast_core::constants::max_lp_fee_bps!()`.
 fun new_protocol_bps(meme_bps: Bps, quote_bps: Bps): ProtocolBps {
     assert!(
@@ -787,10 +955,12 @@ fun route_fees<Meme, Quote>(
     ctx: &mut TxContext,
 ) {
     let route_address = destination.address_of();
+
     if (route_address.is_some()) {
         let recipient = route_address.destroy_some();
+
         payout::pay_all(meme, recipient, ctx);
-        payout::pay_all(quote, recipient, ctx);
+        blast_partners::blast_partners::credit(quote, recipient, ctx);
     } else if (destination.is_owner()) {
         self.owner_meme.join(meme);
         self.owner_quote.join(quote);
@@ -938,8 +1108,17 @@ use sui::{
     coin::Coin,
     coin_registry::Currency,
     derived_object,
+    dynamic_field,
     dynamic_object_field
 };
+
+use fun dynamic_field::add as UID.add_dynamic_field;
+
+use fun dynamic_field::borrow_mut as UID.dynamic_field_mut;
+
+use fun dynamic_field::exists as UID.has_dynamic_field;
+
+use fun dynamic_field::remove as UID.remove_dynamic_field;
 
 use fun dynamic_object_field::add as UID.add_dynamic_object_field;
 

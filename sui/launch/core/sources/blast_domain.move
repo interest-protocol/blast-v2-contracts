@@ -12,7 +12,7 @@ module blast_core::blast_domain;
 
 // === Public Types ===
 
-/// Chooses where Blast is paid.
+/// Chooses where Blast is paid and sets Blast's migration allocation for future launches.
 public struct TreasuryAdmin()
 
 /// Sets Blast's fees and shares and the partners new sales may name.

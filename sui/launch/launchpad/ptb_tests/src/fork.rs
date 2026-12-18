@@ -13,9 +13,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, de::DeserializeOwned};
 use sui_types::{
     TypeTag,
-    base_types::{ObjectID, SequenceNumber},
+    base_types::{ObjectID, SequenceNumber, SuiAddress},
+    dynamic_field::derive_dynamic_field_id,
     move_package::MovePackage,
-    object::Object,
+    object::{Object, Owner},
     parse_sui_type_tag,
 };
 
@@ -23,8 +24,8 @@ use crate::{Harness, Outcome};
 
 // === Pinned venue packages (see `fork/fetch.py`) ===
 
-pub const CETUS: &str = "0x260693ec785a6e6c9d81d58c7d2ff72f1288ae0fa6a9725abe05a6478b11f084";
-pub const LP_BURN: &str = "0xc4aabc874f5060d3147d8f74c14e3a8a1f9f8d92edea138a51635395ed167cd9";
+pub const CETUS: &str = "0x276cc3060ce52f746c711627dcc72fb859d75f0f31f6a0ed4cfe0ff32c7fdacd";
+pub const LP_BURN: &str = "0x5d11002c47e21c1ec44f2311f7970e96f8bf274ddf644fd115fe45723b52f142";
 pub const BLUEFIN: &str = "0xd075338d105482f1527cbfd363d6413558f184dec36d9138a70261e87f486e9c";
 pub const USDC: &str = "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC";
 
@@ -113,6 +114,25 @@ pub fn insert_snapshot(h: &mut Harness) -> Result<(u64, BTreeMap<String, ObjectI
     }
 
     Ok((manifest.checkpoint, objects))
+}
+
+/// The shared `Currency<coin>` at its real registry ID, inserted from the snapshot unless the store
+/// already holds it. Admitting a Quote needs this object.
+pub fn insert_currency(h: &mut Harness, coin: &TypeTag) -> Result<ObjectID> {
+    let key = tag(&format!("0x2::coin_registry::CurrencyKey<{}>", coin.to_canonical_string(true)));
+    let currency = crate::derived_id(sui_types::SUI_COIN_REGISTRY_OBJECT_ID, &key, &[0])?;
+    if h.sim.store().get_object(&currency).is_some() {
+        return Ok(currency);
+    }
+    let dir = snapshot_dir();
+    let manifest: Manifest = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json"))?)?;
+    let entry = manifest.objects.iter().find(|entry| id(&entry.id) == currency)
+        .with_context(|| format!("the snapshot holds no Currency of {coin}"))?;
+    let object: Object = bcs::from_bytes(&std::fs::read(dir.join(&entry.file))?)?;
+    ensure!(object.digest().to_string() == entry.digest, "{} does not match its digest", entry.file);
+    h.insert(object);
+
+    Ok(currency)
 }
 
 /// The venue packages a venue adapter links: Cetus, LP Burn, Bluefin, and every package in their
@@ -325,6 +345,20 @@ pub struct BurnRecord {
     pub burned_position_id: ObjectID,
     pub position_id: ObjectID,
     pub pool_id: ObjectID,
+}
+
+/// Read Bluefin's persisted Field<String, address> after the migration transaction commits.
+/// A successful pool creation alone does not establish who controls its rewards.
+pub fn assert_bluefin_manager_surrendered(h: &Harness, pool: ObjectID) -> Result<()> {
+    let name = "manager";
+    let key = tag("0x1::string::String");
+    let field = derive_dynamic_field_id(pool, &key, &bcs::to_bytes(name)?)?;
+    ensure!(h.object(pool).is_shared(), "the migrated Bluefin pool must be shared");
+    ensure!(h.object(field).owner() == &Owner::ObjectOwner(pool.into()), "wrong manager field owner");
+    let (id, stored_name, manager): (ObjectID, String, SuiAddress) = bcs::from_bytes(&h.contents(field))?;
+    ensure!(id == field && stored_name == name, "wrong Bluefin manager field");
+    ensure!(manager == SuiAddress::ZERO, "Bluefin pool {pool} retained manager {manager}");
+    Ok(())
 }
 
 #[derive(Deserialize)]

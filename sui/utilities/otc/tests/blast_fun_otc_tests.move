@@ -972,6 +972,7 @@ fun list_ten_quotes<T>(self: &mut UnitFixture, admin: &AdminWitness<ListingAdmin
 
 fun settle_across_rotation(self: &mut UnitFixture) {
     let delay = self.treasury.delay_ms();
+    self.treasury.accept_destination_for_testing(OTHER);
     self.treasury.schedule_destination(&blast_acl::witness_for_testing(), OTHER, delay, &self.clock);
 
     self.clock.set_for_testing(delay - 1);

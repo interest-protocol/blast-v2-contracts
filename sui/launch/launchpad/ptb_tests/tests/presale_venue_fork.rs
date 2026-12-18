@@ -42,14 +42,15 @@ use std::{collections::{BTreeMap, BTreeSet}, sync::OnceLock, time::Duration};
 use anyhow::{Context, Result, bail, ensure};
 use blast_launchpad_ptb_tests::{
     CompiledPackage, Delayed, DelayedAction, DelayedApplied, Destination, Expected, FeeSplit,
-    GenericPackageVersionContents, Harness, Outcome, PUBLICATION_UPGRADE_DELAY_MS, RoundTerms, UnlinkedPackage, VaultStack, append_presale_unpause, build,
-    build_unlinked, call,
+    GenericPackageVersionContents, Harness, MIGRATORS_VERSION_UNDER_TEST, Outcome, PRESALE_MIGRATION_BIT,
+    PUBLICATION_UPGRADE_DELAY_MS,
+    RoundTerms, UnlinkedPackage, VaultStack, append_presale_unpause, build, build_unlinked, call,
     fork::{
         BLUEFIN, BLUEFIN_MAX_SQRT_PRICE, BLUEFIN_MIN_SQRT_PRICE, BluefinPoolCreated, BurnPosition, BurnProof,
         BurnRecord, CETUS, CETUS_MAX_SQRT_PRICE, CETUS_MIN_SQRT_PRICE, CetusCollectFee, CetusOpenPosition,
         CetusPoolState, CreatePool, LiquidityProvided, MAX_TICK, MintPoolCreationCap, RegisterPermissionPair, USDC,
-        UserFeeCollected, apportion, cetus_name, expected_sqrt_price, id, insert_snapshot, meme_is_cetus_a, sui, tag,
-        venue_dependencies, venue_events,
+        UserFeeCollected, apportion, assert_bluefin_manager_surrendered, cetus_name, expected_sqrt_price, id,
+        insert_snapshot, meme_is_cetus_a, sui, tag, venue_dependencies, venue_events,
     },
     presale_otw, presale_role, publish_core_stack, sui_dir, unique_bps,
 };
@@ -132,7 +133,7 @@ const fn address(suffix: &[u8]) -> ObjectID {
 
 /// Every reachable pause state against every u8 input, through unmodified production bytecode.
 /// Pausing is `blast_admin`'s and reads no consumer version; unpausing is the presale's
-/// `creation_policy::unpause`, which rejects a stale version first.
+/// the presale's release, which rejects a stale version first.
 #[test]
 fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedence() -> Result<()> {
     let mut w = World::new(Route::Bluefin)?;
@@ -150,7 +151,7 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
     for version in [1, 2] {
         for flags in states {
             let mask: u8 = flags.iter().sum();
-            w.set_pause_version_for_fixture(1)?;
+            w.set_pause_version_for_fixture(2)?;
             w.replace_pause_mask(mask)?;
             w.set_pause_version_for_fixture(version)?;
             let before: BTreeSet<_> = flags.iter().copied().collect();
@@ -164,7 +165,7 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
                         before.difference(&requested).copied().collect()
                     };
                     let pt = w.pause_command(pausing, bits)?;
-                    let rejected = if version != 1 && !pausing {
+                    let rejected = if version != 2 && !pausing {
                         stale += 1;
                         Some(Expected::Abort { package: w.admin, module: "package_version", code: 9 })
                     } else if !(1..=7).contains(&bits) {
@@ -184,12 +185,14 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
                         outcome.assert_success();
                         let name = if pausing { "Paused" } else { "Unpaused" };
                         let next: u8 = after.iter().sum();
-                        assert_eq!(outcome.events.len(), 1);
+                        // Reopening migration also records when it reopened.
+                        let reopens = !pausing && bits & PRESALE_MIGRATION_BIT != 0;
+                        assert_eq!(outcome.events.len(), 1 + usize::from(reopens));
                         assert_eq!(outcome.events_of("blast_admin_events", name),
                             [bcs::to_bytes(&(w.version, bits, next))?.as_slice()]);
                         assert_eq!(w.pause_state()?, (w.version, next, version));
                         assert_eq!(w.h.snapshot(&watched[1..], &[w.h.sender]), untouched);
-                        w.set_pause_version_for_fixture(1)?;
+                        w.set_pause_version_for_fixture(2)?;
                         w.replace_pause_mask(mask)?;
                         w.set_pause_version_for_fixture(version)?;
                         successes += 1;
@@ -248,7 +251,7 @@ fn presale_pause_roles_revocation_and_failed_sequences_preserve_state_and_events
         // Earlier successful commands emitted events, but the later failure commits none.
         w.h.assert_rolled_back(b.finish(),
             Expected::Abort { package: w.admin, module: "package_version", code }, &watched, &[w.h.sender])?;
-        assert_eq!(w.pause_state()?, (w.version, 0, 1));
+        assert_eq!(w.pause_state()?, (w.version, 0, 2));
     }
 
     // Interleaved successful commands preserve native event order and replay to the final mask.
@@ -261,12 +264,16 @@ fn presale_pause_roles_revocation_and_failed_sequences_preserve_state_and_events
     let outcome = w.h.execute(b.finish())?;
     outcome.assert_success();
     let names: Vec<_> = steps.iter().map(|(pausing, _, _)| if *pausing { "Paused" } else { "Unpaused" }).collect();
-    assert_eq!(outcome.events.iter().map(|event| event.type_.name.to_string()).collect::<Vec<_>>(), names);
-    assert!(outcome.events.iter().all(|event| event.type_.module.as_str() == "blast_admin_events"));
-    for (event, &(_, bits, next)) in outcome.events.iter().zip(&steps) {
+    // Each release of the migration bit also emits the presale's `MigrationReopened`.
+    let (pauses, reopenings): (Vec<_>, Vec<_>) =
+        outcome.events.iter().partition(|event| event.type_.module.as_str() == "blast_admin_events");
+    assert_eq!(pauses.iter().map(|event| event.type_.name.to_string()).collect::<Vec<_>>(), names);
+    assert_eq!(reopenings.iter().map(|event| event.type_.name.to_string()).collect::<Vec<_>>(),
+        ["MigrationReopened", "MigrationReopened"]);
+    for (event, &(_, bits, next)) in pauses.iter().zip(&steps) {
         assert_eq!(event.contents, bcs::to_bytes(&(w.version, bits, next))?);
     }
-    assert_eq!(w.pause_state()?, (w.version, 0, 1));
+    assert_eq!(w.pause_state()?, (w.version, 0, 2));
 
     // Revoking the whole administrator defeats both roles even while it still owns its cap.
     let mut b = ProgrammableTransactionBuilder::new();
@@ -396,8 +403,8 @@ fn presale_bluefin_partnered_sale_pays_blast_and_its_partner_from_the_ledger() -
         .map(|event| bcs::from_bytes(&event.contents).expect("PartnerPaid"))
         .collect();
     ensure!(partner_paid == vec![(partner, partner_tokens), (partner, partner_quote)], "{partner_paid:?}");
-    ensure!(outcome.coins_created_for(&w.h, PARTNER.into()) == w.coins(&sale.meme, partner_tokens, partner_quote));
-    ensure!(outcome.coins_created_for(&w.h, treasury) == w.coins(&sale.meme, tokens - partner_tokens, quote - partner_quote));
+    ensure!(outcome.payouts_created_for(&w.h, PARTNER.into(), w.quote()) == w.coins(&sale.meme, partner_tokens, partner_quote));
+    ensure!(outcome.payouts_created_for(&w.h, treasury, w.quote()) == w.coins(&sale.meme, tokens - partner_tokens, quote - partner_quote));
     let after = w.sale_state(&sale)?.fee_ledger;
     ensure!((after.meme, after.quote, after.sui) == (0, 0, 0), "the ledger is drained");
     w.report(format!(
@@ -789,7 +796,11 @@ impl World {
             let currency = finalize_currency(&mut h, pending[0], &quote)?;
             (quote, currency)
         } else {
-            (route.quote(), *venue.get("sui_currency").context("SUI currency")?)
+            let currency = match route {
+                Route::CetusMemeB => "usdc_currency",
+                Route::CetusMemeA | Route::Bluefin => "sui_currency",
+            };
+            (route.quote(), *venue.get(currency).context("missing Quote currency")?)
         };
         // Both admissions name the route's one venue witness: the vault registry lists it, beside
         // the presale's package witness as the issuer of the sale's vault terms, while the vault
@@ -821,6 +832,7 @@ impl World {
             bcs::from_bytes(&h.contents(version))?;
         ensure!((valid, paused, stored_version) == (7, 7, 1), "the presale starts fully paused at version 1");
         ensure!(package_witness.ends_with("::blast_presale_package::PackageWitness"), "{package_witness}");
+        h.seed_release_version(version, 2)?;
         let package_admin = wrapped.created(&h, "package_admin", "PackageAdmin");
         ensure!(package_admin.len() == 1);
         h.assert_publication_upgrade_delay(package_admin[0])?;
@@ -832,8 +844,8 @@ impl World {
         let policy = b.obj(h.shared(creation_policy[0], true))?;
         let version_arg = b.obj(h.shared(version, false))?;
         let clock = b.obj(h.shared(SUI_CLOCK_OBJECT_ID, false))?;
-        let allowed = b.pure(true)?;
-        call(&mut b, presale, "creation_policy", "set_quote_allowed", vec![quote_type.clone()], vec![policy, version_arg, listing, allowed]);
+        let currency_arg = b.obj(h.shared(quote_currency, false))?;
+        call(&mut b, presale, "creation_policy", "allow_quote", vec![quote_type.clone()], vec![policy, version_arg, listing, currency_arg]);
         call(&mut b, presale, "creation_policy", "schedule_venue", vec![venue_type.clone()], vec![policy, version_arg, adapter, clock]);
         call(&mut b, presale, "creation_policy", "apply_venue", vec![venue_type], vec![policy, version_arg, clock]);
         let delay = b.pure(PUBLICATION_UPGRADE_DELAY_MS)?;
@@ -942,7 +954,7 @@ impl World {
         let cap_id = call(&mut b, SUI_FRAMEWORK_PACKAGE_ID, "object", "id", vec![cap_type], vec![partner_cap]);
         let recipient = b.pure(SuiAddress::from(recipient))?;
         let share = b.pure(share_bps)?;
-        call(&mut b, self.partners, "blast_partners", "register", vec![], vec![witness, cap_id, recipient, share]);
+        call(&mut b, self.partners, "blast_partners", "register_with_holder", vec![], vec![witness, cap_id, recipient, recipient, share]);
         b.transfer_arg(self.h.sender, partner_cap);
         let registered = self.h.execute(b.finish())?;
         registered.assert_success();
@@ -970,7 +982,7 @@ impl World {
         Ok(b.finish())
     }
 
-    /// Appends `blast_admin::package_admin::pause` or the presale's `creation_policy::unpause`
+    /// Appends `blast_admin::package_admin::pause` or the presale's release
     /// under `role`'s witness.
     fn append_pause(&self, b: &mut ProgrammableTransactionBuilder, pause: bool, bits: u8, role: &str) -> Result<()> {
         let witness = self.sign_in(b, role)?;
@@ -1675,6 +1687,7 @@ impl World {
         } else {
             let pools: Vec<BluefinPoolCreated> = venue_events(&outcome, "events", "PoolCreated");
             ensure!(pools.len() == 1 && pools[0].id == m.pool);
+            assert_bluefin_manager_surrendered(&self.h, m.pool)?;
             ensure!((pools[0].tick_spacing, pools[0].fee_rate) == (BLUEFIN_TICK_SPACING, BLUEFIN_FEE_RATE));
             let provided: Vec<LiquidityProvided> = venue_events(&outcome, "events", "LiquidityProvided");
             ensure!(provided.len() == 1 && provided[0].position_id == m.position);
@@ -1904,7 +1917,7 @@ impl World {
         for (i, route) in self.split.routes.iter().enumerate() {
             match route.destination {
                 Destination::Address(recipient) => ensure!(
-                    outcome.coins_created_for(&self.h, recipient) == self.coins(&sale.meme, meme[i], quote[i]),
+                    outcome.payouts_created_for(&self.h, recipient, self.quote()) == self.coins(&sale.meme, meme[i], quote[i]),
                     "{recipient} paid"
                 ),
                 Destination::HolderRewards => rewards = (meme[i], quote[i]),
@@ -1953,10 +1966,10 @@ impl World {
         ensure!(pending.pending.as_ref().is_some_and(|p| p.value == next_split() && p.delay_ms == VAULT_FEE_DELAY_MS));
         let owners = [self.h.sender, CREATOR.into(), FEE_B.into()];
         let watched = [m.vault, m.pool, sale.currency];
-        self.set_venue_version_for_fixture(2)?;
+        self.set_venue_version_for_fixture(1)?;
         let stale = self.collect_route_pt(sale, m, m.pool, true)?;
         self.h.assert_rolled_back(stale, Expected::Abort {package: self.admin, module: "package_version", code: 9}, &watched, &owners)?;
-        self.set_venue_version_for_fixture(1)?;
+        self.set_venue_version_for_fixture(MIGRATORS_VERSION_UNDER_TEST)?;
         let early = self.collect_route_pt(sale, m, m.pool, true)?;
         self.h.assert_rolled_back(early, Expected::Abort {package: self.admin, module: "delayed", code: 13}, &watched, &owners)?;
         self.h.sim.advance_clock(std::time::Duration::from_millis(old.delay_ms));

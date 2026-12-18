@@ -21,6 +21,18 @@ beneficiary is denied, claims fail, and so does cancellation whenever vested
 value is owed. While the refund recipient is denied, cancellation fails until
 nothing is left to refund.
 
+## Cancellation authority
+
+For both linear and checkpoint schedules, send the `CancelCap` returned by
+`new_cancelable` to the agreed custodian in the creation transaction. Record
+its object ID alongside the schedule ID and verify its owner after settlement.
+The fixed refund recipient does not receive cancellation authority by default.
+
+Losing access to the cap leaves beneficiary claims available but permanently
+prevents cancellation and deletion, even after the last claim. The immutable
+package cannot issue a replacement. For a schedule that needs no cancellation,
+use `new_irrevocable` and call `close_irrevocable` once the balance is zero.
+
 ## Mainnet
 
 Published at

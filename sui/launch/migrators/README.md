@@ -66,8 +66,16 @@ off-chain price: it swaps that much burn Quote for Meme in the vault's pool and
 burns it. The swap is not permissionless, because anyone could move the pool's
 price around it (ADR 0091).
 
-Cetus orders a pool's coins by type name, so its `migrate`, `collect_fees`,
-`settle_and_apply_fee_split`, and `buyback_and_burn` take the pool's coins in
+A venue can also pay reward tokens to the liquidity positions the vault holds.
+Anyone can call a venue's `collect_reward` for one such token. The vault divides
+the whole amount over the same fee split, with no Blast share. A reward paid in
+the Meme or the Quote follows each route as a fee would. Of any other token,
+address routes receive their parts, and the owner claims the rest with
+`blast_vault::vault::claim_owner_emission`, because the vault cannot compound,
+burn or distribute a third token.
+
+Cetus orders a pool's coins by type name, so its `readiness`, `migrate`,
+`collect_fees`, `collect_reward`, `settle_and_apply_fee_split`, and `buyback_and_burn` take the pool's coins in
 that order as two extra type arguments, `<Meme, Quote, CoinA, CoinB>`, and
 reject any other pair (ADR 0100). Bluefin's routes take `<Meme, Quote>`.
 

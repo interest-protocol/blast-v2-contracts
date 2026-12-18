@@ -55,6 +55,11 @@ macro public(package) fun max_protocol_fee_share_bps(): u64 {
     7_000
 }
 
+/// The longest Meme or Quote symbol every reviewed venue's pool creation accepts, in bytes.
+macro public(package) fun max_symbol_length(): u64 {
+    32
+}
+
 /// Maximum creation fee, in MIST (10 SUI).
 macro public(package) fun max_creation_fee_mist(): u64 {
     10_000_000_000

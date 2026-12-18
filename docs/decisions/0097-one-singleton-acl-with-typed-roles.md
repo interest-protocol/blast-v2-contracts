@@ -84,7 +84,7 @@ declares six roles in `blast_presale_domain` (ADR 0099).
 ACL. Role fields hold the `with_defining_ids` type name, which never changes once
 the role's package introduces it. Initialization emits no event (ADR 0058).
 
-**Publication.** The ACL package is published immutable, like the `blast_admin`
+**Publication (superseded: the live package is upgradeable, see `deployments/README.md`).** The ACL package is published immutable, like the `blast_admin`
 it replaces, together with `upgrade_custody` and `operational_version`. An
 upgradeable ACL would make its UpgradeCap a hidden root over every package.
 Because nothing can be added later, two seams were settled before publication
