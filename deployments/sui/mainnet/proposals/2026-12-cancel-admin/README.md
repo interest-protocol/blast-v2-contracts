@@ -78,7 +78,7 @@ it drops one waiting proposal and does nothing else. Lines are in this repositor
 | --- | --- | --- |
 | core | change of the treasury address | `cancel_destination`, `sui/launch/core/sources/blast_treasury.move:85` |
 | vault | new venue, or change of the venue notice | `cancel_witness`, `cancel_witness_delay`, `sui/launch/vault/sources/blast_vault_package.move:217`, `:263` |
-| vault | new issuer, or change of the issuer notice (after the pending upgrade) | `cancel_issuer`, `cancel_issuer_delay`, same file `:133`, `:180`; renamed `cancel_terms_witness…` on branch `50838c93` |
+| vault | new terms witness, or change of the terms-witness notice (after the pending upgrade) | `cancel_terms_witness`, `cancel_terms_witness_delay`, same file `:103`, `:151` on this branch |
 | vault | holder reward round, or change of its notice | `cancel_round`, `cancel_round_delay`, `sui/launch/vault/sources/holder_rewards.move:218`, `:255` |
 | vault | change of Blast's share of a vault's fees | `cancel_protocol_bps`, `sui/launch/vault/sources/vault.move:627` |
 | launchpad | change of the protocol allocation, LP fees, trade fees or creation fee | `cancel_protocol_allocation`, `cancel_protocol_lp_fees`, `cancel_trade_fees`, `cancel_creation_fee`, `sui/launch/launchpad/sources/config/launch_config.move:100`, `:140`, `:238`, `:279` |
@@ -117,7 +117,7 @@ or destroy the cap itself.
 | The next Boosts adapter (not published) | Nobody yet | Its source uses **role 1** for its fee and cap changes, so this key will cover them once it is published against this core. Its own `package_admin::CancelAdmin` will need a new grant. |
 | Blast SUI (no publication record) | Nobody yet | It declares its own `blast_sui_domain::CancelAdmin` and `package_admin::CancelAdmin`. Grant them after it is published. |
 
-Neither `origin/main` nor the open pull request branches (`50838c93`, `5b774cc8`) add a new cancel
+Neither `origin/main` nor this pull request adds a new cancel
 role type. Nothing has to wait for the pending upgrade.
 
 ## The ACL today
