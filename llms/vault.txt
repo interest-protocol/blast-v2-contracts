@@ -342,7 +342,8 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 - Both admission lists start at zero notice, so Blast lists its products and venues at launch while
   the package is still paused; Blast then raises both notices before unpausing. Afterwards each
   admission and notice change waits its own list's applied notice. Removal takes effect at once:
-  a removed venue creates no more vaults, and a removed terms witness's sales can no longer migrate.
+  a removed venue creates no more vaults, and a removed terms witness's sales can no longer migrate,
+  unless it was the last terms witness and its product is still on the venue list.
 - Fee-split and Blast-share changes always wait 48 hours; no call changes that notice.
 - A round waits the vault's round notice, 2 hours at creation, before anyone may publish it.
 - Claims are open while the clock is before the deadline; a round closes at or after it.
@@ -371,9 +372,19 @@ To switch the terms-witness list on, a `VenueAdmin` schedules the launchpad's an
 package witnesses with `blast_vault_package::schedule_terms_witness` in one transaction. The first
 call creates the list with the venue list's applied notice. After that notice both are applied with
 `blast_vault_package::apply_terms_witness` in one transaction: if only one is applied, the other
-product's migrations abort with `unadmitted_package_witness` until it is applied too. The
-`VenueAdmin` then removes both products from the venue list with
-`blast_vault_package::remove_witness`. No call moves a witness from one list to the other.
+product's migrations abort with `unadmitted_package_witness` until it is applied too. Anyone may
+apply a ready admission, so someone else may apply one of the two first: the transaction that
+applies both then aborts, because nothing is pending for that one, and the remaining one must be
+applied alone, at once. The `VenueAdmin` then removes both products from the venue list with
+`blast_vault_package::remove_witness`. Until that removal,
+`blast_vault_package::remove_terms_witness` for every admitted terms witness returns the terms check
+to the venue list at once; afterwards the venue list no longer holds the products, so simulate a
+migration of each product before removing them. No call moves a witness from one list to the other.
+
+After the terms-witness list is created its notice is independent of the venue list's: raising one
+with `blast_vault_package::schedule_witness_delay` does not raise the other, which
+`blast_vault_package::schedule_terms_witness_delay` changes. `blast_vault_package::unpause` aborts
+while a terms-witness admission is pending, until it is applied or cancelled.
 
 The vault is upgradeable through `blast_admin`'s generic administration and is to be made
 immutable after its audit. An `UpgradeAdmin<BLAST_VAULT_PACKAGE>` schedules that with
@@ -856,7 +867,7 @@ public struct OwnerEmissionClaimed<phantom Meme, phantom Quote, phantom Reward> 
 
 ### `blast_vault::blast_vault_package`
 
-The vault package's publication, its witness admission, and its unpause.  Two independent lists of admitted witness types decide who may create a vault. A venue, whose witness calls `vault::new`, must be on the venue list. A terms witness, the product witness that sealed the vault's terms, must be on the terms-witness list. Each witness is the one its module alone can construct. The launchpad and presale witnesses are terms witnesses and the venue modules' witnesses are venues. Each list has its own admissions and its own check; a type admitted to both passes both. Gating venues binds every position key to venue code Blast reviewed; gating terms witnesses keeps a stranger's terms, with a Blast share and partner of its choosing, out of Blast vaults.  The registry of the first release holds only the venue list, with the products on it, and that list answers both checks. It keeps answering the terms check until the terms-witness list holds an admitted witness, so migrations keep completing after the upgrade and while the first admissions wait. The first admission call creates the terms-witness list with the venue list's applied delay. Removing every terms witness returns the terms check to the venue list.  An admitted venue obtains `VaultTerms` only from `migration::redeem`; it never accepts `VaultTerms` from its caller. Terms are `copy`, so a venue that took them as an argument would let anyone who obtained a sale's terms create a second vault claiming that sale.  For each list, a `VenueAdmin` schedules an admission, anyone applies it once its delay has passed, a `CancelAdmin` cancels it, and a `VenueAdmin` removes a witness at once. Removing a venue stops it creating vaults; removing a terms witness stops every vault for its sales, so a migration sealed by it can no longer complete. Existing vaults keep working either way.  Both admission delays start at zero and admissions ignore the pause, so Blast lists the launchpad, presale, and venue witnesses and raises the delays while publication keeps the package paused; `unpause` refuses until both delays are guarded. A terms-witness list not yet created has no delay to guard. The product and venue packages must therefore be published before the vault is unpaused.
+The vault package's publication, its witness admission, and its unpause.  Two independent lists of admitted witness types decide who may create a vault. A venue, whose witness calls `vault::new`, must be on the venue list. A terms witness, the product witness that sealed the vault's terms, must be on the terms-witness list. Each witness is the one its module alone can construct. The launchpad and presale witnesses are terms witnesses and the venue modules' witnesses are venues. Each list has its own admissions and its own check; a type admitted to both passes both. Gating venues binds every position key to venue code Blast reviewed; gating terms witnesses keeps a stranger's terms, with a Blast share and partner of its choosing, out of Blast vaults.  The registry of the first release holds only the venue list, with the products on it, and that list answers both checks. It keeps answering the terms check until the terms-witness list holds an admitted witness, so migrations keep completing after the upgrade and while the first admissions wait. The first admission call creates the terms-witness list with the venue list's applied delay. Removing every terms witness returns the terms check to the venue list.  An admitted venue obtains `VaultTerms` only from `migration::redeem`; it never accepts `VaultTerms` from its caller. Terms are `copy`, so a venue that took them as an argument would let anyone who obtained a sale's terms create a second vault claiming that sale.  For each list, a `VenueAdmin` schedules an admission, anyone applies it once its delay has passed, a `CancelAdmin` cancels it, and a `VenueAdmin` removes a witness at once. Removing a venue stops it creating vaults; removing a terms witness stops every vault for its sales, so a migration sealed by it can no longer complete, unless it was the last terms witness and its product is still on the venue list. Existing vaults keep working either way.  Both admission delays start at zero and admissions ignore the pause, so Blast lists the launchpad, presale, and venue witnesses and raises the delays while publication keeps the package paused; `unpause` refuses until both delays are guarded. A terms-witness list not yet created has no delay to guard. The product and venue packages must therefore be published before the vault is unpaused.
 
 Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/launch/vault/sources/blast_vault_package.move
 
@@ -1655,7 +1666,7 @@ public struct FeeAdmin {}
 /// Admits or removes the Quotes and Meme decimals new sales may use.
 public struct ListingAdmin {}
 
-/// Admits or removes venues and vault issuers.
+/// Admits or removes venues and vault terms witnesses.
 public struct VenueAdmin {}
 
 /// Schedules holder-reward rounds and settles their gas reserves.

@@ -260,7 +260,17 @@ settings abort; makers can still cancel.
      venue list's applied notice. After the notice, apply both with `apply_terms_witness` in one
      transaction: once one is applied the list answers alone, and the other product's migrations fail
      until it is applied too. Anyone may apply a ready admission, so do not leave one ready and the
-     other not. Then `VenueAdmin` removes both from the venue list with `remove_witness`.
+     other not. Even when both are ready, someone else may apply one first: the transaction that
+     applies both then aborts, because nothing is pending for that one, and the other product's
+     migrations abort until it is applied. Apply the remaining one alone, at once.
+     Before removing anything, dry-run a migration of each product. While both products are still on
+     the venue list, `remove_terms_witness` for every admitted terms witness returns the terms check
+     to the venue list at once; that way back is gone after `remove_witness`. Then `VenueAdmin`
+     removes both from the venue list with `remove_witness`.
+     After the list is created the two notices are independent: raising the venue list's notice later
+     does not raise the terms-witness notice, so raise both (`schedule_terms_witness_delay`). A
+     paused vault cannot be unpaused while a terms-witness admission is pending; apply or cancel it
+     first.
    - The rewards backend switches to `schedule_proven_round` and its sum tree with the activation. A
      round scheduled but not published before it must be scheduled again; published rounds keep paying.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a

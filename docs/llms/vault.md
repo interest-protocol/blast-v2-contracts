@@ -165,7 +165,8 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 - Both admission lists start at zero notice, so Blast lists its products and venues at launch while
   the package is still paused; Blast then raises both notices before unpausing. Afterwards each
   admission and notice change waits its own list's applied notice. Removal takes effect at once:
-  a removed venue creates no more vaults, and a removed terms witness's sales can no longer migrate.
+  a removed venue creates no more vaults, and a removed terms witness's sales can no longer migrate,
+  unless it was the last terms witness and its product is still on the venue list.
 - Fee-split and Blast-share changes always wait 48 hours; no call changes that notice.
 - A round waits the vault's round notice, 2 hours at creation, before anyone may publish it.
 - Claims are open while the clock is before the deadline; a round closes at or after it.
@@ -194,9 +195,19 @@ To switch the terms-witness list on, a `VenueAdmin` schedules the launchpad's an
 package witnesses with `blast_vault_package::schedule_terms_witness` in one transaction. The first
 call creates the list with the venue list's applied notice. After that notice both are applied with
 `blast_vault_package::apply_terms_witness` in one transaction: if only one is applied, the other
-product's migrations abort with `unadmitted_package_witness` until it is applied too. The
-`VenueAdmin` then removes both products from the venue list with
-`blast_vault_package::remove_witness`. No call moves a witness from one list to the other.
+product's migrations abort with `unadmitted_package_witness` until it is applied too. Anyone may
+apply a ready admission, so someone else may apply one of the two first: the transaction that
+applies both then aborts, because nothing is pending for that one, and the remaining one must be
+applied alone, at once. The `VenueAdmin` then removes both products from the venue list with
+`blast_vault_package::remove_witness`. Until that removal,
+`blast_vault_package::remove_terms_witness` for every admitted terms witness returns the terms check
+to the venue list at once; afterwards the venue list no longer holds the products, so simulate a
+migration of each product before removing them. No call moves a witness from one list to the other.
+
+After the terms-witness list is created its notice is independent of the venue list's: raising one
+with `blast_vault_package::schedule_witness_delay` does not raise the other, which
+`blast_vault_package::schedule_terms_witness_delay` changes. `blast_vault_package::unpause` aborts
+while a terms-witness admission is pending, until it is applied or cancelled.
 
 The vault is upgradeable through `blast_admin`'s generic administration and is to be made
 immutable after its audit. An `UpgradeAdmin<BLAST_VAULT_PACKAGE>` schedules that with

@@ -28,7 +28,8 @@
 /// For each list, a `VenueAdmin` schedules an admission, anyone applies it once its delay has
 /// passed, a `CancelAdmin` cancels it, and a `VenueAdmin` removes a witness at once. Removing a venue
 /// stops it creating vaults; removing a terms witness stops every vault for its sales, so a
-/// migration sealed by it can no longer complete. Existing vaults keep working either way.
+/// migration sealed by it can no longer complete, unless it was the last terms witness and its
+/// product is still on the venue list. Existing vaults keep working either way.
 ///
 /// Both admission delays start at zero and admissions ignore the pause, so Blast lists the
 /// launchpad, presale, and venue witnesses and raises the delays while publication keeps the

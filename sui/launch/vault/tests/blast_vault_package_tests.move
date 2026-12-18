@@ -556,6 +556,30 @@ fun the_venue_list_answers_the_terms_check_while_no_terms_witness_list_exists() 
 }
 
 #[test]
+/// The live registry of the first release still creates a vault after the upgrade: the product that
+/// sealed the terms is only on the venue list, and no terms-witness list exists.
+fun a_single_list_registry_creates_a_vault_for_a_product_on_the_venue_list() {
+    let mut scenario = vault_fixture::begin();
+    let f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+
+    let vault = vault::new<VAULT_FIXTURE, QUOTE, _>(
+        &mut registry,
+        &vault_fixture::venue(),
+        f.version(),
+        terms,
+        vault_fixture::pool_id(),
+        scenario.ctx(),
+    );
+
+    destroy(vault);
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
 #[expected_failure(
     abort_code = blast_vault::errors::EUnadmittedPackageWitness,
     location = blast_vault::blast_vault_package,
@@ -644,16 +668,41 @@ fun a_terms_witness_never_scheduled_cannot_be_applied() {
     abort_code = blast_vault::errors::EUnadmittedPackageWitness,
     location = blast_vault::blast_vault_package,
 )]
+/// The refusal is the only call here that can abort with this code: the admitted witness's own
+/// pass is `the_first_admitted_terms_witness_seals_a_vaults_terms`.
 fun the_first_admitted_terms_witness_stops_venues_sealing_terms() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let mut registry = single_list_registry(&f, scenario.ctx());
     admit_terms_witness<SaleWitness>(&mut registry, &mut f);
-    registry.assert_terms_witness(type_name::with_original_ids<SaleWitness>());
 
     registry.assert_terms_witness(type_name::with_original_ids<TestVenue>());
 
     abort
+}
+
+#[test]
+/// Once the terms-witness list answers, the witness it admitted still seals a real vault's terms.
+fun the_first_admitted_terms_witness_seals_a_vaults_terms() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    admit_terms_witness<SaleWitness>(&mut registry, &mut f);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+
+    let vault = vault::new<VAULT_FIXTURE, QUOTE, _>(
+        &mut registry,
+        &vault_fixture::venue(),
+        f.version(),
+        terms,
+        vault_fixture::pool_id(),
+        scenario.ctx(),
+    );
+
+    destroy(vault);
+    destroy(registry);
+    f.end();
+    scenario.end();
 }
 
 #[test]
