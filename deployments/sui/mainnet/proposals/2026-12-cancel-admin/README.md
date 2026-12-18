@@ -1,7 +1,15 @@
 # Proposal: a separate administrator for the launch stack's cancel roles
 
-Status on 2026-12-18: **prepared, not signed, not sent.** Everything here was read from Sui mainnet
-or dry-run against it. Nothing in this folder can sign or send a transaction.
+Status on 2026-12-18: **executed.** The multisig signed and sent both transactions exactly as
+prepared here:
+
+- Step 1, `FevJPFf4obs8jwyAu75nyQMjhUh3srJXyJ6CXK8qpdQZ` (19:23:40 UTC): created `AdminCap`
+  `0xaf3373238449326598fcd0bd6a89491ca574f51bb58520aae072ce2c43c4387c`, owned by the address below.
+- Step 2, `571EP3GjPfdX36X2S1R1qfteC8egtkL4bDhLknsBfwQR` (19:32:14 UTC): six `AdminRoleGranted`
+  events, one per role below, all on that cap.
+
+The rest of this file is the proposal as it was prepared, kept as the record of what was signed.
+Nothing in this folder can sign or send a transaction.
 
 ## Why
 
