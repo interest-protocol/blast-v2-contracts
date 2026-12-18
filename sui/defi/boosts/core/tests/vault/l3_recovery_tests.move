@@ -131,9 +131,21 @@ fun a_price_move_that_makes_the_cap_too_small_is_not_reported_as_lot_dust() {
     state.destroy_for_testing();
 }
 
+/// One lot costs forty times the cap here, so no standalone order exists. A
+/// deposit can still bring the Vault back inside its band in one-lot slices.
 #[test]
-#[expected_failure(abort_code = errors::EOrderCapBelowMinimum, location = blast_boosts_core::state)]
-fun recovery_deposits_do_not_bypass_a_cap_smaller_than_one_lot() {
+fun a_recovery_deposit_stays_available_when_the_cap_covers_less_than_one_lot() {
+    let state = small_cap_state();
+    let plan = state.prepare_mint(expensive_position(), 160_000, 600, 1, 10, NOW);
+    assert_eq!(plan.base_to_buy(), 3 * LOT);
+    assert_eq!(state.max_holder_order_base(&plan.mint_position()), LOT);
+    destroy(plan);
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EMintOutsideRebalanceBand, location = blast_boosts_core::state)]
+fun a_recovery_deposit_above_the_guaranteed_size_still_needs_a_larger_cap() {
     let state = small_cap_state();
     destroy(state.prepare_mint(expensive_position(), 540_000, 600, 1, 10, NOW));
     state.destroy_for_testing();

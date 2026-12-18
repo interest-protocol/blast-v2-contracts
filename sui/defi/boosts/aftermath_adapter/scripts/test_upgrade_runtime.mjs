@@ -3,7 +3,7 @@
 // Required: M3_LOCALNET_CONFIG (directory), M3_OUTPUT_DIR, M3_SDK_PATH (@mysten/sui 2.35.0).
 // Stages complete first-party packages with the shared launchpad admin, treasury and partners.
 // Rewrites the copied ACL root and shortens the upgrade delay to one second for local publication, disables
-// copied interface initializers, and changes successor PACKAGE_VERSION constants.
+// copied interface initializers, and changes the successor version constants.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -204,8 +204,8 @@ await execute('grant-roles', tx);
 function witness(tx, role = upgradeRole) {
   return tx.moveCall({ target: `${admin}::blast_acl::sign_in`, typeArguments: [role], arguments: [tx.object(acl), tx.object(adminCap)] });
 }
-async function activeGeneration() {
-  return Number((await fields(protocol)).generation);
+async function activeVersion() {
+  return Number((await fields(packageVersion)).version);
 }
 async function ordinaryOperation(name, packageId, abort) {
   const before = await fields(protocol);
@@ -214,21 +214,25 @@ async function ordinaryOperation(name, packageId, abort) {
     arguments: [witness(tx, partnerRole), tx.pure.id(adminCap), tx.pure.address(address), tx.pure.address(address), tx.pure.u64(0)] });
   const partner = created(await execute(`${name}-partner`, tx), '::blast_partners::Partner');
   const add = new Transaction();
-  add.moveCall({ target: `${packageId}::operations::add_partner`, arguments: [add.object(protocol), witness(add, feeRole), add.object(partner)] });
+  add.moveCall({ target: `${packageId}::operations::add_partner`,
+    arguments: [add.object(protocol), add.object(packageVersion), witness(add, feeRole), add.object(partner)] });
   await execute(name, add, abort);
   if (abort) assert.deepEqual(await fields(protocol), before, 'Failed operation preserves Protocol.');
 }
 // Assert the defining modules and exact abort codes.
-const mismatch = /name: Identifier\("blast_boosts_aftermath"\).*}, 0\)/s;
+const mismatch = /name: Identifier\("package_version"\).*}, 9\)/s;
+const notNext = /name: Identifier\("package_version"\).*}, 27\)/s;
 const noRole = /name: Identifier\("blast_acl"\).*}, 5\)/s;
 const unavailableCap = /name: Identifier\("package_admin"\).*}, 12\)/s;
 await ordinaryOperation('initial-operation', original);
 let latest = original;
 let nativeCount = 1;
-const markerPath = join(adapterPath, 'sources/blast_boosts_aftermath.move');
-const markerSource = readFileSync(markerPath, 'utf8');
-async function upgrade(name, generation, abort) {
-  writeFileSync(markerPath, markerSource.replace('const PACKAGE_VERSION: u64 = 1;', `const PACKAGE_VERSION: u64 = ${generation};`));
+const constantsPath = join(adapterPath, 'sources/lib/constants.move');
+const constantsSource = readFileSync(constantsPath, 'utf8');
+const compiledVersion = 'macro public(package) fun version(): u64 {\n    1\n}';
+assert(constantsSource.includes(compiledVersion));
+async function upgrade(name, version, abort) {
+  writeFileSync(constantsPath, constantsSource.replace(compiledVersion, compiledVersion.replace('    1\n', `    ${version}\n`)));
   // The standalone compiler selects mainnet's pinned dependency environment.
   // Its pubfile needs that environment's chain label, while the IDs still refer
   // exclusively to this localnet. Never use this file for publication.
@@ -236,7 +240,7 @@ async function upgrade(name, generation, abort) {
   writeFileSync(compilePubfile, readFileSync(pubfile, 'utf8').replace(/^chain-id = "[^"]+"/m, 'chain-id = "35834a8a"'));
   const compiled = JSON.parse(command(`${name}-build`, ['move', 'build', '--path', adapterPath,
     '--build-env', 'mainnet', '--pubfile-path', compilePubfile, '--dump', '--no-tree-shaking']));
-  const before = await fields(protocol);
+  const before = await fields(packageVersion);
   const proposal = new Transaction();
   proposal.moveCall({ target: `${admin}::package_admin::schedule_upgrade`, typeArguments: [otw],
     arguments: [proposal.object(custody), witness(proposal), proposal.pure.vector('u8', compiled.digest), proposal.object('0x6')] });
@@ -251,48 +255,50 @@ async function upgrade(name, generation, abort) {
   tx.moveCall({ target: `${admin}::package_admin::commit_upgrade`, typeArguments: [otw],
     arguments: [tx.object(custody), authority, receipt] });
   const response = await execute(name, tx);
-  assert.deepEqual(await fields(protocol), before, 'Receipt commit must not advance Protocol.');
+  assert.deepEqual(await fields(packageVersion), before, 'Receipt commit must not advance the version.');
   latest = published(response, 'blast_boosts_aftermath');
   nativeCount++;
   assert.equal(response.objectChanges.filter((x) => x.type === 'created' && x.objectType?.endsWith('::Protocol')).length, 0, 'Upgrade must not rerun init.');
-  assert.equal(response.events.filter((x) => x.type.includes('::GenerationActivated')).length, 0);
+  assert.equal(response.events.filter((x) => x.type.includes('::VersionAdvanced<')).length, 0);
   const committed = event(response, '::UpgradeCommitted<');
   assert.equal(Number(committed.new_upgrade_cap_version), nativeCount);
   assert.equal(committed.new_package_id, latest);
   return latest;
 }
 async function activate(name, packageId, abort) {
-  const before = await fields(protocol);
+  const before = await fields(packageVersion);
   const tx = new Transaction();
-  tx.moveCall({ target: `${packageId}::package_admin::activate_upgrade`, arguments: [tx.object(protocol), witness(tx)] });
+  tx.moveCall({ target: `${packageId}::package_admin::activate_upgrade`,
+    arguments: [tx.object(custody), witness(tx), tx.object(packageVersion)] });
   const response = await execute(name, tx, abort);
-  if (abort) assert.deepEqual(await fields(protocol), before, 'Activation abort preserves Protocol.');
+  if (abort) assert.deepEqual(await fields(packageVersion), before, 'Activation abort preserves the version.');
   else {
-    const advanced = event(response, '::GenerationActivated').pos0;
-    assert.equal(Number(advanced.previous), Number(before.generation));
-    assert.equal(Number(advanced.current), await activeGeneration());
-    assert.equal(advanced.protocol, protocol);
+    event(response, '::VersionAdvanced<');
+    assert.equal(await activeVersion(), Number(before.version) + 1);
   }
 }
-await upgrade('wrong-version-upgrade', 1);
-await activate('wrong-version-activation', latest, mismatch);
-assert.equal(await activeGeneration(), 1);
+const kept = await upgrade('wrong-version-upgrade', 1);
+await activate('wrong-version-activation', kept, notNext);
+assert.equal(await activeVersion(), 1);
 await ordinaryOperation('old-operation-after-bad-build', original);
-await upgrade('skipped-version-upgrade', 3);
-await activate('skipped-version-activation', latest, mismatch);
+// A rejected build that kept the live number is callable beside it until the next activation.
+await ordinaryOperation('same-version-candidate-is-callable', kept);
+const skipped = await upgrade('skipped-version-upgrade', 3);
+await activate('skipped-version-activation', skipped, notNext);
 await ordinaryOperation('old-operation-after-skipped-build', original);
+await ordinaryOperation('skipped-candidate-is-inactive', skipped, mismatch);
 const repaired = await upgrade('corrected-upgrade', 2);
 await activate('corrected-activation', repaired);
 assert.equal(nativeCount, 4);
-assert.equal(await activeGeneration(), 2);
-await activate('activation-replay', repaired, mismatch);
+assert.equal(await activeVersion(), 2);
+await activate('activation-replay', repaired, notNext);
 await ordinaryOperation('old-operation-after-activation', original, mismatch);
+await ordinaryOperation('same-version-candidate-after-activation', kept, mismatch);
 await ordinaryOperation('new-operation-after-activation', repaired);
 
-// The shared admin package can install a repair after the serving generation changes.
-const next = await upgrade('repair-through-shared-admin', 3);
+const next = await upgrade('second-upgrade', 3);
 tx = new Transaction();
-tx.moveCall({ target: `${original}::package_admin::make_immutable`, arguments: [tx.object(custody), tx.object(protocol), tx.object(packageVersion), witness(tx), tx.object('0x6')] });
+tx.moveCall({ target: `${original}::package_admin::make_immutable`, arguments: [tx.object(custody), tx.object(packageVersion), witness(tx), tx.object('0x6')] });
 await execute('stale-code-cannot-burn-repair', tx, mismatch);
 tx = new Transaction();
 roleChange(tx, 'revoke_role', upgradeRole);
@@ -303,6 +309,7 @@ tx = new Transaction();
 roleChange(tx, 'grant_role', upgradeRole);
 await execute('restore-upgrade-role', tx);
 await activate('next-activation', next);
+await ordinaryOperation('superseded-operation', repaired, mismatch);
 await ordinaryOperation('next-operation', next);
 tx = new Transaction();
 tx.moveCall({ target: `${admin}::package_admin::schedule_make_immutable`, typeArguments: [otw],
@@ -310,10 +317,10 @@ tx.moveCall({ target: `${admin}::package_admin::schedule_make_immutable`, typeAr
 await execute('schedule-immutability', tx);
 await waitForNotice((await fields('0x6')).timestamp_ms);
 tx = new Transaction();
-tx.moveCall({ target: `${next}::package_admin::make_immutable`, arguments: [tx.object(custody), tx.object(protocol), tx.object(packageVersion), witness(tx), tx.object('0x6')] });
+tx.moveCall({ target: `${next}::package_admin::make_immutable`, arguments: [tx.object(custody), tx.object(packageVersion), witness(tx), tx.object('0x6')] });
 await execute('current-code-makes-immutable', tx);
 await ordinaryOperation('operations-survive-immutability', next);
 await upgrade('burned-cap-prevents-repair', 4, unavailableCap);
-save('summary', { version, sdk: '2.35.0', fixtureUpgradeDelayMs: 1000, original, latest, nativeCount, activeGeneration: await activeGeneration(),
+save('summary', { version, sdk: '2.35.0', fixtureUpgradeDelayMs: 1000, original, latest, nativeCount, activeVersion: await activeVersion(),
   transactions: results.length, scope: 'Adapter source and real ACL with a one-second rehearsal notice. Partner administration exercises the operational gate. No venue trades or user-fund exits executed.' });
-console.log(`PASS: ${results.length} runtime transactions; native ${nativeCount}, operational ${await activeGeneration()}.`);
+console.log(`PASS: ${results.length} runtime transactions; native ${nativeCount}, version ${await activeVersion()}.`);

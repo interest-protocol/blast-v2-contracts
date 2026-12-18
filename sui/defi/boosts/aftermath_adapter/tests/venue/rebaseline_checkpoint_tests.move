@@ -30,6 +30,50 @@ public struct Observed has copy, drop {
 // === Tests ===
 
 #[test]
+fun pure_lot_change_requires_exact_alignment() {
+    let mut before = stored();
+    before.base = 6_000_000_000;
+    let mut after = before;
+    after.lot = 3;
+    let _ = before.checkpoint().lot_change_funding(&after.checkpoint());
+}
+
+#[test]
+fun aligned_lot_change_preserves_a_prior_funding_settlement() {
+    let mut before = stored();
+    before.base = 6_000_000_000;
+    let mut after = before;
+    after.lot = 3;
+    after.market_long = 11;
+    after.snapshot_long = 11;
+    after.allocated = 990;
+    let funding = before.checkpoint().lot_change_funding(&after.checkpoint());
+    assert!(funding.is_cost());
+    assert!(funding.raw_amount() == 10);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun aligned_lot_change_rejects_unexplained_collateral_movement() {
+    let mut before = stored();
+    before.base = 6_000_000_000;
+    let mut after = before;
+    after.lot = 3;
+    after.allocated = 990;
+    let _ = before.checkpoint().lot_change_funding(&after.checkpoint());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun reject_off_grid_lot_change() {
+    let mut before = stored();
+    before.base = 5_000_000_000;
+    let mut after = before;
+    after.lot = 3;
+    let _ = before.checkpoint().lot_change_funding(&after.checkpoint());
+}
+
+#[test]
 fun partial_and_full_reductions_are_accepted_for_both_sides() {
     vector[false, true].do!(|short| {
         let mut before = stored();
@@ -176,10 +220,69 @@ fun recovery_rejects_quote_left_on_flat_position() {
 
 #[test]
 #[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
-fun recovery_rejects_changed_lot() {
+fun recovery_rejects_a_reduction_off_the_new_grid() {
     let before = stored();
     let mut after = reduced();
     after.lot = 2;
+    before.checkpoint().assert_forced_reduction(&after.checkpoint());
+}
+
+/// A venue lot change and a forced reduction that land in one interval are one
+/// recovery: partial or full, long or short, as long as whole new lots remain.
+#[test]
+fun a_lot_change_combined_with_a_reduction_is_accepted_for_both_sides() {
+    vector[false, true].do!(|short| {
+        let mut before = stored();
+        before.base = 6_000_000_000;
+        before.quote = 6_000_000_000;
+        let mut after = reduced();
+        after.base = 4_000_000_000;
+        after.quote = 4_000_000_000;
+        after.lot = 2;
+        if (short) {
+            before.base = negative(before.base);
+            before.quote = negative(before.quote);
+            after.base = negative(after.base);
+            after.quote = negative(after.quote);
+        };
+        before.checkpoint().assert_forced_reduction(&after.checkpoint());
+        after.base = 0;
+        after.quote = 0;
+        before.checkpoint().assert_forced_reduction(&after.checkpoint());
+    });
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun a_combined_change_rejects_position_growth() {
+    let before = stored();
+    let mut after = reduced();
+    after.base = 4_000_000_000;
+    after.quote = before.quote;
+    after.lot = 2;
+    before.checkpoint().assert_forced_reduction(&after.checkpoint());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun a_combined_change_rejects_resting_orders() {
+    let mut before = stored();
+    before.base = 6_000_000_000;
+    before.quote = 6_000_000_000;
+    let mut after = reduced();
+    after.base = 4_000_000_000;
+    after.quote = 4_000_000_000;
+    after.lot = 2;
+    after.orders = 1;
+    before.checkpoint().assert_forced_reduction(&after.checkpoint());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRebaseline, location = blast_boosts_aftermath::checkpoint)]
+fun a_combined_change_rejects_a_zero_lot() {
+    let before = stored();
+    let mut after = reduced();
+    after.lot = 0;
     before.checkpoint().assert_forced_reduction(&after.checkpoint());
 }
 

@@ -42,13 +42,20 @@ real object values and transaction effects; it is not an API-discovery step.
 All five direct dependencies use the official repository and full revision
 `f62e74aa862ef65b8950a70d83aac8cb71c19837`:
 
-| Package | Repository subdirectory | Original and current mainnet package | Version |
+| Package | Repository subdirectory | Original mainnet package | Initial version |
 | --- | --- | --- | ---: |
 | `perpetuals` | `packages/iperps/perpetuals` | `0x3ec740df8428aa9c93aaef7f8cc1542ac3194fd014826b51bfe245346d64efc7` | 1 |
 | `position` | `packages/iperps/position` | `0x9196fffe0341b2f0ca7424926b22d9e9e35b4807a1f625fc20eeea1382d08dec` | 1 |
 | `authority_cap` | `packages/authority-cap/authority-cap` | `0x4e2df80a5e2fd0392878298c51ce15164222111ccea05504b9291b158f552677` | 1 |
 | `oracle_aggregator` | `packages/oracle-aggregator/oracle-aggregator` | `0x9237337d846fc90b0a7acbdee4ab91809298691873d28e1d64d91e6303ff6ba4` | 1 |
 | `ifixed` | `packages/ifixed/ifixed` | `0x4b4703a7581781d74a4c7b0fb0836b2a67f34f1a377fb81aab6f5cad29d78760` | 1 |
+
+The table records the initial release. The [vendored interfaces](../../sui/defi/boosts/aftermath_adapter/interfaces/aftermath/README.md)
+track reviewed upgrades. Keep each named address and type origin at the original
+ID. Update the call target in both manifests only after checking mainnet
+bytecode and the signatures Boosts uses. The authority-cap v2 upgrade adds
+`receive_funds` and preserves the cap layout and the `for` getter used to
+verify account ownership. Boosts keeps its existing custody flow.
 
 The live checker first requires Sui mainnet chain identifier
 `4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S`. It then checks each original

@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "sui-package-upgrade",
+  "release": "alpha-boosts-nvda-bull-2x-margin-recovery",
+  "network": {
+    "chain": "sui",
+    "environment": "mainnet",
+    "chainIdentifierHex": "35834a8a",
+    "chainIdentifierBase58": "4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S"
+  },
+  "timestampUtc": "2026-10-14T02:08:46.573Z",
+  "recordedAtUtc": "2026-12-17T03:30:00Z",
+  "status": "success",
+  "sourceDeployment": "2026-09-22-nvda-alpha-boosts.json",
+  "note": "Reconstructed on 2026-12-17 from read-only mainnet queries because no record was written at the time. The source commit and the toolchain of the upgrade were not recorded, so no source verification is claimed.",
+  "repository": { "commit": null, "workingTree": "unknown" },
+  "transaction": {
+    "digest": "BAMePW5RkaULKiVEhDVLgiBeQWooedv1gCMqGAtgxhZW",
+    "checkpoint": "333759830",
+    "sender": "0x52ecee5e58e2f3a7461cc604f4efcc3b68031e4715456d821e3a2719b0593600",
+    "signatures": [{ "scheme": "ed25519", "multisig": false }],
+    "commands": ["acl::sign_in", "package_admin::authorize_upgrade", "Upgrade", "package_admin::commit_upgrade_and_advance"],
+    "upgradeNotice": "none: authorization, upgrade and commit ran in one transaction"
+  },
+  "upgrade": {
+    "originalPackageId": "0x04f46747d8cb5ea590953ff1847301dfe5a287519d32c1610b35810aab082e50",
+    "previousPackageId": "0x04f46747d8cb5ea590953ff1847301dfe5a287519d32c1610b35810aab082e50",
+    "newPackageId": "0x3ebeb5bdb1fb886f631dd324b9480356ccc8972aee0ba81fa6c1ae5725b843bf",
+    "previousNativeVersion": "1",
+    "newNativeVersion": "2",
+    "previousOperationalGeneration": "1",
+    "newOperationalGeneration": "2",
+    "packageAdminId": "0x1cbfab2ede90ec7a26f78e727d6557bf4bf1e26f24a93225f793197d14f764b2",
+    "upgradeCapId": "0xa525b4698224d1c42e31268bd16af5ee34c2c161845add887efd667af0abda72",
+    "authorizedPackageDigestBase64": "KmeZ8XWXDcTSAeijFGk/N7fBb/5Fp7VngH+pU6CgoIo="
+  },
+  "custody": {
+    "observedAtUtc": "2026-12-17T03:30:00Z",
+    "holder": "0x52ecee5e58e2f3a7461cc604f4efcc3b68031e4715456d821e3a2719b0593600",
+    "signerStructure": { "scheme": "ed25519", "signers": 1, "threshold": 1, "multisig": false },
+    "objects": {
+      "superAdminCap": "0x13dd20c9c9dd682ec2ea2f90f271a992f9075e4b6e1222bb9b9a01874823410c",
+      "adminCap": "0x297f449842212fd30f7cbac799ff72199db2708d554275d63c48286f53938af8",
+      "productsUpgradeCap": "0x04e2a4d6042e1c6e5c85b59d394f8037234fd6762086359bed36253f77eadd74",
+      "productsPublisher": "0x679769e2b3fdc620a0494fa06ac3d2f5500312ad7f1e97a31279de27bcd6fd2f"
+    }
+  }
+}

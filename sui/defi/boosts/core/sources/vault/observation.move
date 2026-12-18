@@ -37,6 +37,21 @@ public struct PositionObservation has drop {
     mark_price: u64,
 }
 
+/// One proven venue fill, as the per-order cap reads it.
+///
+/// The adapter authenticates the fill and passes the pair, lot and bound the
+/// order was sized and priced under.
+public struct OrderFill has drop {
+    /// The quote the fill actually moved, rounded up to collateral atoms.
+    notional: u64,
+    base: u64,
+    is_ask: bool,
+    lot_size: u64,
+    base_price: u64,
+    collateral_price: u64,
+    bound: ExecutionBound,
+}
+
 /// The normalized result of one isolated funding settlement.
 public enum FundingSettlement has drop {
     Credit(u64),
@@ -89,6 +104,22 @@ public fun new_position(
     }
 }
 
+/// Creates one fill observation in base atoms and collateral atoms.
+public fun new_order_fill(
+    notional: u64,
+    base: u64,
+    is_ask: bool,
+    lot_size: u64,
+    base_price: u64,
+    collateral_price: u64,
+    bound: ExecutionBound,
+): OrderFill {
+    assert!(lot_size > 0, blast_boosts_core::errors::invalid_observation_lot_size!());
+    assert!(base_price > 0 && collateral_price > 0, blast_boosts_core::errors::invalid_price!());
+
+    OrderFill { notional, base, is_ask, lot_size, base_price, collateral_price, bound }
+}
+
 /// Creates a credit funding outcome.
 public fun funding_credit(amount: u64): FundingSettlement {
     FundingSettlement::Credit(amount)
@@ -129,6 +160,33 @@ public(package) fun collateral_oracle(self: &PositionObservation): &PriceObserva
 
 public(package) fun mark_price(self: &PositionObservation): u64 { self.mark_price }
 
+// --- Order Fill ---
+
+public(package) fun fill_base(self: &OrderFill): u64 { self.base }
+
+public(package) fun fill_lot_size(self: &OrderFill): u64 { self.lot_size }
+
+/// The notional the per-order cap is charged for this fill.
+///
+/// A bid is charged its actual quote: its limit already sits at or below the
+/// price the cap reserved. An ask's limit is only a floor, so bids above the
+/// bound can lift its quote past the cap; that improvement is the seller's and
+/// is not charged. The base an ask may fill stays bounded by the same cap.
+public(package) fun charged_notional(self: &OrderFill, base_unit: u64, collateral_unit: u64): u64 {
+    if (!self.is_ask) return self.notional;
+
+    let at_upper_price = rebalance_math::execution_notional_up(
+        self.base,
+        self.base_price,
+        self.collateral_price,
+        self.bound.slippage_bps(),
+        base_unit,
+        collateral_unit,
+    );
+
+    (self.notional as u256).min(at_upper_price) as u64
+}
+
 // --- Funding Settlement ---
 
 public(package) fun is_cost(self: &FundingSettlement): bool {
@@ -148,4 +206,4 @@ public(package) fun amount(self: &FundingSettlement): u64 {
 
 // === Imports ===
 
-use blast_boosts_core::policy::PositionSide;
+use blast_boosts_core::{policy::{ExecutionBound, PositionSide}, rebalance_math};

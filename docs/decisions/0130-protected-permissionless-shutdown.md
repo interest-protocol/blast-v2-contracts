@@ -1,6 +1,9 @@
 # 0130 · Protected permissionless shutdown of a size-locked Boost
 
 Status: accepted. Scope: unpublished Boosts core and Aftermath adapter (ADR 0115).
+Amended by [0148](0148-boosts-closure-and-venue-recovery.md): closure needs a 48-hour notice, the reserve joins terminal
+equity and only the locked seed fraction is segregated. A redemption may leave
+circulating shares below the minimum; they settle through this shutdown.
 
 ## Decision
 

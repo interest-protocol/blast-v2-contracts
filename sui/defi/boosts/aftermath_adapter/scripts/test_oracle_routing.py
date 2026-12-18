@@ -114,7 +114,7 @@ def check_mint_routing(sources):
     ordered(body(sources["operations"], "mint"),
             ".synchronize_or_fail(", ".prepare_mint(", ".fill_orders(", ".capture(", ".complete_mint<")
     contains(body(sources["operations"], "synchronize_or_fail"),
-             "vault.synchronize(account, registry, clearing_house, base_oracle, collateral_oracle, clock)")
+             "vault.synchronize(account, registry, clearing_house, base_oracle, collateral_oracle, clock, false,)")
     synchronization = body(sources["operations"], "synchronize")
     assert synchronization.count("binding.capture(") == 2
     ordered(synchronization, ".update_funding_when_due(", "let pre_capture = binding.capture(",
@@ -165,8 +165,8 @@ class OracleRoutingTests(unittest.TestCase):
             ("venue_account", "Binding", "struct", "account_number: u64,", "account_number: u64, base_feed_id: ID,"),
             ("venue_account", "VenueAccount", "struct", "binding: Binding,", "binding: Binding, base_oracle_id: ID,"),
             ("snapshot", "assert_bound_graph", "fun", "binding.assert_object_graph(", "assert!(object::id(base_oracle) == @0xA.to_id(), 7); binding.assert_object_graph("),
-            ("vault", "apply_order_cap", "fun", "protocol.assert_current();", "protocol.assert_current(); let _id = object::id(collateral_oracle);"),
-            ("vault", "apply_order_cap", "fun", "protocol.assert_current();", "protocol.assert_current(); let _origin = collateral_oracle[0].from();"),
+            ("vault", "apply_order_cap", "fun", "version.assert_current(constants::version!());", "version.assert_current(constants::version!()); let _id = object::id(collateral_oracle);"),
+            ("vault", "apply_order_cap", "fun", "version.assert_current(constants::version!());", "version.assert_current(constants::version!()); let _origin = collateral_oracle[0].from();"),
             ("venue_account", "assert_market_oracles", "fun", "params.base_storage_id()", "10"),
             ("venue_account", "assert_market_oracles", "fun", "params.collateral_storage_id()", "20"),
             ("venue_account", "assert_market_oracles", "fun", "base_oracle.storage_id()", "params.base_storage_id()"),

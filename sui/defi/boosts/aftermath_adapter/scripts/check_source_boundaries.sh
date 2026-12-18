@@ -41,8 +41,8 @@ fi
 core_layer() {
   case "$1" in
     errors|constants|blast_boosts_core) echo 0 ;;
-    lifecycle|policy|accounting_math) echo 1 ;;
-    observation|rebalance_math) echo 2 ;;
+    lifecycle|policy|accounting_math|rebalance_math) echo 1 ;;
+    observation) echo 2 ;;
     state) echo 3 ;;
     *) return 1 ;;
   esac
@@ -128,7 +128,7 @@ def function(source, declaration):
 
 source = Path(sys.argv[1]).read_text().split('// === Test-Only Functions ===')[0]
 realization = function(source, 'entry fun realize_profit<')
-assert realization.index('protocol.assert_current()') < realization.index('.assert_active()') < realization.index('.gas_price()')
+assert realization.index('version.assert_current(constants::version!())') < realization.index('.assert_active()') < realization.index('.gas_price()')
 assert realization.count(').into_observation()') == 2
 assert realization.index(').into_observation()') < realization.index('.prepare_profit_realization(')
 assert realization.index('.gas_price()<=ctx.reference_gas_price()') < realization.index('.synchronize_or_fail(') < realization.index('.realize_profit_orders(') < realization.index('.complete_profit_realization(') < realization.index('clearing_house.share()')
@@ -136,11 +136,17 @@ assert '):ClearingHouse' not in realization
 orders = Path(sys.argv[1]).with_name('orders.move').read_text().split('// === Test-Only Functions ===')[0]
 round_trip = function(orders, 'fun realize_profit_orders<')
 assert round_trip.count('.fill_exact_order(') == 2
-assert round_trip.index('&before,vault.reducing_terms(position),base') < round_trip.index('&reduced,vault.increasing_terms(position),base')
+assert round_trip.index('&before,closing,base') < round_trip.index('&reduced,reopening,base')
+assert realization.index('vault.reducing_terms(position),vault.increasing_terms(position),plan.base_to_realize()') > realization.index('.realize_profit_orders(')
+redemption_rounds = function(orders, 'fun realize_for_redemption<')
+assert 'while(rounds<state::max_redemption_realizations())' in redemption_rounds
+assert redemption_rounds.index('.into_observation()') < redemption_rounds.index('.capture_cash_liquidity(') < redemption_rounds.index('.redemption_realization_base(') < redemption_rounds.index('if(base==0)break') < redemption_rounds.index('.realize_profit_orders(')
+assert 'checkpoint,vault.redemption_terms(position),vault.mint_terms(position),base' in redemption_rounds
 exact_fill = function(orders, 'fun fill_exact_order<')
 assert exact_fill.index('base<=terms.max_order_base') < exact_fill.index('.place_order(') < exact_fill.index('receipt.filled==base') < exact_fill.index('.capture_checkpoint(') < exact_fill.index('receipt.proven_fill(')
 redeem = function(source, 'public fun redeem<')
-assert redeem.index('.assert_releasable(net+admin)') < redeem.index('.withdraw(')
+assert redeem.index('.fill_orders(') < redeem.index('.realize_for_redemption(') < redeem.index('.settle_redemption(') < redeem.index('.assert_releasable(net+admin)') < redeem.index('.withdraw('), \
+    'A redemption must realize its missing cash before it is priced and paid.'
 rebalance = function(source, 'entry fun rebalance<')
 unwind = function(source, 'entry fun unwind<')
 assert rebalance.index('.into_rebalance_plan(') < rebalance.index('plan.assert_gas_price(ctx)') < rebalance.index('.rebalance_orders('), \
@@ -168,14 +174,14 @@ assert source.count('.gas_price(') == 2 and source.count('.reference_gas_price('
 assert source.count('.assert_gas_price(') == 1, \
     'Only rebalance may invoke the gas-price restriction.'
 dust = function(source, 'public fun begin_protected_shutdown<')
-assert dust.index('.assert_can_begin_protected_shutdown(protocol)') < dust.index('.capture_checkpoint(') < dust.index('.begin_protected_shutdown_from_checkpoint(')
+assert dust.index('.assert_can_begin_protected_shutdown(version)') < dust.index('.capture_checkpoint(') < dust.index('.begin_protected_shutdown_from_checkpoint(')
 authorization = function(source, 'fun assert_can_begin_protected_shutdown<')
-assert authorization.index('protocol.assert_current()') < authorization.index('.assert_active()')
+assert authorization.index('version.assert_current(constants::version!())') < authorization.index('.assert_active()')
 seam = function(Path(sys.argv[1]).read_text(), 'public fun begin_protected_shutdown_for_testing<')
-assert seam.index('.assert_can_begin_protected_shutdown(protocol)') < seam.index('.begin_protected_shutdown_from_checkpoint(')
+assert seam.index('.assert_can_begin_protected_shutdown(version)') < seam.index('.begin_protected_shutdown_from_checkpoint(')
 assert '.capture(' not in dust and '.into_observation(' not in dust and 'AdminWitness' not in dust
 dust_completion = function(source, 'fun begin_protected_shutdown_from_checkpoint<')
-assert dust_completion.index('.classify_preexisting(&checkpoint).is_unchanged()') < dust_completion.index('.base_to_close(') < dust_completion.index('.begin_protected_shutdown(') < dust_completion.index('.replace_checkpoint(') < dust_completion.index('events::protected_shutdown_begun')
+assert dust_completion.index('.matches_closure(&checkpoint)') < dust_completion.index('.base_to_close(') < dust_completion.index('.begin_protected_shutdown(') < dust_completion.index('.replace_checkpoint(') < dust_completion.index('events::protected_shutdown_begun')
 assert '.total_share_supply()' in dust_completion and '.locked_shares()' in dust_completion
 custody = Path(sys.argv[2]).read_text().split('// === Test-Only Functions ===')[0]
 assert custody.count('self.protected_cash.') == 1 and 'self.protected_cash.join(recovered.split(protected_amount))' in custody
@@ -207,7 +213,7 @@ foreign_admin_witnesses="$(
 [[ "$(grep -Fc 'AdminWitness<UpgradeAdmin<BLAST_BOOSTS_AFTERMATH>>' "$package_dir/sources/config/package_admin.move")" -eq 2 ]] \
   || fail "Activation and immutability require the adapter-scoped upgrade role."
 
-# Policy narrowing would prevent future operational version changes (ADR 0123).
+# Policy narrowing would prevent future version changes (ADR 0149).
 if grep -nE 'restrict_to_|commit_upgrade_and_advance' <<<"$(production "$package_dir/sources/config/package_admin.move")"; then
   fail "The adapter must keep repairable upgrades and separate receipt commit from activation."
 fi

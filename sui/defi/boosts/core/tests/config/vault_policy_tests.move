@@ -331,7 +331,7 @@ fun new_policy_with_reserve_ceiling(max_reserve_bps: u64): VaultPolicy {
 }
 
 fun standard_price_policy(): PricePolicy {
-    policy::new_price_policy(1, 0, 0, 0)
+    policy::new_price_policy(1, 0, 0, 1)
 }
 
 // === Imports ===

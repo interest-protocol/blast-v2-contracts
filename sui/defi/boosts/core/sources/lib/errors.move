@@ -112,7 +112,7 @@ const EInvalidMaxPriceAge: u64 = 24;
 const EInvalidMaxConfidenceBps: u64 = 25;
 
 #[test_only]
-/// A mark-divergence bound must be below the basis-point denominator.
+/// A mark-divergence bound must be positive and below the basis-point denominator.
 const EInvalidMaxMarkDivergenceBps: u64 = 26;
 
 #[test_only]

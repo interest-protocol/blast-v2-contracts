@@ -36,6 +36,30 @@ macro public(package) fun max_asset_decimals(): u8 {
     18
 }
 
+/// Highest price a venue accepts on a limit order. Venue order keys reserve the
+/// top bit of a `u64`, so an order priced at 2^63 or above is never placeable.
+macro public(package) fun max_limit_price(): u64 {
+    9_223_372_036_854_775_807
+}
+
+/// Maximum orders per atomic mint or redemption.
+macro public(package) fun max_active_orders(): u64 {
+    16
+}
+
+/// Close-and-reopen rounds one redemption may run to turn unrealized profit into
+/// cash the venue releases. Two orders each, so at most another active budget.
+macro public(package) fun max_redemption_realizations(): u64 {
+    8
+}
+
+/// Minimum-size operations whose base must always fit the active order budget,
+/// whatever the live cap. Two, because any holding of at least one minimum can
+/// then leave in full: exiting only the minimum would strand the remainder.
+macro public(package) fun guaranteed_minimum_operations(): u64 {
+    2
+}
+
 /// One rebalance's bounded execution and capacity projection share this budget.
 macro public(package) fun max_rebalance_orders(): u64 {
     16

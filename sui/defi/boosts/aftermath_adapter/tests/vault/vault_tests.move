@@ -48,10 +48,44 @@ public struct Sui6xShort() has drop;
 public struct Fixture {
     scenario: Scenario,
     registry: CoinRegistry,
-    protocol: Protocol,
+    version: PackageVersion<BLAST_BOOSTS_AFTERMATH>,
 }
 
 // === Tests ===
+
+#[test]
+#[expected_failure(abort_code = errors::ECapacityChangePending, location = blast_boosts_aftermath::vault)]
+fun pending_max_order_notional_blocks_a_conflicting_nav_cap() {
+    let mut fixture = start();
+    fixture.issue_and_share<Sui2x>(b"SUI2X".to_string());
+    fixture.next_tx!(ISSUER, |fixture| {
+        let mut vault = fixture.take_vault<Sui2x>();
+        let clock = sui::clock::create_for_testing(fixture.ctx!());
+        vault.schedule_max_order_notional(&fixture.version, &risk_admin(), MAX_ORDER_NOTIONAL * 4, &clock);
+        vault.schedule_nav_cap(&fixture.version, &risk_admin(), 0, &clock);
+        clock.destroy_for_testing();
+        fixture.return_vault(vault);
+    });
+    fixture.end();
+}
+
+
+#[test]
+#[expected_failure(abort_code = errors::ECapacityChangePending, location = blast_boosts_aftermath::vault)]
+fun pending_nav_cap_blocks_a_conflicting_max_order_notional() {
+    let mut fixture = start();
+    fixture.issue_and_share<Sui2x>(b"SUI2X".to_string());
+    fixture.next_tx!(ISSUER, |fixture| {
+        let mut vault = fixture.take_vault<Sui2x>();
+        let clock = sui::clock::create_for_testing(fixture.ctx!());
+        vault.schedule_nav_cap(&fixture.version, &risk_admin(), 2_000_000, &clock);
+        vault.schedule_max_order_notional(&fixture.version, &risk_admin(), 0, &clock);
+        clock.destroy_for_testing();
+        fixture.return_vault(vault);
+    });
+    fixture.end();
+}
+
 
 #[test]
 fun distinct_issued_products_freeze_actual_long_short_2x_and_generic_4x_6x_policy() {
@@ -82,7 +116,7 @@ fun risk_admin_updates_live_fees_with_a_completed_event_and_no_asset_movement() 
 
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
-        vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+        vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
         let event = events::collect_one<events::FeesUpdated<Sui2x>>(0);
         let (id, old_mint, old_redeem, old_admin, mint, redeem, admin) = event.fees_updated_fields();
         assert_eq!(id, vault.id());
@@ -102,7 +136,7 @@ fun risk_admin_updates_the_nav_cap_with_a_completed_event() {
 
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
-        vault.change_nav_cap(&fixture.protocol, 2_000_000, fixture.ctx!());
+        vault.change_nav_cap(&fixture.version, 2_000_000, fixture.ctx!());
         let (id, previous, current) =
             events::collect_one<events::NavCapUpdated<Sui2x>>(0).nav_cap_updated_fields();
         assert_eq!(id, vault.id());
@@ -116,8 +150,8 @@ fun risk_admin_updates_the_nav_cap_with_a_completed_event() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun stale_adapter_version_precedes_fee_validation() {
     let mut fixture = start();
@@ -125,9 +159,9 @@ fun stale_adapter_version_precedes_fee_validation() {
 
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
-        fixture.protocol.set_version_for_testing(3);
+        fixture.version.set_version_for_testing(3);
 
-        vault.change_fees(&fixture.protocol, 10_000, 10_000, 10_001, fixture.ctx!());
+        vault.change_fees(&fixture.version, 10_000, 10_000, 10_001, fixture.ctx!());
 
         fixture.return_vault(vault);
     });
@@ -148,7 +182,7 @@ fun fees_cannot_change_once_shutdown_has_begun() {
         let mut vault = fixture.take_vault<Sui2x>();
         fixture.begin_shutdown_now(&mut vault);
 
-        vault.change_fees(&fixture.protocol, 0, 0, 0, fixture.ctx!());
+        vault.change_fees(&fixture.version, 0, 0, 0, fixture.ctx!());
 
         fixture.return_vault(vault);
     });
@@ -158,8 +192,8 @@ fun fees_cannot_change_once_shutdown_has_begun() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun stale_adapter_version_precedes_nav_cap_validation() {
     let mut fixture = start();
@@ -167,9 +201,9 @@ fun stale_adapter_version_precedes_nav_cap_validation() {
 
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
-        fixture.protocol.set_version_for_testing(3);
+        fixture.version.set_version_for_testing(3);
 
-        vault.change_nav_cap(&fixture.protocol, 0, fixture.ctx!());
+        vault.change_nav_cap(&fixture.version, 0, fixture.ctx!());
 
         fixture.return_vault(vault);
     });
@@ -189,7 +223,7 @@ fun the_risk_admin_cannot_repeat_the_current_nav_cap() {
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
 
-        vault.change_nav_cap(&fixture.protocol, NAV_CAP, fixture.ctx!());
+        vault.change_nav_cap(&fixture.version, NAV_CAP, fixture.ctx!());
 
         fixture.return_vault(vault);
     });
@@ -207,7 +241,7 @@ fun issuer_updates_the_currency_metadata_with_a_completed_event() {
         let mut currency = fixture.take_currency<Sui2x>();
         let witness = vault_issuer();
         vault.update_metadata(
-            &fixture.protocol, &witness, &mut currency,
+            &fixture.version, &witness, &mut currency,
             b"SUI 2x Bull".to_string(), b"Two times SUI".to_string(), b"https://blast.fun/sui2x.png".to_string(),
         );
         let (id, name, description, icon_url) =
@@ -239,7 +273,7 @@ fun a_metadata_update_that_repeats_every_current_value_is_refused() {
         let witness = vault_issuer();
         let (name, description, icon_url) = (currency.name(), currency.description(), currency.icon_url());
 
-        vault.update_metadata(&fixture.protocol, &witness, &mut currency, name, description, icon_url);
+        vault.update_metadata(&fixture.version, &witness, &mut currency, name, description, icon_url);
 
         fixture.return_vault(vault);
         fixture.return_currency(currency);
@@ -250,8 +284,8 @@ fun a_metadata_update_that_repeats_every_current_value_is_refused() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun stale_adapter_version_precedes_metadata_validation() {
     let mut fixture = start();
@@ -262,9 +296,9 @@ fun stale_adapter_version_precedes_metadata_validation() {
         let mut currency = fixture.take_currency<Sui2x>();
         let admin_witness = vault_issuer();
         let (name, description, icon_url) = (currency.name(), currency.description(), currency.icon_url());
-        fixture.protocol.set_version_for_testing(3);
+        fixture.version.set_version_for_testing(3);
 
-        vault.update_metadata(&fixture.protocol, &admin_witness, &mut currency, name, description, icon_url);
+        vault.update_metadata(&fixture.version, &admin_witness, &mut currency, name, description, icon_url);
 
         fixture.return_vault(vault);
         fixture.return_currency(currency);
@@ -275,8 +309,8 @@ fun stale_adapter_version_precedes_metadata_validation() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun stale_adapter_version_precedes_admin_fee_validation() {
     let mut fixture = start();
@@ -284,9 +318,9 @@ fun stale_adapter_version_precedes_admin_fee_validation() {
 
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
-        fixture.protocol.set_version_for_testing(3);
+        fixture.version.set_version_for_testing(3);
 
-        destroy(vault.take_admin_fees_for_testing(&fixture.protocol, &blast_acl::witness_for_testing(), 1, fixture.ctx!()));
+        destroy(vault.take_admin_fees_for_testing(&fixture.version, &blast_acl::witness_for_testing(), 1, fixture.ctx!()));
 
         fixture.return_vault(vault);
     });
@@ -304,7 +338,7 @@ fun admin_fee_withdrawal_one_atom_above_earnings_is_rejected() {
         let mut vault = fixture.take_vault<Sui2x>();
         vault.retain_admin_cash(sui::balance::create_for_testing<SUI>(25));
 
-        destroy(vault.take_admin_fees_for_testing(&fixture.protocol, &blast_acl::witness_for_testing(), 26, fixture.ctx!()));
+        destroy(vault.take_admin_fees_for_testing(&fixture.version, &blast_acl::witness_for_testing(), 26, fixture.ctx!()));
 
         fixture.return_vault(vault);
     });
@@ -397,7 +431,7 @@ fun the_risk_admin_updates_max_order_notional_and_emits_the_change() {
         let vault_id = vault.id();
         let admin_witness = risk_admin();
 
-        vault.set_test_order_cap(&fixture.protocol, &admin_witness, MAX_ORDER_NOTIONAL * 4, fixture.ctx!());
+        vault.set_test_order_cap(&fixture.version, &admin_witness, MAX_ORDER_NOTIONAL * 4, fixture.ctx!());
 
         assert_eq!(vault.max_order_notional_for_testing(), MAX_ORDER_NOTIONAL * 4);
         let updated = events::collect_one<events::MaxOrderNotionalUpdated<Sui2x>>(0);
@@ -421,7 +455,7 @@ fun max_order_notional_can_change_while_unwinding() {
         let mut vault = fixture.take_vault<Sui2x>();
         fixture.begin_shutdown_now(&mut vault);
 
-        vault.set_test_order_cap(&fixture.protocol, &risk_admin(), MAX_ORDER_NOTIONAL * 4, fixture.ctx!());
+        vault.set_test_order_cap(&fixture.version, &risk_admin(), MAX_ORDER_NOTIONAL * 4, fixture.ctx!());
 
         assert!(vault.is_unwinding_for_testing());
         assert_eq!(vault.max_order_notional_for_testing(), MAX_ORDER_NOTIONAL * 4);
@@ -478,7 +512,7 @@ fun terminal_claim_during_unwinding_is_rejected_before_finalization() {
     let shares = vault.mint_shares(5, fixture.ctx!());
     let clock = clock::create_for_testing(fixture.ctx!());
 
-    destroy(vault.redeem_shutdown(&fixture.protocol, shares, 0, 0, &clock, fixture.ctx!()));
+    destroy(vault.redeem_shutdown(&fixture.version, shares, 0, 0, &clock, fixture.ctx!()));
 
     destroy(clock);
     destroy(vault);
@@ -499,7 +533,7 @@ fun unsettled_lifecycle_precedes_an_expired_deadline() {
     let mut clock = clock::create_for_testing(fixture.ctx!());
     clock.set_for_testing(REFERENCE_AT_MS + 1);
 
-    destroy(vault.redeem_shutdown(&fixture.protocol, shares, 0, REFERENCE_AT_MS, &clock, fixture.ctx!()));
+    destroy(vault.redeem_shutdown(&fixture.version, shares, 0, REFERENCE_AT_MS, &clock, fixture.ctx!()));
 
     destroy(clock);
     destroy(vault);
@@ -519,7 +553,7 @@ fun terminal_claim_below_minimum_collateral_is_rejected() {
     fixture.settle_with_cash(&mut vault, 13);
     let clock = clock::create_for_testing(fixture.ctx!());
 
-    destroy(vault.redeem_shutdown(&fixture.protocol, shares, 14, 0, &clock, fixture.ctx!()));
+    destroy(vault.redeem_shutdown(&fixture.version, shares, 14, 0, &clock, fixture.ctx!()));
 
     destroy(clock);
     destroy(vault);
@@ -540,7 +574,7 @@ fun terminal_claim_of_zero_shares_is_rejected() {
     fixture.settle_with_cash(&mut vault, 13);
     let clock = clock::create_for_testing(fixture.ctx!());
 
-    destroy(vault.redeem_shutdown(&fixture.protocol, nothing, 0, 0, &clock, fixture.ctx!()));
+    destroy(vault.redeem_shutdown(&fixture.version, nothing, 0, 0, &clock, fixture.ctx!()));
 
     destroy(eligible);
     destroy(clock);
@@ -561,7 +595,7 @@ fun the_risk_admin_cannot_repeat_the_current_max_order_notional() {
         let mut vault = fixture.take_vault<Sui2x>();
         let admin_witness = risk_admin();
 
-        vault.set_test_order_cap(&fixture.protocol, &admin_witness, MAX_ORDER_NOTIONAL, fixture.ctx!());
+        vault.set_test_order_cap(&fixture.version, &admin_witness, MAX_ORDER_NOTIONAL, fixture.ctx!());
 
         fixture.return_vault(vault);
     });
@@ -582,7 +616,7 @@ fun the_risk_admin_cannot_zero_the_max_order_notional() {
         let mut vault = fixture.take_vault<Sui2x>();
         let admin_witness = risk_admin();
 
-        vault.set_test_order_cap(&fixture.protocol, &admin_witness, 0, fixture.ctx!());
+        vault.set_test_order_cap(&fixture.version, &admin_witness, 0, fixture.ctx!());
 
         fixture.return_vault(vault);
     });
@@ -592,8 +626,8 @@ fun the_risk_admin_cannot_zero_the_max_order_notional() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun stale_adapter_version_precedes_max_order_notional_validation() {
     let mut fixture = start();
@@ -602,9 +636,9 @@ fun stale_adapter_version_precedes_max_order_notional_validation() {
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
         let admin_witness = risk_admin();
-        fixture.protocol.set_version_for_testing(3);
+        fixture.version.set_version_for_testing(3);
 
-        vault.set_test_order_cap(&fixture.protocol, &admin_witness, 0, fixture.ctx!());
+        vault.set_test_order_cap(&fixture.version, &admin_witness, 0, fixture.ctx!());
 
         fixture.return_vault(vault);
     });
@@ -638,8 +672,8 @@ fun shutdown_admin_moves_an_active_vault_to_unwinding() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun stale_version_precedes_an_already_unwinding_vault() {
     let mut fixture = start();
@@ -648,7 +682,7 @@ fun stale_version_precedes_an_already_unwinding_vault() {
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
         fixture.begin_shutdown_now(&mut vault);
-        fixture.protocol.set_version_for_testing(3);
+        fixture.version.set_version_for_testing(3);
 
         fixture.begin_shutdown_now(&mut vault);
 
@@ -702,12 +736,12 @@ fun primitive_product_witness_is_rejected() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 fun stale_adapter_version_precedes_primitive_witness_rejection() {
     let mut fixture = start();
-    fixture.protocol.set_version_for_testing(3);
+    fixture.version.set_version_for_testing(3);
 
     fixture.issue_and_share<u64>(b"BAD".to_string());
 
@@ -727,14 +761,14 @@ fun primitive_witness_precedes_core_issuance_validation() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_boosts_aftermath::blast_boosts_aftermath::EGenerationMismatch,
-    location = blast_boosts_aftermath::blast_boosts_aftermath,
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
 )]
 /// Issuance is a protected mutation, so it stops serving the moment a governed
-/// upgrade advances the adapter generation past this bytecode.
-fun vault_issuance_stops_after_the_adapter_generation_advances() {
+/// upgrade advances the package version past this bytecode.
+fun vault_issuance_stops_after_the_package_version_advances() {
     let mut fixture = start();
-    fixture.protocol.set_version_for_testing(2);
+    fixture.version.set_version_for_testing(2);
 
     fixture.issue_and_share<Sui2x>(b"SUI2X".to_string());
 
@@ -745,14 +779,12 @@ fun vault_issuance_stops_after_the_adapter_generation_advances() {
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
 fun a_deposit_pause_stops_issuance_before_registering_the_currency() {
     let mut fixture = start();
-    let mut version = protocol::active_version_for_testing(fixture.ctx!());
-    blast_admin::package_admin::pause(&mut version, &blast_acl::witness_for_testing(), protocol::deposits!());
+    blast_admin::package_admin::pause(&mut fixture.version, &blast_acl::witness_for_testing(), protocol::deposits!());
     destroy(vault::issue<Sui2x, SUI>(
-        &fixture.protocol, &version, &vault_issuer(), &mut fixture.registry,
+        &fixture.version, &vault_issuer(), &mut fixture.registry,
         standard_vault_policy(), MAX_ORDER_NOTIONAL, NAV_CAP, b"SUI2X".to_string(),
         b"SUI 2x".to_string(), b"".to_string(), b"".to_string(), fixture.ctx!(),
     ));
-    destroy(version);
     fixture.end();
 }
 
@@ -765,11 +797,11 @@ fun replacing_a_fee_proposal_restarts_the_full_notice() {
         let mut vault = fixture.take_vault<Sui2x>();
         let mut clock = sui::clock::create_for_testing(fixture.ctx!());
         let admin = blast_acl::witness_for_testing();
-        vault.schedule_fees(&fixture.protocol, &admin, 0, 0, 0, &clock);
+        vault.schedule_fees(&fixture.version, &admin, 0, 0, 0, &clock);
         clock.set_for_testing(1);
-        vault.schedule_fees(&fixture.protocol, &admin, 1, 1, 0, &clock);
+        vault.schedule_fees(&fixture.version, &admin, 1, 1, 0, &clock);
         clock.set_for_testing(172_800_000);
-        vault.apply_fees(&fixture.protocol, &clock);
+        vault.apply_fees(&fixture.version, &clock);
         clock.destroy_for_testing();
         fixture.return_vault(vault);
     });
@@ -784,12 +816,12 @@ fun a_ready_fee_change_can_be_vetoed_without_cancelling_the_nav_change() {
     fixture.next_tx!(ISSUER, |fixture| {
         let mut vault = fixture.take_vault<Sui2x>();
         let mut clock = sui::clock::create_for_testing(fixture.ctx!());
-        vault.schedule_fees(&fixture.protocol, &blast_acl::witness_for_testing(), 0, 0, 0, &clock);
-        vault.schedule_nav_cap(&fixture.protocol, &risk_admin(), 2_000_000, &clock);
+        vault.schedule_fees(&fixture.version, &blast_acl::witness_for_testing(), 0, 0, 0, &clock);
+        vault.schedule_nav_cap(&fixture.version, &risk_admin(), 2_000_000, &clock);
         clock.set_for_testing(172_800_000);
-        vault.cancel_fees(&fixture.protocol, &blast_acl::witness_for_testing());
-        vault.apply_nav_cap(&fixture.protocol, &clock);
-        vault.apply_fees(&fixture.protocol, &clock);
+        vault.cancel_fees(&fixture.version, &blast_acl::witness_for_testing());
+        vault.apply_nav_cap(&fixture.version, &clock);
+        vault.apply_fees(&fixture.version, &clock);
         clock.destroy_for_testing();
         fixture.return_vault(vault);
     });
@@ -804,7 +836,7 @@ fun earned_fees_arrive_at_the_shared_treasury_destination() {
         let mut vault = fixture.take_vault<Sui2x>();
         let treasury = blast_core::blast_treasury::new_for_testing(@0xBEEF, fixture.ctx!());
         vault.retain_admin_cash(sui::balance::create_for_testing<SUI>(25));
-        vault.withdraw_admin_fees(&fixture.protocol, &blast_acl::witness_for_testing(), &treasury, 15, fixture.ctx!());
+        vault.withdraw_admin_fees(&fixture.version, &blast_acl::witness_for_testing(), &treasury, 15, fixture.ctx!());
         assert!(vault.admin_cash_balance() == 10);
         destroy(treasury);
         fixture.return_vault(vault);
@@ -819,31 +851,31 @@ fun earned_fees_arrive_at_the_shared_treasury_destination() {
 
 // === Test Helpers ===
 
-public fun change_fees<P, C>(vault: &mut Vault<P, C>, protocol: &Protocol, mint: u64, redeem: u64, admin: u64, ctx: &mut TxContext) {
+public fun change_fees<P, C>(vault: &mut Vault<P, C>, version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>, mint: u64, redeem: u64, admin: u64, ctx: &mut TxContext) {
     let mut clock = sui::clock::create_for_testing(ctx);
-    vault.schedule_fees(protocol, &blast_acl::witness_for_testing(), mint, redeem, admin, &clock);
+    vault.schedule_fees(version, &blast_acl::witness_for_testing(), mint, redeem, admin, &clock);
     clock.set_for_testing(172_800_000);
-    vault.apply_fees(protocol, &clock);
+    vault.apply_fees(version, &clock);
     clock.destroy_for_testing();
 }
 
-fun change_nav_cap<P, C>(vault: &mut Vault<P, C>, protocol: &Protocol, value: u64, ctx: &mut TxContext) {
+fun change_nav_cap<P, C>(vault: &mut Vault<P, C>, version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>, value: u64, ctx: &mut TxContext) {
     let mut clock = sui::clock::create_for_testing(ctx);
-    vault.schedule_nav_cap(protocol, &risk_admin(), value, &clock);
+    vault.schedule_nav_cap(version, &risk_admin(), value, &clock);
     clock.set_for_testing(172_800_000);
-    vault.apply_nav_cap(protocol, &clock);
+    vault.apply_nav_cap(version, &clock);
     clock.destroy_for_testing();
 }
 
 
 fun set_test_order_cap<Product>(
-    self: &mut Vault<Product, SUI>, protocol: &Protocol, witness: &AdminWitness<RiskAdmin>, cap: u64, ctx: &mut TxContext,
+    self: &mut Vault<Product, SUI>, version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>, witness: &AdminWitness<RiskAdmin>, cap: u64, ctx: &mut TxContext,
 ) {
     let mut clock = sui::clock::create_for_testing(ctx);
-    self.schedule_max_order_notional(protocol, witness, cap, &clock);
+    self.schedule_max_order_notional(version, witness, cap, &clock);
     clock.set_for_testing(172_800_000);
     self.apply_order_cap(
-        protocol, &clock, observation::new_price(PRICE, 0, clock.timestamp_ms()),
+        version, &clock, observation::new_price(PRICE, 0, clock.timestamp_ms()),
         observation::new_price(PRICE, 0, clock.timestamp_ms()), LOT_SIZE,
     );
     clock.destroy_for_testing();
@@ -868,16 +900,16 @@ fun start(): Fixture {
     let registry = coin_registry::create_coin_data_registry_for_testing(
         scenario.ctx(),
     );
-    let protocol = protocol::new_for_testing(scenario.ctx());
+    let version = protocol::active_version_for_testing(scenario.ctx());
     scenario.next_tx(ISSUER);
 
-    Fixture { scenario, registry, protocol }
+    Fixture { scenario, registry, version }
 }
 
 fun end(self: Fixture) {
-    let Fixture { scenario, registry, protocol } = self;
+    let Fixture { scenario, registry, version } = self;
     destroy(registry);
-    destroy(protocol);
+    destroy(version);
     scenario.end();
 }
 
@@ -928,7 +960,7 @@ fun shutdown_admin(): AdminWitness<ShutdownAdmin> {
 /// Begins shutdown under the shutdown admin's witness at the fixture's clock.
 fun begin_shutdown_now<Product>(self: &mut Fixture, vault: &mut Vault<Product, SUI>) {
     let clock = clock::create_for_testing(self.ctx!());
-    vault.begin_shutdown(&self.protocol, &shutdown_admin(), blast_boosts_core::lifecycle::emergency_reason(), &clock);
+    vault.begin_shutdown(&self.version, &shutdown_admin(), blast_boosts_core::lifecycle::emergency_reason(), &clock);
     destroy(clock);
 }
 
@@ -1012,11 +1044,9 @@ fun issue_with_order_cap<Product>(
     vault_policy: VaultPolicy,
     max_order_notional: u64,
 ): VaultIssuance<Product, SUI> {
-    let Fixture { scenario, registry, protocol } = self;
-    let version = protocol::active_version_for_testing(scenario.ctx());
+    let Fixture { scenario, registry, version } = self;
     let issuance = vault::issue<Product, SUI>(
-        protocol,
-        &version,
+        version,
         &vault_issuer(),
         registry,
         vault_policy,
@@ -1028,7 +1058,6 @@ fun issue_with_order_cap<Product>(
         b"".to_string(),
         scenario.ctx(),
     );
-    destroy(version);
     issuance
 }
 
@@ -1077,6 +1106,7 @@ fun standard_vault_policy(): VaultPolicy {
 
 use authority_cap::authority::{Self, ADMIN as AdminRole};
 
+use blast_admin::package_version::PackageVersion;
 use blast_admin::blast_acl::{Self, AdminWitness};
 
 use blast_boosts_aftermath::{
@@ -1084,7 +1114,7 @@ use blast_boosts_aftermath::{
     errors,
     events,
     operations,
-    blast_boosts_aftermath::{Self as protocol, Protocol},
+    blast_boosts_aftermath::{Self as protocol, BLAST_BOOSTS_AFTERMATH},
     vault::{Self, Vault, VaultIssuance},
     checkpoint,
     venue_account::{Self, VenueAccount},

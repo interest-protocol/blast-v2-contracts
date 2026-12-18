@@ -20,9 +20,16 @@ verify from that digest that:
 2. the returned `UpgradeCap` is the argument to
    `0x2::package::make_immutable` in that same transaction;
 3. the effects created the package and did not leave an `UpgradeCap` object;
-4. the deployed package bytecode matches the reviewed source; and
-5. the package ID, transaction digest, chain identifier, source commit, and
-   source tree are recorded in the release evidence.
+4. the deployed package bytecode matches the reviewed source: in a clean
+   checkout of the recorded commit, run
+   `sui client --client.env mainnet verify-source` on this package; and
+5. the package ID, transaction digest, chain identifier, source commit, source
+   tree and `sourceDigest` are in the deployment record.
+
+`--execute` refuses a dirty checkout. `bash scripts/check_published_source.sh`
+prints the `sourceDigest` and, once `Published.toml` names the package, fails
+unless a record carries that package with the same digest. The boundary gate and
+CI run it, so source that drifts from the immutable package is caught.
 
 Publication creates no administration state. Administrators authenticate against
 the singleton Blast ACL: its `SuperAdminCap` holder grants each

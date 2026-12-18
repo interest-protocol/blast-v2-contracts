@@ -73,21 +73,25 @@ shares. Exposure rounding favors lower risk but can create underexposure:
 A depositor is credited at most what they paid. With `D` the deposit,
 `protocol_fee` the ceiling-rounded fee on `D` (its admin allocation is retained
 locally and its reserve allocation is credited to the reserve), `N0` and `N1`
-the shareholder NAV before and after the mint at one price pair, and `S0`
+the active NAV before and after, `E0` and `E1` full equity at the same prices, and `S0`
 the supply, `allocated_mint_quote` credits:
 
 ```text
-contribution = min(N1 - N0, D - protocol_fee)
-shares_out   = floor(S0 * contribution / N0)
+contribution = min(N1 - N0, E1 - E0, D - protocol_fee)
+shares_out   = floor(S0 * contribution / E0)
 ```
 
-`N1 <= N0` still aborts with the nonpositive-contribution code, so execution
+The reserve participates in terminal recovery. Minting buys those rights
+up front. Ordinary redemptions use active NAV and leave the reserve in place.
+A quick exit can therefore return less even with no price movement.
+
+`E1 <= E0` or `N1 <= N0` aborts with the nonpositive-contribution code, so execution
 cost reaches the depositor exactly as before. When a venue fill is better than
 the oracle price, the excess `N1 - N0 - (D - protocol_fee)` mints no shares and
 stays with the existing holders, whose NAV per share rises. The cap lives
 inside the quote, so no Series transition can bypass it, and it needs no
 policy value (ADR 0084 D3). `allocated_mint_quote` applies the same cap as
-`min(N1 - N0, D - F)`.
+`min(N1 - N0, E1 - E0, D - F)`.
 
 Because the credited contribution can no longer exceed the expected one, the
 mint exposure range `mint_base_bounds` is `[delta(actual), delta(expected)]`
@@ -126,7 +130,7 @@ net, reserve credit, and `min_usdc_out` apply to the capped gross unchanged.
 ### Depositor share floor and seed sizing
 
 `mint_quote` floors `shares_out`, so a depositor can lose up to one pre-mint
-share of NAV to rounding. That loss is bounded only by the share price, which
+share of full equity to rounding. That loss is bounded only by the share price, which
 the locked seed sets: a one-share pool at NAV 1e9 mints one share for a
 1,999,999,999 deposit, a 25 percent loss, and one unit less aborts as zero
 shares. `allocated_mint_quote` takes `min_shares_out` so the depositor can

@@ -8,13 +8,19 @@ module blast_boosts_core::price_policy_tests;
 // === Tests ===
 
 #[test]
+#[expected_failure(abort_code = errors::EInvalidMaxMarkDivergenceBps, location = blast_boosts_core::policy)]
+fun an_exact_mark_requirement_is_rejected() {
+    policy::new_price_policy(1, 0, 0, 0);
+}
+
+#[test]
 fun the_strictest_valid_policy_is_accepted_and_preserved() {
-    let policy = policy::new_price_policy(1, 0, 0, 0);
+    let policy = policy::new_price_policy(1, 0, 0, 1);
 
     assert_eq!(policy.max_price_age_ms(), 1);
     assert_eq!(policy.max_price_ahead_ms(), 0);
     assert_eq!(policy.max_confidence_bps(), 0);
-    assert_eq!(policy.max_mark_divergence_bps(), 0);
+    assert_eq!(policy.max_mark_divergence_bps(), 1);
 }
 
 #[test]
@@ -33,7 +39,7 @@ fun every_small_valid_policy_tuple_is_accepted_and_preserved() {
     1u64.range_do!(4, |max_price_age_duration_ms| {
         0u64.range_do!(max_price_age_duration_ms + 1, |max_price_ahead_duration_ms| {
             0u64.range_do!(4, |max_confidence_bps| {
-                0u64.range_do!(4, |max_mark_divergence_bps| {
+                1u64.range_do!(4, |max_mark_divergence_bps| {
                     let policy = policy::new_price_policy(
                         max_price_age_duration_ms,
                         max_price_ahead_duration_ms,
@@ -79,7 +85,7 @@ fun a_zero_freshness_budget_is_rejected() {
 
 #[test]
 fun an_equal_skew_and_age_budget_is_accepted() {
-    let policy = policy::new_price_policy(30_000, 30_000, 0, 0);
+    let policy = policy::new_price_policy(30_000, 30_000, 0, 1);
 
     assert_eq!(policy.max_price_ahead_ms(), policy.max_price_age_ms());
 }
@@ -367,7 +373,7 @@ fun price_validation_precedes_the_confidence_bound() {
 
 #[test]
 fun mark_divergence_predicate_matches_the_reference_across_the_small_domain() {
-    vector[0u64, 1, 2, 5_000, 9_999].do!(|max_mark_divergence_bps| {
+    vector[1u64, 2, 5_000, 9_999].do!(|max_mark_divergence_bps| {
         let policy = divergence_policy(max_mark_divergence_bps);
 
         0u64.range_do!(41, |index| {
@@ -394,7 +400,7 @@ fun mark_divergence_predicate_matches_the_reference_across_the_small_domain() {
 fun a_mark_equal_to_the_index_is_admitted_by_the_strictest_bound() {
     let max = std::u64::max_value!();
 
-    divergence_policy(0).assert_mark_within_oracle_divergence(max, max);
+    divergence_policy(1).assert_mark_within_oracle_divergence(max, max);
 }
 
 #[test]
@@ -489,7 +495,7 @@ fun a_zero_index_is_rejected_even_when_the_mark_matches() {
     abort_code = errors::EInvalidPrice, location = blast_boosts_core::policy,
 )]
 fun index_validation_precedes_the_mark_divergence_bound() {
-    divergence_policy(0).assert_mark_within_oracle_divergence(
+    divergence_policy(1).assert_mark_within_oracle_divergence(
         std::u64::max_value!(),
         0,
     );
@@ -502,14 +508,14 @@ fun freshness_policy(
     max_price_age_duration_ms: u64,
     max_price_ahead_duration_ms: u64,
 ): PricePolicy {
-    policy::new_price_policy(max_price_age_duration_ms, max_price_ahead_duration_ms, 0, 0)
+    policy::new_price_policy(max_price_age_duration_ms, max_price_ahead_duration_ms, 0, 1)
 }
 
 /// Builds a policy whose confidence bound is the bound under test.
 fun confidence_policy(
     max_confidence_bps: u64,
 ): PricePolicy {
-    policy::new_price_policy(1, 0, max_confidence_bps, 0)
+    policy::new_price_policy(1, 0, max_confidence_bps, 1)
 }
 
 /// Builds a policy whose mark divergence bound is the bound under test.

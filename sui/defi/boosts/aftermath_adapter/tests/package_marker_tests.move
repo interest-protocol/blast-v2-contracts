@@ -22,6 +22,15 @@ fun init_keeps_the_typed_publication_with_the_publisher() {
     scenario.end();
 }
 
+#[test]
+fun init_shares_the_partner_list() {
+    let mut scenario = test_scenario::begin(@0xA11CE);
+    marker::init_for_testing(scenario.ctx());
+    scenario.next_tx(@0xA11CE);
+    test_scenario::return_shared(scenario.take_shared<marker::Protocol>());
+    scenario.end();
+}
+
 // === Imports ===
 
 use blast_admin::package_version::Publication;

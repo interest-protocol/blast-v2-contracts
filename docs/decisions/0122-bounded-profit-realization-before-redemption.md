@@ -1,6 +1,40 @@
 # Bounded profit realization before redemption
 
-Status: accepted. Date: 2026-10-24.
+Status: accepted. Date: 2026-10-24. Amended 2026-12-17 with [0148](0148-boosts-closure-and-venue-recovery.md):
+a redemption now realizes its own cash.
+
+## Amendment: realization inside the redemption
+
+The separate maintenance transaction below was not enough. A holder could be
+admitted by the redemption plan and still abort at the venue's withdrawal, with
+the cure in another transaction that charges every holder, may stall with code
+65 and can be undone by the next price move.
+
+`redeem` therefore runs its own rounds after the exact proportional close. Each
+round closes and reopens the same base, sized by the core from the live payout,
+the cash the venue would release, its margin shortfall and the positive PnL. It
+stops when the payout fits, after eight rounds, or when no profit is left. A
+redemption the venue can already pay places no extra order.
+
+- **Exposure.** The proportional close is unchanged and each round restores the
+  base exactly, so the base left for the remaining holders is the same as before
+  this amendment.
+- **Cost.** The payout is quoted after the rounds and the remaining holders keep
+  their full claim on the state before the sell, so the redeemer alone pays.
+  `minimum_collateral` bounds it.
+- **Sandwich protection.** The caller of `redeem` chooses its transaction and
+  its size, and bears the cost, so a caller that moves the book against the
+  rounds takes it from its own payout. `realize_profit` charges all holders and
+  keeps its private entry, gas price cap and benefit test.
+- **Order size.** The rounds are holder orders: they obey the live cap except
+  for the guaranteed minimum slice of [0148](0148-boosts-closure-and-venue-recovery.md).
+- **Limits.** Above the hard cap, on a losing position, or beyond eight rounds
+  the named check `redemption_exceeds_releasable` still refuses. A very small
+  claim in a vault with a large shortfall can be worth less than the conversion
+  cost and is refused by the payout quote; run `realize_profit` first.
+
+The text below describes `realize_profit`. Where it says that redemption and
+recovery are separate transactions, this amendment governs.
 
 ## Problem and audit recommendation
 

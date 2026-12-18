@@ -77,7 +77,7 @@ wrapper preserves the previous return shape.
 `Lifecycle` is `Active | Unwinding | Settled`. The core's
 `state::Issuance` carries the issuer's terms (policy, order cap, NAV cap)
 while the adapter opens the seed position, sizing the orders through
-`seed_terms` and bounding them through its own `assert_execution` and
+`seed_terms` and bounding them through its own execution checks (ADR 0118) and
 `assert_order_notional_allowed`; `Issuance::activate` builds the `State`
 around the seeded observation. Issuance is the first section of `state.move`,
 not a module above it: the module that owns every later phase owns the first,

@@ -3,6 +3,14 @@
 - Status: accepted
 - Date: 2026-10-24
 - Amends: [0115](0115-venue-policy-from-the-bound-clearing-house.md)
+- Amended by: [0148](0148-boosts-closure-and-venue-recovery.md) (2026-12-17). RiskAdmin binds its approval to a
+  digest of both checkpoints and caps the historical movement. A lot change may
+  arrive together with the reduction if the reduced base is whole new lots. The
+  administrator states the funding settled before the reduction; the contract
+  clamps it between the rate move on the remaining base and on the stored base
+  and books it through the reserve. Where this record says that lot size stays
+  exact, that no amount is accepted or that historical funding stays in NAV,
+  0148 governs.
 
 ## Auditor recommendation adopted
 

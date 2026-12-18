@@ -68,8 +68,10 @@ custody object. Product tags are declared in the Blast-owned
 `<TICKER>_<SIDE>_<LEVERAGE>` in its namesake module, so the inner type reads
 `…::blast_boosts_products::NVDA_BULL_2X`; `BEAR` names the inverse product.
 A bull and bear 2X tag exist for every Aftermath perpetual market; a tag is
-not a live product until an adapter issues its currency. Adding one is a
-compatible upgrade of that package.
+not a live product until an adapter issues its currency. Amended 2026-12-17:
+the package is published immutable, in the transaction that creates it, because
+a raw `UpgradeCap` could add public code under the name every Boost coin
+displays. A tag for a new market or leverage comes from a new products package.
 
 **Single-module and product-named modules.** A package whose visible types
 live in one module names that module after the package:

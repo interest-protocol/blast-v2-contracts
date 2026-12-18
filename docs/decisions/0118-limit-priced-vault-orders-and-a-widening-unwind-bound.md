@@ -5,6 +5,7 @@
 - Amends: [0084](0084-leverage-coin-design-after-perpsplexity-review.md),
   [0064](0064-aftermath-backed-leverage-coins.md),
   [0087](0087-vault-issuance-activated-in-one-transaction.md)
+- Amended by: [0148](0148-boosts-closure-and-venue-recovery.md)
 
 ## Sources
 
@@ -45,9 +46,13 @@ it, never choose it:
   market tick back toward the reference. The result is a tick multiple inside
   the bound; a tick wider than the bound leaves no admissible price and aborts
   with `execution_outside_max_slippage`. A zero reference or tick aborts first.
-- `assert_execution(reference, executed)` is the inclusive post-fill check the
-  old `assert_execution` performed, now bound to the same value that priced the
-  limit, so a venue that honors the limit can never fail it on price.
+  The venue takes prices below 2^63 only: a bid above that range clamps to the
+  last placeable tick and an ask above it aborts with `arithmetic_overflow`.
+- `assert_order_execution(reference, executed, is_ask)` is the inclusive
+  post-fill check, bound to the same value that priced the limit, so a venue
+  that honors the limit can never fail it on price. It constrains the adverse
+  side only and refuses a zero price as `invalid_price` on both sides. The
+  two-sided `assert_execution` is package-internal and serves initialization.
 
 `state::execution_bound` is the ordinary bound every mint, redemption and
 ordinary rebalance order runs under, `Issuance::seed_execution_bound` the

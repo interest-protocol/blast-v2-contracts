@@ -20,6 +20,8 @@ module blast_boosts_aftermath::orders;
 public struct OrderTerms has copy, drop {
     is_ask: bool,
     reduce_only: bool,
+    /// A mint or redemption, whose minimum size the core keeps servable at any live cap.
+    serves_holder: bool,
     /// The whole-lot base one order may carry, sized by the core at the sealed pair.
     max_order_base: u64,
     lot_size: u64,
@@ -87,21 +89,37 @@ public(package) fun seed_position<Product, Collateral>(
 
 // --- Active ---
 
-/// The terms of an operation that increases the vault's side: direction from
-/// policy, the live cap, and the plan's sealed prices.
+/// The terms a mint opens under: direction from policy, the plan's sealed
+/// prices, and the live cap with the holder minimum as its floor.
+public(package) fun mint_terms<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    position: ActivePosition
+): OrderTerms {
+    vault.active_terms(false, true, position)
+}
+
+/// The reduce-only terms a redemption closes under, otherwise as `mint_terms`.
+public(package) fun redemption_terms<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    position: ActivePosition
+): OrderTerms {
+    vault.active_terms(true, true, position)
+}
+
+/// The terms of maintenance that increases the vault's side, under the live cap alone.
 public(package) fun increasing_terms<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
     position: ActivePosition
 ): OrderTerms {
-    vault.active_terms(false, position)
+    vault.active_terms(false, false, position)
 }
 
-/// The terms of a reduce-only operation against the vault's side, otherwise as `increasing_terms`.
+/// The terms of reduce-only maintenance against the vault's side, otherwise as `increasing_terms`.
 public(package) fun reducing_terms<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
     position: ActivePosition
 ): OrderTerms {
-    vault.active_terms(true, position)
+    vault.active_terms(true, false, position)
 }
 
 /// Prices the step at fresh oracles: the close-only order terms under the
@@ -125,6 +143,7 @@ public(package) fun unwind_terms<Product, Collateral>(
     let terms = OrderTerms {
         is_ask: !opens_with_ask(side),
         reduce_only: true,
+        serves_holder: false,
         max_order_base,
         lot_size: before.lot_size(),
         base_price,
@@ -132,7 +151,11 @@ public(package) fun unwind_terms<Product, Collateral>(
         bound,
     };
 
-    (terms, before.base_to_close(side), before)
+    before.assert_no_orders();
+    let base = before.signed_base();
+    let closable = unwind_base_decoded(base.abs(), !base.is_neg(), before.lot_size(), side);
+
+    (terms, closable, before)
 }
 
 /// Exact, nonzero whole-lot exposure on the product side, with no resting orders.
@@ -141,7 +164,14 @@ public(package) fun base_to_close(self: &Checkpoint, side: PositionSide): u64 {
     self.assert_no_orders();
     let base = self.signed_base();
 
-    unwind_base_decoded(base.abs(), !base.is_neg(), self.lot_size(), side)
+    let whole = unwind_base_decoded(base.abs(), !base.is_neg(), self.lot_size(), side);
+    // Protected entry must prove the size lock against the entire position.
+    assert!(
+        (whole as u256) * constants::base_atom_to_ifixed_scale!() == base.abs(),
+        blast_boosts_aftermath::errors::invalid_unwind_exposure!(),
+    );
+
+    whole
 }
 
 /// Reads the ordinary taker fee for increase sizing. Only emergency reductions
@@ -203,9 +233,8 @@ public(package) fun fill_orders<Product, Collateral>(
     clearing_house
 }
 
-/// Places the core's next rebalance order until it sizes zero or the per-call
-/// budget is spent, proving each fill against the checkpoint and handing it
-/// to the plan; each order is priced and proved under the bound the core gave it.
+/// Stops as soon as the proven fills qualify for completion so a later
+/// empty order cannot undo progress. The core also bounds the order count.
 ///
 /// Returns the market and the checkpoint the last fill left.
 public(package) fun rebalance_orders<Product, Collateral>(
@@ -254,10 +283,84 @@ public(package) fun rebalance_orders<Product, Collateral>(
         vault.state().accept_rebalance_fill(plan, order, after, filled, clock.timestamp_ms());
 
         checkpoint = after_checkpoint;
+        if (vault.state().can_complete_rebalance(plan)) break;
         index = index + 1;
     };
 
     (clearing_house, checkpoint)
+}
+
+/// Turns unrealized profit into releasable cash until the venue can pay this
+/// redemption, or its round budget ends. Each round closes and reopens the same
+/// base, so the kept exposure is unchanged; the core sizes it from the live
+/// claim and charges its cost to this payout alone. A redemption the venue can
+/// already pay places no order here.
+///
+/// Returns the market and the base closed and reopened in total.
+public(package) fun realize_for_redemption<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    account: &mut Account<Collateral>,
+    registry: &Registry,
+    mut clearing_house: ClearingHouse<Collateral>,
+    base_oracle: &PriceFeedStorage,
+    collateral_oracle: &PriceFeedStorage,
+    binding: &Binding,
+    plan: &RedemptionPlan<Product>,
+    clock: &Clock,
+    ctx: &TxContext,
+): (ClearingHouse<Collateral>, u64) {
+    let position = plan.redemption_position();
+    let mut realized = 0;
+    let mut rounds = 0;
+    while (rounds < state::max_redemption_realizations()) {
+        let (observation, checkpoint) = binding
+            .capture(
+                account,
+                registry,
+                &clearing_house,
+                base_oracle,
+                collateral_oracle,
+                clock,
+            )
+            .into_observation();
+        let cash = binding.capture_cash_liquidity(
+            account,
+            registry,
+            &clearing_house,
+            base_oracle,
+            collateral_oracle,
+            clock,
+        );
+        let base = vault
+            .state()
+            .redemption_realization_base(
+                plan,
+                observation,
+                cash.releasable(),
+                cash.shortfall(),
+                cash.unrealized_profit(),
+                clock.timestamp_ms(),
+            );
+        if (base == 0) break;
+
+        clearing_house = vault.realize_profit_orders(
+            account,
+            registry,
+            clearing_house,
+            base_oracle,
+            collateral_oracle,
+            checkpoint,
+            vault.redemption_terms(position),
+            vault.mint_terms(position),
+            base,
+            clock,
+            ctx,
+        );
+        realized = realized + base;
+        rounds = rounds + 1;
+    };
+
+    (clearing_house, realized)
 }
 
 /// Exactly two capped orders: close the sealed amount, then reopen that same
@@ -271,7 +374,8 @@ public(package) fun realize_profit_orders<Product, Collateral>(
     base_oracle: &PriceFeedStorage,
     collateral_oracle: &PriceFeedStorage,
     before: Checkpoint,
-    position: ActivePosition,
+    closing: OrderTerms,
+    reopening: OrderTerms,
     base: u64,
     clock: &Clock,
     ctx: &TxContext,
@@ -283,7 +387,7 @@ public(package) fun realize_profit_orders<Product, Collateral>(
         base_oracle,
         collateral_oracle,
         &before,
-        vault.reducing_terms(position),
+        closing,
         base,
         clock,
         ctx,
@@ -295,7 +399,7 @@ public(package) fun realize_profit_orders<Product, Collateral>(
         base_oracle,
         collateral_oracle,
         &reduced,
-        vault.increasing_terms(position),
+        reopening,
         base,
         clock,
         ctx,
@@ -304,9 +408,7 @@ public(package) fun realize_profit_orders<Product, Collateral>(
     clearing_house
 }
 
-/// Places close-only orders under the step's bound until the base is flat or
-/// the per-call order budget is spent; every fill is proven against the
-/// checkpoint before the next, which also keeps the book order-free.
+/// Places one bounded close-only IOC and proves its fill and order-free checkpoint.
 ///
 /// Returns the market, the checkpoint the last fill left, the orders placed,
 /// and the quote they filled in total.
@@ -314,53 +416,28 @@ public(package) fun close_orders<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
     account: &mut Account<Collateral>,
     registry: &Registry,
-    mut clearing_house: ClearingHouse<Collateral>,
+    clearing_house: ClearingHouse<Collateral>,
     base_oracle: &PriceFeedStorage,
     collateral_oracle: &PriceFeedStorage,
     binding: &Binding,
     terms: &OrderTerms,
-    mut checkpoint: Checkpoint,
-    mut remaining: u64,
+    checkpoint: Checkpoint,
+    remaining: u64,
     clock: &Clock,
     ctx: &TxContext,
 ): (ClearingHouse<Collateral>, Checkpoint, u64, u256) {
-    let mut orders = 0;
-    let mut filled_quote: u256 = 0;
+    // One IOC per transaction. An empty next book cannot unwind a proven fill.
+    let requested = terms.next_order_size(remaining.min(terms.max_order_base), 0);
+    let (market, receipt) = vault.place_order(
+        account, clearing_house, base_oracle, collateral_oracle, terms, requested,
+        terms.bound, clock, ctx,
+    );
+    let after = binding.capture_checkpoint(
+        account, registry, &market, base_oracle, collateral_oracle,
+    );
+    let (_, quote) = receipt.proven_fill(terms, &checkpoint, &after);
 
-    while (orders < constants::max_active_orders!() && remaining > 0) {
-        let requested = terms.next_order_size(remaining, orders);
-        let (next_market, receipt) = vault.place_order(
-            account,
-            clearing_house,
-            base_oracle,
-            collateral_oracle,
-            terms,
-            requested,
-            terms.bound,
-            clock,
-            ctx,
-        );
-        clearing_house = next_market;
-
-        let after = binding.capture_checkpoint(
-            account,
-            registry,
-            &clearing_house,
-            base_oracle,
-            collateral_oracle,
-        );
-        let (filled, quote) = receipt.proven_fill(terms, &checkpoint, &after);
-
-        checkpoint = after;
-        remaining = remaining - filled;
-        filled_quote =
-            filled_quote
-                .checked_add(quote)
-                .destroy_or!(abort blast_boosts_aftermath::errors::normalization_overflow!());
-        orders = orders + 1;
-    };
-
-    (clearing_house, checkpoint, orders, filled_quote)
+    (market, after, 1, quote)
 }
 
 // === Private Functions ===
@@ -390,6 +467,13 @@ fun open_seed_position<Product, Collateral>(
     let is_long = issuance.seed_side() == policy::long();
     let aftermath_order_side = opens_with_ask(issuance.seed_side());
     let bound = issuance.seed_execution_bound();
+    // A valid opening tick alone does not guarantee a representable exit.
+    // Check the opposite direction against the same live market before trading.
+    let _ = bound.limit_price(
+        reference_base_price,
+        !aftermath_order_side,
+        clearing_house.market_params().tick_size(),
+    );
 
     while (!orders.is_empty()) {
         let order_base = orders.pop_back();
@@ -423,10 +507,18 @@ fun open_seed_position<Product, Collateral>(
             summary.liquidation_bad_debt(),
         );
         let executed = execution_price(summary.execution_price(aftermath_order_side), is_long);
-        bound.assert_execution(reference_base_price, executed);
+        bound.assert_order_execution(reference_base_price, executed, aftermath_order_side);
         let (_, filled_quote) = summary.filled_base_and_quote(aftermath_order_side);
         issuance.assert_seed_order_notional_allowed(
-            actual_fill_notional(filled_quote, collateral_price)
+            observation::new_order_fill(
+                actual_fill_notional(filled_quote, collateral_price),
+                order_base,
+                aftermath_order_side,
+                lot_size,
+                reference_base_price,
+                collateral_price,
+                bound,
+            )
         );
 
         events::order_filled<Product>(
@@ -511,6 +603,7 @@ fun order_sizes(target_base: u64, max_order_base: u64): vector<u64> {
 fun active_terms<Product, Collateral>(
     vault: &Vault<Product, Collateral>,
     reduce_only: bool,
+    serves_holder: bool,
     position: ActivePosition
 ): OrderTerms {
     let side = vault.state().side();
@@ -519,7 +612,10 @@ fun active_terms<Product, Collateral>(
     OrderTerms {
         is_ask,
         reduce_only,
-        max_order_base: vault.state().max_order_base(&position, reduce_only),
+        serves_holder,
+        max_order_base: if (serves_holder) { vault.state().max_holder_order_base(&position) } else {
+            vault.state().max_order_base(&position, reduce_only)
+        },
         lot_size: position.lot_size(),
         base_price: position.base_price(),
         collateral_price: position.collateral_price(),
@@ -554,6 +650,12 @@ fun active_order_size(remaining: u64, max_order_base: u64, lot_size: u64, index:
         blast_boosts_aftermath::errors::fill_mismatch!(),
     );
 
+    assert!(
+        (remaining as u128) <= (max_order_base as u128)
+            * ((constants::max_active_orders!() - index) as u128),
+        blast_boosts_aftermath::errors::active_order_count_exceeded!(),
+    );
+
     remaining.min(max_order_base)
 }
 
@@ -562,17 +664,18 @@ fun next_order_size(self: &OrderTerms, remaining: u64, index: u64): u64 {
     active_order_size(remaining, self.max_order_base, self.lot_size, index)
 }
 
-/// Exact base-atom and lot validation of the position to close.
+/// Only place whole lots. The exact raw residual stays in the checkpoint
+/// until the grid permits another close or the venue settles it directly.
 fun unwind_base_decoded(magnitude: u256, is_long: bool, lot_size: u64, side: PositionSide): u64 {
     assert!(
         lot_size > 0 && magnitude > 0
             && magnitude <= (std::u64::max_value!() as u256) * constants::base_atom_to_ifixed_scale!()
-            && magnitude % ((lot_size as u256) * constants::base_atom_to_ifixed_scale!()) == 0
+            && magnitude >= (lot_size as u256) * constants::base_atom_to_ifixed_scale!()
             && is_long == (side == policy::long()),
         blast_boosts_aftermath::errors::invalid_unwind_exposure!(),
     );
 
-    (magnitude / constants::base_atom_to_ifixed_scale!()) as u64
+    ((magnitude / constants::base_atom_to_ifixed_scale!()) as u64) / lot_size * lot_size
 }
 
 // --- Fills ---
@@ -627,7 +730,7 @@ fun fill_exact_order<Product, Collateral>(
 /// prices the limit from the sealed oracle, inside the bound and on the
 /// market's tick, so no fill can cross it whatever a composer rests on the
 /// book, and a thin book fills less rather than worse. The request is at most
-/// the core-sized per-order cap; the actual fill is checked against the cap
+/// the core-sized per-order base; the actual fill is checked against the cap
 /// afterwards, so admitted slippage cannot carry one order past it, and its
 /// average price is proved against the same bound as the outer guard. Every
 /// operation loop places its orders through this step, and every accepted fill
@@ -644,7 +747,7 @@ fun place_order<Product, Collateral>(
     clock: &Clock,
     ctx: &TxContext,
 ): (ClearingHouse<Collateral>, FillReceipt) {
-    let OrderTerms { is_ask, reduce_only, lot_size, base_price, collateral_price, .. } = *terms;
+    let OrderTerms { is_ask, reduce_only, lot_size, base_price, .. } = *terms;
     let limit_price = bound.limit_price(
         base_price,
         is_ask,
@@ -678,15 +781,7 @@ fun place_order<Product, Collateral>(
     );
     let (_, filled_quote) = summary.filled_base_and_quote(is_ask);
     let executed = execution_price(summary.execution_price(is_ask), !is_ask);
-    vault
-        .state()
-        .assert_order_notional_allowed(
-            actual_fill_notional(filled_quote, collateral_price),
-            filled,
-            lot_size,
-            reduce_only,
-        );
-    bound.assert_execution(base_price, executed);
+    vault.assert_fill_allowed(terms, bound, filled, filled_quote, executed);
 
     events::order_filled<Product>(
         object::id(account),
@@ -701,6 +796,34 @@ fun place_order<Product, Collateral>(
     );
 
     (clearing_house, FillReceipt { filled, filled_quote })
+}
+
+/// Checks one reported fill against the live cap and the bound it was priced
+/// under. An ask filled above the bound is charged no more than the cap's own
+/// sizing reserved, so price improvement cannot revert a cap-sized sell.
+fun assert_fill_allowed<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    terms: &OrderTerms,
+    bound: ExecutionBound,
+    filled: u64,
+    filled_quote: u256,
+    executed: u64,
+) {
+    let fill = observation::new_order_fill(
+        actual_fill_notional(filled_quote, terms.collateral_price),
+        filled,
+        terms.is_ask,
+        terms.lot_size,
+        terms.base_price,
+        terms.collateral_price,
+        bound,
+    );
+    if (terms.serves_holder) {
+        vault.state().assert_holder_order_notional_allowed(fill);
+    } else {
+        vault.state().assert_order_notional_allowed(fill, terms.reduce_only);
+    };
+    bound.assert_order_execution(terms.base_price, executed, terms.is_ask);
 }
 
 /// Consumes the receipt and proves the checkpoint moved as this fill
@@ -811,6 +934,7 @@ public fun prove_fill_for_testing(
     let terms = OrderTerms {
         is_ask,
         reduce_only,
+        serves_holder: false,
         max_order_base: filled,
         lot_size: 1,
         base_price: 1,
@@ -819,6 +943,18 @@ public fun prove_fill_for_testing(
     };
     let receipt = FillReceipt { filled, filled_quote };
     receipt.proven_fill(&terms, before, after)
+}
+
+#[test_only]
+/// Runs the production cap and price gates on one explicit session report.
+public fun assert_fill_allowed_for_testing<Product, Collateral>(
+    vault: &Vault<Product, Collateral>,
+    terms: OrderTerms,
+    filled: u64,
+    filled_quote: u256,
+    executed: u64,
+) {
+    vault.assert_fill_allowed(&terms, terms.bound, filled, filled_quote, executed);
 }
 
 #[test_only]
@@ -950,11 +1086,12 @@ public fun order_terms_fields(self: &OrderTerms): (bool, bool, u64, u64, u64, u6
 
 use fun fill_exact_order as Vault.fill_exact_order;
 
-use fun base_to_close as Checkpoint.base_to_close;
 
-use fun reducing_terms as Vault.reducing_terms;
+use fun redemption_terms as Vault.redemption_terms;
 
-use fun increasing_terms as Vault.increasing_terms;
+use fun mint_terms as Vault.mint_terms;
+
+use fun realize_profit_orders as Vault.realize_profit_orders;
 
 use authority_cap::authority::{ADMIN, AuthorityCap};
 
@@ -972,11 +1109,14 @@ use blast_boosts_aftermath::{
 // `venue_account`, so the aliases stay local.
 use fun snapshot::capture as Binding.capture;
 
+use fun snapshot::capture_cash_liquidity as Binding.capture_cash_liquidity;
+
 use fun snapshot::capture_checkpoint as Binding.capture_checkpoint;
 
 use blast_boosts_core::{
+    observation,
     policy::{Self, ExecutionBound, PositionSide},
-    state::{Self, ActivePosition, Issuance, RebalancePlan},
+    state::{Self, ActivePosition, Issuance, RebalancePlan, RedemptionPlan},
 };
 
 use ifixed::ifixed;
@@ -993,6 +1133,8 @@ use perpetuals::{account::Account, authority::ACCOUNT, clearing_house::ClearingH
 use sui::clock::Clock;
 
 use fun active_terms as Vault.active_terms;
+
+use fun assert_fill_allowed as Vault.assert_fill_allowed;
 
 use fun open_seed_position as Issuance.open_seed_position;
 

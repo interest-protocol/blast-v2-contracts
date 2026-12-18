@@ -5,7 +5,7 @@ import { assertInitialMargin } from './initial_margin.mjs';
 const ONE = 10n ** 18n;
 const B = 10_000n;
 const rawBps = (n) => (BigInt(n) * ONE / B).toString();
-const input = (r = 1000, h = 0, fee = 0, d = 0, slip = 100) => ({
+const input = (r = 1000, h = 0, fee = 0, d = 1, slip = 100) => ({
     positionImr: rawBps(r),
     venueMargin: { marketImr: rawBps(500), collateralHaircut: rawBps(h), takerFee: rawBps(fee), priorityTakerFee: null },
     rebalancePolicy: { maxLeverageBps: '25000', emergencyMaxSlippageBps: String(slip) },
@@ -13,9 +13,9 @@ const input = (r = 1000, h = 0, fee = 0, d = 0, slip = 100) => ({
 });
 
 for (const [r, h, f, d, slip, pass] of [
-    [3999, 0, 0, 0, 0, true], [4000, 0, 0, 0, 0, false],
-    [2999, 0, 0, 0, 1000, true], [3000, 0, 0, 0, 1000, false],
-    [2849, 500, 0, 0, 1000, true], [2850, 500, 0, 0, 1000, false],
+    [3998, 0, 0, 1, 0, true], [3999, 0, 0, 1, 0, false],
+    [2998, 0, 0, 1, 1000, true], [2999, 0, 0, 1, 1000, false],
+    [2848, 500, 0, 1, 1000, true], [2849, 500, 0, 1, 1000, false],
     [2238, 500, 0, 500, 1000, true], [2239, 500, 0, 500, 1000, false],
     [2138, 500, 100, 500, 1000, true], [2139, 500, 100, 500, 1000, false],
 ]) {
@@ -33,7 +33,7 @@ test('position lower bound is compared before rounding', () => {
 });
 
 test('one raw atom rounds into the rejected boundary', () => {
-    const x = input(3899);
+    const x = input(3898);
     assertInitialMargin(x);
     x.positionImr = (BigInt(x.positionImr) + 1n).toString();
     assert.throws(() => assertInitialMargin(x), /headroom/);
@@ -62,7 +62,7 @@ test('accepted configurations cover independently valued stressed cash and posit
     // Exact rational valuation of the stated model, both position directions.
     // Equity is fully realized and allocated before the stress; no reserve credit.
     let accepted = 0;
-    for (const h of [0, 100, 500, 1000, 3000]) for (const d of [0, 100, 500, 1000]) {
+    for (const h of [0, 100, 500, 1000, 3000]) for (const d of [1, 100, 500, 1000]) {
         for (const fee of [0, 10, 100]) for (const slip of [0, 100, 500, 1000]) {
             for (const r of [500, 1000, 2000, 3000, 3999]) {
                 const x = input(r, h, fee, d, slip);
@@ -96,4 +96,8 @@ test('activation builder rejects unsafe or missing preview settings before produ
     const missing = structuredClone(fixture.builderInput);
     delete missing.venueMargin;
     assert.throws(() => buildPlan(missing), /venueMargin|keys/);
+});
+
+test('exact mark policy cannot pass launch checks', () => {
+    assert.throws(() => assertInitialMargin(input(1000, 0, 0, 0)), /invalid policy bounds/);
 });

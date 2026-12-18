@@ -69,6 +69,15 @@ public struct Vault<phantom Product, phantom Collateral> has key {
     protected_cash: Balance<Collateral>,
 }
 
+/// A lock observation attached to the vault without changing its layout.
+public struct NoticeKey() has copy, drop, store;
+
+public struct ClosureNotice has copy, drop, store {
+    base: u64,
+    lot: u64,
+    ready_at_ms: u64,
+}
+
 /// Dynamic-object-field key for one Vault's share mint authority.
 public struct TreasuryKey<phantom Product>() has copy, drop, store;
 
@@ -88,7 +97,6 @@ public struct MetadataKey<phantom Product>() has copy, drop, store;
 /// object can hold, so re-reading those fields here would prove nothing this
 /// package does not already own.
 public fun issue<Product, Collateral>(
-    protocol: &Protocol,
     version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     admin_witness: &AdminWitness<VaultIssuer>,
     registry: &mut CoinRegistry,
@@ -101,7 +109,7 @@ public fun issue<Product, Collateral>(
     icon_url: String,
     ctx: &mut TxContext,
 ): VaultIssuance<Product, Collateral> {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     version.assert_not_paused(marker::deposits!());
 
     assert!(
@@ -148,12 +156,12 @@ public fun share<Product, Collateral>(self: Vault<Product, Collateral>) {
 /// bound `operations::unwind` prices under widens from that instant.
 public fun begin_shutdown<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<ShutdownAdmin>,
     reason: ShutdownReason,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     self.state.begin_shutdown(clock.timestamp_ms());
 
@@ -163,14 +171,14 @@ public fun begin_shutdown<Product, Collateral>(
 /// Burns native eligible shares for local terminal collateral; no venue or oracle access.
 public fun redeem_shutdown<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     shares: Coin<BlastBoost<Product>>,
     minimum_collateral: u64,
     deadline_at_ms: u64,
     clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Collateral> {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     self.state.assert_settled();
     assert!(
@@ -208,33 +216,33 @@ public fun redeem_shutdown<Product, Collateral>(
 /// This local administrative edge requires neither venue objects nor prices.
 public fun schedule_fees<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<FeeAdmin>,
     mint_fee_bps: u64,
     redeem_fee_bps: u64,
     admin_share_bps: u64,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     self.state.assert_fee_update(mint_fee_bps, redeem_fee_bps, admin_share_bps);
     self.fees.schedule(Fees { mint_bps: mint_fee_bps, redeem_bps: redeem_fee_bps, admin_share_bps }, clock);
 }
 
 public fun cancel_fees<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<CancelAdmin>,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     self.fees.cancel();
 }
 
 public fun apply_fees<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     let Fees { mint_bps: mint_fee_bps, redeem_bps: redeem_fee_bps, admin_share_bps } = self.fees.take_action(clock);
     let (previous_mint, previous_redeem, previous_admin) =
         self
@@ -256,31 +264,32 @@ public fun apply_fees<Product, Collateral>(
 /// This local administrative edge requires neither venue objects nor prices.
 public fun schedule_nav_cap<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<RiskAdmin>,
     nav_cap: u64,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
+    assert!(self.order_cap.pending().is_none(), blast_boosts_aftermath::errors::capacity_change_pending!());
     self.state.assert_nav_cap_update(nav_cap);
     self.nav_cap.schedule(nav_cap, clock);
 }
 
 public fun cancel_nav_cap<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<CancelAdmin>,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     self.nav_cap.cancel();
 }
 
 public fun apply_nav_cap<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     let nav_cap = self.nav_cap.take_action(clock);
     let previous = self.state.set_nav_cap(nav_cap);
 
@@ -293,14 +302,14 @@ public fun apply_nav_cap<Product, Collateral>(
 /// This local administrative edge requires neither venue objects nor prices.
 public fun update_metadata<Product, Collateral>(
     self: &Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<VaultIssuer>,
     currency: &mut Currency<BlastBoost<Product>>,
     name: String,
     description: String,
     icon_url: String,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     assert!(
         currency.name() != name || currency.description() != description || currency.icon_url() != icon_url,
@@ -318,35 +327,36 @@ public fun update_metadata<Product, Collateral>(
 /// Pays earned collateral to the current shared Blast treasury destination.
 public fun withdraw_admin_fees<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     witness: &AdminWitness<TreasuryAdmin>,
     treasury: &Treasury,
     amount: u64,
     ctx: &mut TxContext,
 ) {
-    let earnings = self.take_admin_fees(protocol, witness, amount, ctx);
+    let earnings = self.take_admin_fees(version, witness, amount, ctx);
     transfer::public_transfer(earnings, treasury.destination());
 }
 
 /// Schedules a new order cap. Execution checks current venue prices and lot size.
 public fun schedule_max_order_notional<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<RiskAdmin>,
     value: u64,
     clock: &Clock,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
+    assert!(self.nav_cap.pending().is_none(), blast_boosts_aftermath::errors::capacity_change_pending!());
     self.state.assert_max_order_notional_update(value);
     self.order_cap.schedule(value, clock);
 }
 
 public fun cancel_max_order_notional<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<CancelAdmin>,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
     self.order_cap.cancel();
 }
 
@@ -360,13 +370,13 @@ public fun cancel_max_order_notional<Product, Collateral>(
 /// remains available in every lifecycle state.
 public(package) fun apply_order_cap<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     clock: &Clock,
     base_oracle: PriceObservation,
     collateral_oracle: PriceObservation,
     lot_size: u64,
 ) {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     let max_order_notional = self.order_cap.take_action(clock);
     let previous = self
@@ -460,6 +470,7 @@ public(package) fun mint_shares<Product, Collateral>(
     amount: u64,
     ctx: &mut TxContext,
 ): Coin<BlastBoost<Product>> {
+    self.clear_notice();
     self.treasury_cap_mut().mint(amount, ctx)
 }
 
@@ -470,10 +481,44 @@ public(package) fun burn_redeemed_shares<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
     shares: Coin<BlastBoost<Product>>
 ): u64 {
+    self.clear_notice();
     self.treasury_cap_mut().burn(shares)
 }
 
 // --- Shutdown ---
+
+/// The first observation starts a notice. Repeated calls cannot extend it.
+public(package) fun notice_elapsed<Product, Collateral>(
+    self: &mut Vault<Product, Collateral>,
+    base: u64,
+    lot: u64,
+    now_at_ms: u64,
+): bool {
+    if (sui::dynamic_field::exists(&self.id, NoticeKey())) {
+        let notice: ClosureNotice = *sui::dynamic_field::borrow(&self.id, NoticeKey());
+        if (notice.base == base && notice.lot == lot) {
+            if (now_at_ms < notice.ready_at_ms) return false;
+            self.clear_notice();
+            return true
+        };
+        self.clear_notice();
+    };
+    let ready_at_ms = now_at_ms + POLICY_NOTICE_MS;
+    sui::dynamic_field::add(&mut self.id, NoticeKey(), ClosureNotice { base, lot, ready_at_ms });
+    events::closure_notice_started<Product>(self.id(), base, lot, ready_at_ms);
+    false
+}
+
+/// Removes a stored notice and announces it; silent when none is stored.
+public(package) fun clear_notice<Product, Collateral>(self: &mut Vault<Product, Collateral>) {
+    if (sui::dynamic_field::exists(&self.id, NoticeKey())) {
+        let ClosureNotice { base, lot, ready_at_ms } = sui::dynamic_field::remove(
+            &mut self.id,
+            NoticeKey()
+        );
+        events::closure_notice_cleared<Product>(self.id(), base, lot, ready_at_ms);
+    };
+}
 
 /// Segregates protected cash before sealing the holder claim pool.
 /// Only an administrator-approved, seed-only shutdown sends recovery to admin cash.
@@ -552,12 +597,12 @@ public(package) fun locked_shares<Product, Collateral>(self: &Vault<Product, Col
 /// Returns only earned local admin collateral, including during venue/oracle outages.
 fun take_admin_fees<Product, Collateral>(
     self: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     _: &AdminWitness<TreasuryAdmin>,
     amount: u64,
     ctx: &mut TxContext,
 ): Coin<Collateral> {
-    protocol.assert_current();
+    version.assert_current(constants::version!());
 
     assert!(amount > 0, blast_boosts_aftermath::errors::zero_amount!());
 
@@ -600,10 +645,10 @@ fun metadata_cap<Product, Collateral>(
 
 #[test_only]
 public fun take_admin_fees_for_testing<P, C>(
-    self: &mut Vault<P, C>, protocol: &Protocol, witness: &AdminWitness<TreasuryAdmin>,
+    self: &mut Vault<P, C>, version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>, witness: &AdminWitness<TreasuryAdmin>,
     amount: u64, ctx: &mut TxContext,
 ): Coin<C> {
-    self.take_admin_fees(protocol, witness, amount, ctx)
+    self.take_admin_fees(version, witness, amount, ctx)
 }
 
 #[test_only]
@@ -677,7 +722,7 @@ use blast_boosts_aftermath::{
     blast_boost::{Self, BlastBoost},
     constants,
     events,
-    blast_boosts_aftermath::{Self as marker, BLAST_BOOSTS_AFTERMATH, Protocol},
+    blast_boosts_aftermath::{Self as marker, BLAST_BOOSTS_AFTERMATH},
     venue_account::VenueAccount,
 };
 

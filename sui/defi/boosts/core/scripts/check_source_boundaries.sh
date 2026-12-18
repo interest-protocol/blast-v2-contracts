@@ -215,7 +215,7 @@ actual_policy_public="$(
     | sort
 )"
 expected_policy_public="$(printf '%s\n' \
-  assert_execution \
+  assert_order_execution \
   limit_price \
   long \
   new_price_policy \
@@ -239,6 +239,7 @@ expected_state_public="$(printf '%s\n' \
   assert_active \
   assert_can_sync \
   assert_order_notional_allowed \
+  assert_holder_order_notional_allowed \
   assert_max_order_notional_update \
   assert_recoverable_position \
   assert_seed_order_notional_allowed \
@@ -250,11 +251,13 @@ expected_state_public="$(printf '%s\n' \
   base_to_realize \
   base_to_sell \
   begin_shutdown \
+  is_redemption_size_locked \
   begin_protected_shutdown \
   bound \
   collateral_price \
   complete_mint \
   complete_profit_realization \
+  can_complete_rebalance \
   complete_rebalance \
   complete_redemption \
   donate \
@@ -270,6 +273,9 @@ expected_state_public="$(printf '%s\n' \
   lot_size \
   maintenance_reserve \
   max_order_base \
+  max_holder_order_base \
+  max_active_orders \
+  max_redemption_realizations \
   max_rebalance_orders \
   mint_position \
   needs_rebalance \
@@ -283,6 +289,7 @@ expected_state_public="$(printf '%s\n' \
   realization_position \
   rebalance_position \
   redemption_position \
+  redemption_realization_base \
   redemption_shares \
   seed_execution_bound \
   seed_side \

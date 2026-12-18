@@ -328,7 +328,9 @@ four immutable `u64` bounds and applies them through three gates:
   when it is too old and when it is stamped too far ahead, with a distinct
   abort code for each side;
 - a source's absolute confidence interval must satisfy
-  `confidence * 10_000 <= max_confidence_bps * price`; and
+  `confidence * 10_000 <= max_confidence_bps * price`, which constrains only a
+  source that reports an interval (Aftermath reports none, so there it has no
+  effect); and
 - the venue mark must satisfy
   `abs(mark - index) * 10_000 <= max_mark_divergence_bps * index`.
 

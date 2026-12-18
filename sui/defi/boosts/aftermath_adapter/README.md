@@ -1,20 +1,19 @@
 # Blast Boosts Aftermath adapter
 
 `blast_boosts_aftermath` connects the Boosts core policy and accounting to
-Aftermath-owned venue state. It owns product currencies, its own operational
-generation, sealed package custody, and `Vault<Product, Collateral>` custody
+Aftermath-owned venue state. It owns product currencies, its own package
+version, sealed package custody, and `Vault<Product, Collateral>` custody
 while relying on the core's administration roles.
 
 Membership is shared, custody is not: administrators sign in to the singleton
-Blast ACL with a core role, but this package's generation and `UpgradeCap` belong only to
+Blast ACL with a core role, but this package's version and `UpgradeCap` belong only to
 it, and advancing them leaves the core untouched. Its Publisher and `UpgradeCap`
 are validated once and sealed inside `blast_admin` custody, from which no call
-returns them. An upgrade commits its receipt without changing the active
-operational generation. In a follow-up transaction the successor activates its
-own compiled generation, which must be exactly next. A wrong version cannot
-activate; the previous generation remains usable and live upgrade administrators
-can install a repair. Permanently destroying upgrade authority still requires
-matching active code. See [ADR 0123](../../../../docs/decisions/0123-successor-activated-boosts-upgrades.md)
+returns them. An upgrade commits its receipt without changing the live version in the shared
+`PackageVersion`. In a follow-up transaction the new bytecode activates itself, which aborts unless it
+compiles exactly the next version, so a wrong build leaves the previous one usable. Destroying upgrade
+authority requires the live version and a guarded delay. Revoke upgrade grants when destroying the cap.
+See [ADR 0149](../../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.md)
 and the [upgrade procedure](../../../../deployments/README.md#boosts-adapter-upgrades).
 
 A product is any non-primitive type. The share currency is
@@ -76,6 +75,27 @@ Health synchronization still reads venue prices for funding and reconciliation.
 Stale feeds or collateral index/TWAP divergence abort the whole transaction,
 with no committed synchronization state changes or events. Raw reads through
 `snapshot::capture_checkpoint` require no live prices and do not settle funding.
+Aftermath feeds publish no confidence interval, so the policy's
+`max_confidence_bps` has no effect here: base and collateral prices are admitted
+without an uncertainty bound of our own.
+
+`redeem` pays out of unrealized profit too. The venue releases cash, not profit,
+so after the proportional close it closes and reopens the same base, up to eight
+rounds, until the payout is releasable. The redeemer bears the cost, bounded by
+`minimum_collateral`, and `Redeemed.base_realized` reports the base.
+`realize_profit` remains as shared maintenance
+([ADR 0122](../../../../docs/decisions/0122-bounded-profit-realization-before-redemption.md)).
+
+Each order obeys the live notional cap. A buy is charged its actual quote, a
+sell at most its base at the reserved price. The orders of a mint or redemption
+may also fill a guaranteed minimum slice above the cap, so a minimum-size mint or
+exit works at any cap.
+
+After a forced venue reduction, or a venue lot change, RiskAdmin reviews both
+checkpoints and calls `operations::rebaseline` with the digest, the cap on the
+collateral movement and the funding settled before the reduction, in raw IFixed.
+The contract clamps that funding to the range the rates allow and books it
+through the reserve.
 
 Activation mints the locked seed shares to the burn address; they are never
 redeemable. `vault::begin_shutdown` requires a shutdown-role witness and no venue or oracle
@@ -84,8 +104,10 @@ input; the clock it reads fixes when shutdown began. It irreversibly moves Activ
 exactly as `sync_health` does: an explainable funding move is booked and
 emitted, anything else emits `CheckpointDrifted`, and the step proceeds from the
 live state either way, because shutdown closes what the venue holds whatever
-moved it there. It then makes up to 16 bounded close-only immediate-or-cancel
-limit orders priced at fresh oracles inside a bound that opens at the ordinary
+moved it there. It proves local funding separately from unknown history.
+It then submits one close-only immediate-or-cancel order per transaction
+for whole lots. Repeat until flat. A sub-lot remainder needs a compatible
+grid or venue settlement. Fresh oracles set a bound that opens at the ordinary
 tolerance and widens to the emergency tolerance over the day after shutdown
 began. A market the venue has
 paused admits no session, funding update or settlement; once the venue has
@@ -102,26 +124,32 @@ final checkpoint and `ShutdownFinalized`; callers cannot choose a tolerance or
 write-off, and free collateral must be zero.
 It seals Settled once; no terminal path reopens leverage.
 
-For a proven size lock, anyone may instead begin protected closure with
-`operations::begin_protected_shutdown`. It checks the bound raw checkpoint and
-native supply: even burning every circulating share must fail the ordinary
-minimum-order guard. It needs no live prices, positive equity or opening
+For a proven size lock, anyone may start a notice with
+`operations::begin_protected_shutdown`. Repeat the call after 48 hours. An exit
+may leave such a lock behind; a mint may not create one. `ClosureNoticeStarted`
+and `ClosureNoticeCleared` announce the clock.
+At both observations the bound raw checkpoint and native supply must
+show that burning every circulating share would fail the ordinary
+minimum-order guard. Supply changes, rebalance changes to base and
+reviewed rebaselines clear the notice. It needs no live prices, positive equity or opening
 margin. Market-wide settings may change; account facts remain exact.
 Already-settled account funding needs `sync_health` first while the venue
 permits it; unexplained account drift needs reconciliation. The planner does
 not force sync, because venue funding calls can abort on paused markets. The same unwind
-and finality protections then apply. At recovery the full recorded reserve
-(up to recovered cash) and the locked shares' portion of remaining cash are
-segregated in the vault with no holder or admin withdrawal path, including
+and finality protections then apply. At recovery the locked shares' portion of full equity
+stays segregated in the vault with no holder or admin withdrawal path, including
 after the last holder exits. The adapter remains upgradeable; upgrade
 governance is a trust assumption.
-See [ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md).
+See [ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md)
+and [proposed ADR 0148](../../../../docs/decisions/0148-boosts-closure-and-venue-recovery.md).
 
 `vault::redeem_shutdown` burns native eligible shares and returns local
 `Coin<Collateral>` without venue access or fees. Locked seed is excluded from
 the denominator. Claims floor the fraction of remaining cash; the last gets
-all holder-pool dust. Protected closure excludes its segregated cash from
-that pool; administrator-approved closure keeps its prior allocation.
+all holder-pool dust. New shares pay for the reserve as part of full equity.
+Both closures include it in recovery. Only protected closure
+excludes the locked seed fraction. Segregated cash stays inaccessible,
+and eligible holders can receive zero.
 A wholly zero cash pool permits an explicit zero-minimum burn, but a
 partial claim rounded to zero while cash remains aborts. With no eligible
 holders at administrator-approved finalization, what the locked seed backed is retained as admin cash, never paid to
@@ -135,6 +163,18 @@ Local official venue ports contain aborting implementations: compilation and
 pure/native-custody tests do not prove venue execution or submitted rollback.
 See the [active release-candidate record](../../../../docs/leverage-active-release-candidate.md)
 for parameters, keeper behavior, T-002 handoff facts and outstanding release evidence.
+
+### Upgrade release checks
+
+Verify the published adapter lineage and cap custody before relying on
+[ADR 0142](../../../../docs/decisions/0142-boosts-shared-governance.md).
+Disclose the controlling multisigs and upgrade notice before issuance.
+
+Before scheduling, run an automated upgrade rehearsal on a disposable network.
+Run `python3 scripts/check_release_version.py upgrade boosts`, which checks that the candidate compiles the
+live version plus one. Rehearse activation in a separate transaction. Verify that
+failed activation leaves the previous build usable and that successful activation
+rejects the old package. Block scheduling if any check fails or is missing.
 
 ### Local upgrade regression
 
