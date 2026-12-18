@@ -159,10 +159,11 @@ when naming another object, such as an admitted cap or a pool, rather than attes
   coin and one vault per sale structural; a presale that is cancelled keeps its coin's key, so that
   coin can never be presold again. Holder-reward rounds keep ordinary IDs; their claimants
   read the round from its publication event and its off-chain manifest.
-- Products start fully paused and use pause bits create 1, trade or commit 2, migrate 4. The vault
-  pauses only administrator operations; collection, owner claims and reward claims never pause. The
-  venues have no pause bits: the product's migration bit gates migration, and collection must never
-  freeze.
+- Products start fully paused and use pause bits create 1, trade or commit 2, migrate 4. The vault's
+  admin bit pauses administrator operations and fee collection (collection amended by
+  [0143](0143-launch-recovery-and-payouts.md); the first release never paused it); owner claims and
+  reward claims never pause. The venues have no pause bits: the product's migration bit gates
+  migration.
 - Every package emits raw events from an `events` module; the launchpad's `Event<T>` envelope is
   dropped. Every package uses a numeric `errors` registry renumbered from zero, with exact-abort
   tests.
@@ -350,10 +351,11 @@ already shared object to be re-shared; key-only custody and the sharing native d
 freshness. The stored binding and the permanent position key enforce that lifecycle locally.
 
 **The migrators package has no pause bits.** Its version starts unpaused and it has no unpause.
-Migration stops with each product's migration bit and buyback with the vault's admin bit.
-Residual risk, accepted: `prepare`, fee collection and the settled fee-split update have no
-emergency stop of their own; only a delayed upgrade that advances the version retires them.
-Collection must never freeze, and these calls move only a vault's own fees under its stored split.
+Migration stops with each product's migration bit, and buyback, fee collection and the settled
+fee-split update with the vault's admin bit (collection and settlement amended by
+[0143](0143-launch-recovery-and-payouts.md); the first release gave them no stop, so that
+collection never froze). Residual risk, accepted: `prepare` has no emergency stop of its own;
+only a delayed upgrade whose activation advances the version retires it.
 
 **Complete public API in the immutable packages** (owner rule, 2026-11-05). `blast_admin`,
 `blast_partners` and `blast_core` give every struct its readers and, where a value can end, its

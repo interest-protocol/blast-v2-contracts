@@ -5,9 +5,10 @@
 ///
 /// Publication hands the deployer an owned `Publication<BLAST_FUN>`, which
 /// `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_FUN>` and the
-/// shared `PackageVersion<BLAST_FUN>`, fully paused. Pausing, upgrades, and immutability go through
+/// shared `PackageVersion<BLAST_FUN>`, fully paused. Pausing and upgrades go through
 /// `blast_admin::package_admin` under the package-scoped roles `PauseAdmin<BLAST_FUN>`,
-/// `UpgradeAdmin<BLAST_FUN>`, and `CancelAdmin<BLAST_FUN>`.
+/// `UpgradeAdmin<BLAST_FUN>`, and `CancelAdmin<BLAST_FUN>`. The package has no `make_immutable`
+/// wrapper, so it stays upgradeable.
 ///
 /// The publication pins `PackageWitness`, the one witness the package passes wherever a sealed
 /// call must name the launchpad: the launch fee ledger, migration hand-off, vault terms and owner

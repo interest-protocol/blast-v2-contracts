@@ -59,10 +59,11 @@ upgrade. Record the `PackageAdmin` and `PackageVersion` IDs.
 Migrators holds no policy and defines no pause bits, so there is nothing to
 release here. That is a residual risk to accept at deployment: the package has no
 emergency stop of its own. Migration stops with each product's migration pause
-bit and `buyback_and_burn` with the vault's admin bit, but `prepare`,
-`collect_fees` and `settle_and_apply_fee_split` can be stopped only by advancing
-this package's version through a delayed upgrade, which retires every call
-to the old bytecode after the upgrade notice. Package upgrades take `blast_admin::package_admin`'s
+bit, and `collect_fees`, `collect_reward`, `settle_and_apply_fee_split` and
+`buyback_and_burn` with the vault's admin bit, which leaves uncollected fees in
+the pool position. `prepare` can be stopped only by advancing this package's
+version through a delayed upgrade, whose activation retires every call to the
+old bytecode. Package upgrades take `blast_admin::package_admin`'s
 `UpgradeAdmin<BLAST_MIGRATORS>` and `CancelAdmin<BLAST_MIGRATORS>` roles, and
 buybacks the shared `blast_core::blast_domain::BuybackAdmin`. Blast's LP share
 for new sales is each product's own LP-fee policy, sealed into the `Migration`.
@@ -149,6 +150,7 @@ the old code keeps serving while a repair waits a whole notice. Run the
 before scheduling and again before the commit, and stop if it does not pass.
 
 A vault upgrade requires a relink of this package, because the venues call
-version-gated vault functions; activate both in one transaction. A delayed `UpgradeAdmin` action can instead make the package
-immutable, which ends venue relinking for good
-([ADR 0088](../../../docs/decisions/0088-reusable-launch-accounting-and-atomic-migration.md)).
+version-gated vault functions; activate both in one transaction. This package
+stays upgradeable: it has no `make_immutable` wrapper, so its package witness
+cannot reach `package_admin::make_immutable`. `UpgradeAdmin` can still schedule
+that action, but it can never be applied until an upgrade adds the wrapper.

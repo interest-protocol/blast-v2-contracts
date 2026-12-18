@@ -50,8 +50,9 @@ policy before the chosen delay and release.
    `VenueAdmin` admits venues, each of which receives the liquidity of the sales it
    creates; `TreasuryAdmin`, with the treasury multisig, governs the core treasury's
    destination. Package roles are `blast_admin::package_admin`'s over
-   `BLAST_PRESALE_PACKAGE`: `UpgradeAdmin` governs the upgrade notice and compatible upgrades
-   with atomic version cutover, `PauseAdmin` and `UnpauseAdmin` set and clear pause bits,
+   `BLAST_PRESALE_PACKAGE`: `UpgradeAdmin` governs the upgrade notice and compatible upgrades,
+   which `commit_upgrade` installs and the new package's `activate_upgrade` switches on,
+   `PauseAdmin` and `UnpauseAdmin` set and clear pause bits,
    and `CancelAdmin` cancels upgrade actions. Grant both `CancelAdmin` roles and `PauseAdmin`
    to the independent incident-response multisig before release: revoking a role does not
    cancel its pending proposals, so cancellation must be available. Each call signs in with

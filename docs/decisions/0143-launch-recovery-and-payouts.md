@@ -1,6 +1,6 @@
 # 0143 Launch recovery, recipient consent and Quote payouts
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context

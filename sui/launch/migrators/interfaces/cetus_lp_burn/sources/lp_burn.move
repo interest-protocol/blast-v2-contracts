@@ -1,4 +1,4 @@
-/// Minimal Cetus LP Burn mainnet version-8 interface. Link stubs must not execute.
+/// Minimal Cetus LP Burn mainnet version-9 interface. Link stubs must not execute.
 module lp_burn::lp_burn;
 
 use cetus_clmm::{config::GlobalConfig, pool::Pool, position::Position, rewarder::RewarderGlobalVault};

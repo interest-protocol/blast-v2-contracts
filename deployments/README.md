@@ -214,6 +214,18 @@ notice and no veto. Its shared `Policy` holds its own generation instead of a `P
 release that changes its compiled generation needs its own transition call, or creation, fills and
 settings abort; makers can still cancel.
 
+The managed orders package (`sui/utilities/orders`, ADR 0146,
+[published on 2026-12-17](sui/mainnet/2026-12-17-orders.json)) links admin and core, and partners and
+vesting through core. Its version 1 keeps working through every step, because it keeps calling version 1
+of admin and core, which have no version gate, and nothing in this stack depends on it. Its source
+compiles version 2 and adds `blast_orders::blast_orders::activate_upgrade`, which its next upgrade needs
+to move its version through the new admin. Upgrade it at any time after step 3, so it binds the new
+admin and core. Root first grants `UpgradeAdmin<BLAST_ORDERS>` and `CancelAdmin<BLAST_ORDERS>`, as in
+step 0. Run the release version check, schedule the digest on its own PackageAdmin, wait its 48-hour
+notice and commit with `commit_upgrade`. Then call `activate_upgrade` in the new package, apart from
+step 6, and point the keeper and clients at the new ID: gated calls through the old one abort from then
+on.
+
 ### Steps
 
 0. **Grant the missing roles.** Root grants `blast_admin::package_admin::UpgradeAdmin<OTW>` for each
@@ -276,8 +288,10 @@ settings abort; makers can still cancel.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
      launchpad Quote with `allow_quote`. Check once that every Quote admitted earlier has a symbol of at
      most 32 bytes.
-   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting. A
-     cancelled presale's tokens stay locked in it and still count in the coin's total supply.
+   - Operators clear the presale's migration bit with `creation_policy::reopen`, which runs only while
+     that bit is paused; `creation_policy::unpause` aborts with `EMigrationReopeningRequired` (42) when
+     its mask has it. A creator-cap reassignment is applied by its recipient.
+   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting.
 
 Taken one after the other, the release waits five notices, ten days, with the live stack serving
 throughout. Fixing the vault's ID in advance, as below, lets steps 4 and 5 share a notice.
@@ -327,7 +341,7 @@ python3 scripts/check_release_version.py publish <package>               # befor
 python3 scripts/check_release_version.py wrap <package> --package-id <id> --upgrade-cap <id> --publication <id>
 ```
 
-`<package>` is `launchpad`, `presale`, `vault`, `migrators` or `blast_sui`. The script builds the
+`<package>` is `launchpad`, `presale`, `vault`, `migrators`, `blast_sui` or `orders`. The script builds the
 checked-out source, reads the constant at every version gate of the bytecode, and reads the live
 counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 
