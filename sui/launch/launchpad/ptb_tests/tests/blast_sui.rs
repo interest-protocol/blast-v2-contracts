@@ -2,9 +2,11 @@
 //! each changed entry point's result feeds a later command, and each misuse rolls back.
 
 use anyhow::Result;
-use blast_launchpad_ptb_tests::{Harness, Outcome, blast_sui::*, call, test_work_dir};
+use blast_launchpad_ptb_tests::{Expected, Harness, Outcome, blast_sui::*, call, test_work_dir};
 use sui_types::{
-    TypeTag, effects::TransactionEffectsAPI, gas_coin::MIST_PER_SUI,
+    SUI_COIN_REGISTRY_OBJECT_ID, SUI_FRAMEWORK_PACKAGE_ID, TypeTag,
+    base_types::ObjectID, effects::TransactionEffectsAPI, gas_coin::MIST_PER_SUI,
+    parse_sui_type_tag, transaction::{ObjectArg, ProgrammableTransaction},
     programmable_transaction_builder::ProgrammableTransactionBuilder,
 };
 
@@ -13,10 +15,14 @@ const LISTED: usize = 3;
 /// A deployment listing the first three of five validators, enough that one can still leave
 /// the minimum committee; the others stay unlisted.
 fn deploy(name: &str) -> Result<(Harness, BlastSui, Vec<Pool>)> {
-    let mut h = Harness::with_committee(LISTED + 2)?;
+    deploy_listing(name, LISTED)
+}
+
+fn deploy_listing(name: &str, listed: usize) -> Result<(Harness, BlastSui, Vec<Pool>)> {
+    let mut h = Harness::with_committee(listed + 2)?;
     advance_epoch(&mut h);
     let pools = active_pools(&h);
-    let stack = BlastSui::deploy(&mut h, &test_work_dir().join(name), &pools[..LISTED])?;
+    let stack = BlastSui::deploy(&mut h, &test_work_dir().join(name), &pools[..listed])?;
 
     Ok((h, stack, pools))
 }
@@ -43,6 +49,92 @@ fn emitted(outcome: &Outcome, name: &str) -> usize {
 fn assert_failed_with(outcome: &Outcome, expected: &str) {
     let status = format!("{:?}", outcome.effects.status());
     assert!(status.contains(expected), "expected {expected}, got {status}");
+}
+
+fn register_coin(h: &mut Harness, pending: ObjectID, coin: &TypeTag) -> Result<ObjectID> {
+    let mut b = ProgrammableTransactionBuilder::new();
+    let registry = b.obj(h.shared(SUI_COIN_REGISTRY_OBJECT_ID, true))?;
+    let receiving = b.obj(ObjectArg::Receiving(h.object(pending).compute_object_reference()))?;
+    call(
+        &mut b, SUI_FRAMEWORK_PACKAGE_ID, "coin_registry", "finalize_registration",
+        vec![coin.clone()], vec![registry, receiving],
+    );
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    Ok(outcome.created(h, "coin_registry", "Currency")[0])
+}
+
+/// Asserts that the object holds each text as a whole BCS string, with its length before it.
+fn assert_stores(h: &Harness, id: ObjectID, texts: &[&str]) {
+    let contents = h.contents(id);
+    for text in texts {
+        let field = [&[text.len() as u8], text.as_bytes()].concat();
+        assert!(contents.windows(field.len()).any(|bytes| bytes == field), "{id} lacks {text:?}");
+    }
+}
+
+#[test]
+fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display() -> Result<()> {
+    let (mut h, stack, _) = deploy("blast_sui_metadata")?;
+    let package_type = |name: &str| parse_sui_type_tag(&format!("{}::{name}", stack.package));
+    let fun = package_type("fun_sui::FUN_SUI")?;
+    let blast = package_type("blast_sui::BLAST_SUI")?;
+    let currencies = [
+        (register_coin(&mut h, stack.pending_fun_currency, &fun)?, fun),
+        (register_coin(&mut h, stack.pending_blast_currency, &blast)?, blast),
+    ];
+    let role = package_type("blast_sui_domain::MetadataAdmin")?;
+    let correct = |h: &Harness, cap: ObjectID| -> Result<ProgrammableTransaction> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let witness = h.sign_in_as(&mut b, stack.admin, &stack.admin_publication, cap, role.clone())?;
+        let vault = b.obj(h.shared(stack.vault, false))?;
+        let version = b.obj(h.shared(stack.version, false))?;
+        let description = b.pure(b"Corrected description".to_vec())?;
+        let image = b.pure(b"https://www.blast.fun/icon.png".to_vec())?;
+        for (id, ty) in &currencies {
+            let currency = b.obj(h.shared(*id, true))?;
+            let name = b.pure(b"Updated coin".to_vec())?;
+            call(
+                &mut b, stack.package, "vault", "update_coin_metadata", vec![ty.clone()],
+                vec![vault, version, witness, currency, name, description, image],
+            );
+        }
+        let display = b.obj(h.shared(stack.receipt_display, true))?;
+        let receipt_name = b.pure(b"Receipt".to_vec())?;
+        let link = b.pure(b"https://www.blast.fun/deposits".to_vec())?;
+        call(
+            &mut b, stack.package, "vault", "update_receipt_display", vec![],
+            vec![vault, version, witness, display, receipt_name, description, image, link],
+        );
+        Ok(b.finish())
+    };
+
+    let before = h.contents(stack.vault);
+    let denied = correct(&h, stack.admin_cap)?;
+    h.assert_rolled_back(
+        denied,
+        Expected::Abort { package: stack.admin, module: "blast_acl", code: 5 }, // EAdminRoleNotGranted
+        &[stack.admin_cap, stack.vault, stack.receipt_display, currencies[0].0, currencies[1].0],
+        &[h.sender],
+    )?;
+
+    let cap = h.grant_roles(stack.admin, &stack.admin_publication, std::slice::from_ref(&role))?;
+    let authorized = correct(&h, cap)?;
+    let updated = h.execute(authorized)?;
+    updated.assert_success();
+    assert_eq!(emitted(&updated, "CoinMetadataUpdated"), 2);
+    assert_eq!(emitted(&updated, "ReceiptDisplayUpdated"), 1);
+    assert_eq!(h.contents(stack.vault), before);
+
+    // The events repeat the inputs. The objects show what wallets will read.
+    for (id, _) in &currencies {
+        assert_stores(&h, *id, &["Updated coin", "Corrected description", "https://www.blast.fun/icon.png"]);
+    }
+    assert_stores(
+        &h, stack.receipt_display,
+        &["Receipt", "Corrected description", "https://www.blast.fun/icon.png", "https://www.blast.fun/deposits"],
+    );
+    Ok(())
 }
 
 #[test]
@@ -113,6 +205,205 @@ fn a_minted_coin_feeds_a_redemption_in_one_ptb() -> Result<()> {
     Ok(())
 }
 
+/// Adds 19 SUI of claimed backing to the 1 SUI seed. The instant route then takes 2 SUI per epoch,
+/// less a possible MIST of conversion rounding, and sees two posted rates.
+fn deepen_backing(h: &mut Harness, stack: &BlastSui, pool: ObjectID) -> Result<()> {
+    stack.request_and_keep(h, pool, 19 * MIST_PER_SUI)?.assert_success();
+    advance_epoch(h);
+    let receipt = receipts(h)[0];
+    stack.claim_and_keep(h, receipt)?.assert_success();
+    Ok(())
+}
+
+fn mint_instant(
+    h: &Harness,
+    stack: &BlastSui,
+    b: &mut ProgrammableTransactionBuilder,
+    pool: ObjectID,
+    amount: u64,
+    minimum: u64,
+) -> Result<()> {
+    let (vault, version, system) = stack.inputs(h, b)?;
+    let pool = b.pure(pool)?;
+    let deposit = split_gas(b, amount)?;
+    let minimum = b.pure(minimum)?;
+    let shares = call(
+        b, stack.package, "vault", "mint_blast_sui_instant", vec![],
+        vec![vault, version, system, pool, deposit, minimum],
+    );
+    b.transfer_arg(h.sender, shares);
+    Ok(())
+}
+
+/// Deposits 1 SUI directly and returns the delivered shares.
+fn deliver_instant(h: &mut Harness, stack: &BlastSui, pool: ObjectID, minimum: u64) -> Result<u64> {
+    let held = stack.coins_of(h, "blast_sui::BLAST_SUI");
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(h, stack, &mut b, pool, MIST_PER_SUI, minimum)?;
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
+    assert!(receipts(h).is_empty());
+
+    let mut coins = stack.coins_of(h, "blast_sui::BLAST_SUI");
+    coins.retain(|coin| !held.contains(coin));
+    assert_eq!(coins.len(), 1);
+    Ok(h.object(coins[0]).get_coin_value_unsafe())
+}
+
+#[test]
+fn instant_mint_delivers_transferable_shares_without_waiting_for_an_epoch() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_instant")?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+
+    let shares = deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
+    // At one SUI per share the 2,000,000 MIST fee alone would leave 997,900,209. The simulator
+    // posts staking rewards, so the price is higher and the next posting costs extra.
+    assert!(shares > 0 && shares < 997_900_209);
+
+    // Each deposit fits the limit on its own. The epoch's total does not.
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI + 1_000_000, 0)?;
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.package, module: "vault", code: 26 }, // EInstantDepositLimitExceeded
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
+    Ok(())
+}
+
+fn report(name: &str, outcome: &Outcome) {
+    println!("{name}: {:?}", outcome.effects.gas_cost_summary());
+}
+
+/// Records one batch, which must record something.
+fn record_batch(h: &mut Harness, stack: &BlastSui, name: &str, max_epochs: u64) -> Result<()> {
+    let outcome = stack.record_reward_growth(h, max_epochs)?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "RewardGrowthRecorded"), 1);
+    report(name, &outcome);
+    Ok(())
+}
+
+/// Nothing is left to record, so the call changes nothing.
+fn assert_recorded(h: &mut Harness, stack: &BlastSui) -> Result<()> {
+    let outcome = stack.record_reward_growth(h, 30)?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "RewardGrowthRecorded"), 0);
+    report("repeat", &outcome);
+    Ok(())
+}
+
+/// The cap of fifteen listed pools. The first record takes three batches of ten epochs, then a
+/// keeper adds one epoch a day. A deposit adds up to ten missed epochs itself and no more.
+#[test]
+fn reward_growth_is_recorded_in_batches_for_every_listed_pool() -> Result<()> {
+    let (mut h, stack, pools) = deploy_listing("blast_sui_reward_growth", 15)?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+    for _ in 0..31 {
+        advance_epoch(&mut h);
+    }
+    for name in ["first batch of 10", "second batch of 10", "third batch of 10"] {
+        record_batch(&mut h, &stack, name, 10)?;
+    }
+    assert_recorded(&mut h, &stack)?;
+
+    advance_epoch(&mut h);
+    record_batch(&mut h, &stack, "daily", 1)?;
+    deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
+
+    for _ in 0..10 {
+        advance_epoch(&mut h);
+    }
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, 1)?;
+    let minted = h.execute(b.finish())?;
+    minted.assert_success();
+    assert_eq!(emitted(&minted, "RewardGrowthRecorded"), 1);
+    report("deposit after ten missed epochs", &minted);
+
+    for _ in 0..11 {
+        advance_epoch(&mut h);
+    }
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, 1)?;
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.package, module: "vault", code: 27 }, // EMissingRewardHistory
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
+    record_batch(&mut h, &stack, "one missed epoch", 1)?;
+    deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
+    Ok(())
+}
+
+/// The same thirty epochs in one transaction, for comparison with three batches.
+#[test]
+fn reward_growth_reads_the_default_lookback_at_once() -> Result<()> {
+    let (mut h, stack, _) = deploy_listing("blast_sui_reward_growth_once", 15)?;
+    for _ in 0..31 {
+        advance_epoch(&mut h);
+    }
+    record_batch(&mut h, &stack, "30 at once", 30)?;
+    assert_recorded(&mut h, &stack)
+}
+
+/// The longest lookback and the cap of pools need 1,365 entries. Batches stay within the limits
+/// of one transaction, and so does each daily call after them.
+#[test]
+fn the_longest_lookback_is_recorded_in_batches() -> Result<()> {
+    let (mut h, stack, pools) = deploy_listing("blast_sui_longest_lookback", 15)?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+    for _ in 0..92 {
+        advance_epoch(&mut h);
+    }
+    stack.set_reward_lookback(&mut h, 90)?;
+    let at_once = stack.record_reward_growth(&mut h, 90)?;
+    // One transaction may load 1,000 dynamic fields. The lookup past that fails in the runtime,
+    // unlike an abort in the vault or a lack of gas.
+    assert_failed_with(&at_once, "MovePrimitiveRuntimeError");
+    assert_failed_with(&at_once, "has_child_object_with_ty");
+    for _ in 0..3 {
+        record_batch(&mut h, &stack, "30 out of 90", 30)?;
+    }
+    assert_recorded(&mut h, &stack)?;
+    deliver_instant(&mut h, &stack, pools[0].pool_id, 1)?;
+
+    advance_epoch(&mut h);
+    record_batch(&mut h, &stack, "daily at 90", 1)
+}
+
+#[test]
+fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Result<()> {
+    // The simulator is seeded, so an identical deployment quotes the exact output.
+    let quote = {
+        let (mut h, stack, pools) = deploy("blast_sui_instant_quote")?;
+        deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+        deliver_instant(&mut h, &stack, pools[0].pool_id, 0)?
+    };
+
+    let (mut h, stack, pools) = deploy("blast_sui_instant_minimum")?;
+    deepen_backing(&mut h, &stack, pools[0].pool_id)?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let (vault, version, _) = stack.inputs(&h, &mut b)?;
+    // Include a preceding accounting change to check transaction-wide rollback.
+    let top_up = split_gas(&mut b, 1)?;
+    call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
+    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, quote + 1)?;
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.package, module: "vault", code: 7 }, // ESlippageExceeded
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
+
+    // The exact output still passes, so the rejected minimum was one unit too high.
+    assert_eq!(deliver_instant(&mut h, &stack, pools[0].pool_id, quote)?, quote);
+    Ok(())
+}
+
 #[test]
 fn misuse_rolls_back_and_leaves_the_vault_unchanged() -> Result<()> {
     let (mut h, stack, pools) = deploy("blast_sui_negatives")?;
@@ -159,11 +450,26 @@ fn a_departed_validator_leaves_the_list_and_the_rest_keep_running() -> Result<()
 
     let synced = stack.sync(&mut h)?;
     synced.assert_success();
-    assert_eq!(emitted(&synced, "PoolUnwound"), 1);
+    assert_eq!(emitted(&synced, "PoolUnwound"), 0);
 
     let departed = stack.mint_and_keep(&mut h, pools[1].pool_id, 2 * MIST_PER_SUI)?;
     assert_failed_with(&departed, "MoveAbort");
     stack.mint_and_keep(&mut h, pools[2].pool_id, 2 * MIST_PER_SUI)?.assert_success();
+
+    // Anyone can take part of the stake first. The pool stays listed until it is retired.
+    let live = stack.withdraw_departed(&mut h, pools[2].pool_id, MIST_PER_SUI)?;
+    assert_failed_with(&live, "MoveAbort");
+    let partial = stack.withdraw_departed(&mut h, pools[1].pool_id, MIST_PER_SUI)?;
+    partial.assert_success();
+    assert_eq!(emitted(&partial, "VaultSynced"), 1);
+    assert_eq!(emitted(&partial, "PoolUnwound"), 0);
+
+    let retired = stack.retire_departed(&mut h, pools[1].pool_id)?;
+    retired.assert_success();
+    assert_eq!(emitted(&retired, "PoolUnwound"), 1);
+    let retry = stack.retire_departed(&mut h, pools[1].pool_id)?;
+    assert_failed_with(&retry, "MoveAbort");
+    stack.sync(&mut h)?.assert_success();
 
     Ok(())
 }

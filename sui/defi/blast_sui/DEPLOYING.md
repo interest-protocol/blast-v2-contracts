@@ -8,31 +8,74 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    deployer an owned `Publication<BLAST_SUI_PACKAGE>` and shares no version.
 2. Finalize Coin Registry registration for the `funSUI` and `blastSUI`
    `Currency` objects created during initialization.
-3. Call `blast_admin::package_admin::wrap` with the publication and the original
-   `UpgradeCap`. From its effects, verify the shared `PackageAdmin` and the shared
+3. Before wrapping, verify the original `UpgradeCap` has compatible policy 0.
+   Call `blast_admin::package_admin::wrap` with the publication and that cap.
+   From its effects, verify the shared `PackageAdmin` and the shared
    `PackageVersion` with every deposit bit paused.
 4. On the singleton Blast ACL, have its `SuperAdminCap` holder grant
    `blast_sui_domain::FeeAdmin`, `blast_sui_domain::ValidatorAdmin`,
-   `blast_sui_domain::CancelAdmin`, and the
+   `blast_sui_domain::CancelAdmin`, `blast_sui_domain::MetadataAdmin`, and the
    `UpgradeAdmin`, `CancelAdmin`, `PauseAdmin`, and `UnpauseAdmin` roles of
    `blast_admin::package_admin` typed by `BLAST_SUI_PACKAGE`. Record who holds each.
+   Grant `blast_sui_domain::ValidatorAdmin` and `blast_sui_domain::CancelAdmin`
+   to different AdminCaps controlled by independent keys. The shared ACL permits
+   both roles on one cap. Check every grant with `blast_acl::has_role` and record
+   the cap IDs and their controlling signers. Repeat after any role or key change.
 5. After the first validator has a current exchange-rate entry, call
    `vault::create` with both treasury caps, both metadata caps, the Display
-   registry, the pool ID, and the `Clock`. Verify the listed pool, seed split, locked
+   registry, the pool ID, the `Clock` and at least 11.1 SUI (11,100,000,000 MIST).
+   Check `VaultCreated` for 100,000,000 MIST in fun custody, 10,000,000,000 MIST in
+   `custody.blast_reserve_sui` and the remainder staked as the bootstrap.
+   Only the bootstrap mints shares. Verify the listed pool, locked
    shares, initial redemption fee, 48-hour fee delay, zero validator delay, and that
-   the vault holds all three sealed capabilities.
+   the vault holds all three sealed capabilities. Record the shared Currency
+   and receipt Display IDs. Monitor `CoinMetadataUpdated` and
+   `ReceiptDisplayUpdated` for immediate changes to wallet fields. Corrections
+   require non-empty texts and `https://` or `http://` URLs in printable ASCII.
 6. List the remaining validators while the validator delay is still zero:
    `vault::schedule_validator`, then `vault::apply_validator`, once each. Each pool
    must be active with a current exchange-rate entry.
 7. Raise the validator delay to 48 hours: `vault::schedule_validator_delay`, then
    `vault::apply_validator_delay`. Apply or cancel every scheduled admission first.
-8. Release deposits with `vault::unpause` and the bits to open. It refuses while
+8. Recheck policy 0 and independent validator and cancellation authority.
+   Verify the 2 basis point redemption fee and the instant terms with their fixed
+   48-hour delay: a 20 basis point fee, a 1,000 basis point limit per epoch, a
+   10,500 basis point reward multiplier and a 30-epoch lookback. Record the reward
+   growth with three calls of `vault::record_reward_growth` for ten epochs each. Call
+   `vault::unpause` with mask 15 to open all four deposit paths. Confirm all bits are clear. Check a
+   direct mint against the net share quote and confirm the receipt route
+   has no entry fee. The direct route opens once blast backing reaches 10 SUI and
+   the reward growth of the whole lookback is recorded, from at least two usable
+   rates of a listed pool. Until then it aborts with code 26 or 27.
+   Bit 8 can stop and resume instant minting separately.
+   See [proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md).
+   Release refuses while
    either delay is zero, a pending change would make one zero, or an admission
    scheduled at the zero delay is still pending.
-9. Run the complete `scripts/verify.sh` gate and record publication, source
+9. Run a keeper that calls `vault::record_reward_growth` once after every epoch
+   change, with `max_epochs` 10. It records only what is missing, so a normal day reads one
+   rate per listed pool and a missed day is caught up. It works in safe mode and does not
+   sync the vault. An instant deposit records up to ten missed epochs itself. After more than
+   ten the route stays shut until someone records them. After a longer lookback is applied,
+   repeat the call until it emits nothing.
+   Monitor the instant route while it is open. From each
+   `BlastSuiInstantMinted`, take `N = sui_in - fee_sui`, `C = posting_charge_sui` and `A`, the
+   blast assets in `custody` less `sui_in`. The estimated posting is
+   `P = C * (A + N) / (N - C)`. Once `P / A` is above 80 basis points, the 20 basis point fee
+   covers a reward posting less than 25% above the estimate, so raise the fee or the
+   multiplier, or pause with bit 8. Do not use `C / sui_in`, which is lower. Also pause it
+   before a known increase in staking rewards. The receipt route stays open.
+10. Monitor departed validators. Retire each in its own transaction. If the
+   framework aborts because the pool is a few MIST short of rewards, call
+   `vault::withdraw_departed_stake`, with smaller amounts whenever one aborts, until
+   each ledger's remainder is worth at most 30 MIST. Then retire the pool again.
+   `vault::remove_validator` on a live pool gives up that pool's current epoch of
+   rewards, so use it only when removal is urgent.
+11. Run the complete `scripts/verify.sh` gate and record publication, source
    verification, object IDs, transaction digests, and post-deploy checks.
 
 The package behavior and exact callable signatures live in source. The rationale
 lives in [ADR 0053](../../../docs/decisions/0053-single-validator-funsui-and-blastsui.md)
 [ADR 0136](../../../docs/decisions/0136-blast-sui-custody-before-activation-and-delayed-administration.md),
-and [ADR 0141](../../../docs/decisions/0141-blast-sui-validator-list.md).
+[ADR 0141](../../../docs/decisions/0141-blast-sui-validator-list.md)
+and [proposed ADR 0146](../../../docs/decisions/0146-blast-sui-conversion-budget-and-metadata.md).

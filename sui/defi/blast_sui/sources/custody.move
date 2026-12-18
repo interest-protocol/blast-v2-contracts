@@ -10,9 +10,9 @@
 /// to `max_pending_stakes` pending `StakedSui` receipts — each worth exactly its principal
 /// until conversion, ordered by strictly increasing activation epoch because same-epoch
 /// requests join — and at most one active `FungibleStakedSui` of that pool. `active_sui` is the
-/// conservative SUI valuation of the active tokens: the floor value at the pool's last applied
-/// exchange rate, reduced by exact native output between refreshes. The vault owns the applied
-/// rates; a ledger never reads them from the system state.
+/// floor value of the remaining active tokens at the pool's last applied exchange rate.
+/// Native redemption credits the actual payout to liquid SUI and revalues any remaining tokens
+/// separately. The vault supplies the rates to both ledgers.
 module blast_sui::custody;
 
 // === Public Types ===
@@ -21,6 +21,8 @@ module blast_sui::custody;
 /// an epoch without a usable entry keeps the previous one, so `epoch` may trail the transaction.
 public struct PoolRate has copy, drop, store {
     epoch: u64,
+    checked_through_epoch: u64,
+    departed: bool,
     sui: u64,
     pool_tokens: u64,
 }
@@ -42,7 +44,34 @@ public struct Position has store {
 
 /// Constructs a pool's applied exchange-rate entry.
 public(package) fun new_rate(epoch: u64, sui: u64, pool_tokens: u64): PoolRate {
-    PoolRate { epoch, sui, pool_tokens }
+    PoolRate { epoch, checked_through_epoch: epoch, departed: false, sui, pool_tokens }
+}
+
+/// Last epoch checked for newer rewards, including missing entries.
+public(package) fun checked_through_epoch(self: &PoolRate): u64 {
+    self.checked_through_epoch
+}
+
+/// Preserve a confirmed departure if the validator reuses its address.
+public(package) fun is_departed(self: &PoolRate): bool {
+    self.departed
+}
+
+/// Only a live pool with a current rate can take stake or convert pending receipts.
+/// A departed pool can have a final entry in its departure epoch.
+public(package) fun is_live_at(self: &PoolRate, epoch: u64): bool {
+    !self.departed && self.epoch == epoch
+}
+
+/// Recording progress never changes the epoch of the rate itself.
+public(package) fun record_refresh(self: &mut PoolRate, through: u64, departed: bool) {
+    self.checked_through_epoch = through;
+    self.departed = departed;
+}
+
+/// Remembers a departure and keeps the progress of the search for the final rate.
+public(package) fun record_departure(self: &mut PoolRate) {
+    self.departed = true;
 }
 
 /// Returns the epoch this rate was read at.
@@ -75,19 +104,45 @@ public(package) fun add_position(self: &mut Custody, pool_id: ID) {
         );
 }
 
-/// Withdraws a pool's whole position into liquid SUI and destroys it.
+/// Withdraws a pool's whole position into liquid SUI, whatever each receipt's activation
+/// epoch, and destroys it.
+///
+/// Native redemption aborts when the pool cannot pay the last MIST of rewards, and Move cannot
+/// catch that. So an active remainder worth at most the native rounding margin is sent to `@0x0`
+/// instead, which lets a position that `withdraw_departed` has drained always be retired.
 public(package) fun retire_position(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
     ctx: &mut TxContext,
 ) {
-    self.unwind_position(system_state, pool_id, ctx);
+    self.realize_every_pending(system_state, pool_id, ctx);
+    if (self.positions[pool_id].active_sui > constants::native_redemption_rounding_margin!()) {
+        self.redeem_all_active(system_state, pool_id, ctx);
+    };
 
     let (_, position) = self.positions.remove(pool_id);
     let Position { pending_stakes, active_stake, active_sui: _ } = position;
     pending_stakes.destroy_empty();
-    active_stake.destroy_none();
+    active_stake.destroy!(|dust| transfer::public_transfer(dust, @0x0));
+}
+
+/// Moves every pending receipt and up to `pool_tokens` active tokens of a departed pool into
+/// liquid SUI, keeping the position.
+///
+/// A receipt always pays its principal, because the framework caps its reward at what the pool
+/// holds. Redeeming active tokens aborts only when they claim more rewards than the pool still
+/// has, so the caller can pick a smaller amount and repeat.
+public(package) fun withdraw_departed(
+    self: &mut Custody,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    pool_tokens: u64,
+    rate: PoolRate,
+    ctx: &mut TxContext,
+) {
+    self.realize_every_pending(system_state, pool_id, ctx);
+    self.redeem_active(system_state, pool_id, pool_tokens, rate, ctx);
 }
 
 /// Adds liquid SUI without changing any position.
@@ -121,9 +176,35 @@ public(package) fun oldest_pending_activation_epoch(self: &Custody, pool_id: &ID
     }
 }
 
+/// Whether any pending receipt could have earned rewards before this rate.
+public(package) fun has_pending_before(self: &Custody, pool_id: &ID, epoch: u64): bool {
+    self.oldest_pending_activation_epoch(pool_id).is_some_and!(|activation| *activation < epoch)
+}
+
 /// Returns a pool's active fungible pool-token units, or zero when it has no active stake.
 public(package) fun active_pool_tokens(self: &Custody, pool_id: &ID): u64 {
     self.positions[pool_id].active_tokens()
+}
+
+/// Returns the SUI value of stake that earns a reward in this epoch: active tokens at live
+/// pools, plus receipts that have activated but are not converted yet.
+public(package) fun earning_sui(
+    self: &Custody,
+    pool_rates: &VecMap<ID, PoolRate>,
+    epoch: u64,
+): u64 {
+    let mut total = 0;
+    self.positions.length().do!(|index| {
+        let (pool_id, position) = self.positions.get_entry_by_idx(index);
+        if (pool_rates[pool_id].is_live_at(epoch)) {
+            total = total + position.active_sui;
+            position.pending_stakes.do_ref!(|stake| {
+                if (stake.activation_epoch() <= epoch) total = total + stake.amount();
+            });
+        };
+    });
+
+    total
 }
 
 /// Whether any position holds active stake.
@@ -162,7 +243,7 @@ public(package) fun stake_pick(
     let stakeable = amount.min(self.liquid_sui.value().saturating_sub(retain_liquid));
     if (
         stakeable < constants::native_min_stake_mist!()
-            || rate.epoch != ctx.epoch()
+            || !rate.is_live_at(ctx.epoch())
             || !self.positions[pool_id].accepts_stake(ctx)
     ) return 0;
 
@@ -205,28 +286,47 @@ public(package) fun stake_idle(
     });
 }
 
-/// Converts every pending receipt of a pool whose activation epoch has arrived.
+/// Resolves blast receipts after repricing. Budget each conversion against
+/// the current surplus plus unspent protocol capital. Draw only the actual
+/// shortfall, leaving any unused reserve outside the share price.
 public(package) fun activate_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
+    rate: PoolRate,
+    supply: u64,
+    reserve: &mut Balance<SUI>,
     ctx: &mut TxContext,
 ) {
-    while (
-        self.oldest_pending_activation_epoch(pool_id).is_some_and!(|epoch| *epoch <= ctx.epoch())
-    ) {
-        self.activate_oldest_pending(system_state, pool_id, ctx);
+    let epoch = ctx.epoch();
+    let loss_bound = math::conversion_loss_bound_up(rate.sui(), rate.pool_tokens());
+    loop {
+        let activation = self.oldest_pending_activation_epoch(pool_id);
+        if (activation.is_none() || *activation.borrow() > epoch) break;
+
+        // The conversion reserve must never repair an earlier redemption loss.
+        let assets = self.assets();
+        if (assets >= supply && assets - supply + reserve.value() >= loss_bound) {
+            self.activate_oldest_pending(system_state, pool_id, rate, ctx);
+            let shortfall = supply.saturating_sub(self.assets());
+            if (shortfall > 0) self.deposit(reserve.split(shortfall));
+        } else if (*activation.borrow() < epoch) {
+            // Recover principal and rewards without converting after a full epoch.
+            self.realize_oldest_pending(system_state, pool_id, ctx);
+        } else break;
     }
 }
 
 /// Converts only a pool's oldest pending receipt into its active position.
 ///
-/// Callers guard on a present receipt whose activation epoch has arrived and budget one
-/// conversion's floor loss per call.
+/// The oldest receipt must have reached activation. Revalue immediately after joining.
+/// Each conversion can cost up to ceil(rate_sui / rate_pool_tokens) MIST.
+/// Both callers must budget the loss against available backing before conversion.
 public(package) fun activate_oldest_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
+    rate: PoolRate,
     ctx: &mut TxContext,
 ) {
     let position = &mut self.positions[pool_id];
@@ -235,11 +335,12 @@ public(package) fun activate_oldest_pending(
         ctx,
     );
     position.join_active(converted);
+    position.revalue_active(rate);
 }
 
 /// Withdraws a pool's oldest pending receipt to liquid SUI, realizing its rewards.
 ///
-/// This recovery path avoids conversion to pool tokens when fun conversion rounding would
+/// This recovery path avoids conversion to pool tokens when conversion rounding would
 /// consume its buffer. Callers guard on a present receipt.
 public(package) fun realize_oldest_pending(
     self: &mut Custody,
@@ -269,9 +370,14 @@ public(package) fun revalue(self: &mut Custody, pool_id: &ID, rate: PoolRate) {
 
 /// Moves exactly `amount` MIST out of custody in the vault's order, never the caller's.
 ///
-/// Liquid first, then pending stake across pools by pending principal, largest first, then
-/// active stake by `active_sui`, largest first, the earliest on a tie. Each position is touched
-/// at most once per phase, so an exit loses at most one native margin per position.
+/// Use liquid first, then pending stake by principal, largest first, then active stake by
+/// `active_sui`, largest first and current pools before stale ones, the earliest on a tie.
+/// Departed positions come last, in the same order. Each position is touched at most once per
+/// phase, so an exit loses at most one native margin per position.
+///
+/// Departed stake counts in the price, so it must also be able to pay. Its native redemption can
+/// abort, so it is reached only when everything else falls short: an exit that the live backing
+/// covers never touches it, and one that needs it would otherwise abort anyway.
 ///
 /// The native rounding margin carries headroom above the proven three-MIST bound, so bounded
 /// rounding drift in a live system upgrade cannot starve an exact redemption. Sufficiency still
@@ -286,8 +392,14 @@ public(package) fun withdraw_exact(
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ): Balance<SUI> {
-    self.withdraw_pending_largest_first(system_state, amount, ctx);
-    self.redeem_active_largest_first(system_state, amount, pool_rates, ctx);
+    let (departed, listed) = self.positions.keys().partition!(|id| pool_rates[id].departed);
+    let (current, stale) = listed.partition!(|id| pool_rates[id].epoch == ctx.epoch());
+
+    self.withdraw_pending_largest_first(system_state, amount, listed, ctx);
+    self.redeem_active_largest_first(system_state, amount, current, pool_rates, ctx);
+    self.redeem_active_largest_first(system_state, amount, stale, pool_rates, ctx);
+    self.withdraw_pending_largest_first(system_state, amount, departed, ctx);
+    self.redeem_active_largest_first(system_state, amount, departed, pool_rates, ctx);
 
     assert!(
         self.liquid_sui.value() >= amount,
@@ -297,13 +409,25 @@ public(package) fun withdraw_exact(
     self.liquid_sui.split(amount)
 }
 
-/// Withdraws every position's native stake into liquid SUI, keeping the positions.
-public(package) fun unwind(
+/// Protective unwind: redeem active stake only at live pools with current rates.
+///
+/// Withdrawing a receipt during its activation epoch forfeits that epoch's reward without
+/// adding backing, because pending stake already counts at principal. So this realizes only
+/// receipts that activated before this epoch and leaves the rest for a later refresh.
+public(package) fun unwind_current(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
+    pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
-    self.positions.keys().do!(|pool_id| self.unwind_position(system_state, &pool_id, ctx));
+    self.positions.keys().do!(|pool_id| {
+        if (pool_rates[&pool_id].is_live_at(ctx.epoch())) {
+            while (self.has_pending_before(&pool_id, ctx.epoch())) {
+                self.realize_oldest_pending(system_state, &pool_id, ctx);
+            };
+            self.redeem_all_active(system_state, &pool_id, ctx);
+        };
+    });
 }
 
 /// Moves exact liquid SUI between two internal ledgers.
@@ -367,7 +491,7 @@ fun pools_accepting_stake(
     ctx: &TxContext,
 ): vector<ID> {
     self.positions.keys().filter!(|pool_id| {
-        pool_rates[pool_id].epoch == ctx.epoch() && self.positions[pool_id].accepts_stake(ctx)
+        pool_rates[pool_id].is_live_at(ctx.epoch()) && self.positions[pool_id].accepts_stake(ctx)
     })
 }
 
@@ -383,14 +507,14 @@ fun smallest_position(self: &Custody, pools: &vector<ID>): ID {
     smallest
 }
 
-/// Funds `amount` from pending principal, visiting each position once, largest first.
+/// Funds `amount` from pending principal at `pools`, visiting each position once, largest first.
 fun withdraw_pending_largest_first(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     amount: u64,
+    mut pools: vector<ID>,
     ctx: &mut TxContext,
 ) {
-    let mut pools = self.positions.keys();
     while (self.liquid_sui.value() < amount && !pools.is_empty()) {
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].pending_sui());
         let needed = amount - self.liquid_sui.value();
@@ -398,15 +522,15 @@ fun withdraw_pending_largest_first(
     };
 }
 
-/// Funds `amount` from active stake, visiting each position once, largest first.
+/// Funds `amount` from active stake at `pools`, visiting each position once, largest first.
 fun redeem_active_largest_first(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     amount: u64,
+    mut pools: vector<ID>,
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
-    let mut pools = self.positions.keys();
     while (self.liquid_sui.value() < amount && !pools.is_empty()) {
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].active_sui);
         if (self.positions[&pool_id].active_stake.is_some()) {
@@ -422,8 +546,8 @@ fun redeem_active_largest_first(
     };
 }
 
-/// Withdraws a pool's native stake into liquid SUI, leaving the position empty.
-fun unwind_position(
+/// Withdraws all of a pool's pending receipts into liquid SUI, whatever their activation epoch.
+fun realize_every_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
@@ -431,9 +555,6 @@ fun unwind_position(
 ) {
     while (!self.positions[pool_id].pending_stakes.is_empty()) {
         self.realize_oldest_pending(system_state, pool_id, ctx);
-    };
-    if (self.positions[pool_id].active_stake.is_some()) {
-        self.redeem_all_active(system_state, pool_id, ctx);
     };
 }
 
@@ -458,7 +579,7 @@ fun redeem_active(
     self.liquid_sui.join(sui_out);
 }
 
-/// Redeems a pool's whole active position, which leaves nothing to revalue.
+/// Redeems a pool's whole active position, if it has one, which leaves nothing to revalue.
 fun redeem_all_active(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -466,6 +587,8 @@ fun redeem_all_active(
     ctx: &TxContext,
 ) {
     let position = &mut self.positions[pool_id];
+    if (position.active_stake.is_none()) return;
+
     let sui_out = system_state.redeem_fungible_staked_sui(position.active_stake.extract(), ctx);
 
     position.active_sui = 0;

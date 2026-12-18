@@ -4,8 +4,11 @@ Use this runbook only for an existing Blast SUI deployment. Record the result
 as required by [`deployments/README.md`](../../../deployments/README.md).
 
 1. Build, verify, and audit the candidate bytecode against the published ABI
-   and stored layouts. The candidate must raise `constants::version!()` by one:
-   bytecode that compiles any other value can never activate.
+   and stored layouts. Before scheduling, verify that `constants::version!()`
+   equals the live `PackageVersion` plus one: bytecode that compiles any other
+   value can never activate. Run an automated rehearsal of steps 2–5 on a
+   disposable network with the deployed version and existing vault state.
+   Record the candidate digest and results. Stop if any check fails.
 2. Sign in as `blast_admin::package_admin::UpgradeAdmin<BLAST_SUI_PACKAGE>` and
    call `blast_admin::package_admin::schedule_upgrade` with the exact 32-byte
    package digest. `CancelAdmin<BLAST_SUI_PACKAGE>` can cancel it, even once ready.
@@ -16,9 +19,9 @@ as required by [`deployments/README.md`](../../../deployments/README.md).
 4. In a second transaction sign in again and call the new package's
    `blast_sui_package::activate_upgrade`. It aborts and changes nothing unless the
    new bytecode compiles the stored version plus one.
-5. Verify old-version mutations fail, new-version mutations succeed, both coin
-   redemptions remain usable, and deposit receipts still cancel without the shared
-   vault.
+5. Verify the shared version matches the compiled version. Check that the old
+   package rejects vault mutations and the new package accepts them. Redeem
+   both funSUI and blastSUI and cancel a deposit receipt without the vault.
 6. Run the complete `scripts/verify.sh` gate and record the digest, transaction,
    source verification, version, and smoke-test evidence.
 

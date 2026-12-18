@@ -19,7 +19,7 @@ identified only through its package one-time witness (OTW); ADR 0085 records why
 | Package | Role | Before | After |
 | --- | --- | --- | --- |
 | `blast_sui` | Publisher one-time witness | `blast::BLAST` | `blast_sui_package::BLAST_SUI_PACKAGE` |
-| `blast_sui` | administration roles (ADR 0097) | `blast_sui_domain::BLAST_SUI_DOMAIN` | `blast_sui_domain::FeeAdmin`, `CancelAdmin`, `ValidatorAdmin` |
+| `blast_sui` | administration roles (ADR 0097) | `blast_sui_domain::BLAST_SUI_DOMAIN` | `blast_sui_domain::FeeAdmin`, `CancelAdmin`, `ValidatorAdmin`, `MetadataAdmin` |
 | `blast_fun` (launchpad) | Publisher one-time witness | `blast::BLAST` | `blast_fun::BLAST_FUN` |
 | `blast_fun` | administration roles (ADR 0137) | `blast_fun_domain::BLAST_FUN_DOMAIN` | none of its own: product roles from `blast_core::blast_domain`; package roles `blast_admin::package_admin::UpgradeAdmin`, `PauseAdmin`, `UnpauseAdmin`, `CancelAdmin`, each typed `<BLAST_FUN>` |
 | `blast_fun` | package witness (ADR 0137) | — | `blast_fun::PackageWitness` |

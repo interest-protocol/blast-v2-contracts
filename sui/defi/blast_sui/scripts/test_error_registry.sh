@@ -23,13 +23,13 @@ expect_failure() {
   reset
 }
 
-sed -i '/assert_eq!(errors::unguarded_delay!(), /d' "$scratch/tests/errors_tests.move"
+sed -i.bak '/assert_eq!(errors::unguarded_delay!(), /d' "$scratch/tests/errors_tests.move"
 expect_failure 'a missing pin'
-sed -i 's/errors::unguarded_delay!(), \([0-9]*\)/errors::wrong_delegation_pool!(), \1/' "$scratch/tests/errors_tests.move"
+sed -i.bak 's/errors::unguarded_delay!(), \([0-9]*\)/errors::wrong_delegation_pool!(), \1/' "$scratch/tests/errors_tests.move"
 expect_failure 'an equal-count duplicate replacing a pin'
-sed -i 's/errors::zero_amount!(), 0)/errors::zero_amount!(), 9)/' "$scratch/tests/errors_tests.move"
+sed -i.bak 's/errors::zero_amount!(), 0)/errors::zero_amount!(), 9)/' "$scratch/tests/errors_tests.move"
 expect_failure 'a pin with the wrong value'
 printf '\nmacro public(package) fun unpinned(): u64 { 99 }\n' >>"$scratch/sources/lib/errors.move"
 expect_failure 'a non-sequential, unpinned macro'
-sed -i 's/^const EZeroAmount: u64 = 0;$/const EZeroAmount: u64 = 1;/' "$scratch/sources/lib/errors.move"
+sed -i.bak 's/^const EZeroAmount: u64 = 0;$/const EZeroAmount: u64 = 1;/' "$scratch/sources/lib/errors.move"
 expect_failure 'a constant that disagrees with its macro'

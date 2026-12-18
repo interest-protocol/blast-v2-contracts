@@ -1,0 +1,78 @@
+# 0145. Isolated retirement of departed staking pools
+
+- Status: proposed
+- Date: 2026-12-12
+
+## Context
+
+Native withdrawal of active stake can fail. A failure during shared refresh
+can also block unrelated deposits and withdrawals. A safe-mode epoch can
+follow several rewarded epochs without a refresh.
+
+## Decision
+
+Amend ADR 0141. Record a confirmed departure until retirement, even if the
+validator address rejoins or a safe-mode epoch hides the rate comparison. A refresh
+and a partial withdrawal both record it. The framework offers packages no way to read an
+active validator's pool ID. If the only pool with a current rate leaves and its validator
+rejoins before either call, only a validator admin can remove it.
+Keep all departed positions in backing. Skip them during protective unwinds,
+delegation and activation. Refresh never withdraws from or retires a departed pool.
+
+Pay exits from every position that the price counts. Draw on departed
+positions last, only when liquid SUI and all listed live stake fall short. An
+exit that live backing covers never touches a departed pool, so its native
+failure cannot block that exit. An exit that needs departed stake would
+otherwise abort for lack of funds. A single price thus holds for every holder,
+and the order of exits does not decide who is left with a stuck pool.
+
+Anyone can retire one confirmed departure. Validator admins use the same
+isolated withdrawal for any admitted member and can discard a pending admission
+without a refresh. Both ledgers keep the native proceeds liquid until a later
+operation delegates them. Any native failure rolls back only the attempted
+transaction, so operators should retire one pool per transaction.
+
+Withdrawal pays at the current epoch's rate, so retirement and admin removal give
+up the reward that the pool's stake is earning in that epoch. Removal of a live
+pool in a normal epoch costs blastSUI holders at most one epoch of yield on that pool's
+stake, pending and active. In safe mode the latest usable rate is older, and the rewards of
+every epoch since then are held back, so removal gives those up too. Wait for a normal epoch
+unless the removal is urgent. A departed pool earns nothing more.
+
+The framework aborts a full redemption when the pool holds a few MIST less
+than its last rewards claim. Move cannot catch that abort, and a package cannot
+read the pool's rewards balance in advance. Anyone can therefore call
+`withdraw_departed_stake` to settle all pending receipts and take a chosen number
+of active pool tokens while the pool stays listed. A partial redemption claims
+proportionally less, and one too small to claim 1 MIST of rewards cannot fail for
+lack of them, so repeated calls always drain the pool. Retirement then sends an active remainder
+worth at most the native margin of 30 MIST per ledger to `0x0` and frees the list slot.
+
+When the current entry is unusable, check up to 32 epochs after the last
+checked epoch. Preserve the rate epoch separately from search progress.
+A final rate recorded at departure still values active stake. Claims require
+current rates for live pools and complete rate searches for departed pools.
+Pending stake booked at principal can hide rewards on either ledger. If it
+activated before a departed pool's final rate, claims and instant mints wait
+until it is settled, because an understated price would over-mint. BlastSUI
+redemptions do not wait for a departed pool: an understated price only leaves
+value with the holders who stay, and an exiting holder can settle the receipts
+first in the same transaction. During safe mode a completed search can also
+reveal a rate later than a pending activation at a live pool. Delay blastSUI
+redemption until those rewards settle. Stake activating at the latest verified rate has earned no
+later rewards. Round the retained pool tokens up to cover fun backing and
+measure yield by the actual fun debit.
+
+## Consequences
+
+An unchecked rate gap at a live pool blocks blastSUI redemption if the pool holds
+active stake or pending stake activated before the current epoch. Anyone can
+advance the search with sync, even during a prolonged safe mode. A departed pool
+delays claims and instant mints until its receipts settle, never redemptions.
+
+An exit that needs departed stake still aborts if that one native redemption
+fails. The holder then draws the pool in parts in the same or an earlier
+transaction. A redeemer who skips settlement can receive less than one who settles
+first. Wallets should settle departed pools before quoting an exit.
+Operators should monitor pool membership and rates, retry retirements
+separately and keep the cancellation route visible.

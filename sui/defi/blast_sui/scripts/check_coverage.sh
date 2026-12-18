@@ -20,7 +20,7 @@ require_module() {
 }
 
 for module in blast_events events blast_sui_package blast_sui \
-  fun_sui math custody vault; do
+  fun_sui math metadata custody vault; do
   require_module "$module"
 done
 

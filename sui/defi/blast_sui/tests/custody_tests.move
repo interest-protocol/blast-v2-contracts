@@ -37,8 +37,7 @@ fun withdraw_exact_fails_closed_when_native_output_lags_the_valuation() {
     fixture.advance_epoch();
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
-        let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        f.activate_at_par(ledger);
         // A fabricated doubled rate simulates a decreased pool exchange rate.
         ledger.revalue(&f.pool(), custody::new_rate(0, 2, 1));
 
@@ -65,8 +64,7 @@ fun withdraw_exact_redeems_the_whole_active_position_when_the_margin_exceeds_it(
     fixture.advance_epoch();
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
-        let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        f.activate_at_par(ledger);
         assert_eq!(ledger.active_pool_tokens(&f.pool()), 2 * MIST_PER_SUI);
 
         let rates = f.rates_at(1, 1);
@@ -93,8 +91,7 @@ fun transferring_every_active_token_moves_the_whole_native_position() {
     fixture.advance_epoch();
     fixture.next_tx!(USER, |f| {
         let source = ledger.borrow_mut();
-        let pool_id = f.pool();
-        source.activate_pending(f.system!(), &pool_id, f.ctx!());
+        f.activate_at_par(source);
         let held = source.active_pool_tokens(&f.pool());
         assert_eq!(held, 2 * MIST_PER_SUI);
         let mut destination = custody::new();
@@ -202,8 +199,7 @@ fun activate_pending_stops_at_the_first_unarrived_receipt() {
         let ledger = ledger.borrow_mut();
         f.stake_more(ledger, 3 * MIST_PER_SUI);
 
-        let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        f.activate_at_par(ledger);
 
         // Only the arrived first receipt converts; the receipt activating
         // next epoch stays pending.
@@ -215,8 +211,46 @@ fun activate_pending_stops_at_the_first_unarrived_receipt() {
     fixture.end();
 }
 
+/// Stake earns from its activation epoch on, at live pools only. A receipt still waiting and
+/// anything at a departed pool earn nothing.
 #[test]
-fun unwind_realizes_every_pending_receipt() {
+fun only_activated_stake_at_live_pools_counts_as_earning() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+
+    fixture.next_tx!(USER, |f| {
+        ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI));
+        let rates = f.current_rates();
+        assert_eq!(ledger.borrow().earning_sui(&rates, f.ctx!().epoch()), 0);
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        f.stake_more(ledger, 3 * MIST_PER_SUI);
+
+        let rates = f.current_rates();
+        assert_eq!(ledger.earning_sui(&rates, f.ctx!().epoch()), 2 * MIST_PER_SUI);
+
+        f.activate_at_par(ledger);
+        assert_eq!(ledger.earning_sui(&rates, f.ctx!().epoch()), 2 * MIST_PER_SUI);
+
+        let epoch = f.ctx!().epoch();
+        assert_eq!(ledger.earning_sui(&rates, epoch + 1), 0);
+
+        // The rate stays current, so only the departure can stop the stake from counting.
+        let mut departed = rates;
+        (&mut departed[&f.pool()]).record_refresh(epoch, true);
+        assert_eq!(ledger.earning_sui(&departed, epoch), 0);
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+/// Two receipts sit at the pool: one activates this epoch, the other next epoch. Neither has
+/// completed its activation epoch, so the protective unwind leaves both earning.
+#[test]
+fun protective_unwind_keeps_receipts_still_in_their_activation_epoch() {
     let mut fixture = start();
     let mut ledger = option::none();
 
@@ -228,10 +262,72 @@ fun unwind_realizes_every_pending_receipt() {
         let ledger = ledger.borrow_mut();
         f.stake_more(ledger, 3 * MIST_PER_SUI);
 
-        ledger.unwind(f.system!(), f.ctx!());
+        let rates = f.current_rates();
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
 
-        assert_eq!(f.pending(ledger), 0);
+        assert_eq!(f.pending(ledger), 5 * MIST_PER_SUI);
+        assert_eq!(ledger.liquid_sui(), 0);
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+
+        // The first receipt has now completed an epoch. The second only reached activation.
+        let rates = f.current_rates();
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
+
+        assert_eq!(f.pending(ledger), 3 * MIST_PER_SUI);
+        assert!(ledger.liquid_sui() >= 2 * MIST_PER_SUI);
+        assert_eq!(ledger.assets(), 3 * MIST_PER_SUI + ledger.liquid_sui());
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+#[test]
+fun protective_unwind_redeems_active_stake_beside_a_kept_receipt() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+
+    fixture.next_tx!(USER, |f| {
+        ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI));
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        f.activate_at_par(ledger);
+        f.stake_more(ledger, 3 * MIST_PER_SUI);
+
+        let rates = f.current_rates();
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
+
+        assert_eq!(f.pending(ledger), 3 * MIST_PER_SUI);
         assert_eq!(ledger.active_pool_tokens(&f.pool()), 0);
+        assert_eq!(ledger.liquid_sui(), 2 * MIST_PER_SUI);
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+/// Retirement destroys the position, so it realizes every receipt whatever its activation epoch.
+#[test]
+fun retirement_realizes_every_pending_receipt() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+
+    fixture.next_tx!(USER, |f| {
+        ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI));
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        f.stake_more(ledger, 3 * MIST_PER_SUI);
+
+        let pool_id = f.pool();
+        ledger.retire_position(f.system!(), &pool_id, f.ctx!());
+
         assert!(ledger.liquid_sui() >= 5 * MIST_PER_SUI);
         assert_eq!(ledger.assets(), ledger.liquid_sui());
     });
@@ -271,6 +367,120 @@ fun withdrawing_more_than_principal_is_funded_by_an_activated_receipts_rewards()
 }
 
 #[test]
+fun activating_at_a_rewarded_rate_books_the_conversion_floor_immediately() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+    let principal = 2 * MIST_PER_SUI + 1;
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(principal)));
+    fixture.advance_epoch_with_rewards(130);
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        let pool_id = f.pool();
+        let epoch = f.ctx!().epoch();
+        let entry = &f.system!().pool_exchange_rates(&pool_id)[epoch];
+        let (sui, tokens) = (entry.sui_amount(), entry.pool_token_amount());
+        assert!(sui > tokens);
+        let rate = custody::new_rate(epoch, sui, tokens);
+        let mut reserve = balance::zero();
+        let supply = principal - sui.div_ceil(tokens);
+        ledger.activate_pending(f.system!(), &pool_id, rate, supply, &mut reserve, f.ctx!());
+        reserve.destroy_zero();
+
+        let held = ledger.active_pool_tokens(&pool_id);
+        assert_eq!(held, principal.mul_div(tokens, sui));
+        assert_eq!(ledger.assets(), held.mul_div(sui, tokens));
+        assert!(ledger.assets() < principal);
+        assert!(principal - ledger.assets() <= sui.div_ceil(tokens));
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+/// A native redemption can leave backing below supply. An otherwise
+/// affordable conversion must wait instead of drawing down the reserve.
+#[test]
+fun blast_conversion_cannot_charge_the_reserve_for_a_prior_deficit() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(MIST_PER_SUI)));
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        let pool_id = f.pool();
+        let rate = custody::new_rate(f.ctx!().epoch(), 1, 1);
+        let mut reserve = coin::mint_for_testing<SUI>(2, f.ctx!()).into_balance();
+        let supply = MIST_PER_SUI + 1;
+        ledger.activate_pending(f.system!(), &pool_id, rate, supply, &mut reserve, f.ctx!());
+        assert_eq!(f.pending(ledger), MIST_PER_SUI);
+        assert_eq!(reserve.value(), 2);
+
+        ledger.deposit(coin::mint_for_testing<SUI>(1, f.ctx!()).into_balance());
+        ledger.activate_pending(f.system!(), &pool_id, rate, supply, &mut reserve, f.ctx!());
+        assert_eq!(f.pending(ledger), 0);
+        assert_eq!(ledger.assets(), supply);
+        assert_eq!(reserve.value(), 2);
+        destroy(reserve);
+    });
+    destroy(ledger);
+    fixture.end();
+}
+
+/// A three-MIST budget permits the first conversion. Its one-MIST loss
+/// leaves too little for the next receipt, even in the same refresh.
+#[test]
+fun blast_rechecks_the_budget_and_recovers_deferred_stake_after_a_full_epoch() {
+    let mut runner = test_runner::new()
+        .validators(vector[
+            validator_builder::new().initial_stake(100),
+            validator_builder::new().initial_stake(100),
+        ])
+        .build();
+    runner.advance_epoch(option::none()).destroy_for_testing();
+    let mut fixture = CustodyFixture { runner, system_state: option::none(), pool_id: option::none() };
+    let mut ledger = option::none();
+    let principal = MIST_PER_SUI + 1;
+    let supply = 2 * principal;
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(principal)));
+    fixture.advance_epoch_with_rewards(200);
+    fixture.next_tx!(USER, |f| f.stake_more(ledger.borrow_mut(), principal));
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        let pool_id = f.pool();
+        let epoch = f.ctx!().epoch();
+        let entry = &f.system!().pool_exchange_rates(&pool_id)[epoch];
+        assert_eq!(entry.sui_amount().div_ceil(entry.pool_token_amount()), 3);
+        let rate = custody::new_rate(epoch, entry.sui_amount(), entry.pool_token_amount());
+        let mut reserve = coin::mint_for_testing<SUI>(3, f.ctx!()).into_balance();
+        ledger.activate_pending(f.system!(), &pool_id, rate, supply, &mut reserve, f.ctx!());
+        assert_eq!(reserve.value(), 2);
+        assert_eq!(f.pending(ledger), principal);
+        assert_eq!(ledger.assets(), supply);
+        assert_eq!(ledger.active_pool_tokens(&pool_id), 500_000_000);
+        destroy(reserve);
+    });
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        let pool_id = f.pool();
+        let epoch = f.ctx!().epoch();
+        let entry = &f.system!().pool_exchange_rates(&pool_id)[epoch];
+        let rate = custody::new_rate(epoch, entry.sui_amount(), entry.pool_token_amount());
+        let mut reserve = balance::zero();
+        ledger.activate_pending(f.system!(), &pool_id, rate, supply, &mut reserve, f.ctx!());
+        assert_eq!(f.pending(ledger), 0);
+        assert_eq!(ledger.active_pool_tokens(&pool_id), 500_000_000);
+        assert!(ledger.liquid_sui() >= principal + 1);
+        assert!(ledger.assets() >= supply);
+        reserve.destroy_zero();
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+#[test]
 fun activate_pending_converts_every_arrived_receipt() {
     let mut fixture = start();
     let mut ledger = option::none();
@@ -285,12 +495,10 @@ fun activate_pending_converts_every_arrived_receipt() {
     fixture.advance_epoch();
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
-        let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
+        f.activate_at_par(ledger);
 
         assert_eq!(f.pending(ledger), 0);
         assert_eq!(ledger.active_pool_tokens(&f.pool()), 5 * MIST_PER_SUI);
-        ledger.revalue(&f.pool(), custody::new_rate(0, 1, 1));
         assert_eq!(ledger.assets(), 5 * MIST_PER_SUI);
     });
 
@@ -309,9 +517,7 @@ fun withdraw_exact_spans_both_pending_receipts_and_active_stake() {
     fixture.advance_epoch();
     fixture.next_tx!(USER, |f| {
         let ledger = ledger.borrow_mut();
-        let pool_id = f.pool();
-        ledger.activate_pending(f.system!(), &pool_id, f.ctx!());
-        ledger.revalue(&f.pool(), custody::new_rate(0, 1, 1));
+        f.activate_at_par(ledger);
         f.stake_more(ledger, 3 * MIST_PER_SUI);
     });
     fixture.advance_epoch();
@@ -478,6 +684,20 @@ fun new_staked_ledger(self: &mut CustodyFixture, amount: u64): Custody {
     ledger
 }
 
+fun activate_at_par(self: &mut CustodyFixture, ledger: &mut Custody) {
+    let pool_id = self.pool();
+    let mut reserve = balance::zero();
+    ledger.activate_pending(
+        self.system!(),
+        &pool_id,
+        custody::new_rate(0, 1, 1),
+        0,
+        &mut reserve,
+        self.ctx!(),
+    );
+    reserve.destroy_zero();
+}
+
 /// Deposits `amount` and delegates the ledger's idle SUI to the fixed pool.
 fun stake_more(self: &mut CustodyFixture, ledger: &mut Custody, amount: u64) {
     ledger.deposit(coin::mint_for_testing<SUI>(amount, self.ctx!()).into_balance());
@@ -515,7 +735,7 @@ use blast_sui::{custody::{Self, Custody, PoolRate}, errors};
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{coin, test_scenario, sui::SUI, vec_map::{Self, VecMap}};
+use sui::{balance, coin, test_scenario, sui::SUI, vec_map::{Self, VecMap}};
 
 use sui_system::{sui_system::SuiSystemState, test_runner::{Self, TestRunner}, validator_builder};
 
