@@ -400,7 +400,11 @@ the call in a thin function that first runs
 `package_version::assert_current(constants::version!())`, so only its live
 bytecode can: the vault does, with `blast_vault::blast_vault_package::make_immutable`.
 The launchpad, presale, migrators and Blast SUI are upgradeable and have no such
-wrapper yet; one of their upgrades must add it before they can be made immutable.
+wrapper; one of their upgrades must add it before they can be made immutable.
+Their `UpgradeAdmin` can still call
+`blast_admin::package_admin::schedule_make_immutable`, but that action can never
+be applied: `blast_admin::package_admin::cancel_upgrade_action` cancels it, and
+scheduling an upgrade or a new notice replaces it.
 `blast_admin::package_admin::schedule_upgrade_delay` proposes only a new notice,
 which anyone applies with `blast_admin::package_admin::apply_upgrade_delay` once
 ready; `blast_admin::package_admin::cancel_upgrade_action` (`CancelAdmin<OTW>`)

@@ -126,7 +126,7 @@ reference. A role authorizes only the functions that name it. The package roles 
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_FUN>` | `blast_admin::package_admin::pause` |
 | `blast_admin::package_admin::UnpauseAdmin<BLAST_FUN>` | `launch_config::unpause` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_fun::blast_fun::activate_upgrade`, `blast_fun::blast_fun::make_immutable` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_fun::blast_fun::activate_upgrade` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_FUN>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | each launchpad `cancel_*` call below |
 | `blast_core::blast_domain::CreatorAdmin` | `launch::schedule_curve_fee_cap_reassignment`, `launch::schedule_creator_metadata_cap_reassignment`, `launch::schedule_curve_fee_cap_delay`, `launch::schedule_creator_metadata_cap_delay` |
@@ -527,10 +527,10 @@ inside `sui::vec_set` when the entry already has the requested state.
   `UpgradeTicket` for an exact, scheduled digest; after the Upgrade command,
   `blast_admin::package_admin::commit_upgrade` commits the receipt and the old package keeps serving.
   Then `blast_fun::blast_fun::activate_upgrade` in the new package advances `PackageVersion`, and aborts
-  unless that package compiles the next version. `blast_fun::blast_fun::make_immutable` ends upgrades for good
-  once `blast_admin::package_admin::schedule_make_immutable` has waited its notice; it takes the
-  `PackageAdmin<BLAST_FUN>` (mutable), the `UpgradeAdmin<BLAST_FUN>` witness, `PackageVersion`, and
-  `Clock`, and runs only on the current version. The admin guide documents the other calls.
+  unless that package compiles the next version. Ending upgrades needs a launchpad wrapper around
+  `blast_admin::package_admin::make_immutable`, which takes the launchpad's package witness; the
+  launchpad has none, so it stays upgradeable under the upgrade notice. The admin guide documents
+  these calls.
 
 Each `schedule_*` setting has an `apply_*` that anyone calls once ready and a `cancel_*` for
 CancelAdmin, named after it (for example `launch_config::apply_protocol_lp_fees` and
@@ -581,7 +581,9 @@ The PackageAdmin is `blast_admin`'s generic administration and starts with a 48-
 `blast_admin::package_admin::schedule_upgrade` takes an exact 32-byte digest;
 `blast_admin::package_admin::authorize_upgrade` consumes only that ready digest.
 `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
-`blast_fun::blast_fun::make_immutable` executes. `blast_admin::package_admin::schedule_upgrade_delay` proposes only the notice,
+`blast_admin::package_admin::make_immutable` executes only from the launchpad's own code. The
+launchpad has no such call, so a scheduled end of upgrades can never be applied, only cancelled or
+replaced. `blast_admin::package_admin::schedule_upgrade_delay` proposes only the notice,
 replacing any pending action; anyone applies it with `blast_admin::package_admin::apply_upgrade_delay`.
 `blast_admin::package_admin::cancel_upgrade_action` (`CancelAdmin<BLAST_FUN>`) cancels any of these.
 

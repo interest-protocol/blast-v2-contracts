@@ -545,7 +545,7 @@ signature:
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::pause` |
 | `blast_admin::package_admin::UnpauseAdmin<BLAST_PRESALE_PACKAGE>` | `creation_policy::unpause`, `creation_policy::reopen` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade`, `blast_presale::blast_presale_package::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade`, `blast_admin::package_admin::schedule_upgrade_delay` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
@@ -1078,7 +1078,10 @@ with a fixed 48-hour notice (vault guide).
 
 Upgrades and immutability are Blast admin's generic administration (admin guide): its
 `blast_admin::package_admin` calls, typed `<BLAST_PRESALE_PACKAGE>`, schedule, cancel, authorize
-and commit each action under the stored upgrade notice. Blast's fee destination is the core
+and commit each action under the stored upgrade notice. Ending upgrades needs a presale wrapper
+around `blast_admin::package_admin::make_immutable`, which takes the presale's package witness; the
+presale has none, so it stays upgradeable under the upgrade notice, and a scheduled end of upgrades
+can never be applied, only cancelled or replaced. Blast's fee destination is the core
 treasury's own delayed setting (core guide).
 
 Publication-owned policy singletons start with zero notice for ordinary
@@ -1761,7 +1764,7 @@ reference. A role authorizes only the functions that name it. The package roles 
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_FUN>` | `blast_admin::package_admin::pause` |
 | `blast_admin::package_admin::UnpauseAdmin<BLAST_FUN>` | `launch_config::unpause` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_fun::blast_fun::activate_upgrade`, `blast_fun::blast_fun::make_immutable` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_fun::blast_fun::activate_upgrade` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_FUN>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | each launchpad `cancel_*` call below |
 | `blast_core::blast_domain::CreatorAdmin` | `launch::schedule_curve_fee_cap_reassignment`, `launch::schedule_creator_metadata_cap_reassignment`, `launch::schedule_curve_fee_cap_delay`, `launch::schedule_creator_metadata_cap_delay` |
@@ -2162,10 +2165,10 @@ inside `sui::vec_set` when the entry already has the requested state.
   `UpgradeTicket` for an exact, scheduled digest; after the Upgrade command,
   `blast_admin::package_admin::commit_upgrade` commits the receipt and the old package keeps serving.
   Then `blast_fun::blast_fun::activate_upgrade` in the new package advances `PackageVersion`, and aborts
-  unless that package compiles the next version. `blast_fun::blast_fun::make_immutable` ends upgrades for good
-  once `blast_admin::package_admin::schedule_make_immutable` has waited its notice; it takes the
-  `PackageAdmin<BLAST_FUN>` (mutable), the `UpgradeAdmin<BLAST_FUN>` witness, `PackageVersion`, and
-  `Clock`, and runs only on the current version. The admin guide documents the other calls.
+  unless that package compiles the next version. Ending upgrades needs a launchpad wrapper around
+  `blast_admin::package_admin::make_immutable`, which takes the launchpad's package witness; the
+  launchpad has none, so it stays upgradeable under the upgrade notice. The admin guide documents
+  these calls.
 
 Each `schedule_*` setting has an `apply_*` that anyone calls once ready and a `cancel_*` for
 CancelAdmin, named after it (for example `launch_config::apply_protocol_lp_fees` and
@@ -2216,7 +2219,9 @@ The PackageAdmin is `blast_admin`'s generic administration and starts with a 48-
 `blast_admin::package_admin::schedule_upgrade` takes an exact 32-byte digest;
 `blast_admin::package_admin::authorize_upgrade` consumes only that ready digest.
 `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
-`blast_fun::blast_fun::make_immutable` executes. `blast_admin::package_admin::schedule_upgrade_delay` proposes only the notice,
+`blast_admin::package_admin::make_immutable` executes only from the launchpad's own code. The
+launchpad has no such call, so a scheduled end of upgrades can never be applied, only cancelled or
+replaced. `blast_admin::package_admin::schedule_upgrade_delay` proposes only the notice,
 replacing any pending action; anyone applies it with `blast_admin::package_admin::apply_upgrade_delay`.
 `blast_admin::package_admin::cancel_upgrade_action` (`CancelAdmin<BLAST_FUN>`) cancels any of these.
 
@@ -6093,7 +6098,11 @@ the call in a thin function that first runs
 `package_version::assert_current(constants::version!())`, so only its live
 bytecode can: the vault does, with `blast_vault::blast_vault_package::make_immutable`.
 The launchpad, presale, migrators and Blast SUI are upgradeable and have no such
-wrapper yet; one of their upgrades must add it before they can be made immutable.
+wrapper; one of their upgrades must add it before they can be made immutable.
+Their `UpgradeAdmin` can still call
+`blast_admin::package_admin::schedule_make_immutable`, but that action can never
+be applied: `blast_admin::package_admin::cancel_upgrade_action` cancels it, and
+scheduling an upgrade or a new notice replaces it.
 `blast_admin::package_admin::schedule_upgrade_delay` proposes only a new notice,
 which anyone applies with `blast_admin::package_admin::apply_upgrade_delay` once
 ready; `blast_admin::package_admin::cancel_upgrade_action` (`CancelAdmin<OTW>`)
@@ -7817,16 +7826,6 @@ public fun activate_upgrade(
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>>,
     package_version: &mut blast_admin::package_version::PackageVersion<BLAST_PRESALE_PACKAGE>,
 )
-
-/// Ends the presale package's upgrades once its scheduled immutability action is ready. It runs
-/// only on the live version; the generic administration then checks the package witness, consumes
-/// the action and destroys the upgrade capability.
-public fun make_immutable(
-    package_admin: &mut blast_admin::package_admin::PackageAdmin<BLAST_PRESALE_PACKAGE>,
-    upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>>,
-    package_version: &blast_admin::package_version::PackageVersion<BLAST_PRESALE_PACKAGE>,
-    clock: &Clock,
-)
 ```
 
 ### `blast_presale::constants`
@@ -8360,16 +8359,6 @@ public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_FUN>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>>,
     package_version: &mut blast_admin::package_version::PackageVersion<BLAST_FUN>,
-)
-
-/// Ends the launchpad's upgrades once its scheduled immutability action is ready. It runs only on
-/// the live version; the generic administration then checks the package witness, consumes the action
-/// and destroys the upgrade capability.
-public fun make_immutable(
-    package_admin: &mut blast_admin::package_admin::PackageAdmin<BLAST_FUN>,
-    upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>>,
-    package_version: &blast_admin::package_version::PackageVersion<BLAST_FUN>,
-    clock: &Clock,
 )
 ```
 

@@ -93,6 +93,10 @@ mask without a history of pauses.
   split and partner never earn LP fees. The only such venue, the Aftermath vendor, was a one-time
   integration and is not used for new sales, so a setting that marks it is not worth the added
   surface.
+- Give the launchpad and the presale no `make_immutable` wrapper. Blast does not promise an end to
+  their upgrades, so both stay upgradeable under the upgrade notice. Their package witness cannot
+  reach `package_admin::make_immutable`, so a scheduled immutability action for either can only be
+  cancelled or replaced.
 
 ## Alternatives considered
 

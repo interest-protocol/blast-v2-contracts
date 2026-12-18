@@ -50,20 +50,6 @@ public fun activate_upgrade(
     );
 }
 
-/// Ends the launchpad's upgrades once its scheduled immutability action is ready. It runs only on
-/// the live version; the generic administration then checks the package witness, consumes the action
-/// and destroys the upgrade capability.
-public fun make_immutable(
-    package_admin: &mut PackageAdmin<BLAST_FUN>,
-    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>,
-    package_version: &PackageVersion<BLAST_FUN>,
-    clock: &Clock,
-) {
-    package_version.assert_current(constants::version!());
-
-    package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);
-}
-
 // === Package Functions ===
 
 /// The package witness, for the launchpad's own sealing and release calls.
@@ -126,5 +112,3 @@ use blast_admin::{
 };
 
 use blast_fun::constants;
-
-use sui::clock::Clock;

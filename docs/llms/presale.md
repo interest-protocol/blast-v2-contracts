@@ -116,7 +116,7 @@ signature:
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::pause` |
 | `blast_admin::package_admin::UnpauseAdmin<BLAST_PRESALE_PACKAGE>` | `creation_policy::unpause`, `creation_policy::reopen` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade`, `blast_presale::blast_presale_package::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade`, `blast_admin::package_admin::schedule_upgrade_delay` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_PRESALE_PACKAGE>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
@@ -649,7 +649,10 @@ with a fixed 48-hour notice (vault guide).
 
 Upgrades and immutability are Blast admin's generic administration (admin guide): its
 `blast_admin::package_admin` calls, typed `<BLAST_PRESALE_PACKAGE>`, schedule, cancel, authorize
-and commit each action under the stored upgrade notice. Blast's fee destination is the core
+and commit each action under the stored upgrade notice. Ending upgrades needs a presale wrapper
+around `blast_admin::package_admin::make_immutable`, which takes the presale's package witness; the
+presale has none, so it stays upgradeable under the upgrade notice, and a scheduled end of upgrades
+can never be applied, only cancelled or replaced. Blast's fee destination is the core
 treasury's own delayed setting (core guide).
 
 Publication-owned policy singletons start with zero notice for ordinary

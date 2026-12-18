@@ -344,8 +344,9 @@ Upgradeability is a product/security decision, not a default convenience.
   `AdminWitness<UpgradeAdmin<BLAST_FUN>>` signed in on the singleton Blast ACL
   (ADR 0097) schedules an exact digest and, after the upgrade notice, authorizes
   it under the cap's compatible policy, which no path narrows (ADR 0137); the
-  native receipt then commits against the same cap, and `make_immutable` is the deliberate end of
-  upgrades. No pre-planted governance cutover flag exists.
+  native receipt then commits against the same cap. The launchpad and the presale have no
+  `make_immutable` wrapper, so both stay upgradeable under the upgrade notice. No pre-planted
+  governance cutover flag exists.
   The launchpad's OTW retains its Publisher and initial version in an owned
   `Publication`. Only validated capability wrapping consumes it and creates the
   shared `PackageVersion` required by launch creation and routine configuration setters

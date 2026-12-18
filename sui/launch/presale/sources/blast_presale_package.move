@@ -51,20 +51,6 @@ public fun activate_upgrade(
     );
 }
 
-/// Ends the presale package's upgrades once its scheduled immutability action is ready. It runs
-/// only on the live version; the generic administration then checks the package witness, consumes
-/// the action and destroys the upgrade capability.
-public fun make_immutable(
-    package_admin: &mut PackageAdmin<BLAST_PRESALE_PACKAGE>,
-    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_PRESALE_PACKAGE>>,
-    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
-    clock: &Clock,
-) {
-    package_version.assert_current(constants::version!());
-
-    package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);
-}
-
 // === Package Functions ===
 
 /// The package witness, for `blast_presale`'s ledger, hand-off and owner proofs and for
@@ -110,5 +96,3 @@ use blast_admin::{
 };
 
 use blast_presale::constants;
-
-use sui::clock::Clock;

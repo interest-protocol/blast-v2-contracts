@@ -334,6 +334,10 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   callable beside the live version until the next activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate.
+- **The launchpad and the presale stay upgradeable.** Neither has a `make_immutable` wrapper, so its
+  package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable` still accepts
+  either package, but that action can never be applied: cancel it, or replace it by scheduling an
+  upgrade or a new notice.
 
 OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
 activates its own Protocol generation the same way, in a separate call that checks its own compiled value.
