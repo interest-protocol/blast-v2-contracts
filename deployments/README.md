@@ -268,8 +268,8 @@ settings abort; makers can still cancel.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
      launchpad Quote with `allow_quote`. Check once that every Quote admitted earlier has a symbol of at
      most 32 bytes.
-   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting, and
-     `blast_presale::retire_cancelled_supply` on cancelled presales.
+   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting. A
+     cancelled presale's tokens stay locked in it and still count in the coin's total supply.
 
 Taken one after the other, the release waits five notices, ten days, with the live stack serving
 throughout. Fixing the vault's ID in advance, as below, lets steps 4 and 5 share a notice.

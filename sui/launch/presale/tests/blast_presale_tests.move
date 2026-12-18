@@ -4048,81 +4048,6 @@ fun the_open_route_of_an_allowlisted_sale_keeps_the_phase_minimum() {
     fixture.end();
 }
 
-// Cancelled supply
-
-#[test]
-/// 05aa3c5f: a burn-only supply is really burned, and refunds still work afterward.
-fun a_cancelled_burnable_sale_burns_its_whole_supply_and_still_refunds() {
-    let mut fixture = start_burnable_sale(presale::open_eligibility(WALLET_CAP, 2, RAISE_TARGET / 2));
-    fixture.commit_open(ALICE, RAISE_TARGET / 2);
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(true, fixture.ctx!());
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    let retired = event::events_by_type<CancelledSupplyRetired<BLAST_PRESALE_TESTS, QUOTE>>();
-    let (presale_id, amount, burned) = retired[0].retired_fields();
-    assert_eq!(presale_id, fixture.presale_id);
-    assert_eq!(amount, TOKEN_SUPPLY);
-    assert!(burned);
-    assert_eq!(currency.total_supply().destroy_some(), 0);
-    assert_eq!(fixture.custody(), vector[RAISE_TARGET / 2, 1, RAISE_TARGET / 2, 0, 0, 0, 0]);
-    assert_eq!(
-        fixture.claim(KEEPER, ALICE),
-        vector[RAISE_TARGET / 2, 0, RAISE_TARGET / 2, 0],
-    );
-    fixture.take_quote(ALICE, RAISE_TARGET / 2);
-    destroy(currency);
-    fixture.destroy_cancelled_cap();
-    fixture.end();
-}
-
-#[test]
-/// A fixed supply cannot be burned, so it goes where nobody can ever use it.
-fun a_cancelled_fixed_supply_goes_to_the_zero_address() {
-    let mut fixture = start_sale(single_wallet_eligibility());
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    fixture.take_tokens(@0x0, TOKEN_SUPPLY);
-    assert_eq!(fixture.custody(), vector[0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!(currency.total_supply().destroy_some(), TOKEN_SUPPLY);
-    destroy(currency);
-    fixture.end();
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::ESupplyAlreadyRetired,
-    location = blast_presale::blast_presale,
-)]
-fun a_cancelled_supply_is_retired_once() {
-    let mut fixture = start_sale(single_wallet_eligibility());
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-    fixture.retire_cancelled_supply(&mut currency);
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    abort
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::EInvalidLifecycle,
-    location = blast_presale::blast_presale,
-)]
-fun a_funded_sale_keeps_its_supply() {
-    let mut fixture = start_funded_sale();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    abort
-}
-
 // Venues that create no vault
 
 #[test]
@@ -4206,27 +4131,6 @@ fun a_sale_whose_venue_creates_no_vault_refuses_a_partner() {
     let mut initializer = bare_initializer(&version, treasury_cap, &creation_policy, &fee_policy);
 
     initializer.set_partner(&version, &creation_policy, &partner, &clock);
-
-    abort
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
-)]
-fun stale_version_rejects_retiring_a_cancelled_supply() {
-    let mut fixture = start_sale(single_wallet_eligibility());
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-    let mut version = blast_presale::blast_presale_package::version_for_testing(fixture.ctx!());
-    version.set_version_for_testing(1);
-
-    fixture.next_tx!(KEEPER, |f| {
-        let mut sale = f.take_presale();
-        sale.retire_cancelled_supply(&version, &mut currency, f.scenario.ctx());
-        f.return_presale(sale);
-    });
 
     abort
 }
@@ -5678,38 +5582,6 @@ fun reopen_migration(self: &mut Fixture, creation_policy: &mut CreationPolicy) {
     destroy(package_admin);
 }
 
-/// Retires the cancelled sale's tokens against a currency whose supply is fixed or burn-only.
-fun retire_cancelled_supply(self: &mut Fixture, currency: &mut Currency<BLAST_PRESALE_TESTS>) {
-    let version = blast_presale::blast_presale_package::version_for_testing(self.ctx!());
-
-    self.next_tx!(KEEPER, |f| {
-        let mut sale = f.take_presale();
-        sale.retire_cancelled_supply(&version, currency, f.scenario.ctx());
-        f.return_presale(sale);
-    });
-
-    destroy(version);
-}
-
-/// A currency in the state `finalize` leaves it in: the whole supply minted, then made burn-only or
-/// fixed.
-fun sealed_currency(burnable: bool, ctx: &mut TxContext): Currency<BLAST_PRESALE_TESTS> {
-    let (sealed_cap, mut currency) = new_currency(ctx);
-    let mut treasury_cap = sealed_cap.into_treasury_cap(blast_presale_package::package_witness());
-    destroy(treasury_cap.mint_balance(TOKEN_SUPPLY));
-    if (burnable) currency.make_supply_burn_only(treasury_cap)
-    else currency.make_supply_fixed(treasury_cap);
-
-    currency
-}
-
-/// Cancels `fixture`'s sale because it missed its raise.
-fun cancel_underfunded(self: &mut Fixture) {
-    self.set_time(COMMITMENT_ENDS_AT_MS);
-    self.settle(KEEPER);
-    assert!(self.is_cancelled());
-}
-
 /// A finalized, unshared sale under `eligibility`.
 fun unshared_sale(
     eligibility: EligibilityPolicy,
@@ -6030,7 +5902,6 @@ use blast_presale::{
     constants,
     creation_policy::{Self, CreationPolicy},
     events::{
-        CancelledSupplyRetired,
         Claimed,
         Committed,
         PresaleCancelled,

@@ -147,7 +147,7 @@ Pending --share--> Open --settle (total >= raise)--> Funded --migrate--> Migrate
 | `Open` | From `share` until `settle` | Before `start_ms`: `blast_presale::blast_presale::set_protocol_fees` (admin), which may only keep or lower each rate. From `start_ms` until `end_ms`: commits. From `end_ms`, or earlier once the raise is full under a hard cap that closes the sale when filled: `blast_presale::blast_presale::settle` |
 | `Funded` | After a settle that met the raise | Migration at any time; from the LP deadline `blast_presale::blast_presale::request_cancellation`, then `blast_presale::blast_presale::cancel_after_notice`; from a day after it `blast_presale::blast_presale::cancel_unlaunched` |
 | `Migrated` | After migration | `blast_presale::blast_presale::claim` (tokens + overflow refund), `blast_presale::blast_presale::pay_protocol_fees_with_partner` on a partnered sale |
-| `Cancelled` | After an underfunded settle or a cancellation | `blast_presale::blast_presale::claim` (full refund), `blast_presale::blast_presale::retire_cancelled_supply`, `blast_presale::blast_presale::destroy_cap` |
+| `Cancelled` | After an underfunded settle or a cancellation | `blast_presale::blast_presale::claim` (full refund), `blast_presale::blast_presale::destroy_cap` |
 
 `blast_presale::blast_presale::prove_owner` works in every state, but only a migrated sale has a
 vault to present the proof to. Migration and cancellation race once a cancellation is allowed:
@@ -549,11 +549,8 @@ full refund.
   `blast_presale::blast_presale::cancel_unlaunched(presale, package_version, clock)`. It needs no
   notice and works during a pause.
 
-The cancelled sale still holds its whole token supply, which can never circulate.
-`blast_presale::blast_presale::retire_cancelled_supply(presale, package_version, currency)`
-(*anyone*, once), with the sale coin's `Currency<SaleToken>` mutable, burns it when the supply is
-burn-only, or sends it to `@0x0` when the supply is fixed, and emits
-`blast_presale::events::CancelledSupplyRetired`. Refunds work before and after it.
+All minted tokens stay locked in the cancelled sale forever. No call burns or releases them, so
+the coin's total supply keeps counting them.
 `blast_presale::blast_presale::destroy_cap(presale, presale_cap)` (*cap holder*) then deletes the
 `PresaleCap`; a migrated sale's cap cannot be destroyed.
 
@@ -927,7 +924,6 @@ except `blast_presale::blast_presale::PresaleCreated`, which stays beside the sa
 | Partner pay | `blast_partners::blast_partners::PartnerPaid` (per asset with a positive cut), `blast_core::blast_core_events::ProtocolFeesPaid` | The partner's cut of each asset (`partner_meme_amount`, `partner_quote_amount`) and Blast's rest. |
 | Claim | `blast_presale::events::Claimed` | `tokens`, `quote_refund`, `remaining_participants`, `vesting_id`. |
 | Cancel | `blast_presale::events::CancellationRequested` (`requested_at_ms`), `blast_presale::events::PresaleCancelled` | Start of the one-hour notice; the sale became refundable. |
-| Retire | `blast_presale::events::CancelledSupplyRetired` | `amount` of the sale token left custody; `burned`, or sent to `@0x0`. |
 | Reopen | `blast_presale::events::MigrationReopened` | `reopened_at_ms`; earlier cancellation notices no longer stand. |
 | Venue kind | `blast_presale::events::VenueVaultSet` | Typed by the venue; `creates_vault`. |
 | Partner list | `blast_partners::partner_list::PartnerAdded`, `blast_partners::partner_list::PartnerRemoved` | `parent` is the `CreationPolicy`'s ID. |
@@ -990,8 +986,6 @@ maps each code to its name. Common ones by flow:
 - Cancel: `blast_presale::errors::ELiquidityDeadlineNotReached` (the deadline, the hour, or the day
   has not passed); `blast_presale::errors::ENoCancellationNotice` (request one, again if migration
   reopened since); `blast_presale::errors::EInvalidLifecycle` (not `Funded`).
-- Retire: `blast_presale::errors::ESupplyAlreadyRetired`; `blast_presale::errors::EInvalidLifecycle`
-  (not `Cancelled`).
 - Cap and owner: `blast_presale::errors::EWrongPresaleCap` (`prove_owner`, `destroy_cap`);
   `blast_presale::errors::EInvalidLifecycle` on `destroy_cap` before cancellation;
   `blast_core::errors::EWrongOwner` (proof presented to another sale's vault);
@@ -1046,8 +1040,8 @@ maps each code to its name. Common ones by flow:
   delays the schedule.
 - The minimum commitment applies to a wallet's running total; top-ups below it are fine.
 - `min_commitment × max_participants` must reach the raise; size the policy before creating.
-- A cancelled sale's tokens never circulate and its supply is already fixed or burn-only; the coin
-  type cannot run another sale.
+- A cancelled sale's tokens are locked forever and still count in the coin's total supply. Its
+  supply is already fixed or burn-only; the coin type cannot run another sale.
 - Outright raise recipients and Quote fee recipients receive owned payout credits at
   migration or settlement. They withdraw separately. Individual participant refunds and
   vesting claims still require an eligible coin recipient.

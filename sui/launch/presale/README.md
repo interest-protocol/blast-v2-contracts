@@ -112,9 +112,9 @@ presale's own leaf domain.
 
 After minting, the contract consumes the matching TreasuryCap into Coin Registry
 `Fixed` or `BurnOnly` state. No mint authority remains after the presale is
-created. On cancellation participant Quote is refundable, and anyone may retire the
-complete token supply with `retire_cancelled_supply`: burned when burn-only, sent to
-`@0x0` when fixed.
+created. On cancellation participant Quote is refundable, but every SaleToken
+allocation remains permanently locked in the presale, where the coin's total supply
+keeps counting it, and the supply mode cannot be reversed.
 
 Run `scripts/verify.sh`. Publish to mainnet with `scripts/publish.sh --preview`,
 repeat with `--execute`, then seal custody with

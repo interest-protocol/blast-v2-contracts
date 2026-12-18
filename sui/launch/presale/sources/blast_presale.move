@@ -144,9 +144,9 @@ public struct PresaleInitializer<phantom SaleToken, phantom Quote> {
 /// If the raise is missed, every commitment
 /// is refunded. Anyone may migrate a funded sale until it is cancelled; once LP
 /// is still unmigrated at its deadline, anyone may cancel it so every
-/// commitment becomes refundable. A cancelled sale's tokens never reach circulation: anyone may
-/// then retire all of them with `retire_cancelled_supply`. Under participant vesting, each claim
-/// locks the participant's tokens in its own schedule instead of paying them out.
+/// commitment becomes refundable. A cancelled sale's tokens stay locked in the presale for good.
+/// Under participant vesting, each claim locks the participant's tokens in its own schedule
+/// instead of paying them out.
 public struct Presale<phantom SaleToken, phantom Quote> has key {
     id: UID,
     presale_cap_id: ID,
@@ -995,33 +995,6 @@ public fun cancel_unlaunched<SaleToken, Quote>(
     self.cancel();
 }
 
-/// Retires the complete token supply a cancelled sale still holds: burned when the supply is
-/// burn-only, or, when it is fixed and so cannot be burned, sent to `@0x0`, where nobody can ever
-/// use it. Anyone may call it once, before or after the refunds, which it never touches.
-public fun retire_cancelled_supply<SaleToken, Quote>(
-    self: &mut Presale<SaleToken, Quote>,
-    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
-    currency: &mut Currency<SaleToken>,
-    ctx: &mut TxContext,
-) {
-    package_version.assert_current(constants::version!());
-
-    assert!(self.lifecycle == Lifecycle::Cancelled, blast_presale::errors::invalid_lifecycle!());
-    let amount = self.token_supply();
-    assert!(amount > 0, blast_presale::errors::supply_already_retired!());
-
-    let mut tokens = self.sale_tokens.withdraw_all();
-    tokens.join(self.liquidity_tokens.withdraw_all());
-    tokens.join(self.recipient_tokens.withdraw_all());
-    tokens.join(self.protocol_tokens.withdraw_all());
-
-    let burned = currency.is_supply_burn_only();
-    if (burned) currency.burn_balance(tokens)
-    else payout::pay_all(tokens, @0x0, ctx);
-
-    events::cancelled_supply_retired<SaleToken, Quote>(self.id.to_inner(), amount, burned);
-}
-
 /// Delivers one participant's pro-rata tokens and overflow Quote after migration,
 /// or its full Quote after cancellation. Under participant vesting, the tokens are
 /// locked in a shared irrevocable linear schedule starting at this claim instead of
@@ -1159,8 +1132,8 @@ public fun pay_protocol_fees_with_partner<SaleToken, Quote>(
     self.fee_ledger.pay_with_partner(treasury, partner, ctx);
 }
 
-/// Destroys the creator capability after cancellation. It guards nothing by then: refunds and
-/// `retire_cancelled_supply` need no capability.
+/// Destroys the creator capability after cancellation. All minted SaleToken
+/// allocations remain permanently locked in the cancelled presale.
 public fun destroy_cap<SaleToken, Quote>(self: &Presale<SaleToken, Quote>, cap: PresaleCap) {
     self.assert_cap(&cap);
     assert!(self.lifecycle == Lifecycle::Cancelled, blast_presale::errors::invalid_lifecycle!());

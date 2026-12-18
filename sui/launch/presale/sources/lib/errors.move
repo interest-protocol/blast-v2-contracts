@@ -188,12 +188,8 @@ const EFeeSplitAlreadySet: u64 = 43;
 const EVenueCreatesNoVault: u64 = 44;
 
 #[test_only]
-/// The cancelled sale holds no tokens left to retire.
-const ESupplyAlreadyRetired: u64 = 45;
-
-#[test_only]
 /// A Quote symbol must fit the 32 bytes every venue accepts.
-const EQuoteSymbolTooLong: u64 = 46;
+const EQuoteSymbolTooLong: u64 = 45;
 
 macro public(package) fun unguarded_delay(): u64 { 0 }
 
@@ -285,6 +281,4 @@ macro public(package) fun fee_split_already_set(): u64 { 43 }
 
 macro public(package) fun venue_creates_no_vault(): u64 { 44 }
 
-macro public(package) fun supply_already_retired(): u64 { 45 }
-
-macro public(package) fun quote_symbol_too_long(): u64 { 46 }
+macro public(package) fun quote_symbol_too_long(): u64 { 45 }

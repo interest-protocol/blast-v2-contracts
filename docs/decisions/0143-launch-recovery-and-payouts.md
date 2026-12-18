@@ -83,9 +83,10 @@ mask without a history of pauses.
   and again if it is emptied, the first release's single list answers, so no migration waits for an
   operator.
 
-- Let anyone retire a cancelled presale's token supply: burned when burn-only, sent to `@0x0` when
-  fixed. Returning shares to their configured recipients would put tokens of a failed sale, which
-  has no pool, into circulation.
+- Keep a cancelled presale's token supply locked in the presale for good, where the coin's total
+  supply keeps counting it. Refunds are paid from the Quote balance, so the locked tokens harm
+  nobody, and a public call to burn them is not worth the added surface. Returning shares to their
+  configured recipients would put tokens of a failed sale, which has no pool, into circulation.
 - Hold a listed wallet to no minimum on its own route in every phase, as the raise check already
   assumes.
 - State no LP-fee terms on a sale whose venue creates no vault. `VenueAdmin` marks such a venue; its
