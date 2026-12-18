@@ -98,9 +98,11 @@ depends on.
 **The partner package.** `blast_partners` is a leaf package that depends only on
 `blast_admin`. Boosts and the launchpad are independently
 deployed peers, and the Boosts core is immutable, so no existing package can hold
-a type both read. It is published and made immutable in one transaction
+a type both read. It was to be published and made immutable in one transaction
 (`sui/launch/partners/scripts/publish_immutable.sh`): the delay is only as credible as
-the packages that enforce it. It has its own `blast_admin` domain,
+the packages that enforce it. (Superseded: the live package is compatible-upgradeable under a
+48-hour notice, so an upgrade could change the delay; see
+[the amendment](#amendment-2026-12-17-audit-findings).) It has its own `blast_admin` domain,
 `BLAST_PARTNERS`, with one role, the partner administrator. One role covers
 registering, scheduling shares and moving partners between caps: a registration
 pays only on flow that names the new deal, share changes and cap moves wait the

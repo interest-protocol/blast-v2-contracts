@@ -45,9 +45,9 @@ venues never import each other; they meet through sealed values from a shared co
 
 | Package | Responsibility | Posture |
 | --- | --- | --- |
-| `blast_admin` | ACL, delayed primitives, and one generic package version, pause-bit and 48-hour upgrade-custody implementation for every upgradeable package | immutable |
-| `blast_partners` | partner identity, share terms, and payment | immutable |
-| `blast_core` (new) | the shared money vocabulary: basis points, exact apportionment, recipients and the one payout primitive, the fee-split model, the protocol-fee ledger with the partner cut, the one treasury destination, Merkle proofs, the migration hand-off, the owner proof, and the shared product roles | immutable |
+| `blast_admin` | ACL, delayed primitives, and one generic package version, pause-bit and 48-hour upgrade-custody implementation for every upgradeable package | immutable (planned; published compatible-upgradeable, see the [2026-11-05 amendment](#amendment-2026-11-05-one-way-to-do-each-thing)) |
+| `blast_partners` | partner identity, share terms, and payment | immutable (planned; published compatible-upgradeable, see the [2026-11-05 amendment](#amendment-2026-11-05-one-way-to-do-each-thing)) |
+| `blast_core` (new) | the shared money vocabulary: basis points, exact apportionment, recipients and the one payout primitive, the fee-split model, the protocol-fee ledger with the partner cut, the one treasury destination, Merkle proofs, the migration hand-off, the owner proof, and the shared product roles | immutable (planned; published compatible-upgradeable, see the [2026-11-05 amendment](#amendment-2026-11-05-one-way-to-do-each-thing)) |
 | `blast_fun` | the bonding-curve sale; `migrate` returns the hand-off | compatible-upgradeable |
 | `blast_presale` | the escrow sale; `migrate` returns the hand-off | compatible-upgradeable |
 | `blast_vault` (new) | permanent LP custody for both products: one fee split, Blast's share, the partner hold, holder-reward rounds, auto-LP and buyback balances, owner claims | compatible-upgradeable, slow cadence |
