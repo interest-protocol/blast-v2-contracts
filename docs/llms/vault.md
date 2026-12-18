@@ -12,10 +12,12 @@ venue's calls, and call the owner, round, and payout functions on it directly.
 
 ### Objects and authority
 
-- `blast_vault_package::VaultRegistry` (shared singleton) keeps two lists of admitted witness types:
-  the venues that may create vaults, and the issuers whose sealed terms they may use (the launchpad's
-  and the presale's package witnesses), a `DelayedSet` under `blast_vault_package::IssuersKey` on the
-  registry. An admission to one list never counts for the other. A witness is admitted by its type,
+- `blast_vault_package::VaultRegistry` (shared singleton) keeps two independent lists of admitted
+  witness types: the venues that may create vaults, and the terms witnesses whose sealed terms they
+  may use (the launchpad's and the presale's package witnesses), a `DelayedSet` under
+  `blast_vault_package::TermsWitnessesKey` on the registry. Each list has its own admissions and its
+  own check, and a type admitted to both passes both. While the terms-witness list holds no admitted
+  witness, the venue list answers the terms check too (see Upgrades). A witness is admitted by its type,
   which only its own module can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
   terms from its caller.
 - `blast_vault::vault::Vault<Meme, Quote>` (shared, one per migrated sale) holds the position under
@@ -31,7 +33,8 @@ venue's calls, and call the owner, round, and payout functions on it directly.
   witness.
 
 Blast admins hold these roles: `VenueAdmin` admits and removes venues
-(`blast_vault_package::schedule_witness`) and issuers (`blast_vault_package::schedule_issuer`); `FeeAdmin` changes Blast's
+(`blast_vault_package::schedule_witness`) and terms witnesses
+(`blast_vault_package::schedule_terms_witness`); `FeeAdmin` changes Blast's
 per-vault share; `RewardsAdmin` schedules rounds and settles gas reserves; `BuybackAdmin` spends
 the burn route's Quote on buybacks; `CancelAdmin` cancels any pending change.
 
@@ -39,7 +42,7 @@ the burn route's Quote on buybacks; `CancelAdmin` cancels any pending change.
 
 1. A venue creates the vault with `blast_vault::vault::new`, unshared, from terms the sale sealed.
    It aborts unless the venue's witness is an admitted venue and the terms' sealing witness an
-   admitted issuer. Blast's
+   admitted terms witness. Blast's
    share is at most 3,000 basis points per asset because `migration::vault_terms` refuses to seal
    more.
 2. The venue attaches its position and shares the vault with
@@ -162,7 +165,7 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 - Both admission lists start at zero notice, so Blast lists its products and venues at launch while
   the package is still paused; Blast then raises both notices before unpausing. Afterwards each
   admission and notice change waits its own list's applied notice. Removal takes effect at once:
-  a removed venue creates no more vaults, and a removed issuer's sales can no longer migrate.
+  a removed venue creates no more vaults, and a removed terms witness's sales can no longer migrate.
 - Fee-split and Blast-share changes always wait 48 hours; no call changes that notice.
 - A round waits the vault's round notice, 2 hours at creation, before anyone may publish it.
 - Claims are open while the clock is before the deadline; a round closes at or after it.
@@ -176,16 +179,24 @@ holder claims, round closing and cancellations remain available. Address routes 
 Quote as an owned payout credit. Owner and holder claims retain their individual flow.
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
 nonzero admission notice on both lists and a nonzero core `blast_core::blast_treasury::Treasury` notice,
-with no pending admission or change to zero; it takes the `Treasury` beside the registry.
+with no pending admission or change to zero; it takes the `Treasury` beside the registry. A
+terms-witness list not created yet has no notice to check.
 
 ### Upgrades and immutability
 
-The registry the first release published keeps venues and issuers on one list. After the upgrade to
-version 2 a `VenueAdmin` calls `blast_vault_package::separate_issuers` once, with the launchpad's and
-the presale's package witnesses as type arguments: both move to the new issuer list at once, with the
-same applied notice. Until then the one list answers both checks, so migrations keep working, and
-every `blast_vault_package::schedule_issuer` and other issuer call aborts with `issuers_not_separated`.
-A second call aborts with `issuers_separated`.
+The registry the first release published holds only the venue list, with the launchpad's and the
+presale's package witnesses on it beside the venues, and that list answers both checks. The upgrade
+to version 2 changes nothing by itself. The terms-witness list answers the terms check as soon as it
+holds one admitted witness; a pending admission does not count. Until then, and again if every terms
+witness is removed, the venue list answers.
+
+To switch the terms-witness list on, a `VenueAdmin` schedules the launchpad's and the presale's
+package witnesses with `blast_vault_package::schedule_terms_witness` in one transaction. The first
+call creates the list with the venue list's applied notice. After that notice both are applied with
+`blast_vault_package::apply_terms_witness` in one transaction: if only one is applied, the other
+product's migrations abort with `unadmitted_package_witness` until it is applied too. The
+`VenueAdmin` then removes both products from the venue list with
+`blast_vault_package::remove_witness`. No call moves a witness from one list to the other.
 
 The vault is upgradeable through `blast_admin`'s generic administration and is to be made
 immutable after its audit. An `UpgradeAdmin<BLAST_VAULT_PACKAGE>` schedules that with

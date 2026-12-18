@@ -120,10 +120,10 @@ starts unpaused.
 Admissions ignore the pause, and every publication-owned notice starts at zero,
 so Blast configures the stack before any release:
 
-1. The vault registry keeps two lists, each at notice zero. The issuer list admits the
+1. The vault registry keeps two lists, each at notice zero. The terms-witness list admits the
    launchpad's `blast_fun::blast_fun::PackageWitness` and the presale's
-   `blast_presale::blast_presale_package::PackageWitness` (`schedule_issuer`, then
-   `apply_issuer`). The venue list admits `blast_migrators::cetus::Venue` and
+   `blast_presale::blast_presale_package::PackageWitness` (`schedule_terms_witness`, then
+   `apply_terms_witness`). The venue list admits `blast_migrators::cetus::Venue` and
    `blast_migrators::bluefin::Venue` (`schedule_witness`, then `apply_witness`). The vendor's venue is never listed
    here: it creates no vault.
 2. Each product admits its venues at notice zero: the launchpad's
@@ -131,7 +131,7 @@ so Blast configures the stack before any release:
    `creation_policy` lists them and the vendor's `Venue`. Then set fees, Quote
    types, partners, the launchpad claim signer and allocation.
 3. Apply or cancel every outstanding zero-notice proposal, then raise every
-   notice: the vault's venue and issuer notices and each product configuration notice
+   notice: the vault's venue and terms-witness notices and each product configuration notice
    (48 hours for this rollout). Raising a notice does not rewrite older
    proposals. The vault's fee-split and Blast-share notices are compiled at
    48 hours and have no setter. `blast_core`'s treasury notice and each
@@ -253,9 +253,14 @@ settings abort; makers can still cancel.
    collection meets a half-upgraded stack. If one aborts with `ENotNextVersion` (27), the old versions keep
    serving; schedule a repair for that package and activate all four afterwards. Switch the clients at once.
 7. **Settings the new code needs.** None of them blocks a migration while it waits.
-   - Right after the activation, `VenueAdmin` calls `blast_vault_package::separate_issuers` with the
-     launchpad's and the presale's `PackageWitness` types. Until then the first release's single list
-     answers for both roles.
+   - The vault's terms-witness list is switched on when Blast chooses. Until then the first release's
+     single list answers for both roles and nothing changes. To switch it on, `VenueAdmin` calls
+     `blast_vault_package::schedule_terms_witness` for the launchpad's and the presale's `PackageWitness`
+     types in one transaction, so both become ready together; the first call creates the list with the
+     venue list's applied notice. After the notice, apply both with `apply_terms_witness` in one
+     transaction: once one is applied the list answers alone, and the other product's migrations fail
+     until it is applied too. Anyone may apply a ready admission, so do not leave one ready and the
+     other not. Then `VenueAdmin` removes both from the venue list with `remove_witness`.
    - After the activation, `VenueAdmin` calls `creation_policy::set_venue_creates_vault` with `false`
      for the Aftermath vendor's `Venue`. Its sale flow then leaves out `set_fee_split` and `set_partner`.
    - The rewards backend switches to `schedule_proven_round` and its sum tree with the activation. A

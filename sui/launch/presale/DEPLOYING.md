@@ -15,7 +15,7 @@ policy before the chosen delay and release.
    generic package administration, the partner registry (see the partners
    [README](../partners/README.md)), and the core `Treasury` every Blast fee goes to. The
    vault must also be published and wrapped, so its shared `PackageVersion` and
-   `VaultRegistry` exist; it stays paused until its venues and issuers are admitted
+   `VaultRegistry` exist; it stays paused until its venues and terms witnesses are admitted
    (step 5). Run the complete `scripts/verify.sh` gate, then `scripts/publish.sh
    --preview` and `--execute`, which publish to mainnet. The sender receives the raw
    `UpgradeCap` and the owned
@@ -80,12 +80,12 @@ policy before the chosen delay and release.
    `VaultRegistry`, or its migrations abort, so admit it there first. Removing a venue from
    the registry strands every funded sale that names it until it is admitted again; reserve
    that for a venue found unsafe. The vault must also list the presale's
-   `blast_presale::blast_presale_package::PackageWitness`, the issuer of every presale's
+   `blast_presale::blast_presale_package::PackageWitness`, the terms witness of every presale's
    vault terms. To list each: with the core `blast_domain::VenueAdmin`,
    `blast_vault_package::schedule_witness<Venue>` then `apply_witness` for a venue, and
-   `schedule_issuer<Issuer>` then `apply_issuer` for a product. The vault
+   `schedule_terms_witness<Witness>` then `apply_terms_witness` for a product. The vault
    publishes fully paused with a zero admission notice, so admit the presale and launchpad
-   issuers and venues together, then raise both of the vault's notices to 48 hours and unpause it, as
+   terms witnesses and venues together, then raise both of the vault's notices to 48 hours and unpause it, as
    [migrators DEPLOYING](../migrators/DEPLOYING.md) describes. A venue admitted later waits
    that notice.
 6. Creation tooling should dev-inspect the venue's `migrate` with each new sale's own

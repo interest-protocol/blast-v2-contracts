@@ -140,7 +140,7 @@ const EOverReserve: u64 = 31;
 const EClaimsStillOpen: u64 = 32;
 
 #[test_only]
-/// Only terms sealed by an admitted issuer may create vaults.
+/// Only terms sealed by an admitted terms witness may create vaults.
 const EUnadmittedPackageWitness: u64 = 33;
 
 #[test_only]
@@ -154,14 +154,6 @@ const EUnprovenRound: u64 = 35;
 #[test_only]
 /// The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote.
 const ERoundMismatch: u64 = 36;
-
-#[test_only]
-/// The registry already keeps issuers apart from venues.
-const EIssuersSeparated: u64 = 37;
-
-#[test_only]
-/// The registry has no issuer list yet; `separate_issuers` creates it.
-const EIssuersNotSeparated: u64 = 38;
 
 macro public(package) fun invalid_witness(): u64 { 0 }
 
@@ -236,7 +228,3 @@ macro public(package) fun returned_exceeds_taken(): u64 { 34 }
 macro public(package) fun unproven_round(): u64 { 35 }
 
 macro public(package) fun round_mismatch(): u64 { 36 }
-
-macro public(package) fun issuers_separated(): u64 { 37 }
-
-macro public(package) fun issuers_not_separated(): u64 { 38 }

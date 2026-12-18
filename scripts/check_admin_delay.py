@@ -264,24 +264,35 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith('package_version.assert_current(constants::version!());'), body
-for guard in ('self.witnesses.is_guarded()', '(!self.has_issuers() || self.issuers().is_guarded())', 'treasury.is_guarded()'):
+for guard in ('self.witnesses.is_guarded()', '(!self.has_terms_witnesses() || self.terms_witnesses().is_guarded())', 'treasury.is_guarded()'):
     assert body.index(guard) < body.index('clear_pause_bits('), body
-# Venues and issuers are separate delayed lists. The one call that moves the products off the first
-# release's single list needs VenueAdmin, runs once, and takes only witnesses already admitted.
+# Venues and terms witnesses are independent delayed lists with the same roles. No call moves a
+# witness between them, and only the terms-witness list's own accessor creates it, with the venue
+# list's applied delay.
 registry_fs = functions('vault', 'blast_vault_package')
-for name, role in (('schedule_issuer', 'VenueAdmin'), ('remove_issuer', 'VenueAdmin'), ('schedule_issuer_delay', 'VenueAdmin'),
-                   ('cancel_issuer', 'CancelAdmin'), ('cancel_issuer_delay', 'CancelAdmin'), ('separate_issuers', 'VenueAdmin'),
-                   ('apply_issuer', None), ('apply_issuer_delay', None)):
+for name, role in (('schedule_terms_witness', 'VenueAdmin'), ('remove_terms_witness', 'VenueAdmin'),
+                   ('schedule_terms_witness_delay', 'VenueAdmin'), ('cancel_terms_witness', 'CancelAdmin'),
+                   ('cancel_terms_witness_delay', 'CancelAdmin'), ('apply_terms_witness', None),
+                   ('apply_terms_witness_delay', None)):
     entry, effect = registry_fs[name]
     assert effect.startswith('package_version.assert_current(constants::version!());'), name
+    require(effect, 'self.terms_witnesses_mut().')
+    assert 'self.witnesses' not in effect, name
     if role:
         require(entry, f'&AdminWitness<{role}>')
     else:
         assert 'AdminWitness' not in entry, name
-separate = registry_fs['separate_issuers'][1]
-assert separate.index('!self.has_issuers()') < separate.index('self.witnesses.contains(&issuer)') < separate.index('self.witnesses.remove(issuer)'), separate
+creators = sorted(name for name, (_, effect) in registry_fs.items() if 'dynamic_field::add(' in effect)
+assert creators == ['new_registry', 'terms_witnesses_mut'], creators
+require(registry_fs['terms_witnesses_mut'][1],
+        'delayed_set::new<_, TypeName>( TermsWitnessesKey(), &self.id, self.witnesses.delay_ms(), )')
 require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
-require(registry_fs['assert_package_witness'][1], 'if (self.has_issuers()) self.issuers().contains(')
+# The terms-witness list answers only once it holds an admitted witness; until then, and again
+# when it holds none, the venue list of the first release answers.
+require(registry_fs['assert_terms_witness'][1],
+        'let terms_witnesses_answer = self.has_terms_witnesses() && self.terms_witnesses().length() > 0;',
+        'if (terms_witnesses_answer) self.terms_witnesses().contains(&package_witness)',
+        'else self.witnesses.contains(&package_witness);')
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
 for path in (LAUNCH / 'migrators/sources').rglob('*.move'):
     assert '.make_immutable(' not in path.read_text(), path

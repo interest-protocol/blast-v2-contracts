@@ -114,14 +114,15 @@ at the price the two balances imply, locks or burns the position, and creates th
 call, so the transaction completes whole or not at all. A stranger cannot forge a vault that claims
 a launch, and an unadmitted venue cannot take a launch's liquidity.
 
-The vault keeps two delayed lists of admitted witnesses, one of venues and one of issuers (amended
-by [0143](0143-launch-recovery-and-payouts.md); the first release kept one list for both roles).
-`vault::new` requires the calling venue's witness to be on the venue list and the witness that
-sealed the vault's terms to be on the issuer list. The launchpad and presale are issuers. A venue
+The vault keeps two delayed lists of admitted witnesses, one of venues and one of terms witnesses
+(amended by [0143](0143-launch-recovery-and-payouts.md); the first release kept one list for both
+roles). `vault::new` requires the calling venue's witness to be on the venue list and the witness
+that sealed the vault's terms to be on the terms-witness list. The launchpad and presale are terms
+witnesses. A venue
 that one day seals its own terms is admitted to both lists on purpose. Because `VaultTerms` is `copy`, an admitted venue obtains
 terms only from the migration it redeems or by sealing its own, and never accepts them from its
-caller; otherwise anyone holding a sale's terms could create a second vault for it. Gating issuers
-keeps a stranger package, which could otherwise seal its own terms and migrate through an admitted
+caller; otherwise anyone holding a sale's terms could create a second vault for it. Gating terms
+witnesses keeps a stranger package, which could otherwise seal its own terms and migrate through an admitted
 venue, from creating Blast vaults with a Blast share and partner of its choosing.
 
 Each product keeps its own creator authority (the launchpad's reassignable curve-fee cap, the
@@ -140,7 +141,7 @@ when naming another object, such as an admitted cap or a pool, rather than attes
   `CancelAdmin`) are generic over the package marker in `blast_admin`, so each package's grants stay
   separate.
 - A venue needs two admissions: each product's own venue allowlist, which lets new sales name it,
-  and the vault's venue list. The vault's issuer list holds each product's package witness.
+  and the vault's venue list. The vault's terms-witness list holds each product's package witness.
   Each product checks its venue list when creating a sale and issuing preparation admission
   for a sealed-cap borrow. Removing a venue from a product's list prevents new sales but does
   not change an existing sale's selected venue.

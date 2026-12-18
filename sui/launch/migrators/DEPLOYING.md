@@ -81,29 +81,44 @@ offer it, and in the vault:
    ticket from any other venue.
 2. **Vault.** With the core `blast_domain::VenueAdmin`, schedule
    `blast_vault_package::schedule_witness<Witness>` on the `VaultRegistry` for
-   each venue witness and `blast_vault_package::schedule_issuer<Issuer>` for
-   each product's `PackageWitness` (the issuer of its sales' vault terms), and
-   apply each with `apply_witness` or `apply_issuer`; without them, migration
-   aborts in `blast_vault::vault::new`. Never admit a venue as an issuer or a
-   product as a venue. Removing a venue or a product from its list
+   each venue witness and `blast_vault_package::schedule_terms_witness<Witness>`
+   for each product's `PackageWitness` (the terms witness that seals its sales'
+   vault terms), and apply each with `apply_witness` or `apply_terms_witness`;
+   without them, migration aborts in `blast_vault::vault::new`. Never admit a
+   venue as a terms witness or a product as a venue. Removing a venue or a product from its list
    strands every sale that depends on it until it is listed again; reserve that
    for a witness found unsafe. The vault publishes fully paused with a zero
    admission notice and admissions ignore the pause, so admit every witness
    that should start admitted, then schedule and apply a 172,800,000 ms
    (48-hour) notice on each list with `schedule_witness_delay` and
-   `apply_witness_delay`, and `schedule_issuer_delay` and `apply_issuer_delay`.
+   `apply_witness_delay`, and `schedule_terms_witness_delay` and
+   `apply_terms_witness_delay`.
    Only then does `blast_vault_package::unpause` (signed in as
    `UnpauseAdmin<BLAST_VAULT_PACKAGE>`) release the vault. A venue admitted
    later waits the 48-hour notice.
 
-   **Upgrading the live registry from version 1.** It holds one list for both
-   roles. As soon as the vault upgrade is active, the `VenueAdmin` calls
-   `blast_vault_package::separate_issuers<LaunchpadIssuer, PresaleIssuer>` once,
-   with `blast_fun::blast_fun::PackageWitness` and
-   `blast_presale::blast_presale_package::PackageWitness` at their original
-   package IDs. It needs no notice. Migrations work before and after the call;
-   only the role separation waits for it. Then read back that the `witnesses`
-   field holds only the two venues and the `IssuersKey` field the two products.
+   **Upgrading the live registry from version 1.** It holds only the venue
+   list, with both products on it, and that list answers both checks. The
+   upgrade changes nothing until the terms-witness list holds an admitted
+   witness, so switch it on in this order:
+
+   1. In one transaction, the `VenueAdmin` calls
+      `blast_vault_package::schedule_terms_witness<Witness>` for
+      `blast_fun::blast_fun::PackageWitness` and for
+      `blast_presale::blast_presale_package::PackageWitness`, at their original
+      package IDs. The first call creates the list with the venue list's
+      applied notice, and both admissions become ready together.
+   2. After the notice, call `apply_terms_witness` for both in one transaction.
+      The first applied witness moves the terms check to the new list: if only
+      one product is applied, the other's migrations abort until it is. Anyone
+      may apply a ready admission, so never leave one ready while the other is
+      not scheduled.
+   3. The `VenueAdmin` calls `remove_witness` for both products, so neither can
+      act as a venue. Then read back that the `witnesses` field holds only the
+      two venues and the `TermsWitnessesKey` field the two products.
+
+   Removing every terms witness returns the terms check to the venue list. To
+   stop a product that is still on the venue list, remove it from both lists.
 
 ## 5. Record and upgrade later
 

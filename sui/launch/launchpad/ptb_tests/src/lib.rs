@@ -484,7 +484,7 @@ pub type LaunchConfigContents = (
 );
 
 /// A `blast_vault::blast_vault_package::VaultRegistry` in BCS field order: its id and the
-/// listed venue and issuer witnesses.
+/// listed venue witnesses. The terms witnesses are a dynamic field on it.
 pub type VaultRegistryContents = (ObjectID, DelayedSet<String>);
 
 /// A `blast_admin::package_version::PackageVersion<M>` in BCS field order: id, defined pause
@@ -1251,24 +1251,24 @@ impl Harness {
         let registry = b.obj(self.shared(stack.registry, true))?;
         let version = b.obj(self.shared(stack.version, false))?;
         let clock = b.obj(self.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?;
-        // A product's `PackageWitness` seals vault terms, so it joins the issuer list; every other
-        // witness is a venue.
-        let is_issuer = |witness: &sui_types::TypeTag| {
+        // A product's `PackageWitness` seals vault terms, so it joins the terms-witness list; every
+        // other witness is a venue.
+        let is_terms_witness = |witness: &sui_types::TypeTag| {
             matches!(witness, sui_types::TypeTag::Struct(tag) if tag.name.as_str() == "PackageWitness")
         };
         for witness in witnesses {
-            let list = if is_issuer(witness) { "issuer" } else { "witness" };
+            let list = if is_terms_witness(witness) { "terms_witness" } else { "witness" };
             call(&mut b, stack.package, "blast_vault_package", &format!("schedule_{list}"), vec![witness.clone()], vec![registry, adapter, version, clock]);
             call(&mut b, stack.package, "blast_vault_package", &format!("apply_{list}"), vec![witness.clone()], vec![registry, version, clock]);
         }
         let delay = b.pure(PUBLICATION_UPGRADE_DELAY_MS)?;
-        for list in ["issuer", "witness"] {
+        for list in ["terms_witness", "witness"] {
             call(&mut b, stack.package, "blast_vault_package", &format!("schedule_{list}_delay"), vec![], vec![registry, adapter, version, delay, clock]);
             call(&mut b, stack.package, "blast_vault_package", &format!("apply_{list}_delay"), vec![], vec![registry, version, clock]);
         }
         self.execute(b.finish())?.assert_success();
         let (_, listed): VaultRegistryContents = bcs::from_bytes(&self.contents(stack.registry))?;
-        ensure!(listed.members.len() == witnesses.iter().filter(|witness| !is_issuer(witness)).count(), "every venue is listed");
+        ensure!(listed.members.len() == witnesses.iter().filter(|witness| !is_terms_witness(witness)).count(), "every venue is listed");
         ensure!((listed.delay_ms, listed.admissions.len(), listed.pending_delay.is_some()) == (PUBLICATION_UPGRADE_DELAY_MS, 0, false),
             "the registry waits 48 hours with nothing pending");
 

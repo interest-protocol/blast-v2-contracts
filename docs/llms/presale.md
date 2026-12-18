@@ -174,9 +174,9 @@ Sui supplies it for PTB calls; direct Move callers forward their context.
    through the ordinary schedule/apply operations with Clock. At zero delay these can run in one
    PTB. Quote admission and partners use their ordinary setters. No publication proof authorizes
    policy changes. Each venue that creates vaults, and the presale's own
-   `blast_presale::blast_presale_package::PackageWitness` as the issuer that seals its vault terms, must
+   `blast_presale::blast_presale_package::PackageWitness` as the terms witness that seals its vault terms, must
    also be listed in the vault's `VaultRegistry` (`blast_vault_package::schedule_witness` for a venue,
-   `blast_vault_package::schedule_issuer` for the presale), or its migrations abort.
+   `blast_vault_package::schedule_terms_witness` for the presale), or its migrations abort.
 4. Apply or cancel every outstanding zero-delay proposal. Use each operation's own role to
    schedule and apply its intended value and next notice. The PackageAdmin already holds its 48-hour
    notice from wrap. Read back every operation's notice and configured value before release.

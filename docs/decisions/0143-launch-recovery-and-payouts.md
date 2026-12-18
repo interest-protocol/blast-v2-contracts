@@ -75,9 +75,13 @@ mask without a history of pauses.
   leaf. A holder-reward round commits a Merkle-sum tree, so its last leaf also proves the Meme and
   Quote it allocates, which must equal the funded budget. Rounds the first release published keep
   their own proofs until they close. A round it left scheduled must be scheduled again.
-- Keep vault venues and issuers on separate lists. One VenueAdmin call moves the two products off the
-  first release's single list, without a new notice because both already waited one. Until that call
-  the single list answers both checks, so no migration waits for an operator.
+- Keep vault venues and terms witnesses (the products whose witness seals a vault's terms) on two
+  independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
+  applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
+  type may be on both. The terms-witness list is created by its first admission call with the venue
+  list's applied notice. It answers the terms check once it holds an admitted witness; until then,
+  and again if it is emptied, the first release's single list answers, so no migration waits for an
+  operator.
 
 - Let anyone retire a cancelled presale's token supply: burned when burn-only, sent to `@0x0` when
   fixed. Returning shares to their configured recipients would put tokens of a failed sale, which

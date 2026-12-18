@@ -183,7 +183,7 @@ fun a_round_cannot_close_before_its_deadline() {
 #[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::holder_rewards)]
 fun a_round_cannot_close_into_another_vault() {
     let (mut scenario, mut f, vault, round, _) = two_leaf_round();
-    f.admit_issuer<TestVenue>();
+    f.admit_terms_witness<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let mut other = f.new_vault(terms, scenario.ctx());
     f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
@@ -390,7 +390,7 @@ fun a_reimbursement_above_the_reserve_is_rejected() {
 #[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::holder_rewards)]
 fun the_gas_reserve_cannot_settle_into_another_vault() {
     let (mut scenario, mut f, vault, mut round, _) = two_leaf_round();
-    f.admit_issuer<TestVenue>();
+    f.admit_terms_witness<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let mut other = f.new_vault(terms, scenario.ctx());
 

@@ -803,12 +803,12 @@ impl World {
             (route.quote(), *venue.get(currency).context("missing Quote currency")?)
         };
         // Both admissions name the route's one venue witness: the vault registry lists it, beside
-        // the presale's package witness as the issuer of the sale's vault terms, while the vault
+        // the presale's package witness as the terms witness of the sale's vault, while the vault
         // package is paused, and the creation policy admits it.
         let venue_type = tag(&format!("{venues}::{}::Venue", route.module()));
-        let issuer_type = tag(&format!("{presale}::blast_presale_package::PackageWitness"));
+        let terms_witness_type = tag(&format!("{presale}::blast_presale_package::PackageWitness"));
         let vault_stack = h.wrap_vault(admin, vault, &vault_publication)?;
-        h.release_vault(admin, admin_published, core, &vault_stack, stack.treasury, &[venue_type.clone(), issuer_type])?;
+        h.release_vault(admin, admin_published, core, &vault_stack, stack.treasury, &[venue_type.clone(), terms_witness_type])?;
 
         // Publication keeps an owned generic Publication; `blast_admin::package_admin::wrap` seals
         // the UpgradeCap and shares the version with every presale bit paused.
