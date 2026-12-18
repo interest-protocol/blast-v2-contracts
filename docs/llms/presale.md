@@ -183,8 +183,8 @@ Sui supplies it for PTB calls; direct Move callers forward their context.
 5. Sign in as `UnpauseAdmin<BLAST_PRESALE_PACKAGE>` and clear the intended bits (all = 7) with
    `creation_policy::reopen(creation_policy, package_version, unpause_admin, package_admin,
    fee_policy, treasury, bits, clock)`, which takes the `CreationPolicy` mutably and any bits that
-   include migration. `creation_policy::unpause` takes the same inputs without the Clock and clears
-   only creation and commitment bits. Both are immediate once every notice is guarded: the fee rates,
+   include migration, and runs only while migration is paused. `creation_policy::unpause` takes the
+   same inputs without the Clock and clears only creation and commitment bits. Both are immediate once every notice is guarded: the fee rates,
    the venue set, and the core treasury destination each need a nonzero applied notice, no
    pending proposal that would set it to zero, and no pending venue admission; otherwise it
    aborts with
@@ -693,7 +693,9 @@ bit, and migration, cancellation notices and cancellation after a notice the mig
 `blast_presale::blast_presale::cancel_unlaunched` ignores every pause. Only
 `creation_policy::reopen` clears the migrate bit, because it records the time in the
 `creation_policy::MigrationReopenedKey` field; `creation_policy::unpause` refuses that bit with
-`blast_presale::errors::EMigrationReopeningRequired`. Settlement, claims, refunds, partner payouts and owner proofs stay open.
+`blast_presale::errors::EMigrationReopeningRequired`, and `creation_policy::reopen` aborts with the
+same error unless its bits include migration and migration is paused, so reopening cannot void a
+notice while migration is open. Settlement, claims, refunds, partner payouts and owner proofs stay open.
 
 `blast_presale::blast_presale::set_protocol_fees` remains immediate before the
 sale starts, but takes the live `FeePolicy`; every rate must be at or below

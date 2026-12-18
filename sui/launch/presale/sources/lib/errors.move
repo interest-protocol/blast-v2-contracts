@@ -176,7 +176,7 @@ const EUnprovenAllowlist: u64 = 40;
 const ENoCancellationNotice: u64 = 41;
 
 #[test_only]
-/// Only the reopening call clears the migration pause, because it records the time, and it needs that bit.
+/// Only the reopening call clears the migration pause, because it records the time, and it needs that bit paused.
 const EMigrationReopeningRequired: u64 = 42;
 
 #[test_only]

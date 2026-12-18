@@ -71,8 +71,9 @@ policy before the chosen delay and release.
    treasury's notice is zero, a pending proposal would set one to zero, or a venue admission is
    pending, and the generic administration aborts while the upgrade notice is unguarded. Unpause
    is immediate. Pausing never resets a notice. `creation_policy::unpause` clears the create and
-   commit bits only; the migration bit needs `reopen`, which records the time so that a funded
-   sale past its LP deadline gets a full hour of open migration again.
+   commit bits only; the migration bit needs `reopen`, which runs only while migration is paused
+   and records the time so that a funded sale past its LP deadline gets a full hour of open
+   migration again.
 
    Each admitted venue that creates vaults must also be admitted in the vault's
    `VaultRegistry`, or its migrations abort, so admit it there first. Removing a venue from

@@ -57,7 +57,8 @@ mask without a history of pauses.
   hour of open migration counts: reopening migration records the time on the
   `CreationPolicy`, and a notice older than that no longer stands. The shared
   version keeps no history of pauses, so the presale's own reopening call is the
-  only one that clears the migration bit. `cancel_unlaunched` cannot read that
+  only one that clears the migration bit, and it runs only while that bit is
+  paused. `cancel_unlaunched` cannot read that
   record through its published signature, so it keeps only the unconditional exit.
 - Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
   for already funded rounds.

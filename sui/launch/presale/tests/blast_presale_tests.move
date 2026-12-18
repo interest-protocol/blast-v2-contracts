@@ -3819,6 +3819,35 @@ fun a_sale_can_be_cancelled_an_hour_after_the_notice_that_follows_a_reopening() 
 }
 
 #[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::EMigrationReopeningRequired,
+    location = blast_presale::creation_policy,
+)]
+/// Reopening migration that no pause closed would void a notice nothing interrupted.
+fun reopening_open_migration_cannot_void_a_standing_notice() {
+    let mut fixture = start_funded_sale();
+    let mut creation_policy = creation_policy::new_for_testing(fixture.ctx!());
+    fixture.set_time(LIQUIDITY_DEADLINE_AT_MS);
+    fixture.request_cancellation_under(&creation_policy);
+    fixture.set_time(LIQUIDITY_DEADLINE_AT_MS + 3_000_000);
+    let mut version = blast_presale::blast_presale_package::version_for_testing(fixture.ctx!());
+    let package_admin = blast_presale_package::package_admin_for_testing(fixture.ctx!());
+    pause(&mut version, constants::create_pause_bit!());
+
+    creation_policy.reopen(
+        &mut version,
+        &blast_acl::witness_for_testing<UnpauseAdmin<BLAST_PRESALE_PACKAGE>>(),
+        &package_admin,
+        &fixture.fee_policy,
+        &fixture.treasury,
+        constants::create_pause_bit!() | constants::migration_pause_bit!(),
+        &fixture.clock,
+    );
+
+    abort
+}
+
+#[test]
 fun a_second_notice_never_postpones_the_cancellation() {
     let mut fixture = start_funded_sale();
     fixture.set_time(LIQUIDITY_DEADLINE_AT_MS);

@@ -225,9 +225,10 @@ public fun unpause(
     self.release(package_version, unpause_admin, package_admin, fee_policy, treasury, bits);
 }
 
-/// Clears pause bits that include migration, under the same conditions as `unpause`, and records
-/// the time. Every cancellation notice given earlier stops standing, so a funded sale past its LP
-/// deadline again gets a full hour of open migration before `blast_presale::cancel_after_notice`.
+/// Clears pause bits that include migration, only while migration is paused and under the same
+/// conditions as `unpause`, and records the time. Every cancellation notice given earlier stops
+/// standing, so a funded sale past its LP deadline again gets a full hour of open migration before
+/// `blast_presale::cancel_after_notice`.
 public fun reopen(
     self: &mut CreationPolicy,
     package_version: &mut PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -242,6 +243,10 @@ public fun reopen(
 
     assert!(
         bits & constants::migration_pause_bit!() != 0,
+        blast_presale::errors::migration_reopening_required!(),
+    );
+    assert!(
+        package_version.is_paused(constants::migration_pause_bit!()),
         blast_presale::errors::migration_reopening_required!(),
     );
 

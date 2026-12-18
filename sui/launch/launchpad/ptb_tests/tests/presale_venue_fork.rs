@@ -96,6 +96,8 @@ const BLUEFIN_NEAR_EQUAL_LIQUIDITY: u128 = 4_611_686_019_504_160_504;
 
 /// `blast_presale::errors` registry code, raised by `blast_presale`.
 const INVALID_LIFECYCLE: u64 = 11;
+/// `blast_presale::errors` registry code, raised by `creation_policy`.
+const MIGRATION_REOPENING_REQUIRED: u64 = 42;
 /// `blast_admin::errors` codes, raised by the generic `package_version`.
 const INVALID_PAUSE_BITS: u64 = 19;
 const PAUSE_UNCHANGED: u64 = 20;
@@ -148,6 +150,7 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
     let mut invalid = 0;
     let mut unchanged = 0;
     let mut stale = 0;
+    let mut never_paused = 0;
     for version in [1, 2] {
         for flags in states {
             let mask: u8 = flags.iter().sum();
@@ -168,6 +171,10 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
                     let rejected = if version != 2 && !pausing {
                         stale += 1;
                         Some(Expected::Abort { package: w.admin, module: "package_version", code: 9 })
+                    } else if !pausing && bits & PRESALE_MIGRATION_BIT != 0 && !before.contains(&PRESALE_MIGRATION_BIT) {
+                        // Reopening is refused while migration is open, before the mask is read.
+                        never_paused += 1;
+                        Some(Expected::Abort { package: w.presale, module: "creation_policy", code: MIGRATION_REOPENING_REQUIRED })
                     } else if !(1..=7).contains(&bits) {
                         invalid += 1;
                         Some(Expected::Abort { package: w.admin, module: "package_version", code: INVALID_PAUSE_BITS })
@@ -203,7 +210,7 @@ fn presale_pause_exhaustively_checks_masks_events_rollback_and_version_precedenc
             }
         }
     }
-    assert_eq!((successes, invalid, unchanged, stale), (111, 5976, 57, 2048));
+    assert_eq!((successes, invalid, unchanged, stale, never_paused), (104, 5480, 48, 2048, 512));
     Ok(())
 }
 
@@ -255,7 +262,7 @@ fn presale_pause_roles_revocation_and_failed_sequences_preserve_state_and_events
     }
 
     // Interleaved successful commands preserve native event order and replay to the final mask.
-    let steps: [(bool, u8, u8); 6] = [(true, 1, 1), (true, 3, 3), (false, 5, 2),
+    let steps: [(bool, u8, u8); 6] = [(true, 1, 1), (true, 7, 7), (false, 5, 2),
         (true, 4, 6), (false, 2, 4), (false, 5, 0)];
     let mut b = ProgrammableTransactionBuilder::new();
     for &(pausing, bits, _) in &steps {
