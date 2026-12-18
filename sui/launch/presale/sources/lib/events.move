@@ -18,10 +18,6 @@ public(package) fun migration_reopened(reopened_at_ms: u64) {
     sui::event::emit(MigrationReopened { reopened_at_ms });
 }
 
-public(package) fun venue_vault_set<Venue>(creates_vault: bool) {
-    sui::event::emit(VenueVaultSet<Venue> { creates_vault });
-}
-
 public(package) fun quote_allowed<Quote>(allowed: bool) {
     sui::event::emit(QuoteAllowed<Quote> { allowed });
 }
@@ -264,11 +260,6 @@ public fun reopened_at_ms(event: &MigrationReopened): u64 {
 }
 
 #[test_only]
-public fun creates_vault<Venue>(event: &VenueVaultSet<Venue>): bool {
-    event.creates_vault
-}
-
-#[test_only]
 public fun cancelled_fields<SaleToken, Quote>(
     event: &PresaleCancelled<SaleToken, Quote>,
 ): (ID, u64, u64) {
@@ -345,11 +336,6 @@ public struct CancellationRequested<phantom SaleToken, phantom Quote> has copy, 
 /// Migration reopened after a pause. Cancellation notices given earlier no longer stand.
 public struct MigrationReopened has copy, drop {
     reopened_at_ms: u64,
-}
-
-/// Whether sales started afterward migrate into a vault that routes LP fees (`creates_vault`).
-public struct VenueVaultSet<phantom Venue> has copy, drop {
-    creates_vault: bool,
 }
 
 /// Presales created afterward may (`allowed`) or may not raise `Quote`.

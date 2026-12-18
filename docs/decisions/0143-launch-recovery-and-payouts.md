@@ -89,8 +89,10 @@ mask without a history of pauses.
   configured recipients would put tokens of a failed sale, which has no pool, into circulation.
 - Hold a listed wallet to no minimum on its own route in every phase, as the raise check already
   assumes.
-- State no LP-fee terms on a sale whose venue creates no vault. `VenueAdmin` marks such a venue; its
-  sales take no fee split and no partner and no Blast LP-fee rate.
+- Leave the LP-fee terms of a sale whose venue creates no vault as its creator set them. Its fee
+  split and partner never earn LP fees. The only such venue, the Aftermath vendor, was a one-time
+  integration and is not used for new sales, so a setting that marks it is not worth the added
+  surface.
 
 ## Alternatives considered
 

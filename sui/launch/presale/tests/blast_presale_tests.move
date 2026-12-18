@@ -4048,93 +4048,6 @@ fun the_open_route_of_an_allowlisted_sale_keeps_the_phase_minimum() {
     fixture.end();
 }
 
-// Venues that create no vault
-
-#[test]
-/// 0123d429: the creation event states only LP-fee terms the venue honours.
-fun a_sale_whose_venue_creates_no_vault_advertises_no_lp_fee_route() {
-    let mut ctx = tx_context::dummy();
-    let version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
-    let creation_policy = vaultless_policy(&version, &mut ctx);
-    let mut fee_policy = fee_policy::new_zero_fees_for_testing(&mut ctx);
-    fee_policy.set_fees_for_testing(
-        &version,
-        &fee_admin(),
-        bps::new(100),
-        bps::new(0),
-        bps::new(2_000),
-        bps::new(3_000),
-        &mut ctx,
-    );
-    let (treasury_cap, mut currency) = new_currency(&mut ctx);
-    let mut initializer = bare_initializer(&version, treasury_cap, &creation_policy, &fee_policy);
-    initializer.set_supply(&version, TOKEN_SUPPLY, false);
-    initializer.set_token_allocations(&version, bps::new(5_000), bps::new(5_000), vector[]);
-    initializer.set_raise(&version, RAISE_TARGET, vector[]);
-    initializer.set_windows(&version, COMMITMENT_DURATION_MS, LIQUIDITY_WINDOW_DURATION_MS);
-    initializer.set_eligibility(&version, single_wallet_eligibility());
-    let mut registry = presale::registry_for_testing(&mut ctx);
-
-    let (sale, cap) = initializer.finalize(&version, &mut registry, &mut currency, &mut ctx);
-
-    let created = event::events_by_type<PresaleCreated<BLAST_PRESALE_TESTS, QUOTE>>();
-    let (rates, _, _) = created[0].created_protocol_fields();
-    assert_eq!(rates, vector[100, 0, 0, 0]);
-    let (_, fee_split) = created[0].created_migration_fields();
-    assert_eq!(
-        fee_split,
-        fee_split::new(vector[
-            fee_split::route(fee_split::auto_lp_destination(), bps::new(10_000)),
-        ]),
-    );
-    destroy(sale);
-    destroy(cap);
-    destroy(registry);
-    destroy(currency);
-    destroy(fee_policy);
-    destroy(creation_policy);
-    destroy(version);
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::EFeeSplitAlreadySet,
-    location = blast_presale::blast_presale,
-)]
-fun a_sale_whose_venue_creates_no_vault_refuses_a_fee_split() {
-    let mut ctx = tx_context::dummy();
-    let version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
-    let creation_policy = vaultless_policy(&version, &mut ctx);
-    let fee_policy = fee_policy::new_zero_fees_for_testing(&mut ctx);
-    let (treasury_cap, _currency) = new_currency(&mut ctx);
-    let mut initializer = bare_initializer(&version, treasury_cap, &creation_policy, &fee_policy);
-
-    initializer.set_fee_split(&version, creator_fee_split());
-
-    abort
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::EVenueCreatesNoVault,
-    location = blast_presale::blast_presale,
-)]
-fun a_sale_whose_venue_creates_no_vault_refuses_a_partner() {
-    let mut ctx = tx_context::dummy();
-    let version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
-    let mut creation_policy = vaultless_policy(&version, &mut ctx);
-    let fee_policy = fee_policy::new_zero_fees_for_testing(&mut ctx);
-    let partner = new_partner(PARTNER_CUT_BPS, &mut ctx);
-    creation_policy.add_partner(&version, &fee_admin(), &partner);
-    let clock = clock::create_for_testing(&mut ctx);
-    let (treasury_cap, _currency) = new_currency(&mut ctx);
-    let mut initializer = bare_initializer(&version, treasury_cap, &creation_policy, &fee_policy);
-
-    initializer.set_partner(&version, &creation_policy, &partner, &clock);
-
-    abort
-}
-
 // === Test Helpers ===
 
 fun propose_rates_under_zero_fee_policy(token_rate: u64, meme_lp_rate: u64) {
@@ -5608,21 +5521,6 @@ fun unshared_sale(
     sale
 }
 
-/// A policy admitting the test venue, marked as creating no vault.
-fun vaultless_policy(
-    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
-    ctx: &mut TxContext,
-): CreationPolicy {
-    let mut policy = creation_policy::allowing_for_testing<QUOTE, TEST_VENUE>(ctx);
-    policy.set_venue_creates_vault<TEST_VENUE>(
-        package_version,
-        &blast_acl::witness_for_testing<VenueAdmin>(),
-        false,
-    );
-
-    policy
-}
-
 fun advance_notice(self: &mut Fixture) {
     let next = self.clock.timestamp_ms() + 3_600_000;
     self.set_time(next);
@@ -5873,7 +5771,7 @@ use blast_admin::{
 
 use blast_core::{
     blast_core_events::ProtocolFeesPaid,
-    blast_domain::{FeeAdmin, VenueAdmin},
+    blast_domain::FeeAdmin,
     blast_treasury::{Self, Treasury},
     bps,
     fee_split::{Self, FeeSplit},

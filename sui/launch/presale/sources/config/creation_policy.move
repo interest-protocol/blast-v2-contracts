@@ -25,9 +25,6 @@ public struct CreationPolicy has key {
 /// Keys the delayed lifecycle of venue admissions and their delay.
 public struct VenueKey() has copy, drop, store;
 
-/// Dynamic-field name marking the venue whose type it holds as one that creates no vault.
-public struct NoVaultKey(TypeName) has copy, drop, store;
-
 /// Dynamic-field name for the time migration last reopened after a pause.
 public struct MigrationReopenedKey() has copy, drop, store;
 
@@ -138,33 +135,6 @@ public fun remove_venue<Venue: drop>(
     package_version.assert_current(constants::version!());
 
     self.venues.remove(type_name::with_original_ids<Venue>());
-}
-
-/// Records whether `Venue`'s migrations create a Blast vault. A venue creates one unless marked
-/// otherwise. A sale started afterward on a venue that creates none takes no LP-fee split, no
-/// partner and no Blast LP-fee rate, because that venue would never pay them. Set it before the
-/// venue's admission applies.
-public fun set_venue_creates_vault<Venue: drop>(
-    self: &mut CreationPolicy,
-    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
-    _: &AdminWitness<VenueAdmin>,
-    creates_vault: bool,
-) {
-    package_version.assert_current(constants::version!());
-
-    let venue = type_name::with_original_ids<Venue>();
-    assert!(
-        self.creates_vault(venue) != creates_vault,
-        blast_presale::errors::allowance_unchanged!(),
-    );
-
-    if (creates_vault) {
-        dynamic_field::remove<_, bool>(&mut self.id, NoVaultKey(venue));
-    } else {
-        dynamic_field::add(&mut self.id, NoVaultKey(venue), true);
-    };
-
-    events::venue_vault_set<Venue>(creates_vault);
 }
 
 /// Lets new presales name `partner`, at once. Adding a partner whose removal is pending cancels
@@ -301,11 +271,6 @@ public fun venue_admission<Venue: drop>(self: &CreationPolicy): VenueAdmission {
 /// True when the venue allowlist's delay is guarded (see `unpause`).
 public(package) fun is_guarded(self: &CreationPolicy): bool {
     self.venues.is_guarded()
-}
-
-/// Whether `venue`'s migrations create a Blast vault (see `set_venue_creates_vault`).
-public(package) fun creates_vault(self: &CreationPolicy, venue: TypeName): bool {
-    !dynamic_field::exists(&self.id, NoVaultKey(venue))
 }
 
 /// When migration last reopened after a pause; zero if this version never reopened it.

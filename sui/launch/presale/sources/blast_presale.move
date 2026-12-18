@@ -110,7 +110,7 @@ public struct Commitment has copy, drop, store {
 /// consumes it, so every sale is finalized in the transaction whose `new` checked the creation
 /// policy and snapshotted Blast's rates. `finalize` validates the settings together; the supply,
 /// token allocations, raise, windows, eligibility policy, and the vault's LP-fee split must all be
-/// set. `new` sets the split itself for a venue that creates no vault.
+/// set.
 public struct PresaleInitializer<phantom SaleToken, phantom Quote> {
     treasury_cap: TreasuryCap<SaleToken>,
     venue: TypeName,
@@ -257,10 +257,6 @@ public fun recipient_share(recipient: Recipient, bps: Bps): RecipientShare {
 /// A venue in this or any other package issues tickets sealed by its own witness, which only its
 /// defining module can construct. The `CreationPolicy` must admit that venue, so Blast decides
 /// which venues may open sales; the sale's migration hand-off is then redeemable only by it.
-///
-/// A venue Blast marked as creating no vault routes no LP fee and pays no partner from one, so its
-/// sales start with no Blast LP-fee rate and their whole LP fee compounding into the locked
-/// liquidity, and they may name neither their own split nor a partner.
 public fun new<SaleToken, Quote>(
     sealed_treasury_cap: SealedTreasuryCap<SaleToken>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -283,14 +279,10 @@ public fun new<SaleToken, Quote>(
     // supply fixed or burn-only consumes the cap, so holding it proves the supply is still unknown.
     assert!(treasury_cap.total_supply() == 0, blast_presale::errors::initial_supply_not_zero!());
 
-    let creates_vault = creation_policy.creates_vault(venue);
-    let protocol_fees = if (creates_vault) fee_policy.fees() else fee_policy.fees().without_lp_fees();
-    let fee_split = if (creates_vault) option::none() else option::some(locked_liquidity_split());
-
     PresaleInitializer {
         treasury_cap,
         venue,
-        protocol_fees,
+        protocol_fees: fee_policy.fees(),
         token_supply: 0,
         burnable: false,
         token_allocation_bps: bps::new(0),
@@ -304,7 +296,7 @@ public fun new<SaleToken, Quote>(
         eligibility: option::none(),
         uncapped: option::none(),
         hard_cap: option::none(),
-        fee_split,
+        fee_split: option::none(),
         partner_id: option::none(),
     }
 }
@@ -418,8 +410,7 @@ public fun set_hard_cap<SaleToken, Quote>(
 }
 
 /// Sets how the sale's vault splits every collected LP fee after Blast's share: any of the core
-/// routes, including the sale owner, auto-LP, holder rewards, and burn. It is set once; a sale
-/// whose venue creates no vault already has its split and aborts here.
+/// routes, including the sale owner, auto-LP, holder rewards, and burn.
 public fun set_fee_split<SaleToken, Quote>(
     self: &mut PresaleInitializer<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -427,16 +418,13 @@ public fun set_fee_split<SaleToken, Quote>(
 ) {
     package_version.assert_current(constants::version!());
 
-    assert!(self.fee_split.is_none(), blast_presale::errors::fee_split_already_set!());
-
     self.fee_split = option::some(fee_split);
 }
 
 /// Names the sale's Blast partner, one the `CreationPolicy` lets new presales name; from
 /// `finalize` on it is the sale's partner for good. The partner earns its cut of Blast's raise and
 /// token fees, which migration holds until `pay_protocol_fees_with_partner` pays them, and its
-/// vault inherits the partner, which then earns its cut of Blast's LP fees (ADR 0137). A sale
-/// whose venue creates no vault cannot name one.
+/// vault inherits the partner, which then earns its cut of Blast's LP fees (ADR 0137).
 public fun set_partner<SaleToken, Quote>(
     self: &mut PresaleInitializer<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -446,10 +434,6 @@ public fun set_partner<SaleToken, Quote>(
 ) {
     package_version.assert_current(constants::version!());
 
-    assert!(
-        creation_policy.creates_vault(self.venue),
-        blast_presale::errors::venue_creates_no_vault!(),
-    );
     let partner_id = object::id(partner);
     creation_policy.assert_partner(partner_id, clock);
 
@@ -1234,17 +1218,6 @@ fun remove_notice<SaleToken, Quote>(self: &mut Presale<SaleToken, Quote>) {
 }
 
 // Presale creation
-
-/// The LP-fee split of a sale whose venue creates no vault: all of it compounds into the locked
-/// liquidity.
-fun locked_liquidity_split(): FeeSplit {
-    fee_split::new(vector[
-        fee_split::route(
-            fee_split::auto_lp_destination(),
-            bps::new(blast_core::constants::basis_points_denominator!()),
-        ),
-    ])
-}
 
 fun is_allowlisted(self: &EligibilityPolicy): bool {
     match (self) {
@@ -2107,7 +2080,7 @@ use blast_core::{
     blast_domain::FeeAdmin,
     blast_treasury::Treasury,
     bps::{Self, Bps},
-    fee_split::{Self, FeeSplit},
+    fee_split::FeeSplit,
     merkle,
     migration::{Self, Migration, VenueTicket},
     owner_proof::{Self, OwnerProof},

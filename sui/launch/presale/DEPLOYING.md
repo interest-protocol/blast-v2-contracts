@@ -72,9 +72,7 @@ policy before the chosen delay and release.
    pending, and the generic administration aborts while the upgrade notice is unguarded. Unpause
    is immediate. Pausing never resets a notice. `creation_policy::unpause` clears the create and
    commit bits only; the migration bit needs `reopen`, which records the time so that a funded
-   sale past its LP deadline gets a full hour of open migration again. Before admitting a venue
-   that creates no vault, such as the Aftermath vendor venue, mark it with
-   `creation_policy::set_venue_creates_vault<Venue>(..., false)`.
+   sale past its LP deadline gets a full hour of open migration again.
 
    Each admitted venue that creates vaults must also be admitted in the vault's
    `VaultRegistry`, or its migrations abort, so admit it there first. Removing a venue from

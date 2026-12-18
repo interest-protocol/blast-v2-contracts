@@ -121,7 +121,7 @@ signature:
 | `blast_core::blast_domain::CancelAdmin` | `fee_policy::cancel_fees`, `creation_policy::cancel_venue`, `creation_policy::cancel_venue_delay` |
 | `blast_core::blast_domain::FeeAdmin` | `fee_policy::schedule_fees`, `blast_presale::blast_presale::set_protocol_fees`, `creation_policy::add_partner`, `creation_policy::remove_partner` |
 | `blast_core::blast_domain::ListingAdmin` | `creation_policy::allow_quote`, `creation_policy::set_quote_allowed` |
-| `blast_core::blast_domain::VenueAdmin` | `creation_policy::schedule_venue`, `creation_policy::remove_venue`, `creation_policy::schedule_venue_delay`, `creation_policy::set_venue_creates_vault` |
+| `blast_core::blast_domain::VenueAdmin` | `creation_policy::schedule_venue`, `creation_policy::remove_venue`, `creation_policy::schedule_venue_delay` |
 | `blast_core::blast_domain::TreasuryAdmin` | The treasury's destination (core guide); the presale has no payee of its own. |
 
 The product roles are shared, so the same administrator governs the launchpad's and the presale's
@@ -270,9 +270,7 @@ Steps, type arguments `<Meme, Quote>` throughout:
    In order it checks the package version and the create pause bit, redeems the ticket, checks that
    the `CreationPolicy` allows Quote and then the ticket's venue, and that the sale coin differs
    from Quote, opens the seal, and checks that the treasury cap has minted nothing; snapshots
-   Blast's current rates from the `FeePolicy`; and returns the `PresaleInitializer`. For a venue
-   Blast marked as creating no vault, both LP-fee rates are zero and the fee split is already set to
-   auto-LP, because such a venue pays no LP-fee route.
+   Blast's current rates from the `FeePolicy`; and returns the `PresaleInitializer`.
 3. Required setters, each taking the initializer by mutable reference and the `PackageVersion`:
    - `blast_presale::blast_presale::set_supply(initializer, package_version, token_supply, burnable)`.
    - `blast_presale::blast_presale::set_token_allocations(initializer, package_version,
@@ -282,8 +280,7 @@ Steps, type arguments `<Meme, Quote>` throughout:
      commitment_duration_ms, liquidity_window_duration_ms)`.
    - `blast_presale::blast_presale::set_eligibility(initializer, package_version, eligibility)`.
    - `blast_presale::blast_presale::set_fee_split(initializer, package_version, fee_split)`: the
-     vault's starting LP-fee split. It is set once (`blast_presale::errors::EFeeSplitAlreadySet`);
-     skip it for a venue that creates no vault.
+     vault's starting LP-fee split.
 4. Optional setters:
    - `blast_presale::blast_presale::set_participant_vesting(initializer, package_version, vesting_terms)`:
      each buyer's tokens vest from that buyer's claim. Without it, claims pay tokens out at once.
@@ -294,10 +291,9 @@ Steps, type arguments `<Meme, Quote>` throughout:
      sale overflows for its whole window.
    - `blast_presale::blast_presale::set_partner(initializer, package_version, creation_policy,
      partner, clock)`: names a `blast_partners::blast_partners::Partner` the `CreationPolicy`
-     currently accepts. This is the only time a partner can be named. A sale whose venue creates
-     no vault cannot name one (`blast_presale::errors::EVenueCreatesNoVault`).
+     currently accepts. This is the only time a partner can be named.
 
-   Every other setter called twice keeps its last value.
+   A setter called twice keeps its last value.
 5. `blast_presale::blast_presale::finalize(initializer, package_version, registry, currency)`,
    with the shared `blast_presale::blast_presale::PresaleRegistry` mutable, first requires
    confirmed `Unregulated` currency status, then checks every setting together, mints the supply,
@@ -899,9 +895,8 @@ positional struct wrapping one u64.
   next notice. An admission becomes active only when applied into `members`, which preserves the
   applied notice. `partners` is a `blast_partners::partner_list::PartnerList` whose
   `acceptance_ends_at_ms` table maps each partner's ID to the time it stops being accepted (the
-  maximum u64 while accepted). A `creation_policy::NoVaultKey` dynamic field exists for each venue
-  type that creates no vault, and `creation_policy::MigrationReopenedKey` holds the time migration
-  last reopened.
+  maximum u64 while accepted). A `creation_policy::MigrationReopenedKey` dynamic field holds the
+  time migration last reopened.
 - The sale's `Vault` (terms, fee split, Blast's share, balances, positions): vault guide.
 - `Vesting<T>`: `balance`, `beneficiary`, `start_ms`, `cliff_ms`, `period_ms`, `periods`,
   `released`.
@@ -925,7 +920,6 @@ except `blast_presale::blast_presale::PresaleCreated`, which stays beside the sa
 | Claim | `blast_presale::events::Claimed` | `tokens`, `quote_refund`, `remaining_participants`, `vesting_id`. |
 | Cancel | `blast_presale::events::CancellationRequested` (`requested_at_ms`), `blast_presale::events::PresaleCancelled` | Start of the one-hour notice; the sale became refundable. |
 | Reopen | `blast_presale::events::MigrationReopened` | `reopened_at_ms`; earlier cancellation notices no longer stand. |
-| Venue kind | `blast_presale::events::VenueVaultSet` | Typed by the venue; `creates_vault`. |
 | Partner list | `blast_partners::partner_list::PartnerAdded`, `blast_partners::partner_list::PartnerRemoved` | `parent` is the `CreationPolicy`'s ID. |
 | Quote list | `blast_presale::events::QuoteAllowed` | Typed by the Quote; `allowed`. |
 | Vesting | `VestingCreated`, `VestingClaimed` (from `blast_fun_vesting`) | Schedule terms and releases. |
@@ -1064,11 +1058,11 @@ sale's `Migration` (`blast_core::errors::EWrongVenue` otherwise); the venue rece
 pool in the same call. `blast_presale::blast_presale::migrate` pays Blast, raise recipients, and
 token recipients exactly as for every other venue. Blast must first admit the witness with
 `creation_policy::schedule_venue`; removing it later never blocks existing sales. A venue creates a
-vault only if the vault's `VaultRegistry` admits it. Blast marks a venue that creates none with
-`creation_policy::set_venue_creates_vault` (`VenueAdmin`), before admitting it: its sales then state
-no Blast LP-fee rate and take no fee split and no partner, and have no holder-reward rounds and no
-owner claims. Every other sale rule (eligibility, claims,
-refunds, LP deadline, the seed-price check) applies unchanged.
+vault only if the vault's `VaultRegistry` admits it; a vendor sale without a vault has no Blast LP
+fees, no holder-reward rounds, and no owner claims. Its fee split and Blast's LP-fee rates are
+still set and stated as for any sale, and it may name a partner, but none of them ever earns an LP
+fee. Every other sale rule (eligibility, claims, refunds, LP deadline, the seed-price check)
+applies unchanged.
 
 #### `blast_aftermath_dao_presale`
 
@@ -1106,9 +1100,9 @@ holds the sale token's sealed `TreasuryCap`), one PTB:
    and fees are the module's constants, so it records no tier.
 3. `blast_presale::blast_presale::new` with the sealed `TreasuryCap` and the ticket, as for any
    sale. The `CreationPolicy` must admit the vendor's `Venue`.
-4. The `blast_presale::blast_presale` setters as for any sale, except
-   `blast_presale::blast_presale::set_fee_split` and `blast_presale::blast_presale::set_partner`,
-   which abort because no vault exists to pay them.
+4. The `blast_presale::blast_presale` setters as for any sale, including the optional
+   `blast_presale::blast_presale::set_partner`. The sale's LP-fee split never applies, because no
+   vault exists.
 5. `blast_presale::blast_presale::finalize`, the optional
    `blast_presale::blast_presale::set_protocol_fees(...)` (which needs Blast's presale `FeeAdmin`
    signed in within the same transaction), `blast_presale::blast_presale::prove_allowlist` for an

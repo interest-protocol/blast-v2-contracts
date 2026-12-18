@@ -261,8 +261,6 @@ settings abort; makers can still cancel.
      transaction: once one is applied the list answers alone, and the other product's migrations fail
      until it is applied too. Anyone may apply a ready admission, so do not leave one ready and the
      other not. Then `VenueAdmin` removes both from the venue list with `remove_witness`.
-   - After the activation, `VenueAdmin` calls `creation_policy::set_venue_creates_vault` with `false`
-     for the Aftermath vendor's `Venue`. Its sale flow then leaves out `set_fee_split` and `set_partner`.
    - The rewards backend switches to `schedule_proven_round` and its sum tree with the activation. A
      round scheduled but not published before it must be scheduled again; published rounds keep paying.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
