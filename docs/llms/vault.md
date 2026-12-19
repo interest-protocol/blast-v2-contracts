@@ -198,11 +198,14 @@ call creates the list with the venue list's applied notice. After that notice bo
 product's migrations abort with `unadmitted_package_witness` until it is applied too. Anyone may
 apply a ready admission, so someone else may apply one of the two first: the transaction that
 applies both then aborts, because nothing is pending for that one, and the remaining one must be
-applied alone, at once. The `VenueAdmin` then removes both products from the venue list with
-`blast_vault_package::remove_witness`. Until that removal,
+applied alone, at once. If one admission is cancelled, the other is cancelled or removed with
+`blast_vault_package::remove_terms_witness` before it is ready (removal also discards a pending
+admission), and both are scheduled again together. The `VenueAdmin` then removes both products
+from the venue list with `blast_vault_package::remove_witness`. Until that removal,
 `blast_vault_package::remove_terms_witness` for every admitted terms witness returns the terms check
-to the venue list at once; afterwards the venue list no longer holds the products, so simulate a
-migration of each product before removing them. No call moves a witness from one list to the other.
+to the venue list at once, re-admitting every product still on the venue list, so it is no
+emergency stop for one product; afterwards the venue list no longer holds the products, so simulate
+a migration of each product before removing them. No call moves a witness from one list to the other.
 
 After the terms-witness list is created its notice is independent of the venue list's: raising one
 with `blast_vault_package::schedule_witness_delay` does not raise the other, which

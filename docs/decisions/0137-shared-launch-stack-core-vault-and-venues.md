@@ -129,7 +129,7 @@ Each product keeps its own creator authority (the launchpad's reassignable curve
 presale's transferable cap). A product proves ownership to the vault with a non-droppable owner proof
 sealed by its witness, so the vault imports neither product. Terms, owner proofs, and protocol-fee
 ledgers borrow the originating object's `&UID` when issued and store its ID. The UID establishes
-access to that object's identity; the private package witness identifies the issuer, and the
+access to that object's identity; the private package witness identifies the terms witness, and the
 product still checks creator authority before issuing an owner proof. A bare ID remains suitable
 when naming another object, such as an admitted cap or a pool, rather than attesting an origin.
 
@@ -149,12 +149,12 @@ when naming another object, such as an admitted cap or a pool, rather than attes
   registry for both the venue and the issuing product. The vault therefore lists the products
   and a venue before any product admits it. Removing either from the vault registry strands
   migrations that need it until it is listed again; Blast reserves that removal for a venue or
-  issuer found unsafe. Product migration pause remains a separate control over existing sales.
+  terms witness found unsafe. Product migration pause remains a separate control over existing sales.
 - Launches, presales and vaults have derived object IDs, so a client computes each from the coin
   type or the sale without an indexer: a launch from an id-only `LaunchRegistry` and
   `LaunchKey<Meme>`, a presale from `PresaleRegistry` and `PresaleKey<SaleToken>`, and a vault from
-  the `VaultRegistry` and `VaultKey { issuer, origin }`. Keying the vault by the sealing witness as
-  well as the sale keeps each issuer in its own namespace, so no venue can claim another issuer's
+  the `VaultRegistry` and `VaultKey { package_witness, origin }`. Keying the vault by the sealing witness as
+  well as the sale keeps each terms witness in its own namespace, so no venue can claim another terms witness's
   sale's vault address first. A second claim of a key aborts, which makes one launch or presale per
   coin and one vault per sale structural; a presale that is cancelled keeps its coin's key, so that
   coin can never be presold again. Holder-reward rounds keep ordinary IDs; their claimants
@@ -296,7 +296,7 @@ presale's venue copies, its venue configuration and its pool-price math are dele
 and the seedable-price bounds both CLMMs share live once in `blast_core::migration`, the one package both the presale and the venues import. Aftermath
 leaves the migrators and the presale (owner, 2026-11-04). The Aftermath DAO vendor
 (`blast_aftermath_dao_presale`) is a plain venue over `blast_core` instead of a wrapper around the presale's version-gated calls: its `AdminCap` prepares a
-sale token, binding the reservation to the issuer it names (the presale's package witness), and
+sale token, binding the reservation to the terms witness it names (the presale's package witness), and
 returns the `VenueTicket` the presale redeems; its `migrate` takes the `Migration` from the PTB,
 seeds the pool and pays the DAO fee to the partner's compiled treasury. It creates no vault, so only
 the presale's creation policy admits it, never the vault registry. Because it imports no product, a
@@ -307,8 +307,8 @@ next PTB command passes it to the stored venue's `migrate`. Products and venues 
 other, so a product upgrade forces no venue relink, and one venue serves both products.
 
 **Standalone vaults are cut**, where a venue would have sealed its own vault terms. No caller existed, and sealing its own terms was the only reason
-a venue would be an issuer. The vault registry therefore lists the two product package witnesses as
-issuers and the venue witnesses as venues; a venue obtains terms only from the `Migration` it
+a venue would be a terms witness. The vault registry therefore lists the two product package witnesses as
+terms witnesses and the venue witnesses as venues; a venue obtains terms only from the `Migration` it
 redeems. Adding standalone vaults later is a migrators upgrade plus a registry entry.
 
 **One package witness per package.** Each package declares one `PackageWitness`, pinned by its

@@ -274,10 +274,14 @@ on.
      until it is applied too. Anyone may apply a ready admission, so do not leave one ready and the
      other not. Even when both are ready, someone else may apply one first: the transaction that
      applies both then aborts, because nothing is pending for that one, and the other product's
-     migrations abort until it is applied. Apply the remaining one alone, at once.
+     migrations abort until it is applied. Apply the remaining one alone, at once. If one admission
+     is cancelled, cancel the other or `remove_terms_witness` it before it is ready (removal also
+     discards a pending admission), then schedule both again together.
      Before removing anything, dry-run a migration of each product. While both products are still on
      the venue list, `remove_terms_witness` for every admitted terms witness returns the terms check
-     to the venue list at once; that way back is gone after `remove_witness`. Then `VenueAdmin`
+     to the venue list at once; that way back is gone after `remove_witness`. It is no emergency
+     stop: it re-admits every product still on the venue list, so to stop one product in that window
+     call `remove_witness` for it first. Then `VenueAdmin`
      removes both from the venue list with `remove_witness`.
      After the list is created the two notices are independent: raising the venue list's notice later
      does not raise the terms-witness notice, so raise both (`schedule_terms_witness_delay`). A
