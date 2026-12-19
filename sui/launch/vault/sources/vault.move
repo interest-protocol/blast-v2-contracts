@@ -142,7 +142,7 @@ public fun new<Meme, Quote, Venue>(
 ): Vault<Meme, Quote> {
     package_version.assert_current(constants::version!());
     registry.assert_venue<Venue>();
-    registry.assert_package_witness(terms.package_witness());
+    registry.assert_terms_witness(terms.package_witness());
     let (meme_bps, quote_bps) = terms.protocol_bps();
     let protocol_bps = ProtocolBps { meme_bps, quote_bps };
 
@@ -986,7 +986,7 @@ fun burn<Meme>(currency: &mut Currency<Meme>, meme: Balance<Meme>, ctx: &mut TxC
 // === Test-Only Functions ===
 
 #[test_only]
-/// The key a vault's ID derives from, for the terms sealed by `issuer` for the sale `origin`.
+/// The key a vault's ID derives from, for terms sealed by `package_witness` for the sale `origin`.
 public fun vault_key_for_testing(package_witness: TypeName, origin: ID): VaultKey {
     VaultKey { package_witness, origin }
 }

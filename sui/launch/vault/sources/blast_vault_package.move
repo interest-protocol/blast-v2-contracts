@@ -5,17 +5,20 @@
 #[allow(lint(abort_without_constant))]
 /// The vault package's publication, its witness admission, and its unpause.
 ///
-/// Two lists of admitted witness types decide who may create a vault: the venue whose witness
-/// calls `vault::new` must be on the venue list, and the issuer whose witness sealed the vault's
-/// terms on the issuer list. Each witness is the one its module alone can construct. The launchpad
-/// and presale witnesses are issuers and the venue modules' witnesses are venues; an admission to
-/// one list never counts for the other. Gating venues binds every position key to venue code Blast
-/// reviewed; gating issuers keeps a stranger's terms, with a Blast share and partner of its
-/// choosing, out of Blast vaults.
+/// Two independent lists of admitted witness types decide who may create a vault. A venue, whose
+/// witness calls `vault::new`, must be on the venue list. A terms witness, the product witness that
+/// sealed the vault's terms, must be on the terms-witness list. Each witness is the one its module
+/// alone can construct. The launchpad and presale witnesses are terms witnesses and the venue
+/// modules' witnesses are venues. Each list has its own admissions and its own check; a type
+/// admitted to both passes both. Gating venues binds every position key to venue code Blast
+/// reviewed; gating terms witnesses keeps a stranger's terms, with a Blast share and partner of
+/// its choosing, out of Blast vaults.
 ///
-/// The registry of the first release holds one list for both roles. `separate_issuers` moves its
-/// issuers to the issuer list once; until then that one list answers both checks, so migrations
-/// keep completing between the upgrade and the call.
+/// The registry of the first release holds only the venue list, with the products on it, and that
+/// list answers both checks. It keeps answering the terms check until the terms-witness list holds
+/// an admitted witness, so migrations keep completing after the upgrade and while the first
+/// admissions wait. The first admission call creates the terms-witness list with the venue list's
+/// applied delay. Removing every terms witness returns the terms check to the venue list.
 ///
 /// An admitted venue obtains `VaultTerms` only from `migration::redeem`; it never accepts
 /// `VaultTerms` from its caller. Terms
@@ -24,13 +27,15 @@
 ///
 /// For each list, a `VenueAdmin` schedules an admission, anyone applies it once its delay has
 /// passed, a `CancelAdmin` cancels it, and a `VenueAdmin` removes a witness at once. Removing a venue
-/// stops it creating vaults; removing an issuer stops every vault for its sales, so a migration
-/// sealed by it can no longer complete. Existing vaults keep working either way.
+/// stops it creating vaults; removing a terms witness stops every vault for its sales, so a
+/// migration sealed by it can no longer complete, unless it was the last terms witness and its
+/// product is still on the venue list. Existing vaults keep working either way.
 ///
 /// Both admission delays start at zero and admissions ignore the pause, so Blast lists the
 /// launchpad, presale, and venue witnesses and raises the delays while publication keeps the
-/// package paused; `unpause` refuses until both delays are guarded. The product and venue packages
-/// must therefore be published before the vault is unpaused.
+/// package paused; `unpause` refuses until both delays are guarded. A terms-witness list not yet
+/// created has no delay to guard. The product and venue packages must therefore be published
+/// before the vault is unpaused.
 module blast_vault::blast_vault_package;
 
 // === Public Types ===
@@ -45,14 +50,14 @@ public struct PackageWitness() has drop;
 /// Keys the admitted venues' delayed lifecycle.
 public struct WitnessesKey() has copy, drop, store;
 
-/// Keys the admitted issuers' delayed lifecycle, and the registry field that holds them.
-public struct IssuersKey() has copy, drop, store;
+/// Keys the admitted terms witnesses' delayed lifecycle, and the registry field that holds them.
+public struct TermsWitnessesKey() has copy, drop, store;
 
-/// Shared singleton holding the venue and issuer witness types that may create vaults. The issuers
-/// are a `DelayedSet` under `IssuersKey` on its UID.
+/// Shared singleton holding the venue and terms witness types that may create vaults. The terms
+/// witnesses are a `DelayedSet` under `TermsWitnessesKey` on its UID.
 public struct VaultRegistry has key {
     id: UID,
-    /// The admitted venues, and the issuers too until `separate_issuers` moves them.
+    /// The admitted venues. They also answer the terms check while no terms witness is admitted.
     witnesses: DelayedSet<WitnessesKey, TypeName>,
 }
 
@@ -66,11 +71,11 @@ fun init(otw: BLAST_VAULT_PACKAGE, ctx: &mut TxContext) {
 
 // === Public Functions ===
 
-/// Moves the two products' witnesses from the one list of the first release to a new issuer list
-/// with the same applied admission delay, so no remaining venue can seal a vault's terms and no
-/// product can act as a venue. Both must already be admitted, which is why they wait no new notice.
-/// It runs once; a registry published with both lists never needs it.
-public fun separate_issuers<LaunchpadIssuer: drop, PresaleIssuer: drop>(
+/// Schedules the admission of `Witness`, whose package seals vault terms, to the terms-witness
+/// list after that list's applied delay. Framework and primitive types are rejected because anyone
+/// can construct them. On a registry of the first release, apply every product's admission in one
+/// transaction: the first applied one moves the terms check to this list.
+public fun schedule_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
@@ -78,82 +83,48 @@ public fun separate_issuers<LaunchpadIssuer: drop, PresaleIssuer: drop>(
 ) {
     package_version.assert_current(constants::version!());
 
-    assert!(!self.has_issuers(), blast_vault::errors::issuers_separated!());
-    let issuers = vector[
-        type_name::with_original_ids<LaunchpadIssuer>(),
-        type_name::with_original_ids<PresaleIssuer>(),
-    ];
+    let witness = reviewed_witness<Witness>();
 
-    let mut issuer_set = delayed_set::new(IssuersKey(), &self.id, 0);
-    issuers.do!(|issuer| {
-        assert!(
-            self.witnesses.contains(&issuer),
-            blast_vault::errors::unadmitted_package_witness!(),
-        );
-        self.witnesses.remove(issuer);
-        issuer_set.schedule_add(issuer, clock);
-        issuer_set.apply_add(issuer, clock);
-    });
-    let delay_ms = self.witnesses.delay_ms();
-    if (delay_ms > 0) {
-        issuer_set.schedule_delay(delay_ms, clock);
-        issuer_set.apply_delay(clock);
-    };
-
-    dynamic_field::add(&mut self.id, IssuersKey(), issuer_set);
+    self.terms_witnesses_mut().schedule_add(witness, clock);
 }
 
-/// Schedules the admission of `Issuer`, whose package seals vault terms, after the issuer list's
-/// applied delay. Framework and primitive types are rejected because anyone can construct them.
-public fun schedule_issuer<Issuer: drop>(
-    self: &mut VaultRegistry,
-    _: &AdminWitness<VenueAdmin>,
-    package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
-    clock: &Clock,
-) {
-    package_version.assert_current(constants::version!());
-
-    let issuer = reviewed_witness<Issuer>();
-
-    self.issuers_mut().schedule_add(issuer, clock);
-}
-
-/// Applies `Issuer`'s ready admission; anyone may call it.
-public fun apply_issuer<Issuer: drop>(
+/// Applies `Witness`'s ready terms-witness admission; anyone may call it.
+public fun apply_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.issuers_mut().apply_add(type_name::with_original_ids<Issuer>(), clock);
+    self.terms_witnesses_mut().apply_add(type_name::with_original_ids<Witness>(), clock);
 }
 
-/// Cancels `Issuer`'s pending admission, even a ready one.
-public fun cancel_issuer<Issuer: drop>(
+/// Cancels `Witness`'s pending terms-witness admission, even a ready one.
+public fun cancel_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<CancelAdmin>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.issuers_mut().cancel_add(type_name::with_original_ids<Issuer>());
+    self.terms_witnesses_mut().cancel_add(type_name::with_original_ids<Witness>());
 }
 
-/// Removes an admitted issuer at once: migrations of its sales stop until it is admitted again, and
-/// existing vaults keep working.
-public fun remove_issuer<Issuer: drop>(
+/// Removes an admitted terms witness at once: migrations of its sales stop until it is admitted
+/// again, and existing vaults keep working. Removing the last one returns the terms check to the
+/// venue list, so a product still listed there keeps sealing terms until `remove_witness` too.
+public fun remove_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.issuers_mut().remove(type_name::with_original_ids<Issuer>());
+    self.terms_witnesses_mut().remove(type_name::with_original_ids<Witness>());
 }
 
-/// Schedules a new issuer admission delay after the applied one.
-public fun schedule_issuer_delay(
+/// Schedules a new terms-witness admission delay after the applied one.
+public fun schedule_terms_witness_delay(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
@@ -162,29 +133,29 @@ public fun schedule_issuer_delay(
 ) {
     package_version.assert_current(constants::version!());
 
-    self.issuers_mut().schedule_delay(delay_ms, clock);
+    self.terms_witnesses_mut().schedule_delay(delay_ms, clock);
 }
 
-/// Applies a ready issuer admission-delay change; anyone may call it.
-public fun apply_issuer_delay(
+/// Applies a ready terms-witness admission-delay change; anyone may call it.
+public fun apply_terms_witness_delay(
     self: &mut VaultRegistry,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.issuers_mut().apply_delay(clock);
+    self.terms_witnesses_mut().apply_delay(clock);
 }
 
-/// Cancels the pending issuer admission-delay change, even a ready one.
-public fun cancel_issuer_delay(
+/// Cancels the pending terms-witness admission-delay change, even a ready one.
+public fun cancel_terms_witness_delay(
     self: &mut VaultRegistry,
     _: &AdminWitness<CancelAdmin>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
 ) {
     package_version.assert_current(constants::version!());
 
-    self.issuers_mut().cancel_delay();
+    self.terms_witnesses_mut().cancel_delay();
 }
 
 /// Schedules the admission of `Witness`, a venue, after the applied delay. Framework and primitive
@@ -271,9 +242,10 @@ public fun cancel_witness_delay(
 }
 
 /// Clears pause bits once both admission delays and the core treasury's delay are guarded:
-/// nonzero, with no pending change that would set one to zero and no pending admission. It runs
-/// only on the live version; the generic administration then checks the upgrade delay and the
-/// pinned witness.
+/// nonzero, with no pending change that would set one to zero and no pending admission. A
+/// terms-witness list not yet created has nothing to guard: its first admission call creates it
+/// with the venue list's applied delay. It runs only on the live version; the generic
+/// administration then checks the upgrade delay and the pinned witness.
 public fun unpause(
     self: &VaultRegistry,
     unpause_admin: &AdminWitness<UnpauseAdmin<BLAST_VAULT_PACKAGE>>,
@@ -286,7 +258,7 @@ public fun unpause(
 
     assert!(
         self.witnesses.is_guarded()
-            && (!self.has_issuers() || self.issuers().is_guarded())
+            && (!self.has_terms_witnesses() || self.terms_witnesses().is_guarded())
             && treasury.is_guarded(),
         blast_vault::errors::unguarded_delay!(),
     );
@@ -333,10 +305,15 @@ public(package) fun assert_venue<Venue>(self: &VaultRegistry) {
     );
 }
 
-/// Aborts unless `package_witness`, a terms' sealing witness in its original-ID form, is an
-/// admitted issuer. A registry whose issuers are not separated yet answers from its one list.
-public(package) fun assert_package_witness(self: &VaultRegistry, package_witness: TypeName) {
-    let is_admitted = if (self.has_issuers()) self.issuers().contains(&package_witness)
+/// Aborts unless `package_witness`, a terms' sealing witness in its original-ID form, may seal
+/// vault terms. The terms-witness list answers as soon as it holds at least one admitted witness;
+/// a pending admission does not count. While that list does not exist or holds no admitted
+/// witness, the venue list answers, as in the first release, so migrations keep completing until
+/// the first terms witnesses are applied. Removing every terms witness therefore returns the
+/// answer to the venue list.
+public(package) fun assert_terms_witness(self: &VaultRegistry, package_witness: TypeName) {
+    let terms_witnesses_answer = self.has_terms_witnesses() && self.terms_witnesses().length() > 0;
+    let is_admitted = if (terms_witnesses_answer) self.terms_witnesses().contains(&package_witness)
     else self.witnesses.contains(&package_witness);
 
     assert!(is_admitted, blast_vault::errors::unadmitted_package_witness!());
@@ -360,30 +337,39 @@ fun reviewed_witness<Witness>(): TypeName {
     witness
 }
 
-/// Whether the registry keeps issuers on their own list.
-fun has_issuers(self: &VaultRegistry): bool {
-    dynamic_field::exists(&self.id, IssuersKey())
+/// Whether the terms-witness list has been created.
+fun has_terms_witnesses(self: &VaultRegistry): bool {
+    dynamic_field::exists(&self.id, TermsWitnessesKey())
 }
 
-fun issuers(self: &VaultRegistry): &DelayedSet<IssuersKey, TypeName> {
-    dynamic_field::borrow(&self.id, IssuersKey())
+fun terms_witnesses(self: &VaultRegistry): &DelayedSet<TermsWitnessesKey, TypeName> {
+    dynamic_field::borrow(&self.id, TermsWitnessesKey())
 }
 
-fun issuers_mut(self: &mut VaultRegistry): &mut DelayedSet<IssuersKey, TypeName> {
-    assert!(self.has_issuers(), blast_vault::errors::issuers_not_separated!());
+/// The terms-witness list, created on first use with the venue list's applied admission delay, so
+/// its first admission waits as long as a venue's would that day.
+fun terms_witnesses_mut(self: &mut VaultRegistry): &mut DelayedSet<TermsWitnessesKey, TypeName> {
+    if (!self.has_terms_witnesses()) {
+        let terms_witnesses = delayed_set::new<_, TypeName>(
+            TermsWitnessesKey(),
+            &self.id,
+            self.witnesses.delay_ms(),
+        );
+        dynamic_field::add(&mut self.id, TermsWitnessesKey(), terms_witnesses);
+    };
 
-    dynamic_field::borrow_mut(&mut self.id, IssuersKey())
+    dynamic_field::borrow_mut(&mut self.id, TermsWitnessesKey())
 }
 
-/// A registry with an empty issuer list beside its empty venue list.
+/// A registry with an empty terms-witness list beside its empty venue list.
 fun new_registry(ctx: &mut TxContext): VaultRegistry {
     let mut registry = new_single_list_registry(ctx);
-    let issuers = delayed_set::new<_, TypeName>(
-        IssuersKey(),
+    let terms_witnesses = delayed_set::new<_, TypeName>(
+        TermsWitnessesKey(),
         &registry.id,
         constants::witness_admission_delay_ms!(),
     );
-    dynamic_field::add(&mut registry.id, IssuersKey(), issuers);
+    dynamic_field::add(&mut registry.id, TermsWitnessesKey(), terms_witnesses);
 
     registry
 }
@@ -411,8 +397,8 @@ public fun registry_for_testing<Venue, PackageWitness>(ctx: &mut TxContext): Vau
     registry.witnesses.schedule_add(venue, &clock);
     registry.witnesses.apply_add(venue, &clock);
     let package_witness = type_name::with_original_ids<PackageWitness>();
-    registry.issuers_mut().schedule_add(package_witness, &clock);
-    registry.issuers_mut().apply_add(package_witness, &clock);
+    registry.terms_witnesses_mut().schedule_add(package_witness, &clock);
+    registry.terms_witnesses_mut().apply_add(package_witness, &clock);
     clock.destroy_for_testing();
 
     registry

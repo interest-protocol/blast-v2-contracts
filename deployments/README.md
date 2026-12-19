@@ -120,10 +120,10 @@ starts unpaused.
 Admissions ignore the pause, and every publication-owned notice starts at zero,
 so Blast configures the stack before any release:
 
-1. The vault registry keeps two lists, each at notice zero. The issuer list admits the
+1. The vault registry keeps two lists, each at notice zero. The terms-witness list admits the
    launchpad's `blast_fun::blast_fun::PackageWitness` and the presale's
-   `blast_presale::blast_presale_package::PackageWitness` (`schedule_issuer`, then
-   `apply_issuer`). The venue list admits `blast_migrators::cetus::Venue` and
+   `blast_presale::blast_presale_package::PackageWitness` (`schedule_terms_witness`, then
+   `apply_terms_witness`). The venue list admits `blast_migrators::cetus::Venue` and
    `blast_migrators::bluefin::Venue` (`schedule_witness`, then `apply_witness`). The vendor's venue is never listed
    here: it creates no vault.
 2. Each product admits its venues at notice zero: the launchpad's
@@ -131,7 +131,7 @@ so Blast configures the stack before any release:
    `creation_policy` lists them and the vendor's `Venue`. Then set fees, Quote
    types, partners, the launchpad claim signer and allocation.
 3. Apply or cancel every outstanding zero-notice proposal, then raise every
-   notice: the vault's venue and issuer notices and each product configuration notice
+   notice: the vault's venue and terms-witness notices and each product configuration notice
    (48 hours for this rollout). Raising a notice does not rewrite older
    proposals. The vault's fee-split and Blast-share notices are compiled at
    48 hours and have no setter. `blast_core`'s treasury notice and each
@@ -214,6 +214,18 @@ notice and no veto. Its shared `Policy` holds its own generation instead of a `P
 release that changes its compiled generation needs its own transition call, or creation, fills and
 settings abort; makers can still cancel.
 
+The managed orders package (`sui/utilities/orders`, ADR 0146,
+[published on 2026-12-17](sui/mainnet/2026-12-17-orders.json)) links admin and core, and partners and
+vesting through core. Its version 1 keeps working through every step, because it keeps calling version 1
+of admin and core, which have no version gate, and nothing in this stack depends on it. Its source
+compiles version 2 and adds `blast_orders::blast_orders::activate_upgrade`, which its next upgrade needs
+to move its version through the new admin. Upgrade it at any time after step 3, so it binds the new
+admin and core. Root first grants `UpgradeAdmin<BLAST_ORDERS>` and `CancelAdmin<BLAST_ORDERS>`, as in
+step 0. Run the release version check, schedule the digest on its own PackageAdmin, wait its 48-hour
+notice and commit with `commit_upgrade`. Then call `activate_upgrade` in the new package, apart from
+step 6, and point the keeper and clients at the new ID: gated calls through the old one abort from then
+on.
+
 ### Steps
 
 0. **Grant the missing roles.** Root grants `blast_admin::package_admin::UpgradeAdmin<OTW>` for each
@@ -253,18 +265,37 @@ settings abort; makers can still cancel.
    collection meets a half-upgraded stack. If one aborts with `ENotNextVersion` (27), the old versions keep
    serving; schedule a repair for that package and activate all four afterwards. Switch the clients at once.
 7. **Settings the new code needs.** None of them blocks a migration while it waits.
-   - Right after the activation, `VenueAdmin` calls `blast_vault_package::separate_issuers` with the
-     launchpad's and the presale's `PackageWitness` types. Until then the first release's single list
-     answers for both roles.
-   - After the activation, `VenueAdmin` calls `creation_policy::set_venue_creates_vault` with `false`
-     for the Aftermath vendor's `Venue`. Its sale flow then leaves out `set_fee_split` and `set_partner`.
+   - The vault's terms-witness list is switched on when Blast chooses. Until then the first release's
+     single list answers for both roles and nothing changes. To switch it on, `VenueAdmin` calls
+     `blast_vault_package::schedule_terms_witness` for the launchpad's and the presale's `PackageWitness`
+     types in one transaction, so both become ready together; the first call creates the list with the
+     venue list's applied notice. After the notice, apply both with `apply_terms_witness` in one
+     transaction: once one is applied the list answers alone, and the other product's migrations fail
+     until it is applied too. Anyone may apply a ready admission, so do not leave one ready and the
+     other not. Even when both are ready, someone else may apply one first: the transaction that
+     applies both then aborts, because nothing is pending for that one, and the other product's
+     migrations abort until it is applied. Apply the remaining one alone, at once. If one admission
+     is cancelled, cancel the other or `remove_terms_witness` it before it is ready (removal also
+     discards a pending admission), then schedule both again together.
+     Before removing anything, dry-run a migration of each product. While both products are still on
+     the venue list, `remove_terms_witness` for every admitted terms witness returns the terms check
+     to the venue list at once; that way back is gone after `remove_witness`. It is no emergency
+     stop: it re-admits every product still on the venue list, so to stop one product in that window
+     call `remove_witness` for it first. Then `VenueAdmin`
+     removes both from the venue list with `remove_witness`.
+     After the list is created the two notices are independent: raising the venue list's notice later
+     does not raise the terms-witness notice, so raise both (`schedule_terms_witness_delay`). A
+     paused vault cannot be unpaused while a terms-witness admission is pending; apply or cancel it
+     first.
    - The rewards backend switches to `schedule_proven_round` and its sum tree with the activation. A
      round scheduled but not published before it must be scheduled again; published rounds keep paying.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
      launchpad Quote with `allow_quote`. Check once that every Quote admitted earlier has a symbol of at
      most 32 bytes.
-   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting, and
-     `blast_presale::retire_cancelled_supply` on cancelled presales.
+   - Operators clear the presale's migration bit with `creation_policy::reopen`, which runs only while
+     that bit is paused; `creation_policy::unpause` aborts with `EMigrationReopeningRequired` (42) when
+     its mask has it. A creator-cap reassignment is applied by its recipient.
+   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting.
 
 Taken one after the other, the release waits five notices, ten days, with the live stack serving
 throughout. Fixing the vault's ID in advance, as below, lets steps 4 and 5 share a notice.
@@ -314,7 +345,7 @@ python3 scripts/check_release_version.py publish <package>               # befor
 python3 scripts/check_release_version.py wrap <package> --package-id <id> --upgrade-cap <id> --publication <id>
 ```
 
-`<package>` is `launchpad`, `presale`, `vault`, `migrators` or `blast_sui`. The script builds the
+`<package>` is `launchpad`, `presale`, `vault`, `migrators`, `blast_sui` or `orders`. The script builds the
 checked-out source, reads the constant at every version gate of the bytecode, and reads the live
 counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 
@@ -331,6 +362,10 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   callable beside the live version until the next activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate.
+- **The launchpad and the presale stay upgradeable.** Neither has a `make_immutable` wrapper, so its
+  package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable` still accepts
+  either package, but that action can never be applied: cancel it, or replace it by scheduling an
+  upgrade or a new notice.
 
 OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
 activates its own Protocol generation the same way, in a separate call that checks its own compiled value.

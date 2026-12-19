@@ -1,6 +1,6 @@
 # 0143 Launch recovery, recipient consent and Quote payouts
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context
@@ -57,7 +57,8 @@ mask without a history of pauses.
   hour of open migration counts: reopening migration records the time on the
   `CreationPolicy`, and a notice older than that no longer stands. The shared
   version keeps no history of pauses, so the presale's own reopening call is the
-  only one that clears the migration bit. `cancel_unlaunched` cannot read that
+  only one that clears the migration bit, and it runs only while that bit is
+  paused. `cancel_unlaunched` cannot read that
   record through its published signature, so it keeps only the unconditional exit.
 - Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
   for already funded rounds.
@@ -75,17 +76,28 @@ mask without a history of pauses.
   leaf. A holder-reward round commits a Merkle-sum tree, so its last leaf also proves the Meme and
   Quote it allocates, which must equal the funded budget. Rounds the first release published keep
   their own proofs until they close. A round it left scheduled must be scheduled again.
-- Keep vault venues and issuers on separate lists. One VenueAdmin call moves the two products off the
-  first release's single list, without a new notice because both already waited one. Until that call
-  the single list answers both checks, so no migration waits for an operator.
+- Keep vault venues and terms witnesses (the products whose witness seals a vault's terms) on two
+  independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
+  applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
+  type may be on both. The terms-witness list is created by its first admission call with the venue
+  list's applied notice. It answers the terms check once it holds an admitted witness; until then,
+  and again if it is emptied, the first release's single list answers, so no migration waits for an
+  operator.
 
-- Let anyone retire a cancelled presale's token supply: burned when burn-only, sent to `@0x0` when
-  fixed. Returning shares to their configured recipients would put tokens of a failed sale, which
-  has no pool, into circulation.
+- Keep a cancelled presale's token supply locked in the presale for good, where the coin's total
+  supply keeps counting it. Refunds are paid from the Quote balance, so the locked tokens harm
+  nobody, and a public call to burn them is not worth the added surface. Returning shares to their
+  configured recipients would put tokens of a failed sale, which has no pool, into circulation.
 - Hold a listed wallet to no minimum on its own route in every phase, as the raise check already
   assumes.
-- State no LP-fee terms on a sale whose venue creates no vault. `VenueAdmin` marks such a venue; its
-  sales take no fee split and no partner and no Blast LP-fee rate.
+- Leave the LP-fee terms of a sale whose venue creates no vault as its creator set them. Its fee
+  split and partner never earn LP fees. The only such venue, the Aftermath vendor, was a one-time
+  integration and is not used for new sales, so a setting that marks it is not worth the added
+  surface.
+- Give the launchpad and the presale no `make_immutable` wrapper. Blast does not promise an end to
+  their upgrades, so both stay upgradeable under the upgrade notice. Their package witness cannot
+  reach `package_admin::make_immutable`, so a scheduled immutability action for either can only be
+  cancelled or replaced.
 
 ## Alternatives considered
 

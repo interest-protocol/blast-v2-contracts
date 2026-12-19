@@ -317,7 +317,7 @@ if [[ ! -f sources/blast_fun.move ]] \
   || [[ "$(move_production_type BLAST_FUN <<<"$blast_facts")" != 'struct BLAST_FUN() has drop;' ]] \
   || [[ "$(move_production_type PackageWitness <<<"$blast_facts")" != 'struct PackageWitness() has drop;' ]] \
   || [[ "$(awk -F'\t' '$1 == "TYPE" && $5 == 0 { print $2 }' <<<"$blast_facts" | LC_ALL=C sort | tr '\n' ' ')" != 'BLAST_FUN PackageWitness ' ]] \
-  || [[ "$(move_production_functions <<<"$blast_facts")" != 'activate_upgrade:public:0 init:private:0 make_immutable:public:0 package_witness:package:0 ' ]] \
+  || [[ "$(move_production_functions <<<"$blast_facts")" != 'activate_upgrade:public:0 init:private:0 package_witness:package:0 ' ]] \
   || [[ "$(move_production_body init <<<"$blast_facts")" \
     != 'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
   || [[ "$(move_production_function_contract package_witness <<<"$blast_facts")" \
@@ -327,13 +327,9 @@ if [[ ! -f sources/blast_fun.move ]] \
     != 'public:0:0:fun activate_upgrade( package_admin: &PackageAdmin<BLAST_FUN>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>, package_version: &mut PackageVersion<BLAST_FUN>, )' ]] \
   || [[ "$(move_production_body activate_upgrade <<<"$blast_facts")" \
     != 'package_admin.activate_upgrade( upgrade_admin, package_witness(), package_version, constants::version!(), );' ]] \
-  || [[ "$(move_production_function_contract make_immutable <<<"$blast_facts")" \
-    != 'public:0:0:fun make_immutable( package_admin: &mut PackageAdmin<BLAST_FUN>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>, package_version: &PackageVersion<BLAST_FUN>, clock: &Clock, )' ]] \
-  || [[ "$(move_production_body make_immutable <<<"$blast_facts")" \
-    != 'package_version.assert_current(constants::version!()); package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);' ]] \
   || rg -n '\b(OperationalVersion|operational_version|upgrade_custody|UpgradeCustody|UnpauseWitness|Publication \{)\b' sources --glob '*.move' \
   || rg -n '^public struct (Publication|PackageVersion|PackageAdmin)\b' sources --glob '*.move'; then
-  echo 'blast_fun.move must own the package witness, its one package-only constructor, and the version-gated end of upgrades over the generic publication, version, and administration.' >&2
+  echo 'blast_fun.move must own the package witness, its one package-only constructor, and its upgrade activation over the generic publication, version, and administration.' >&2
   failures=$((failures + 1))
 fi
 
@@ -417,7 +413,7 @@ admin_roles="$(for file in "${source_files[@]}"; do
 done | LC_ALL=C sort | tr '\n' ' ')"
 
 if [[ "$admin_roles" != \
-  'blast_fun:activate_upgrade:UpgradeAdmin<BLAST_FUN> blast_fun:make_immutable:UpgradeAdmin<BLAST_FUN> launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:cancel_venue_recovery:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch:schedule_venue_recovery:VenueAdmin launch_config:add_partner:FeeAdmin launch_config:allow_quote:ListingAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
+  'blast_fun:activate_upgrade:UpgradeAdmin<BLAST_FUN> launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:cancel_venue_recovery:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch:schedule_venue_recovery:VenueAdmin launch_config:add_partner:FeeAdmin launch_config:allow_quote:ListingAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
   printf '  %s\n' $admin_roles
   echo 'Every administrator action must take exactly its pinned role witness.' >&2
   failures=$((failures + 1))

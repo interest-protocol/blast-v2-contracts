@@ -830,12 +830,12 @@ impl World {
         let venue_config = one(&h, &migrators_publication, "venue_config", "VenueConfig");
         let migrators_version = h.wrap_migrators(admin, migrators, &migrators_publication)?;
         // Both admissions name the case's one venue witness: the vault registry lists it, beside
-        // the launchpad's package witness as the issuer of the launch's vault terms, while the
+        // the launchpad's package witness as the terms witness of the launch's vault, while the
         // vault package is paused, and the launch config admits it.
         let venue_type = tag(&format!("{migrators}::{}::Venue", case.module()));
-        let issuer_type = tag(&format!("{blast}::blast_fun::PackageWitness"));
+        let terms_witness_type = tag(&format!("{blast}::blast_fun::PackageWitness"));
         let vault_stack = h.wrap_vault(admin, vault, &vault_publication)?;
-        h.release_vault(admin, admin_published, core, &vault_stack, stack.treasury, &[venue_type.clone(), issuer_type])?;
+        h.release_vault(admin, admin_published, core, &vault_stack, stack.treasury, &[venue_type.clone(), terms_witness_type])?;
         let (version, package_admin) = h.wrap_launchpad(blast, published, admin, admin_published, core, case.quote(), venue_type)?;
         h.unpause_launchpad(blast, admin, admin_published, version, package_admin, runtime, config, stack.treasury, 7)?;
         let (fixture, project_token) = if burnable {
@@ -1827,10 +1827,10 @@ impl World {
         ensure!((terms.protocol_meme_bps, terms.protocol_quote_bps) == DEFAULT_SHARES);
         ensure!(terms.partner_id.is_none() && terms.residuals == ResidualPolicy::Protocol);
         let vault_id = created.vault_id;
-        let issuer = tag(&format!("{}::blast_fun::PackageWitness", self.blast));
-        ensure!(terms.package_witness == issuer.to_canonical_string(false), "{}", terms.package_witness);
+        let terms_witness = tag(&format!("{}::blast_fun::PackageWitness", self.blast));
+        ensure!(terms.package_witness == terms_witness.to_canonical_string(false), "{}", terms.package_witness);
         ensure!(
-            vault_id == self.vault_stack.vault_id(&issuer, launch.launch)?,
+            vault_id == self.vault_stack.vault_id(&terms_witness, launch.launch)?,
             "the vault ID derives from the VaultRegistry, the launchpad's witness, and the launch"
         );
         ensure!(self.h.object(vault_id).is_shared() && self.h.object(created.pool_id).is_shared());

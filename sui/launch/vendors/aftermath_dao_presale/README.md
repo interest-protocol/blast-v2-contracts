@@ -40,11 +40,14 @@ venue cannot consume the reservation or set the pool's price. The presale then
 holds one sale per sale token at its derived ID, so the issuer and the
 `SaleToken` type together name exactly one sale. The ticket must be consumed in the same PTB, so the
 `AdminCap` holder also holds the sale token's `TreasuryCap`. The creator's PTB
-sets the sale's terms as for any presale, without an LP-fee split or a Blast
-partner: these sales have no `blast_vault::vault::Vault`, so no split, Blast
-LP-fee rate or holder-reward round applies, and once Blast marks this venue with
-`creation_policy::set_venue_creates_vault` the presale refuses both. Blast still takes its raise and token
+sets the sale's terms as for any presale, including its LP-fee split; these
+sales have no `blast_vault::vault::Vault`, so the split, Blast's LP-fee rates
+and holder-reward rounds never apply. Blast still takes its raise and token
 shares when `blast_presale::migrate` runs.
+
+This venue was a one-time integration and is not used for new sales. A sale that
+migrates here locks its LP at `@0x0` and creates no vault, so a fee split or
+partner set on such a sale never earns LP fees.
 
 Every migration sends the treasury that pool's DAO-fee `OwnerCap`. With it the
 treasury can change its pool's DAO fee, anywhere Aftermath allows from 0% to

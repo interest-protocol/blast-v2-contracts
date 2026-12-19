@@ -33,8 +33,8 @@ public struct OtherVenue() has drop;
 /// The sale package witness that seals the test terms and owner proofs.
 public struct SaleWitness() has drop;
 
-/// A package witness that was never admitted as an issuer.
-public struct StrangerIssuer() has drop;
+/// A package witness that was never admitted as a terms witness.
+public struct StrangerWitness() has drop;
 
 /// A stand-in for a venue's position object.
 public struct TestPosition has key, store {
@@ -147,7 +147,7 @@ public fun other_venue(): OtherVenue { OtherVenue() }
 public fun sale_witness(): SaleWitness { SaleWitness() }
 
 /// A package witness that was never admitted.
-public fun stranger_issuer(): StrangerIssuer { StrangerIssuer() }
+public fun stranger_witness(): StrangerWitness { StrangerWitness() }
 
 public fun sender(): address { SENDER }
 
@@ -191,14 +191,14 @@ public fun terms_for(
     )
 }
 
-/// Terms for `fee_split` at Blast's 15% share, sealed by `issuer` for the test sale's ID.
-public fun terms_sealed_by<Issuer: drop>(
+/// Terms for `fee_split` at Blast's 15% share, sealed by `witness` for the test sale's ID.
+public fun terms_sealed_by<Witness: drop>(
     self: &VaultFixture,
-    issuer: Issuer,
+    witness: Witness,
     fee_split: FeeSplit,
 ): VaultTerms {
     migration::vault_terms(
-        issuer,
+        witness,
         &self.origin,
         fee_split,
         bps::new(1_500),
@@ -241,11 +241,11 @@ public fun share_vault(
     scenario.next_tx(SENDER);
 }
 
-/// Admits `Issuer` to the registry's issuer list at its zero test delay.
-public fun admit_issuer<Issuer: drop>(self: &mut VaultFixture) {
+/// Admits `Witness` to the registry's terms-witness list at its zero test delay.
+public fun admit_terms_witness<Witness: drop>(self: &mut VaultFixture) {
     let admin = blast_acl::witness_for_testing<VenueAdmin>();
-    self.registry.schedule_issuer<Issuer>(&admin, &self.version, &self.clock);
-    self.registry.apply_issuer<Issuer>(&self.version, &self.clock);
+    self.registry.schedule_terms_witness<Witness>(&admin, &self.version, &self.clock);
+    self.registry.apply_terms_witness<Witness>(&self.version, &self.clock);
 }
 
 /// Builds an unshared vault for `terms` through the admitted test venue.
@@ -267,9 +267,9 @@ public fun new_vault_through<Venue>(
     vault::new(&mut self.registry, venue, &self.version, terms, pool_id(), ctx)
 }
 
-/// The ID the registry derives for the vault of terms sealed by `Issuer` for the sale `origin`.
-public fun derived_vault_id<Issuer>(self: &VaultFixture, origin: ID): ID {
-    let key = vault::vault_key_for_testing(type_name::with_original_ids<Issuer>(), origin);
+/// The ID the registry derives for the vault of terms sealed by `Witness` for the sale `origin`.
+public fun derived_vault_id<Witness>(self: &VaultFixture, origin: ID): ID {
+    let key = vault::vault_key_for_testing(type_name::with_original_ids<Witness>(), origin);
     object::id_from_address(derived_object::derive_address(object::id(&self.registry), key))
 }
 

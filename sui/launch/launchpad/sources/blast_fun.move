@@ -5,9 +5,10 @@
 ///
 /// Publication hands the deployer an owned `Publication<BLAST_FUN>`, which
 /// `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_FUN>` and the
-/// shared `PackageVersion<BLAST_FUN>`, fully paused. Pausing, upgrades, and immutability go through
+/// shared `PackageVersion<BLAST_FUN>`, fully paused. Pausing and upgrades go through
 /// `blast_admin::package_admin` under the package-scoped roles `PauseAdmin<BLAST_FUN>`,
-/// `UpgradeAdmin<BLAST_FUN>`, and `CancelAdmin<BLAST_FUN>`.
+/// `UpgradeAdmin<BLAST_FUN>`, and `CancelAdmin<BLAST_FUN>`. The package has no `make_immutable`
+/// wrapper, so it stays upgradeable.
 ///
 /// The publication pins `PackageWitness`, the one witness the package passes wherever a sealed
 /// call must name the launchpad: the launch fee ledger, migration hand-off, vault terms and owner
@@ -48,20 +49,6 @@ public fun activate_upgrade(
         package_version,
         constants::version!(),
     );
-}
-
-/// Ends the launchpad's upgrades once its scheduled immutability action is ready. It runs only on
-/// the live version; the generic administration then checks the package witness, consumes the action
-/// and destroys the upgrade capability.
-public fun make_immutable(
-    package_admin: &mut PackageAdmin<BLAST_FUN>,
-    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>,
-    package_version: &PackageVersion<BLAST_FUN>,
-    clock: &Clock,
-) {
-    package_version.assert_current(constants::version!());
-
-    package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);
 }
 
 // === Package Functions ===
@@ -126,5 +113,3 @@ use blast_admin::{
 };
 
 use blast_fun::constants;
-
-use sui::clock::Clock;

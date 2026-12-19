@@ -3,7 +3,8 @@
 `blast_presale` is a standalone Sui package for presales that overflow pro rata or
 fill first come up to a hard cap. Its `UpgradeCap` is held in the shared generic
 `blast_admin::package_admin::PackageAdmin<BLAST_PRESALE_PACKAGE>` after activation, allowing
-governed logic changes with an atomic version cutover. It depends on `blast_admin`,
+governed logic changes in two steps: `commit_upgrade` installs an upgrade, and the new package's
+`activate_upgrade` switches the version to it. It depends on `blast_admin`,
 `blast_partners` and `blast_core` only: it imports no launchpad, venue or vault. The Cetus and
 Bluefin venues are `blast_migrators`'s, the LP vault and its holder-reward rounds are
 `blast_vault`'s, and the fee split, payouts and vesting, protocol-fee ledger, treasury, hand-off,
@@ -112,9 +113,9 @@ presale's own leaf domain.
 
 After minting, the contract consumes the matching TreasuryCap into Coin Registry
 `Fixed` or `BurnOnly` state. No mint authority remains after the presale is
-created. On cancellation participant Quote is refundable, and anyone may retire the
-complete token supply with `retire_cancelled_supply`: burned when burn-only, sent to
-`@0x0` when fixed.
+created. On cancellation participant Quote is refundable, but every SaleToken
+allocation remains permanently locked in the presale, where the coin's total supply
+keeps counting it, and the supply mode cannot be reversed.
 
 Run `scripts/verify.sh`. Publish to mainnet with `scripts/publish.sh --preview`,
 repeat with `--execute`, then seal custody with

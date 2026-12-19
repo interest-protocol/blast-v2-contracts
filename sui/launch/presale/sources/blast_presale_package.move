@@ -5,10 +5,11 @@
 ///
 /// Publication hands the deployer an owned `Publication<BLAST_PRESALE_PACKAGE>`, which
 /// `blast_admin::package_admin::wrap` turns into the shared `PackageAdmin<BLAST_PRESALE_PACKAGE>`
-/// and the shared `PackageVersion<BLAST_PRESALE_PACKAGE>`, fully paused. Pausing, upgrades, and
-/// immutability go through `blast_admin::package_admin` under the package-scoped roles
+/// and the shared `PackageVersion<BLAST_PRESALE_PACKAGE>`, fully paused. Pausing and upgrades go
+/// through `blast_admin::package_admin` under the package-scoped roles
 /// `PauseAdmin<BLAST_PRESALE_PACKAGE>`, `UpgradeAdmin<BLAST_PRESALE_PACKAGE>`, and
-/// `CancelAdmin<BLAST_PRESALE_PACKAGE>`.
+/// `CancelAdmin<BLAST_PRESALE_PACKAGE>`. The package has no `make_immutable` wrapper, so it stays
+/// upgradeable.
 ///
 /// The fee and creation policies start with zero delays so Blast configures them while the
 /// package is paused; `creation_policy::unpause` and `creation_policy::reopen` refuse until every
@@ -49,20 +50,6 @@ public fun activate_upgrade(
         package_version,
         constants::version!(),
     );
-}
-
-/// Ends the presale package's upgrades once its scheduled immutability action is ready. It runs
-/// only on the live version; the generic administration then checks the package witness, consumes
-/// the action and destroys the upgrade capability.
-public fun make_immutable(
-    package_admin: &mut PackageAdmin<BLAST_PRESALE_PACKAGE>,
-    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_PRESALE_PACKAGE>>,
-    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
-    clock: &Clock,
-) {
-    package_version.assert_current(constants::version!());
-
-    package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);
 }
 
 // === Package Functions ===
@@ -110,5 +97,3 @@ use blast_admin::{
 };
 
 use blast_presale::constants;
-
-use sui::clock::Clock;

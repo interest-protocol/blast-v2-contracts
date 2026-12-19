@@ -13,8 +13,8 @@ const ADMISSION_DELAY_MS: u64 = 48 * 60 * 60 * 1_000;
 /// A venue that applies for admission during a test.
 public struct NewVenue() has drop;
 
-/// A second product's issuer witness.
-public struct OtherIssuer() has drop;
+/// A second product's package witness.
+public struct OtherProduct() has drop;
 
 // === Tests ===
 
@@ -33,12 +33,12 @@ fun products_and_venues_are_listed_at_launch_while_the_package_is_paused() {
 
     registry.schedule_witness<NewVenue>(&venue_admin(), f.version(), f.clock());
     registry.apply_witness<NewVenue>(f.version(), f.clock());
-    registry.schedule_issuer<SaleWitness>(&venue_admin(), f.version(), f.clock());
-    registry.apply_issuer<SaleWitness>(f.version(), f.clock());
+    registry.schedule_terms_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
+    registry.apply_terms_witness<SaleWitness>(f.version(), f.clock());
     registry.schedule_witness_delay(&venue_admin(), f.version(), ADMISSION_DELAY_MS, f.clock());
     registry.apply_witness_delay(f.version(), f.clock());
-    registry.schedule_issuer_delay(&venue_admin(), f.version(), ADMISSION_DELAY_MS, f.clock());
-    registry.apply_issuer_delay(f.version(), f.clock());
+    registry.schedule_terms_witness_delay(&venue_admin(), f.version(), ADMISSION_DELAY_MS, f.clock());
+    registry.apply_terms_witness_delay(f.version(), f.clock());
     registry.unpause(
         &unpause_admin(),
         &package_admin,
@@ -482,7 +482,7 @@ fun make_immutable_rejects_a_stale_version() {
     abort
 }
 
-// Venues and issuers are separate
+// Venues and terms witnesses are independent lists
 
 #[test]
 #[expected_failure(
@@ -492,7 +492,7 @@ fun make_immutable_rejects_a_stale_version() {
 fun an_admitted_venue_cannot_seal_a_vaults_terms() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
-    let mut registry = blast_vault_package::registry_for_testing<TestVenue, OtherIssuer>(scenario.ctx());
+    let mut registry = blast_vault_package::registry_for_testing<TestVenue, OtherProduct>(scenario.ctx());
     registry.schedule_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
     registry.apply_witness<SaleWitness>(f.version(), f.clock());
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
@@ -516,12 +516,12 @@ fun an_admitted_venue_cannot_seal_a_vaults_terms() {
     abort_code = blast_vault::errors::EUnadmittedVenue,
     location = blast_vault::blast_vault_package,
 )]
-fun an_admitted_issuer_cannot_act_as_a_venue() {
+fun an_admitted_terms_witness_cannot_act_as_a_venue() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
     let mut registry = blast_vault_package::registry_for_testing<TestVenue, SaleWitness>(scenario.ctx());
-    registry.schedule_issuer<NewVenue>(&venue_admin(), f.version(), f.clock());
-    registry.apply_issuer<NewVenue>(f.version(), f.clock());
+    registry.schedule_terms_witness<NewVenue>(&venue_admin(), f.version(), f.clock());
+    registry.apply_terms_witness<NewVenue>(f.version(), f.clock());
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
 
     destroy(
@@ -539,23 +539,41 @@ fun an_admitted_issuer_cannot_act_as_a_venue() {
 }
 
 #[test]
-/// The live registry: one list holding venues and issuers behind a 48-hour delay.
-fun separating_issuers_keeps_every_sale_migrating_and_each_role_apart() {
+/// The live registry of the first release: the venue list answers both checks.
+fun the_venue_list_answers_the_terms_check_while_no_terms_witness_list_exists() {
     let mut scenario = vault_fixture::begin();
-    let mut f = vault_fixture::start(&mut scenario);
-    let mut registry = single_list_registry(&f, scenario.ctx());
-    registry.assert_package_witness(type_name::with_original_ids<SaleWitness>());
-    registry.assert_package_witness(type_name::with_original_ids<TestVenue>());
+    let f = vault_fixture::start(&mut scenario);
+    let registry = single_list_registry(&f, scenario.ctx());
 
-    registry.separate_issuers<SaleWitness, OtherIssuer>(&venue_admin(), f.version(), f.clock());
-
-    registry.assert_package_witness(type_name::with_original_ids<SaleWitness>());
-    registry.assert_package_witness(type_name::with_original_ids<OtherIssuer>());
+    registry.assert_terms_witness(type_name::with_original_ids<SaleWitness>());
+    registry.assert_terms_witness(type_name::with_original_ids<OtherProduct>());
+    registry.assert_terms_witness(type_name::with_original_ids<TestVenue>());
     registry.assert_venue<TestVenue>();
-    registry.schedule_issuer<NewVenue>(&venue_admin(), f.version(), f.clock());
-    f.clock_mut().increment_for_testing(ADMISSION_DELAY_MS);
-    registry.apply_issuer<NewVenue>(f.version(), f.clock());
-    registry.assert_package_witness(type_name::with_original_ids<NewVenue>());
+
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+/// The live registry of the first release still creates a vault after the upgrade: the product that
+/// sealed the terms is only on the venue list, and no terms-witness list exists.
+fun a_single_list_registry_creates_a_vault_for_a_product_on_the_venue_list() {
+    let mut scenario = vault_fixture::begin();
+    let f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+
+    let vault = vault::new<VAULT_FIXTURE, QUOTE, _>(
+        &mut registry,
+        &vault_fixture::venue(),
+        f.version(),
+        terms,
+        vault_fixture::pool_id(),
+        scenario.ctx(),
+    );
+
+    destroy(vault);
     destroy(registry);
     f.end();
     scenario.end();
@@ -566,45 +584,81 @@ fun separating_issuers_keeps_every_sale_migrating_and_each_role_apart() {
     abort_code = blast_vault::errors::EUnadmittedPackageWitness,
     location = blast_vault::blast_vault_package,
 )]
-fun separating_issuers_stops_venues_sealing_terms() {
+fun the_venue_list_refuses_a_witness_it_does_not_hold_while_it_answers_the_terms_check() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
-    let mut registry = single_list_registry(&f, scenario.ctx());
-    registry.separate_issuers<SaleWitness, OtherIssuer>(&venue_admin(), f.version(), f.clock());
+    let registry = single_list_registry(&f, scenario.ctx());
 
-    registry.assert_package_witness(type_name::with_original_ids<TestVenue>());
+    registry.assert_terms_witness(type_name::with_original_ids<NewVenue>());
 
     abort
 }
 
 #[test]
-#[expected_failure(
-    abort_code = blast_vault::errors::EUnadmittedVenue,
-    location = blast_vault::blast_vault_package,
-)]
-fun separating_issuers_stops_products_acting_as_venues() {
+/// A scheduled admission, even a ready one, changes nothing until it is applied.
+fun a_pending_terms_witness_leaves_the_terms_check_with_the_venue_list() {
     let mut scenario = vault_fixture::begin();
-    let f = vault_fixture::start(&mut scenario);
+    let mut f = vault_fixture::start(&mut scenario);
     let mut registry = single_list_registry(&f, scenario.ctx());
-    registry.separate_issuers<SaleWitness, OtherIssuer>(&venue_admin(), f.version(), f.clock());
 
-    registry.assert_venue<SaleWitness>();
+    registry.schedule_terms_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
+    f.clock_mut().increment_for_testing(ADMISSION_DELAY_MS);
+
+    registry.assert_terms_witness(type_name::with_original_ids<SaleWitness>());
+    registry.assert_terms_witness(type_name::with_original_ids<OtherProduct>());
+    registry.assert_terms_witness(type_name::with_original_ids<TestVenue>());
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+/// The first admission call creates the list with the venue list's applied delay, never a pending
+/// one, and the admission then applies once that delay has passed.
+fun the_terms_witness_list_is_created_with_the_venue_lists_applied_delay() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    registry.schedule_witness_delay(&venue_admin(), f.version(), 1, f.clock());
+
+    registry.schedule_terms_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
+
+    let created = event::events_by_type<SetCreated<TermsWitnessesKey, TypeName>>();
+    let (parent, _, delay_ms) = created[created.length() - 1].set_created_fields();
+    assert_eq!(parent, object::id(&registry));
+    assert_eq!(delay_ms, ADMISSION_DELAY_MS);
+    f.clock_mut().increment_for_testing(ADMISSION_DELAY_MS);
+    registry.apply_terms_witness<SaleWitness>(f.version(), f.clock());
+    registry.assert_terms_witness(type_name::with_original_ids<SaleWitness>());
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::ENotReady, location = blast_admin::delayed_set)]
+fun a_terms_witness_cannot_be_admitted_before_the_venue_lists_applied_delay() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    registry.schedule_witness_delay(&venue_admin(), f.version(), 1, f.clock());
+    registry.schedule_terms_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
+    f.clock_mut().increment_for_testing(ADMISSION_DELAY_MS - 1);
+
+    registry.apply_terms_witness<SaleWitness>(f.version(), f.clock());
 
     abort
 }
 
 #[test]
-#[expected_failure(
-    abort_code = blast_vault::errors::EIssuersSeparated,
-    location = blast_vault::blast_vault_package,
-)]
-fun issuers_separate_once() {
+#[expected_failure(abort_code = blast_admin::errors::ENoPending, location = blast_admin::delayed_set)]
+/// Applying needs no role, so it must not admit anything to a list no one has scheduled into.
+fun a_terms_witness_never_scheduled_cannot_be_applied() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
     let mut registry = single_list_registry(&f, scenario.ctx());
-    registry.separate_issuers<SaleWitness, OtherIssuer>(&venue_admin(), f.version(), f.clock());
 
-    registry.separate_issuers<SaleWitness, OtherIssuer>(&venue_admin(), f.version(), f.clock());
+    registry.apply_terms_witness<SaleWitness>(f.version(), f.clock());
 
     abort
 }
@@ -614,56 +668,208 @@ fun issuers_separate_once() {
     abort_code = blast_vault::errors::EUnadmittedPackageWitness,
     location = blast_vault::blast_vault_package,
 )]
-fun only_an_admitted_witness_becomes_an_issuer_without_notice() {
+/// The refusal is the only call here that can abort with this code: the admitted witness's own
+/// pass is `the_first_admitted_terms_witness_seals_a_vaults_terms`.
+fun the_first_admitted_terms_witness_stops_venues_sealing_terms() {
     let mut scenario = vault_fixture::begin();
-    let f = vault_fixture::start(&mut scenario);
+    let mut f = vault_fixture::start(&mut scenario);
     let mut registry = single_list_registry(&f, scenario.ctx());
+    admit_terms_witness<SaleWitness>(&mut registry, &mut f);
 
-    registry.separate_issuers<SaleWitness, NewVenue>(&venue_admin(), f.version(), f.clock());
+    registry.assert_terms_witness(type_name::with_original_ids<TestVenue>());
 
     abort
+}
+
+#[test]
+/// Once the terms-witness list answers, the witness it admitted still seals a real vault's terms.
+fun the_first_admitted_terms_witness_seals_a_vaults_terms() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    admit_terms_witness<SaleWitness>(&mut registry, &mut f);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+
+    let vault = vault::new<VAULT_FIXTURE, QUOTE, _>(
+        &mut registry,
+        &vault_fixture::venue(),
+        f.version(),
+        terms,
+        vault_fixture::pool_id(),
+        scenario.ctx(),
+    );
+
+    destroy(vault);
+    destroy(registry);
+    f.end();
+    scenario.end();
 }
 
 #[test]
 #[expected_failure(
-    abort_code = blast_vault::errors::EIssuersNotSeparated,
+    abort_code = blast_vault::errors::EUnadmittedPackageWitness,
     location = blast_vault::blast_vault_package,
 )]
-fun an_issuer_cannot_be_scheduled_before_the_lists_separate() {
+/// Why both products are applied in one transaction: the first one admitted moves the terms check
+/// to the terms-witness list, which does not hold the other yet.
+fun the_first_admitted_terms_witness_refuses_a_product_only_on_the_venue_list() {
     let mut scenario = vault_fixture::begin();
-    let f = vault_fixture::start(&mut scenario);
+    let mut f = vault_fixture::start(&mut scenario);
     let mut registry = single_list_registry(&f, scenario.ctx());
+    admit_terms_witness<SaleWitness>(&mut registry, &mut f);
 
-    registry.schedule_issuer<NewVenue>(&venue_admin(), f.version(), f.clock());
+    registry.assert_terms_witness(type_name::with_original_ids<OtherProduct>());
 
     abort
 }
 
 #[test]
-#[expected_failure(abort_code = blast_admin::errors::ENotReady, location = blast_admin::delayed_set)]
-fun a_separated_issuer_list_keeps_the_admission_delay() {
+/// Admission moves nothing: the product stays on the venue list until it is removed from it.
+fun a_witness_admitted_to_both_lists_passes_both_checks() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let mut registry = single_list_registry(&f, scenario.ctx());
-    registry.separate_issuers<SaleWitness, OtherIssuer>(&venue_admin(), f.version(), f.clock());
-    registry.schedule_issuer<NewVenue>(&venue_admin(), f.version(), f.clock());
-    f.clock_mut().increment_for_testing(ADMISSION_DELAY_MS - 1);
 
-    registry.apply_issuer<NewVenue>(f.version(), f.clock());
+    admit_terms_witness<SaleWitness>(&mut registry, &mut f);
+
+    registry.assert_venue<SaleWitness>();
+    registry.assert_terms_witness(type_name::with_original_ids<SaleWitness>());
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+/// The procedure for the live registry: schedule both products, apply both together, then remove
+/// both from the venue list.
+fun admitting_both_products_then_removing_them_as_venues_keeps_each_role_apart() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    registry.schedule_terms_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<OtherProduct>(&venue_admin(), f.version(), f.clock());
+    f.clock_mut().increment_for_testing(ADMISSION_DELAY_MS);
+
+    registry.apply_terms_witness<SaleWitness>(f.version(), f.clock());
+    registry.apply_terms_witness<OtherProduct>(f.version(), f.clock());
+    registry.remove_witness<SaleWitness>(&venue_admin(), f.version());
+    registry.remove_witness<OtherProduct>(&venue_admin(), f.version());
+
+    registry.assert_terms_witness(type_name::with_original_ids<SaleWitness>());
+    registry.assert_terms_witness(type_name::with_original_ids<OtherProduct>());
+    registry.assert_venue<TestVenue>();
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    let vault = vault::new<VAULT_FIXTURE, QUOTE, _>(
+        &mut registry,
+        &vault_fixture::venue(),
+        f.version(),
+        terms,
+        vault_fixture::pool_id(),
+        scenario.ctx(),
+    );
+    destroy(vault);
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_vault::errors::EUnadmittedVenue,
+    location = blast_vault::blast_vault_package,
+)]
+fun a_product_removed_from_the_venue_list_cannot_act_as_a_venue() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    admit_terms_witness<SaleWitness>(&mut registry, &mut f);
+    registry.remove_witness<SaleWitness>(&venue_admin(), f.version());
+
+    registry.assert_venue<SaleWitness>();
+
+    abort
+}
+
+#[test]
+/// An empty terms-witness list answers nothing, so the venue list answers again as before the
+/// first admission.
+fun removing_the_last_terms_witness_returns_the_terms_check_to_the_venue_list() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    admit_terms_witness<SaleWitness>(&mut registry, &mut f);
+
+    registry.remove_terms_witness<SaleWitness>(&venue_admin(), f.version());
+
+    registry.assert_terms_witness(type_name::with_original_ids<SaleWitness>());
+    registry.assert_terms_witness(type_name::with_original_ids<OtherProduct>());
+    registry.assert_terms_witness(type_name::with_original_ids<TestVenue>());
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+/// A registry with no terms-witness list has only the venue delay to guard.
+fun unpause_clears_the_bits_while_no_terms_witness_list_exists() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let registry = single_list_registry(&f, scenario.ctx());
+    let package_admin = new_package_admin(scenario.ctx());
+    let treasury = guarded_treasury(scenario.ctx());
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
+    registry.unpause(
+        &unpause_admin(),
+        &package_admin,
+        f.version_mut(),
+        &treasury,
+        constants::admin_pause_bit!(),
+    );
+
+    assert_eq!(f.version().paused_for_testing(), 0);
+    destroy(treasury);
+    destroy(package_admin);
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_vault::errors::EUnguardedDelay,
+    location = blast_vault::blast_vault_package,
+)]
+fun unpause_waits_while_a_terms_witness_admission_is_pending() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let mut registry = single_list_registry(&f, scenario.ctx());
+    let package_admin = new_package_admin(scenario.ctx());
+    let treasury = guarded_treasury(scenario.ctx());
+    registry.schedule_terms_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
+    registry.unpause(
+        &unpause_admin(),
+        &package_admin,
+        f.version_mut(),
+        &treasury,
+        constants::admin_pause_bit!(),
+    );
 
     abort
 }
 
 #[test]
 #[expected_failure(abort_code = blast_admin::errors::ENoPending, location = blast_admin::delayed_set)]
-fun a_cancelled_issuer_admission_cannot_apply() {
+fun a_cancelled_terms_witness_admission_cannot_apply() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
     let mut registry = blast_vault_package::empty_registry_for_testing(scenario.ctx());
-    registry.schedule_issuer<NewVenue>(&venue_admin(), f.version(), f.clock());
-    registry.cancel_issuer<NewVenue>(&cancel_admin(), f.version());
+    registry.schedule_terms_witness<NewVenue>(&venue_admin(), f.version(), f.clock());
+    registry.cancel_terms_witness<NewVenue>(&cancel_admin(), f.version());
 
-    registry.apply_issuer<NewVenue>(f.version(), f.clock());
+    registry.apply_terms_witness<NewVenue>(f.version(), f.clock());
 
     abort
 }
@@ -673,12 +879,12 @@ fun a_cancelled_issuer_admission_cannot_apply() {
     abort_code = blast_vault::errors::EInvalidWitness,
     location = blast_vault::blast_vault_package,
 )]
-fun a_framework_type_cannot_become_an_issuer() {
+fun a_framework_type_cannot_become_a_terms_witness() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
     let mut registry = blast_vault_package::empty_registry_for_testing(scenario.ctx());
 
-    registry.schedule_issuer<String>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<String>(&venue_admin(), f.version(), f.clock());
 
     abort
 }
@@ -688,15 +894,15 @@ fun a_framework_type_cannot_become_an_issuer() {
     abort_code = blast_vault::errors::EUnguardedDelay,
     location = blast_vault::blast_vault_package,
 )]
-fun unpause_waits_while_a_zero_issuer_delay_is_pending() {
+fun unpause_waits_while_a_zero_terms_witness_delay_is_pending() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let mut registry = guarded_registry(&f, scenario.ctx());
     let package_admin = new_package_admin(scenario.ctx());
     let treasury = guarded_treasury(scenario.ctx());
-    registry.schedule_issuer_delay(&venue_admin(), f.version(), 1, f.clock());
-    registry.cancel_issuer_delay(&cancel_admin(), f.version());
-    registry.schedule_issuer_delay(&venue_admin(), f.version(), 0, f.clock());
+    registry.schedule_terms_witness_delay(&venue_admin(), f.version(), 1, f.clock());
+    registry.cancel_terms_witness_delay(&cancel_admin(), f.version());
+    registry.schedule_terms_witness_delay(&venue_admin(), f.version(), 0, f.clock());
     package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
 
     registry.unpause(
@@ -712,32 +918,39 @@ fun unpause_waits_while_a_zero_issuer_delay_is_pending() {
 
 // === Test Helpers ===
 
-/// The live registry before `separate_issuers`: a venue and both issuers on one list, behind the
-/// 48-hour delay.
+/// The live registry of the first release: a venue and both products on the one venue list,
+/// behind the 48-hour delay, with no terms-witness list.
 fun single_list_registry(f: &VaultFixture, ctx: &mut TxContext): VaultRegistry {
     let mut registry = blast_vault_package::single_list_registry_for_testing(ctx);
     registry.schedule_witness<TestVenue>(&venue_admin(), f.version(), f.clock());
     registry.apply_witness<TestVenue>(f.version(), f.clock());
     registry.schedule_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
     registry.apply_witness<SaleWitness>(f.version(), f.clock());
-    registry.schedule_witness<OtherIssuer>(&venue_admin(), f.version(), f.clock());
-    registry.apply_witness<OtherIssuer>(f.version(), f.clock());
+    registry.schedule_witness<OtherProduct>(&venue_admin(), f.version(), f.clock());
+    registry.apply_witness<OtherProduct>(f.version(), f.clock());
     registry.schedule_witness_delay(&venue_admin(), f.version(), ADMISSION_DELAY_MS, f.clock());
     registry.apply_witness_delay(f.version(), f.clock());
 
     registry
 }
 
-/// A registry after launch: only the test sale's issuer admitted, with the 48-hour admission
-/// delay applied.
+/// Admits `Witness` to the terms-witness list after the 48-hour delay.
+fun admit_terms_witness<Witness: drop>(registry: &mut VaultRegistry, f: &mut VaultFixture) {
+    registry.schedule_terms_witness<Witness>(&venue_admin(), f.version(), f.clock());
+    f.clock_mut().increment_for_testing(ADMISSION_DELAY_MS);
+    registry.apply_terms_witness<Witness>(f.version(), f.clock());
+}
+
+/// A registry after launch: only the test sale's terms witness admitted, with the 48-hour
+/// admission delay applied.
 fun guarded_registry(f: &VaultFixture, ctx: &mut TxContext): VaultRegistry {
     let mut registry = blast_vault_package::empty_registry_for_testing(ctx);
-    registry.schedule_issuer<SaleWitness>(&venue_admin(), f.version(), f.clock());
-    registry.apply_issuer<SaleWitness>(f.version(), f.clock());
+    registry.schedule_terms_witness<SaleWitness>(&venue_admin(), f.version(), f.clock());
+    registry.apply_terms_witness<SaleWitness>(f.version(), f.clock());
     registry.schedule_witness_delay(&venue_admin(), f.version(), ADMISSION_DELAY_MS, f.clock());
     registry.apply_witness_delay(f.version(), f.clock());
-    registry.schedule_issuer_delay(&venue_admin(), f.version(), ADMISSION_DELAY_MS, f.clock());
-    registry.apply_issuer_delay(f.version(), f.clock());
+    registry.schedule_terms_witness_delay(&venue_admin(), f.version(), ADMISSION_DELAY_MS, f.clock());
+    registry.apply_terms_witness_delay(f.version(), f.clock());
 
     registry
 }
@@ -776,6 +989,7 @@ fun unpause_admin(): AdminWitness<UnpauseAdmin<BLAST_VAULT_PACKAGE>> {
 
 use blast_admin::{
     blast_acl::{Self, AdminWitness},
+    delayed_set::SetCreated,
     package_admin::{Self, PackageAdmin, PauseAdmin, UnpauseAdmin, UpgradeAdmin}
 };
 
@@ -785,7 +999,7 @@ use blast_core::{
 };
 
 use blast_vault::{
-    blast_vault_package::{Self, BLAST_VAULT_PACKAGE, VaultRegistry},
+    blast_vault_package::{Self, BLAST_VAULT_PACKAGE, TermsWitnessesKey, VaultRegistry},
     constants,
     vault,
     vault_fixture::{
@@ -799,6 +1013,6 @@ use blast_vault::{
     }
 };
 
-use std::{string::String, type_name, unit_test::{assert_eq, destroy}};
+use std::{string::String, type_name::{Self, TypeName}, unit_test::{assert_eq, destroy}};
 
-use sui::{package, test_utils};
+use sui::{event, package, test_utils};
