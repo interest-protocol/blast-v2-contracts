@@ -17,7 +17,8 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
 
 ## Publish and configure
 
-1. Publish the package. Preserve the original `UpgradeCap`; upgrading it before
+1. Run `python3 scripts/check_release_version.py publish blast_sui` from the
+   repository root. Stop unless the build compiles version 1. Publish the package. Preserve the original `UpgradeCap`; upgrading it before
    wrapping changes its package ID and makes intake fail. Publication hands the
    deployer an owned `Publication<BLAST_SUI_PACKAGE>` and shares no version.
 2. Finalize Coin Registry registration for the `funSUI` and `blastSUI`

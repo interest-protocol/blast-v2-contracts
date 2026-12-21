@@ -82,7 +82,7 @@ done
 [ "$(rg -l 'assert_not_paused\(' "$sources")" == "$vault" ] || fail "Only the vault may check pause."
 for pair in mint_fun_sui:fun_mint_pause_bit request_blast_sui:blast_request_pause_bit \
   claim_blast_sui:blast_claim_pause_bit mint_blast_sui_instant:instant_mint_pause_mask; do
-  function_text "$vault" "${pair%%:*}" | grep -A1 'self.assert_active_package();' \
+  function_text "$vault" "${pair%%:*}" | grep -A1 'package_version.assert_current(constants::version!());' \
     | grep -Fq "package_version.assert_not_paused(constants::${pair##*:}!());" \
     || fail "${pair%%:*} must check ${pair##*:} directly after its version check."
 done
@@ -100,14 +100,10 @@ grep -Fq 'clear_pause_bits(' <<<"$unpause_body" || fail "unpause must clear thro
 awk '
   /^public fun / { in_signature = 1; name = $3; sub(/[<(].*/, "", name); takes_version = 0 }
   in_signature && /package_version: &/ { takes_version = 1 }
-  in_signature && /\{$/ { in_signature = 0; if (takes_version && name != "activate_upgrade") { pending = name; next } }
+  in_signature && /\{$/ { in_signature = 0; if (takes_version) { pending = name; next } }
   pending != "" {
     if ($0 !~ /^    package_version\.assert_current\(constants::version!\(\)\);$/) {
       printf "%s must check the package version first.\n", pending > "/dev/stderr"; failed = 1
-    }
-    getline
-    if (pending == "create" ? $0 !~ /original_id<BLAST_SUI_PACKAGE>/ : $0 != "    self.assert_active_package();") {
-      printf "%s must bind the native release ID.\n", pending > "/dev/stderr"; failed = 1
     }
     pending = ""
   }

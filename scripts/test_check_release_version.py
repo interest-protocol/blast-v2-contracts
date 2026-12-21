@@ -1,3 +1,4 @@
+from argparse import Namespace
 import base64
 import unittest
 from unittest.mock import patch
@@ -75,30 +76,6 @@ class CompiledVersionTests(unittest.TestCase):
             check_activation([listing(2)])
 
 
-class BlastReleaseTests(unittest.TestCase):
-    def marker(self, number):
-        return (
-            f"module 0.blast_sui_package {{\nstruct Release{number} {{\n}}\n"
-            f"public(friend) release_id(): ID {{\nB0:\n"
-            f"\t0: Call type_name::defining_id<Release{number}>(): address\n}}\n}}"
-        )
-
-    def test_native_version_advances_even_if_repair_repeats_logical_version(self):
-        release.check_blast_release([self.marker(1)], 1)
-        release.check_blast_release([self.marker(3)], 3, [self.marker(2)])
-        with self.assertRaisesRegex(ValueError, "fresh Release3"):
-            release.check_blast_release([self.marker(2)], 3)
-
-    def test_refuses_a_previously_declared_marker(self):
-        with self.assertRaisesRegex(ValueError, "already defines"):
-            release.check_blast_release([self.marker(2)], 2, [self.marker(2)])
-
-    def test_refuses_a_fresh_declaration_but_an_old_reference(self):
-        stale = self.marker(2).replace("<Release2>", "<Release1>")
-        with self.assertRaisesRegex(ValueError, "must use Release2"):
-            release.check_blast_release([stale], 2)
-
-
 class CounterTests(unittest.TestCase):
     def test_an_upgrade_compiles_the_next_version(self):
         check_upgrade(compiled=2, stored=1)
@@ -117,6 +94,34 @@ class CounterTests(unittest.TestCase):
         check_fresh(1)
         with self.assertRaisesRegex(ValueError, "compiles version 2, but wrap starts"):
             check_fresh(2)
+
+
+class BlastSuiUpgradeTests(unittest.TestCase):
+    def preflight(self, compiled, scheduled, digest=bytes(32)):
+        args = Namespace(package="blast_sui", relink=None, scheduled=scheduled)
+        admin = package_admin(upgrade_action(bytes(32)) if scheduled else None)
+        activation = listing(compiled).replace("package_version::assert_current", "package_admin::activate_upgrade")
+        with (
+            patch.object(release, "origin", return_value="0x1"),
+            patch.object(release, "recorded_ids", return_value=("0x2", "0x3")),
+            patch.object(release, "read_objects", return_value=[{"version": "2"}, admin]),
+            patch.object(release, "build", return_value=([], [], digest)),
+            patch.object(release, "disassemble", return_value=[listing(compiled), activation]),
+            patch("builtins.print"),
+        ):
+            release.upgrade(args)
+
+    def test_requires_a_bump_before_scheduling_and_before_commit(self):
+        for scheduled in (False, True):
+            with self.subTest(scheduled=scheduled):
+                self.preflight(3, scheduled)
+                for compiled in (1, 2):
+                    with self.assertRaisesRegex(ValueError, "live counter is 2"):
+                        self.preflight(compiled, scheduled)
+
+    def test_a_bump_does_not_replace_the_scheduled_digest_check(self):
+        with self.assertRaisesRegex(ValueError, "digest"):
+            self.preflight(3, True, digest=bytes(range(32)))
 
 
 class ScheduledDigestTests(unittest.TestCase):

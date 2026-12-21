@@ -328,10 +328,7 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   have compiled, since that release moved nothing.
 - **Activate only the reviewed package ID**, and record every rejected one. A build that skipped ahead can
   activate once a later release brings the counter to one below it. A build that kept the live number is
-  callable beside the live version until the next activation. Blast SUI also checks
-  the active native package ID on vault mutations. Each candidate must introduce a
-  fresh release marker and only the latest committed package may activate. Follow
-  the [Blast SUI runbook](../sui/defi/blast_sui/UPGRADING.md) for repairs.
+  callable beside the live version until the next activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate.
 

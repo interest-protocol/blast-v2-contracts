@@ -101,21 +101,6 @@ def check_activation(listings):
         raise ValueError("the build never calls package_admin::activate_upgrade, so it can never go live")
 
 
-def check_blast_release(listings, native_version, previous=()):
-    """The defining ID of a marker belongs to the first package that declared it."""
-    module = re.compile(r"(?m)^module \w+\.blast_sui_package \{")
-    candidates = [s for s in listings if module.search(s)]
-    marker = f"Release{native_version}"
-    declaration = re.compile(rf"(?m)^struct {marker} \{{")
-    if len(candidates) != 1 or not declaration.search(candidates[0]):
-        raise ValueError(f"Blast SUI must declare a fresh {marker} marker")
-    body = re.search(r"(?ms)^public\(friend\) release_id\(\): ID \{(.*?)^\}", candidates[0])
-    if not body or re.findall(r"Call type_name::defining_id<(\w+)>", body[1]) != [marker]:
-        raise ValueError(f"Blast SUI release_id must use {marker}")
-    if any(module.search(s) and declaration.search(s) for s in previous):
-        raise ValueError(f"the committed package already defines {marker}")
-
-
 def check_fresh(compiled):
     if compiled != FRESH_VERSION:
         raise ValueError(
@@ -271,13 +256,13 @@ def read_objects(wanted):
     return contents(query(OBJECTS, {"keys": keys}), wanted)
 
 
-def published_modules(package_id, expected_version=1):
+def published_modules(package_id):
     response = query(MODULES, {"id": package_id})
     if response.get("errors") or response["data"]["chainIdentifier"] != MAINNET:
         raise ValueError("mainnet query failed or chain mismatch")
     package = response["data"]["package"]
-    if not package or int(package["version"]) != expected_version or package["modules"]["pageInfo"]["hasNextPage"]:
-        raise ValueError("unexpected package version or incomplete module list at the package ID")
+    if not package or package["version"] != 1 or package["modules"]["pageInfo"]["hasNextPage"]:
+        raise ValueError("no original publication with at most 50 modules at the package ID")
     return [base64.b64decode(module["bytes"]) for module in package["modules"]["nodes"]]
 
 
@@ -297,13 +282,6 @@ def upgrade(args):
     compiled, stored = compiled_version(listings), int(version["version"])
     check_upgrade(compiled, stored)
     check_activation(listings)
-    if args.package == "blast_sui":
-        cap = package_admin["upgrade_cap"]
-        if not cap:
-            raise ValueError("the Blast SUI cap is unavailable")
-        native_version = int(cap["version"])
-        previous = published_modules(address(cap["package"]), native_version)
-        check_blast_release(listings, native_version + 1, disassemble(previous))
     if args.scheduled:
         check_scheduled(scheduled_digest(package_admin), digest)
     print(f"{args.package}: compiles version {compiled}; the live counter is {stored}")
@@ -313,10 +291,7 @@ def upgrade(args):
 
 def publish(args):
     modules, dependencies, digest = build(PACKAGES[args.package])
-    listings = list(disassemble(modules))
-    check_fresh(compiled_version(listings))
-    if args.package == "blast_sui":
-        check_blast_release(listings, FRESH_VERSION)
+    check_fresh(compiled_version(disassemble(modules)))
     print(f"{args.package}: compiles version {FRESH_VERSION}, ready for a fresh publication")
     print(f"digest 0x{digest.hex()}")
     print("links " + "\n      ".join(dependencies))
@@ -328,10 +303,7 @@ def wrap(args):
         (args.upgrade_cap, rf"{address('0x2')}::package::UpgradeCap", {"AddressOwner"}),
         (args.publication, publication_type, {"AddressOwner"}),
     ])
-    listings = list(disassemble(published_modules(args.package_id)))
-    compiled = compiled_version(listings)
-    if args.package == "blast_sui":
-        check_blast_release(listings, FRESH_VERSION)
+    compiled = compiled_version(disassemble(published_modules(args.package_id)))
     check_wrap(compiled, args.package_id, cap, publication)
     print(f"{args.package}: version {compiled}, compatible original cap, ready to wrap")
     print(f"package witness {publication['package_witness']}: confirm that the package constructs it")

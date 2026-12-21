@@ -945,54 +945,12 @@ fun stale_package_version_rejects_a_blast_top_up_before_its_amount_check() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_sui::errors::EWrongPackage, location = blast_sui::vault)]
-fun same_version_from_an_inactive_package_cannot_mutate_the_vault() {
-    let mut fixture = start_vault();
-    fixture.next_tx!(USER, |f| {
-        f.vault!().set_active_package_for_testing(@0xBEEF.to_id());
-        f.vault!().top_up_blast_reserve(&f.version, coin::zero(f.ctx!()));
-    });
-    fixture.end();
-}
-
-#[test]
-fun committing_a_candidate_keeps_the_active_package_serving() {
-    let mut fixture = start_vault();
-    fixture.next_tx!(OWNER, |f| {
-        let mut admin = blast_sui_package::admin_at_for_testing(@0xCAFE.to_id(), f.ctx!());
-        let witness = blast_acl::witness_for_testing();
-        let ticket = admin.authorize_upgrade_for_testing(&witness, OWNER.to_id().to_bytes(), f.ctx!());
-        admin.commit_upgrade(&witness, ticket.test_upgrade());
-        f.vault!().top_up_blast_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
-        destroy(admin);
-    });
-    fixture.end();
-}
-
-#[test]
-#[expected_failure(abort_code = blast_sui::errors::EWrongPackage, location = blast_sui::vault)]
-fun a_superseded_build_cannot_activate_after_another_commit() {
-    let mut fixture = start_vault();
-    fixture.next_tx!(OWNER, |f| {
-        let mut admin = blast_sui_package::admin_at_for_testing(@0xCAFE.to_id(), f.ctx!());
-        let witness = blast_acl::witness_for_testing();
-        let ticket = admin.authorize_upgrade_for_testing(&witness, OWNER.to_id().to_bytes(), f.ctx!());
-        admin.commit_upgrade(&witness, ticket.test_upgrade());
-        f.version.set_version_for_testing(constants::version!() - 1);
-        f.vault!().activate_upgrade(&admin, &witness, &mut f.version);
-        destroy(admin);
-    });
-    fixture.end();
-}
-
-#[test]
-fun activation_switches_the_package_and_version_together() {
+fun activation_opens_the_vault_to_the_new_version() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let admin = blast_sui_package::package_admin_for_testing(f.ctx!());
         f.version.set_version_for_testing(constants::version!() - 1);
-        f.vault!().set_active_package_for_testing(@0xBEEF.to_id());
-        f.vault!().activate_upgrade(&admin, &blast_acl::witness_for_testing(), &mut f.version);
+        blast_sui_package::activate_upgrade(&admin, &blast_acl::witness_for_testing(), &mut f.version);
         f.vault!().top_up_blast_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
         destroy(admin);
     });

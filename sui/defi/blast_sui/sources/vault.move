@@ -36,8 +36,6 @@ public struct Vault has key {
     instant_epoch_sui: u64,
     reward_history: RewardHistory,
     redeem_fee: Delayed<RedeemFeeKey, u64>,
-    /// Original package at creation, then the native package ID selected by activation.
-    active_package: ID,
 }
 
 /// Every adjustable parameter of the instant route.
@@ -99,20 +97,6 @@ public struct CapabilityKey<phantom Capability>() has copy, drop, store;
 
 // === Public Functions ===
 
-/// Activates only the most recently committed build. The native ID and the
-/// shared version change in the same transaction, including on a repair.
-public fun activate_upgrade(
-    self: &mut Vault,
-    package_admin: &PackageAdmin<BLAST_SUI_PACKAGE>,
-    upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>,
-    package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>,
-) {
-    let candidate = release_id();
-    assert!(package_admin.current_package_id().contains(&candidate), blast_sui::errors::wrong_package!());
-    blast_sui_package::activate_upgrade(package_admin, upgrade_admin, package_version);
-    self.active_package = candidate;
-}
-
 /// Creates and shares the vault from the owner seed, locking every seed share.
 ///
 /// Both treasury caps must be empty. The first validator is admitted here, at the zero
@@ -146,8 +130,6 @@ public fun create(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    let active_package = std::type_name::original_id<BLAST_SUI_PACKAGE>().to_id();
-    assert_release_id(active_package);
 
     assert!(
         fun_cap.total_supply() == 0 && blast_cap.total_supply() == 0,
@@ -186,7 +168,6 @@ public fun create(
     let validators = delayed_set::new(ValidatorKey(), &id, 0);
     let mut self = Vault {
         id,
-        active_package,
         validators,
         pool_rates: vec_map::empty(),
         fun_custody: custody::new(),
@@ -248,7 +229,6 @@ public fun update_coin_metadata<CoinType>(
     icon_url: String,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     metadata::assert_text(&name);
     metadata::assert_text(&description);
@@ -281,7 +261,6 @@ public fun update_receipt_display(
     link: String,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     let cap = self.id.dynamic_object_field(CapabilityKey<DisplayCap<BlastSuiDepositReceipt>>());
     deposit_receipt::configure_display(display, cap, vector[name, description, image_url, link]);
@@ -310,7 +289,6 @@ public fun mint_fun_sui(
     ctx: &mut TxContext,
 ): Coin<FUN_SUI> {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
     package_version.assert_not_paused(constants::fun_mint_pause_bit!());
 
     let amount = sui_in.value();
@@ -347,7 +325,6 @@ public fun redeem_fun_sui(
     ctx: &mut TxContext,
 ): Coin<SUI> {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     let amount = fun_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
@@ -380,7 +357,6 @@ public fun request_blast_sui(
     ctx: &mut TxContext,
 ): BlastSuiDepositReceipt {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
     package_version.assert_not_paused(constants::blast_request_pause_bit!());
 
     let amount = sui_in.value();
@@ -425,7 +401,6 @@ public fun claim_blast_sui(
     ctx: &mut TxContext,
 ): Coin<BLAST_SUI> {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
     package_version.assert_not_paused(constants::blast_claim_pause_bit!());
 
     receipt.assert_vault(self.id.to_inner());
@@ -495,7 +470,6 @@ public fun mint_blast_sui_instant(
     ctx: &mut TxContext,
 ): Coin<BLAST_SUI> {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
     package_version.assert_not_paused(constants::instant_mint_pause_mask!());
 
     let amount = sui_in.value();
@@ -549,7 +523,6 @@ public fun top_up_fun_reserve(
     sui_in: Coin<SUI>,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
@@ -567,7 +540,6 @@ public fun top_up_blast_reserve(
     sui_in: Coin<SUI>,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
@@ -598,7 +570,6 @@ public fun redeem_blast_sui(
     ctx: &mut TxContext,
 ): Coin<SUI> {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     let shares = blast_in.value();
     assert!(shares > 0, blast_sui::errors::zero_amount!());
@@ -644,7 +615,6 @@ public fun schedule_instant_terms(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     assert!(
         fee_bps <= constants::max_instant_fee_bps!()
@@ -672,7 +642,6 @@ public fun apply_instant_terms(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.instant_terms.apply(clock);
 }
@@ -684,7 +653,6 @@ public fun cancel_instant_terms(
     _: &AdminWitness<CancelAdmin>,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.instant_terms.cancel();
 }
@@ -700,7 +668,6 @@ public fun schedule_redeem_fee(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     assert!(
         redeem_fee_bps <= constants::max_redeem_fee_bps!(),
@@ -717,7 +684,6 @@ public fun apply_redeem_fee(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.redeem_fee.apply(clock);
 }
@@ -729,7 +695,6 @@ public fun cancel_redeem_fee(
     _: &AdminWitness<CancelAdmin>,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.redeem_fee.cancel();
 }
@@ -744,7 +709,6 @@ public fun schedule_validator(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     assert!(
         self.validators.is_pending(&pool_id)
@@ -768,7 +732,6 @@ public fun apply_validator(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.admit_pool(system_state, pool_id, clock, ctx);
 
@@ -783,7 +746,6 @@ public fun cancel_validator(
     pool_id: ID,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.validators.cancel_add(pool_id);
 }
@@ -807,7 +769,6 @@ public fun remove_validator(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     if (self.validators.is_pending(&pool_id)) {
         self.validators.remove(pool_id);
@@ -828,7 +789,6 @@ public fun schedule_validator_delay(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.validators.schedule_delay(delay_ms, clock);
 }
@@ -840,7 +800,6 @@ public fun apply_validator_delay(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.validators.apply_delay(clock);
 }
@@ -852,7 +811,6 @@ public fun cancel_validator_delay(
     _: &AdminWitness<CancelAdmin>,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.validators.cancel_delay();
 }
@@ -866,7 +824,6 @@ public fun unpause(
     bits: u8,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     assert!(
         self.redeem_fee.is_guarded() && self.validators.is_guarded(),
@@ -897,7 +854,6 @@ public fun recover_departed_validator(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
     assert!(max_pool_tokens > 0, blast_sui::errors::zero_amount!());
     self.assert_departed(system_state, &pool_id, ctx);
 
@@ -934,7 +890,6 @@ public fun retire_departed_validator(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.assert_departed(system_state, &pool_id, ctx);
     self.retire_pool(system_state, pool_id, ctx);
@@ -955,7 +910,6 @@ public fun withdraw_departed_stake(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.assert_departed(system_state, &pool_id, ctx);
     // Remember the departure and advance this pool's rate search even if another pool cannot sync.
@@ -980,7 +934,6 @@ public fun sync(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.refresh(system_state, ctx);
     self.stake_idle(system_state, ctx);
@@ -1005,20 +958,11 @@ public fun record_reward_growth(
     ctx: &mut TxContext,
 ) {
     package_version.assert_current(constants::version!());
-    self.assert_active_package();
 
     self.record_postings(system_state, max_epochs, ctx.epoch());
 }
 
 // === Private Functions ===
-
-fun assert_active_package(self: &Vault) {
-    assert_release_id(self.active_package);
-}
-
-fun assert_release_id(expected: ID) {
-    assert!(expected == release_id(), blast_sui::errors::wrong_package!());
-}
 
 fun add_treasury_cap<CoinType>(
     self: &mut Vault,
@@ -1758,11 +1702,6 @@ fun custody(self: &Vault): events::VaultCustody {
 // === Test-Only Functions ===
 
 #[test_only]
-public fun set_active_package_for_testing(self: &mut Vault, package_id: ID) {
-    self.active_package = package_id;
-}
-
-#[test_only]
 public fun fun_supply_for_testing(self: &Vault): u64 {
     self.treasury_cap<FUN_SUI>().total_supply()
 }
@@ -1917,14 +1856,14 @@ use blast_admin::{
     blast_acl::AdminWitness,
     delayed::{Self, Delayed},
     delayed_set::{Self, DelayedSet},
-    package_admin::{PackageAdmin, UnpauseAdmin, UpgradeAdmin},
+    package_admin::{PackageAdmin, UnpauseAdmin},
     package_version::PackageVersion,
 };
 
 use blast_sui::{
     blast_sui::BLAST_SUI,
     blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorAdmin},
-    blast_sui_package::{Self, BLAST_SUI_PACKAGE, package_witness, release_id},
+    blast_sui_package::{BLAST_SUI_PACKAGE, package_witness},
     constants,
     custody::{Self, Custody, PoolRate},
     deposit_receipt::{Self, BlastSuiDepositReceipt},

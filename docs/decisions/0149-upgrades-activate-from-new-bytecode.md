@@ -38,15 +38,7 @@ An upgrade takes a second transaction. In return several packages can commit at 
 activate together, so a vault upgrade no longer closes migrations and fee collection while the migrators
 relink.
 
-Blast SUI additionally pins the active package ID in its unpublished vault layout.
-Creation checks the original publication. Each native upgrade defines a fresh marker, including
-repairs that target the same logical version. The marker's defining ID must equal the sealed
-cap's latest package at activation. The vault records it atomically with the version change.
-Every subsequent vault mutation checks both. A new marker per native upgrade is essential
-because Sui preserves a type's defining ID across compatible upgrades. Release tooling must
-reject marker reuse before authorization. This leaves the shared admin ABI unchanged.
-
-For other products activation proves only the next version number. A rejected build that compiled a
+Activation proves the next version number, not which package calls. A rejected build that compiled a
 higher number can activate once the version reaches one below it. Activate only the reviewed package ID.
 
 ## Verification

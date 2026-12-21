@@ -117,10 +117,6 @@ const EInstantDepositLimitExceeded: u64 = 26;
 /// The reward history is not recorded through this epoch, or no pool shows two recent rates.
 const EMissingRewardHistory: u64 = 27;
 
-#[test_only]
-/// The release marker differs from the active vault package or the committed upgrade.
-const EWrongPackage: u64 = 28;
-
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -176,5 +172,3 @@ macro public(package) fun invalid_metadata_url(): u64 { 25 }
 macro public(package) fun instant_deposit_limit_exceeded(): u64 { 26 }
 
 macro public(package) fun missing_reward_history(): u64 { 27 }
-
-macro public(package) fun wrong_package(): u64 { 28 }
