@@ -31,7 +31,10 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    the vault holds all three sealed capabilities. Record the shared Currency
    and receipt Display IDs. Monitor `CoinMetadataUpdated` and
    `ReceiptDisplayUpdated` for immediate changes to wallet fields. Corrections
-   require non-empty texts and `https://` or `http://` URLs in printable ASCII.
+   require non-empty texts and printable ASCII web URLs (HTTP or HTTPS).
+   Coin icons and receipt images also accept `data:image/<subtype>;base64,<payload>`.
+   Check the actual image in target wallets before writing it. Keep the receipt
+   link on HTTP or HTTPS.
 6. List the remaining validators while the validator delay is still zero:
    `vault::schedule_validator`, then `vault::apply_validator`, once each. Each pool
    must be active with a current exchange-rate entry.
@@ -40,7 +43,11 @@ result in the format required by [`deployments/README.md`](../../../deployments/
 8. Recheck policy 0 and independent validator and cancellation authority.
    Verify the 2 basis point redemption fee and the instant terms with their fixed
    48-hour delay: a 20 basis point fee, a 1,000 basis point limit per epoch, a
-   10,500 basis point reward multiplier and a 30-epoch lookback. Record the reward
+   10,500 basis point reward multiplier and a 30-epoch lookback. For the planned
+   zero flat fee, have FeeAdmin call `vault::schedule_instant_terms` with
+   `(0, 1000, 10500, 30)`. Keep bit 8 paused until the 48 hours have passed,
+   `vault::apply_instant_terms` has run and the applied terms are verified.
+   The reward charge still applies. Record the reward
    growth with three calls of `vault::record_reward_growth` for ten epochs each. Call
    `vault::unpause` with mask 15 to open all four deposit paths. Confirm all bits are clear. Check a
    direct mint against the net share quote and confirm the receipt route
@@ -58,13 +65,19 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    sync the vault. An instant deposit records up to ten missed epochs itself. After more than
    ten the route stays shut until someone records them. After a longer lookback is applied,
    repeat the call until it emits nothing.
+   Run `vault::sync` after the epoch change. Monitor both rounding reserves.
+   Anyone can send a positive amount of SUI to `vault::top_up_fun_reserve` for
+   fun custody or `vault::top_up_blast_reserve` for the separate conversion
+   balance. Both contributions are permanent. Verify each top-up event and
+   resulting custody. Excess fun backing moves to blast custody on refresh.
    Monitor the instant route while it is open. From each
    `BlastSuiInstantMinted`, take `N = sui_in - fee_sui`, `C = posting_charge_sui` and `A`, the
    blast assets in `custody` less `sui_in`. The estimated posting is
-   `P = C * (A + N) / (N - C)`. Once `P / A` is above 80 basis points, the 20 basis point fee
-   covers a reward posting less than 25% above the estimate, so raise the fee or the
-   multiplier, or pause with bit 8. Do not use `C / sui_in`, which is lower. Also pause it
-   before a known increase in staking rewards. The receipt route stays open.
+   approximately `P = C * (A + N) / (N - C)` when `N > C`. Track `P / A` rather than
+   `C / sui_in`. The 80 basis point alert assumes the initial 20 basis point
+   flat fee. At zero flat fee, only the multiplier provides a margin over the
+   recorded peak. Pause with bit 8 before a known reward increase and review the
+   multiplier. The receipt route remains available when bit 2 is clear.
 10. Call `vault::recover_departed_validator` separately for each departed pool.
    Start with the maximum u64 for the active pool-token bound per ledger.
    If a native reward shortfall aborts the transaction, retry with half the
@@ -76,7 +89,10 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    use isolated `vault::withdraw_departed_stake` and `vault::retire_departed_validator`,
    then sync when possible.
    `vault::remove_validator` on a live pool gives up that pool's current epoch of
-   rewards, so use it only when removal is urgent.
+   rewards and can also forfeit deferred rewards in safe mode. Use it only
+   when removal is urgent. If the sole validator rejoins under the same address
+   before the vault observes its departure, a validator admin may need to remove
+   the old pool. Keep at least two healthy validators listed.
 11. Run the complete `scripts/verify.sh` gate and record publication, source
    verification, object IDs, transaction digests, and post-deploy checks.
 

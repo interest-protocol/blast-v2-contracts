@@ -106,7 +106,7 @@ const EInvalidInstantTerms: u64 = 23;
 const EEmptyMetadataField: u64 = 24;
 
 #[test_only]
-/// A wallet URL is not printable ASCII with an http or https scheme.
+/// A wallet field requires a web URL or, for images only, a Base64 image data URL.
 const EInvalidMetadataUrl: u64 = 25;
 
 #[test_only]

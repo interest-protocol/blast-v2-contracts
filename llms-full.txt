@@ -4929,7 +4929,7 @@ The vault keeps two separate ledgers, each a `custody::Custody`:
 The owner also supplies 10 SUI (10,000,000,000 MIST) for blast conversion
 rounding. The vault keeps this balance outside both ledgers until needed.
 It mints no shares and stays out of the blastSUI price. The unused balance
-earns no staking rewards and has no withdrawal or refill function.
+earns no staking rewards. Anyone can replenish it. Nobody can withdraw it.
 
 Each ledger holds `liquid_sui`, SUI at face value, and one position per listed
 pool. A position has three layers:
@@ -5228,13 +5228,24 @@ far above it still dilutes earlier holders by a small, bounded amount.
 
 1. `blast_sui::vault::top_up_fun_reserve` with `PackageVersion` and a positive
    `Coin<SUI>`. It joins fun custody without a refresh, so it works even while
-   fun custody is below the funSUI supply and every other call aborts. While
+   a shortfall in fun custody prevents a refresh. While
    fun custody holds active stake, the top-up must exceed the gap by more than
    `fun_exit_low_water_mist` (901 MIST over the gap), so the next refresh skips
    the protective unwind, whose rounding could drop custody below the supply
    again. A smaller top-up loses nothing, and a larger one still recovers. Emits
    `FunReserveToppedUp`. The caller gets nothing back; anything above `F + R`
    moves to blast custody at the next refresh.
+
+#### Top up the blast conversion reserve (anyone)
+
+1. Call `blast_sui::vault::top_up_blast_reserve` with the mutable vault, current
+   `PackageVersion` and a positive `Coin<SUI>`. A gas coin split works. The call
+   needs no system state or refresh and stays open while deposits are paused.
+   It emits `BlastReserveToppedUp` with the amount and resulting custody snapshot.
+2. The contribution is permanent. It increases only `blast_reserve_sui`, leaving
+   both supplies, the share price and the instant deposit limit unchanged.
+   Conversion draws only a realized rounding shortfall. Use `blast_sui::vault::donate_sui`
+   to increase backing for existing blastSUI holders instead.
 
 #### Change the instant terms (Blast admin, `FeeAdmin`)
 
@@ -5335,9 +5346,14 @@ the matching sealed cap and keeps it after each call.
   unchanged.
 
 Every field is replaced, so pass the current value of the ones you keep. A name
-or description must be non-empty (`EEmptyMetadataField`). A URL must start with
-`https://` or `http://`, continue after it and contain only printable ASCII
-without spaces (`EInvalidMetadataUrl`). Percent-encode other characters.
+or description must be non-empty (`EEmptyMetadataField`). Web URLs must start
+with `https://` or `http://`, continue after the scheme and contain only printable
+ASCII without spaces. Percent-encode other characters. Coin icons and the receipt
+image also accept `data:image/<subtype>;base64,<payload>`. The subtype starts
+with a letter or digit and may also contain dots, plus signs and hyphens.
+Use standard Base64 with padding when needed and no line breaks. The contract
+checks the format. Verify the artwork and wallet rendering before submitting it.
+The receipt link accepts web URLs only. Invalid formats abort with `EInvalidMetadataUrl`.
 
 ### Economics
 
@@ -5385,7 +5401,7 @@ blastSUI). BPS are out of 10,000.
 - **Picks**: a pick directs stake only. Yield from every pool is shared by every
   blastSUI holder, and a pick pays no one.
 - **Yield**: blast custody keeps its own staking rewards, every redemption fee,
-  and every donation, and receives fun custody's yield above `F + R`. The locked
+  and every `donate_sui` contribution, and receives fun custody's yield above `F + R`. The locked
   seed shares earn their pro-rata part forever.
 - Example: `A_b` = 1,050 SUI, `B` = 1,000 blastSUI, fee 2 BPS. Redeeming 10
   blastSUI gives `gross` = 10,500,000,000 MIST, `fee` = 2,100,000 MIST, `net` =
@@ -5480,6 +5496,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, when it adds epochs | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
 | `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `remove_validator`, `apply_validator` and `withdraw_departed_stake` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
+| `blast_sui::events::BlastReserveToppedUp` | `top_up_blast_reserve` | `sui_in`, `custody` |
 
 Events for the redemption fee, the instant terms, the validator list, pauses and upgrades come from `blast_admin`
 without an envelope. Snapshots show custody at emission. A yield sweep can
@@ -5521,7 +5538,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
 | 23 | `EInvalidInstantTerms` | schedule instant terms | keep every term within its range |
 | 24 | `EEmptyMetadataField` | update coin metadata, update receipt display | pass a non-empty name and description |
-| 25 | `EInvalidMetadataUrl` | update coin metadata, update receipt display | pass an `https://` or `http://` URL in printable ASCII without spaces |
+| 25 | `EInvalidMetadataUrl` | update coin metadata, update receipt display | use a printable ASCII HTTP(S) URL without spaces or a Base64 image data URL for artwork |
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
 | 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. If no listed pool has two usable rates yet, wait or use the receipt route |
 
@@ -12933,7 +12950,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 22 | `EIncompatibleUpgradePolicy` |  |
 | 23 | `EInvalidInstantTerms` | The instant fee, per-epoch limit, reward multiplier or lookback is outside its bounds. |
 | 24 | `EEmptyMetadataField` | A wallet text or URL is empty. |
-| 25 | `EInvalidMetadataUrl` | A wallet URL is not printable ASCII with an http or https scheme. |
+| 25 | `EInvalidMetadataUrl` | A wallet field requires a web URL or, for images only, a Base64 image data URL. |
 | 26 | `EInstantDepositLimitExceeded` | Instant deposits this epoch would exceed their share of earlier blast backing. |
 | 27 | `EMissingRewardHistory` | The reward history is not recorded through this epoch, or no pool shows two recent rates. |
 
@@ -13291,6 +13308,12 @@ public struct FunReserveToppedUp has copy, drop {
     custody: VaultCustody,
 }
 
+/// Emitted after a contribution to the unpriced blast conversion reserve.
+public struct BlastReserveToppedUp has copy, drop {
+    sui_in: u64,
+    custody: VaultCustody,
+}
+
 /// Emitted after blastSUI shares are burned for their share of blast custody less the retained fee.
 public struct BlastSuiRedeemed has copy, drop {
     blast_in: u64,
@@ -13474,7 +13497,7 @@ public fun create(
 
 /// Corrects the name, description and icon of funSUI or blastSUI. Only these
 /// two currencies have a matching sealed cap. Symbols remain fixed. Both texts
-/// must be non-empty and the icon an ASCII http or https URL.
+/// must be non-empty and the icon a web URL or a Base64 image data URL.
 public fun update_coin_metadata<CoinType>(
     self: &Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
@@ -13486,7 +13509,7 @@ public fun update_coin_metadata<CoinType>(
 )
 
 /// Corrects the shared receipt Display without changing any outstanding receipt.
-/// Both texts must be non-empty and both links ASCII http or https URLs.
+/// Both texts must be non-empty. The link must use HTTP(S). The image may also be a Base64 data URL.
 public fun update_receipt_display(
     self: &Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
@@ -13597,6 +13620,14 @@ public fun donate_sui(
 /// nothing, and any amount above the supply plus the rounding reserve is swept to blast
 /// custody by the next refresh.
 public fun top_up_fun_reserve(
+    self: &mut Vault,
+    package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
+    sui_in: Coin<sui::SUI>,
+)
+
+/// Anyone may permanently add SUI to the blast conversion reserve, even while deposits are paused.
+/// The balance stays outside both ledgers until a conversion needs it. No shares or claim accrue.
+public fun top_up_blast_reserve(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
     sui_in: Coin<sui::SUI>,

@@ -8,6 +8,9 @@ module blast_sui::vault_tests;
 
 const OWNER: address = @0xAD;
 
+/// One transparent pixel.
+const INLINE_PNG: vector<u8> = b"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
+
 const USER: address = @0xA11CE;
 
 /// OTW initialization sends the currencies here before registry finalization.
@@ -184,13 +187,34 @@ fun create_rejects_a_seed_one_mist_below_the_minimum_plus_both_reserves() {
 }
 
 #[test]
+fun inline_images_round_trip_through_both_legacy_coins_and_the_receipt_display() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| {
+        let before = f.vault!().custody_for_testing();
+        f.correct_currency<FUN_SUI>(INLINE_PNG.to_string());
+        f.correct_currency<BLAST_SUI>(INLINE_PNG.to_string());
+        f.correct_display(INLINE_PNG.to_string());
+        assert_eq!(f.vault!().custody_for_testing(), before);
+    });
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun receipt_link_rejects_an_inline_image_even_when_the_image_is_inline() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(OWNER, |f| f.write_display(b"Deposit", b"Pending", INLINE_PNG, INLINE_PNG));
+    fixture.end();
+}
+
+#[test]
 fun metadata_admin_corrects_both_coins_and_the_receipt_display_without_touching_backing() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         let before = f.vault!().custody_for_testing();
-        f.correct_currency<FUN_SUI>();
-        f.correct_currency<BLAST_SUI>();
-        f.correct_display();
+        f.correct_currency<FUN_SUI>(b"https://www.blast.fun/coin.png".to_string());
+        f.correct_currency<BLAST_SUI>(b"https://www.blast.fun/coin.png".to_string());
+        f.correct_display(b"https://www.blast.fun/receipt.png".to_string());
         assert_eq!(f.vault!().custody_for_testing(), before);
     });
     fixture.end();
@@ -205,7 +229,7 @@ fun stale_package_version_rejects_coin_metadata_updates() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         f.version.set_version_for_testing(2);
-        f.correct_currency<BLAST_SUI>();
+        f.correct_currency<BLAST_SUI>(b"https://www.blast.fun/coin.png".to_string());
     });
     fixture.end();
 }
@@ -219,7 +243,7 @@ fun stale_package_version_rejects_receipt_display_updates() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
         f.version.set_version_for_testing(2);
-        f.correct_display();
+        f.correct_display(b"https://www.blast.fun/receipt.png".to_string());
     });
     fixture.end();
 }
@@ -236,7 +260,7 @@ fun creation_defaults_meet_the_wallet_field_rules() {
         assert_eq!(fields.length(), 4);
         metadata::assert_text(&fields[&b"name".to_string()]);
         metadata::assert_text(&fields[&b"description".to_string()]);
-        metadata::assert_url(&fields[&b"image_url".to_string()]);
+        metadata::assert_image_url(&fields[&b"image_url".to_string()]);
         metadata::assert_url(&fields[&b"link".to_string()]);
         test_scenario::return_shared(display);
     });
@@ -836,6 +860,59 @@ fun full_fun_exit_after_a_reward_sweep_redeems_every_active_token_exactly() {
     assert!(fun_custody.pool_assets() <= reserve + 2);
     assert_eq!(blast_custody.pool_assets(), blast_assets_before);
 
+    fixture.end();
+}
+
+#[test]
+fun anyone_can_replace_a_conversion_loss_while_paused_without_repricing_shares() {
+    let mut fixture = start_vault_with_bootstrap(MIST_PER_SUI + 1);
+    fixture.advance_epoch_with_rewards(200);
+    let before = fixture.sync();
+    assert_eq!(before.blast_reserve_sui(), constants::blast_rounding_reserve_mist!() - 1);
+    let (fun_liquid, blast_liquid) = before.vault_custody_liquid();
+    let (_, _, _, fun_supply, blast_supply) = before.vault_custody_fields();
+    let expected = events::vault_custody(
+        fun_liquid,
+        blast_liquid,
+        before.blast_reserve_sui() + 1,
+        before.vault_custody_pools(),
+        fun_supply,
+        blast_supply,
+    );
+    fixture.pause(constants::valid_pause_bits!());
+
+    fixture.next_tx!(USER, |f| {
+        f.vault!().top_up_blast_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
+        let (amount, after) = events::collect_one<events::BlastReserveToppedUp>(0)
+            .blast_reserve_topped_up_fields();
+        assert_eq!(amount, 1);
+        assert_eq!(after, expected);
+        assert_custody_matches(&after, f.vault!());
+    });
+
+    assert_eq!(fixture.sync(), expected);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EZeroAmount, location = blast_sui::vault)]
+fun a_zero_blast_reserve_top_up_is_rejected() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(USER, |f| f.vault!().top_up_blast_reserve(&f.version, coin::zero(f.ctx!())));
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun stale_package_version_rejects_a_blast_top_up_before_its_amount_check() {
+    let mut fixture = start_vault();
+    fixture.next_tx!(USER, |f| {
+        f.version.set_version_for_testing(2);
+        f.vault!().top_up_blast_reserve(&f.version, coin::zero(f.ctx!()));
+    });
     fixture.end();
 }
 
@@ -4218,7 +4295,7 @@ fun assert_currency_rules<CoinType>(self: &mut VaultFixture) {
     let mut currency = scenario.take_from_address<Currency<CoinType>>(COIN_REGISTRY);
     metadata::assert_text(&currency.name());
     metadata::assert_text(&currency.description());
-    metadata::assert_url(&currency.icon_url());
+    metadata::assert_image_url(&currency.icon_url());
     let (legacy, borrow) = currency.borrow_legacy_metadata(scenario.ctx());
     currency.return_borrowed_legacy_metadata(legacy, borrow, scenario.ctx());
     test_scenario::return_to_address(COIN_REGISTRY, currency);
@@ -4262,13 +4339,12 @@ fun write_display(
     test_scenario::return_shared(display);
 }
 
-fun correct_currency<CoinType>(self: &mut VaultFixture) {
+fun correct_currency<CoinType>(self: &mut VaultFixture, icon_url: String) {
     let mut currency = self.runner.scenario_mut().take_from_address<Currency<CoinType>>(COIN_REGISTRY);
     let symbol = currency.symbol();
     let cap_id = currency.metadata_cap_id();
     let name = b"Corrected name".to_string();
     let description = b"Updated description".to_string();
-    let icon_url = b"https://www.blast.fun/coin.png".to_string();
     self.vault!().update_coin_metadata(
         &self.version,
         &blast_acl::witness_for_testing<MetadataAdmin>(),
@@ -4284,6 +4360,7 @@ fun correct_currency<CoinType>(self: &mut VaultFixture) {
     assert_eq!(currency.description(), description);
     assert_eq!(currency.icon_url(), icon_url);
     let (legacy, borrow) = currency.borrow_legacy_metadata(self.ctx!());
+    assert_eq!(legacy.get_icon_url().destroy_some().inner_url().to_string(), icon_url);
     currency.return_borrowed_legacy_metadata(legacy, borrow, self.ctx!());
     let event = events::collect_one<events::CoinMetadataUpdated<CoinType>>(0);
     let (vault_id, currency_id, written_name, written_description, written_icon) =
@@ -4296,11 +4373,10 @@ fun correct_currency<CoinType>(self: &mut VaultFixture) {
     test_scenario::return_to_address(COIN_REGISTRY, currency);
 }
 
-fun correct_display(self: &mut VaultFixture) {
+fun correct_display(self: &mut VaultFixture, image: String) {
     let mut display = self.runner.scenario_mut().take_shared<Display<BlastSuiDepositReceipt>>();
     let name = b"Deposit".to_string();
     let description = b"Your pending deposit".to_string();
-    let image = b"https://www.blast.fun/receipt.png".to_string();
     let link = b"https://www.blast.fun/deposits".to_string();
     self.vault!().update_receipt_display(
         &self.version,

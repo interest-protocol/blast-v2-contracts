@@ -161,6 +161,12 @@ public struct FunReserveToppedUp has copy, drop {
     custody: VaultCustody,
 }
 
+/// Emitted after a contribution to the unpriced blast conversion reserve.
+public struct BlastReserveToppedUp has copy, drop {
+    sui_in: u64,
+    custody: VaultCustody,
+}
+
 /// Emitted after blastSUI shares are burned for their share of blast custody less the retained fee.
 public struct BlastSuiRedeemed has copy, drop {
     blast_in: u64,
@@ -405,6 +411,11 @@ public(package) fun blast_sui_donated(sui_in: u64, custody: VaultCustody) {
 /// Emits an uncompensated fun-custody top-up and the resulting custody state.
 public(package) fun fun_reserve_topped_up(sui_in: u64, custody: VaultCustody) {
     blast_sui::blast_events::emit_event(FunReserveToppedUp { sui_in, custody });
+}
+
+/// Records the contribution and the resulting reserve balance in the custody snapshot.
+public(package) fun blast_reserve_topped_up(sui_in: u64, custody: VaultCustody) {
+    blast_sui::blast_events::emit_event(BlastReserveToppedUp { sui_in, custody });
 }
 
 /// Emits a blastSUI redemption quote, fee, payout, and resulting custody state.
@@ -675,6 +686,11 @@ public fun blast_sui_deposit_cancelled_fields(
 
 #[test_only]
 public fun blast_sui_donated_fields(self: &BlastSuiDonated): (u64, VaultCustody) {
+    (self.sui_in, self.custody)
+}
+
+#[test_only]
+public fun blast_reserve_topped_up_fields(self: &BlastReserveToppedUp): (u64, VaultCustody) {
     (self.sui_in, self.custody)
 }
 

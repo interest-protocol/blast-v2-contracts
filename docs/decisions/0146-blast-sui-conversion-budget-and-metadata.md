@@ -19,7 +19,7 @@ if governance makes the package immutable.
 ## Decision
 
 Set aside 10 SUI from the owner seed for blast conversion rounding.
-This fixed amount gives the vault room for repeated rounding losses even
+This initial balance gives the vault room for repeated rounding losses even
 when no rewards accrue. At two MIST per draw it covers five billion draws.
 The vault still checks the live rate and available budget for each receipt.
 
@@ -31,14 +31,20 @@ against supply. Check again before the next receipt. With insufficient
 headroom, keep the receipt through its activation epoch and recover it as
 liquid SUI in a later live epoch with a usable current rate.
 
+Allow anyone to replenish the blast reserve with SUI, including while deposits
+are paused. A top-up changes only the unspent reserve. It creates no claim and
+requires no validator refresh. Keep ordinary donations in priced blast custody.
+
 Grant wallet corrections to a dedicated MetadataAdmin through the shared
 ACL. Require the current package version and borrow the matching sealed
 capability inside the vault. Emit the object IDs and all written fields.
 The role has no treasury, staking, validator or upgrade powers.
 
 Check every field before writing it. Names and descriptions must be non-empty.
-URLs must start with `https://` or `http://` and contain only printable ASCII
-without spaces. Wallets read a coin's icon through a conversion to the ASCII `Url`
+The receipt link must use `https://` or `http://`. Coin icons and the receipt
+image also accept `data:image/<subtype>;base64,<payload>` so artwork can live
+on chain. Check the subtype and Base64 syntax without decoding the image.
+All URLs must contain only printable ASCII without spaces. Wallets read a coin's icon through a conversion to the ASCII `Url`
 type, which aborts on other bytes [sui@06734f6]. Creation writes its Display defaults through
 the same checks, and a test applies them to both coins' initial fields.
 

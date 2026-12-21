@@ -33,6 +33,52 @@ public(package) fun assert_url(url: &String) {
     );
 }
 
+/// Images may also use a data URL. Check its shape without decoding the image on chain.
+public(package) fun assert_image_url(url: &String) {
+    let prefix = b"data:image/".to_string();
+    if (url.is_empty() || url.index_of(&prefix) != 0) return assert_url(url);
+
+    let marker = b";base64,".to_string();
+    let subtype_end = url.index_of(&marker);
+    let payload = subtype_end + marker.length();
+    let bytes = url.as_bytes();
+    let end = bytes.length();
+    assert!(
+        subtype_end > prefix.length() && payload < end && (end - payload) % 4 == 0,
+        blast_sui::errors::invalid_metadata_url!(),
+    );
+
+    prefix.length().range_do!(subtype_end, |i| {
+        let byte = bytes[i];
+        assert!(
+            is_alphanumeric(byte) || (i > prefix.length() && b".+-".contains(&byte)),
+            blast_sui::errors::invalid_metadata_url!(),
+        );
+    });
+
+    // A quartet can end in one or two '=' bytes. Padding anywhere else is invalid.
+    let mut unpadded_end = end;
+    if (bytes[end - 1] == 0x3D) {
+        unpadded_end = end - 1;
+        if (bytes[end - 2] == 0x3D) unpadded_end = end - 2;
+    };
+    payload.range_do!(unpadded_end, |i| {
+        let byte = bytes[i];
+        assert!(
+            is_alphanumeric(byte) || byte == 0x2B || byte == 0x2F,
+            blast_sui::errors::invalid_metadata_url!(),
+        );
+    });
+}
+
+// === Private Functions ===
+
+fun is_alphanumeric(byte: u8): bool {
+    (byte >= 0x41 && byte <= 0x5A) ||
+    (byte >= 0x61 && byte <= 0x7A) ||
+    (byte >= 0x30 && byte <= 0x39)
+}
+
 // === Imports ===
 
 use std::string::String;

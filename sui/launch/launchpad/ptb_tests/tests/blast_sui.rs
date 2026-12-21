@@ -68,13 +68,14 @@ fn register_coin(h: &mut Harness, pending: ObjectID, coin: &TypeTag) -> Result<O
 fn assert_stores(h: &Harness, id: ObjectID, texts: &[&str]) {
     let contents = h.contents(id);
     for text in texts {
-        let field = [&[text.len() as u8], text.as_bytes()].concat();
+        let field = bcs::to_bytes(text).expect("BCS wallet field");
         assert!(contents.windows(field.len()).any(|bytes| bytes == field), "{id} lacks {text:?}");
     }
 }
 
 #[test]
 fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display() -> Result<()> {
+    const ICON: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
     let (mut h, stack, _) = deploy("blast_sui_metadata")?;
     let package_type = |name: &str| parse_sui_type_tag(&format!("{}::{name}", stack.package));
     let fun = package_type("fun_sui::FUN_SUI")?;
@@ -90,7 +91,7 @@ fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display(
         let vault = b.obj(h.shared(stack.vault, false))?;
         let version = b.obj(h.shared(stack.version, false))?;
         let description = b.pure(b"Corrected description".to_vec())?;
-        let image = b.pure(b"https://www.blast.fun/icon.png".to_vec())?;
+        let image = b.pure(ICON.as_bytes().to_vec())?;
         for (id, ty) in &currencies {
             let currency = b.obj(h.shared(*id, true))?;
             let name = b.pure(b"Updated coin".to_vec())?;
@@ -128,11 +129,11 @@ fn only_a_metadata_grant_corrects_the_registered_currencies_and_receipt_display(
 
     // The events repeat the inputs. The objects show what wallets will read.
     for (id, _) in &currencies {
-        assert_stores(&h, *id, &["Updated coin", "Corrected description", "https://www.blast.fun/icon.png"]);
+        assert_stores(&h, *id, &["Updated coin", "Corrected description", ICON]);
     }
     assert_stores(
         &h, stack.receipt_display,
-        &["Receipt", "Corrected description", "https://www.blast.fun/icon.png", "https://www.blast.fun/deposits"],
+        &["Receipt", "Corrected description", ICON, "https://www.blast.fun/deposits"],
     );
     Ok(())
 }
@@ -376,6 +377,23 @@ fn the_longest_lookback_is_recorded_in_batches() -> Result<()> {
 }
 
 #[test]
+fn split_gas_can_fund_both_rounding_reserves_without_admin_or_system_state() -> Result<()> {
+    let (mut h, stack, _) = deploy("blast_sui_reserves")?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let vault = b.obj(h.shared(stack.vault, true))?;
+    let version = b.obj(h.shared(stack.version, false))?;
+    for function in ["top_up_fun_reserve", "top_up_blast_reserve"] {
+        let contribution = split_gas(&mut b, 1)?;
+        call(&mut b, stack.package, "vault", function, vec![], vec![vault, version, contribution]);
+    }
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "FunReserveToppedUp"), 1);
+    assert_eq!(emitted(&outcome, "BlastReserveToppedUp"), 1);
+    Ok(())
+}
+
+#[test]
 fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Result<()> {
     // The simulator is seeded, so an identical deployment quotes the exact output.
     let quote = {
@@ -388,9 +406,11 @@ fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Res
     deepen_backing(&mut h, &stack, pools[0].pool_id)?;
     let mut b = ProgrammableTransactionBuilder::new();
     let (vault, version, _) = stack.inputs(&h, &mut b)?;
-    // Include a preceding accounting change to check transaction-wide rollback.
-    let top_up = split_gas(&mut b, 1)?;
-    call(&mut b, stack.package, "vault", "top_up_fun_reserve", vec![], vec![vault, version, top_up]);
+    // A failed mint must also roll back both earlier contributions.
+    for function in ["top_up_fun_reserve", "top_up_blast_reserve"] {
+        let top_up = split_gas(&mut b, 1)?;
+        call(&mut b, stack.package, "vault", function, vec![], vec![vault, version, top_up]);
+    }
     mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, quote + 1)?;
     h.assert_rolled_back(
         b.finish(),

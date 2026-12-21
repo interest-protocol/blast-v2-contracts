@@ -19,6 +19,12 @@ fun empty_text_is_rejected() {
     metadata::assert_text(&b"".to_string());
 }
 
+#[test]
+#[expected_failure(abort_code = errors::EEmptyMetadataField, location = blast_sui::metadata)]
+fun empty_image_url_is_rejected_as_empty() {
+    metadata::assert_image_url(&b"".to_string());
+}
+
 /// Emptiness is reported before the scheme.
 #[test]
 #[expected_failure(abort_code = errors::EEmptyMetadataField, location = blast_sui::metadata)]
@@ -61,6 +67,66 @@ fun url_with_a_space_is_rejected() {
 #[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
 fun url_with_a_delete_byte_is_rejected() {
     metadata::assert_url(&x"68747470733a2f2f6c7f".to_string());
+}
+
+#[test]
+fun inline_images_accept_svg_and_standard_base64_with_or_without_padding() {
+    metadata::assert_image_url(&b"data:image/svg+xml;base64,PHN2Zy8+".to_string());
+    metadata::assert_image_url(&b"data:image/jpeg;base64,/9j/2Q==".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_non_image() {
+    metadata::assert_image_url(&b"data:text/html;base64,YQ==".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_missing_subtype() {
+    metadata::assert_image_url(&b"data:image/;base64,YQ==".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_invalid_subtype() {
+    metadata::assert_image_url(&b"data:image/p ng;base64,YQ==".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_missing_marker() {
+    metadata::assert_image_url(&b"data:image/png,YQ==".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_empty_payload() {
+    metadata::assert_image_url(&b"data:image/png;base64,".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_incomplete_quartet() {
+    metadata::assert_image_url(&b"data:image/png;base64,YQ=".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_invalid_alphabet() {
+    metadata::assert_image_url(&b"data:image/png;base64,Y@==".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_internal_padding() {
+    metadata::assert_image_url(&b"data:image/png;base64,Y=QA".to_string());
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidMetadataUrl, location = blast_sui::metadata)]
+fun inline_image_rejects_extra_padding() {
+    metadata::assert_image_url(&b"data:image/png;base64,Y===".to_string());
 }
 
 // === Imports ===

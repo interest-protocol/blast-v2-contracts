@@ -133,7 +133,7 @@ public(package) fun configure_display(
 ) {
     metadata::assert_text(&values[0]);
     metadata::assert_text(&values[1]);
-    metadata::assert_url(&values[2]);
+    metadata::assert_image_url(&values[2]);
     metadata::assert_url(&values[3]);
 
     display_fields().zip_do!(values, |field, value| display.set(cap, field, value));

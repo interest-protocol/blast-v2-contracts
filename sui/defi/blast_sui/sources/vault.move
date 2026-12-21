@@ -203,7 +203,7 @@ public fun create(
 
 /// Corrects the name, description and icon of funSUI or blastSUI. Only these
 /// two currencies have a matching sealed cap. Symbols remain fixed. Both texts
-/// must be non-empty and the icon an ASCII http or https URL.
+/// must be non-empty and the icon a web URL or a Base64 image data URL.
 public fun update_coin_metadata<CoinType>(
     self: &Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -217,7 +217,7 @@ public fun update_coin_metadata<CoinType>(
 
     metadata::assert_text(&name);
     metadata::assert_text(&description);
-    metadata::assert_url(&icon_url);
+    metadata::assert_image_url(&icon_url);
 
     let cap = self.id.dynamic_object_field(CapabilityKey<MetadataCap<CoinType>>());
     currency.set_name(cap, name);
@@ -234,7 +234,7 @@ public fun update_coin_metadata<CoinType>(
 }
 
 /// Corrects the shared receipt Display without changing any outstanding receipt.
-/// Both texts must be non-empty and both links ASCII http or https URLs.
+/// Both texts must be non-empty. The link must use HTTP(S). The image may also be a Base64 data URL.
 public fun update_receipt_display(
     self: &Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -546,6 +546,23 @@ public fun top_up_fun_reserve(
     self.fun_custody.deposit(sui_in.into_balance());
 
     events::fun_reserve_topped_up(amount, self.custody());
+}
+
+/// Anyone may permanently add SUI to the blast conversion reserve, even while deposits are paused.
+/// The balance stays outside both ledgers until a conversion needs it. No shares or claim accrue.
+public fun top_up_blast_reserve(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    sui_in: Coin<SUI>,
+) {
+    package_version.assert_current(constants::version!());
+
+    let amount = sui_in.value();
+    assert!(amount > 0, blast_sui::errors::zero_amount!());
+
+    self.blast_reserve.join(sui_in.into_balance());
+
+    events::blast_reserve_topped_up(amount, self.custody());
 }
 
 /// Burns blastSUI for its pro-rata share of blast custody less the retained fee.
