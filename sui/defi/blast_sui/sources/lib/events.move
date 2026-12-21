@@ -181,8 +181,8 @@ public struct FunYieldSwept has copy, drop {
     custody: VaultCustody,
 }
 
-/// Full custody after a sync, admission, removal or partial withdrawal from a departed pool.
-/// Only `sync` refreshes all pools. The others leave the remaining pools at their cached rates.
+/// Final custody after sync or recovery refreshes the pools and delegates available SUI.
+/// Admission, admin removal and isolated departed withdrawal use cached rates.
 public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }
@@ -199,9 +199,9 @@ public struct RewardGrowthRecorded has copy, drop {
     growth: u64,
 }
 
-/// Emitted after isolated retirement or admin removal. Both ledgers hold the
-/// proceeds as liquid SUI, less an active remainder of a few MIST that was written off.
-/// Other pools retain their cached valuations.
+/// Both ledgers hold the removed pool's proceeds as liquid SUI after any dust write-off.
+/// Isolated retirement and admin removal leave other rates cached. Recovery updates rates
+/// first and emits a final VaultSynced after yield settlement and delegation.
 public struct PoolUnwound has copy, drop {
     pool_id: ID,
     custody: VaultCustody,
@@ -439,7 +439,7 @@ public(package) fun fun_yield_swept(
     });
 }
 
-/// Emits custody after a sync, admission, removal or departed withdrawal. Only sync refreshes.
+/// Emits the final custody snapshot, including any redelegation during sync or recovery.
 public(package) fun vault_synced(custody: VaultCustody) {
     blast_sui::blast_events::emit_event(VaultSynced { custody });
 }

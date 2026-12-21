@@ -473,3 +473,49 @@ fn a_departed_validator_leaves_the_list_and_the_rest_keep_running() -> Result<()
 
     Ok(())
 }
+
+#[test]
+fn recovery_and_a_healthy_mint_compose_and_replay_rolls_back() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_recovery")?;
+    let departed = pools[1].pool_id;
+    stack.mint_and_keep(&mut h, departed, 3 * MIST_PER_SUI)?.assert_success();
+    advance_epoch(&mut h);
+    stack.sync(&mut h)?.assert_success();
+    stack.remove_from_active_set(&mut h, pools[1].validator)?;
+    advance_epoch(&mut h);
+
+    let recover = |h: &Harness, b: &mut ProgrammableTransactionBuilder| -> Result<()> {
+        let (vault, version, system) = stack.inputs(h, b)?;
+        let pool = b.pure(departed)?;
+        let limit = b.pure(u64::MAX)?;
+        call(
+            b, stack.package, "vault", "recover_departed_validator", vec![],
+            vec![vault, version, system, pool, limit],
+        );
+        Ok(())
+    };
+
+    // The second command targets a pool the first command just removed.
+    let mut b = ProgrammableTransactionBuilder::new();
+    recover(&h, &mut b)?;
+    recover(&h, &mut b)?;
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.package, module: "vault", code: 4 }, // EValidatorNotAccepted
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
+
+    let mut b = ProgrammableTransactionBuilder::new();
+    recover(&h, &mut b)?;
+    let coin = stack.mint_fun(&h, &mut b, pools[2].pool_id, 2 * MIST_PER_SUI)?;
+    b.transfer_arg(h.sender, coin);
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "PoolUnwound"), 1);
+    assert_eq!(emitted(&outcome, "VaultSynced"), 1);
+    assert_eq!(emitted(&outcome, "FunSuiMinted"), 1);
+    assert_eq!(stack.coins_of(&h, "fun_sui::FUN_SUI").len(), 2);
+
+    Ok(())
+}

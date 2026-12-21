@@ -127,6 +127,25 @@ public(package) fun retire_position(
     active_stake.destroy!(|dust| transfer::public_transfer(dust, @0x0));
 }
 
+/// Settles pending receipts and takes a bounded amount of active stake. A position already
+/// within the retirement margin must never need a final native reward claim.
+public(package) fun recover_departed(
+    self: &mut Custody,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    max_pool_tokens: u64,
+    rate: PoolRate,
+    ctx: &mut TxContext,
+): bool {
+    self.realize_every_pending(system_state, pool_id, ctx);
+    let margin = constants::native_redemption_rounding_margin!();
+    if (self.positions[pool_id].active_sui > margin) {
+        self.redeem_active(system_state, pool_id, max_pool_tokens, rate, ctx);
+    };
+
+    self.positions[pool_id].active_sui <= margin
+}
+
 /// Moves every pending receipt and up to `pool_tokens` active tokens of a departed pool into
 /// liquid SUI, keeping the position.
 ///

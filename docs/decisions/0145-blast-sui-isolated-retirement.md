@@ -28,9 +28,20 @@ and the order of exits does not decide who is left with a stuck pool.
 
 Anyone can retire one confirmed departure. Validator admins use the same
 isolated withdrawal for any admitted member and can discard a pending admission
-without a refresh. Both ledgers keep the native proceeds liquid until a later
-operation delegates them. Any native failure rolls back only the attempted
+without a refresh. Isolated retirement keeps the native proceeds liquid in each ledger until
+a later operation delegates them. Any native failure rolls back only the attempted
 transaction, so operators should retire one pool per transaction.
+
+Anyone can also recover one confirmed departure and redelegate in one
+transaction. Recovery checks the final rate search before valuing dust,
+settles pending stake and bounds active withdrawals separately on both ledgers.
+Only when both positions reach the existing rounding margin does it retire
+the pool. Each successful step settles yield against the updated backing
+before delegating idle SUI to eligible pools. The vault keeps one blastSUI
+share price and preserves the funSUI reserve. Callers cannot redirect funds.
+A native abort requires a smaller withdrawal in a separate transaction.
+Keep the isolated operations available so an unrelated refresh failure cannot
+prevent withdrawal of the departed stake.
 
 Withdrawal pays at the current epoch's rate, so retirement and admin removal give
 up the reward that the pool's stake is earning in that epoch. Removal of a live

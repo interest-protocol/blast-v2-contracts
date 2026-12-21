@@ -65,10 +65,16 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    covers a reward posting less than 25% above the estimate, so raise the fee or the
    multiplier, or pause with bit 8. Do not use `C / sui_in`, which is lower. Also pause it
    before a known increase in staking rewards. The receipt route stays open.
-10. Monitor departed validators. Retire each in its own transaction. If the
-   framework aborts because the pool is a few MIST short of rewards, call
-   `vault::withdraw_departed_stake`, with smaller amounts whenever one aborts, until
-   each ledger's remainder is worth at most 30 MIST. Then retire the pool again.
+10. Call `vault::recover_departed_validator` separately for each departed pool.
+   Start with the maximum u64 for the active pool-token bound per ledger.
+   If a native reward shortfall aborts the transaction, retry with half the
+   larger remaining active token count, reducing the bound on further shortfalls.
+   Use at least one token. For a stale rate, advance the search with separate
+   `vault::sync` calls. Check the final `VaultSynced` snapshot after each
+   success and continue until the pool leaves the list. Recovery delegates
+   available proceeds automatically. If unrelated settlement blocks recovery,
+   use isolated `vault::withdraw_departed_stake` and `vault::retire_departed_validator`,
+   then sync when possible.
    `vault::remove_validator` on a live pool gives up that pool's current epoch of
    rewards, so use it only when removal is urgent.
 11. Run the complete `scripts/verify.sh` gate and record publication, source

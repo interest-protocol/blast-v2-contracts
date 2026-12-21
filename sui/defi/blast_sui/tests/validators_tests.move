@@ -948,6 +948,160 @@ fun a_departed_pools_rate_gap_does_not_block_redemption() {
     fixture.end();
 }
 
+#[test]
+fun recovery_redelegates_both_ledgers_and_prices_the_settled_yield_once() {
+    let mut fixture = start(4, 3);
+    let pools = fixture.pools();
+    let (shares, _) = fixture.mint_blast(pools[1], BOOTSTRAP);
+    fixture.mint(pools[0], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    let after = fixture.recover(pools[0], std::u64::max_value!());
+    let (removed, settled) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+    assert_eq!(removed, pools[0]);
+    let retained = 4 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!();
+    let surplus = settled.fun_totals().pool_assets() - retained;
+    assert!(surplus > 0);
+    let backing = settled.blast_totals().pool_assets() + surplus;
+    let (fun_ledger, blast_ledger, _, fun_supply, blast_supply) = after.vault_custody_fields();
+    assert_eq!(fun_supply, 4 * MIST_PER_SUI);
+    assert_eq!(blast_supply, BOOTSTRAP + shares);
+    assert_eq!(fun_ledger.pool_assets(), retained);
+    assert_eq!(blast_ledger.pool_assets(), backing);
+    let (fun_liquid, blast_liquid) = after.vault_custody_liquid();
+    assert_eq!(fun_liquid, constants::fun_rounding_reserve_mist!());
+    assert_eq!(blast_liquid, 0);
+    assert_eq!(after.vault_custody_pools().length(), 2);
+    vector[pools[1], pools[2]].do!(|id| {
+        assert_position(&after.fun_position(id), 2 * MIST_PER_SUI, 0, 0);
+        let (pending, _, _) = after.blast_position(id).position_custody_fields();
+        assert!(pending >= BOOTSTRAP / 2);
+    });
+    assert_eq!(after, fixture.snapshot());
+    assert_eq!(after, fixture.sync());
+    assert!(events::collect<events::FunYieldSwept>().is_empty());
+
+    let (net, _) = fixture.redeem_blast(shares);
+    let gross = backing.mul_div(shares, blast_supply);
+    assert_eq!(net, gross - (gross + 4_999) / 5_000);
+    fixture.end();
+}
+
+#[test]
+fun recovery_retries_in_parts_and_retires_dust_without_another_native_claim() {
+    let (mut fixture, pool) = start_with_stuck_departure();
+    let before = fixture.sync();
+    let (_, tokens, _) = before.blast_position(pool).position_custody_fields();
+    let first = fixture.recover(pool, MIST_PER_SUI);
+    assert!(events::collect<events::PoolUnwound>().is_empty());
+    let (_, left, _) = first.blast_position(pool).position_custody_fields();
+    assert_eq!(left, tokens - MIST_PER_SUI);
+    let (_, pending, _, _) = first.blast_totals().ledger_totals_fields();
+    assert!(pending >= MIST_PER_SUI);
+    assert_eq!(first, fixture.snapshot());
+
+    let after = fixture.recover(pool, left - 2);
+    let (removed, _) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+    assert_eq!(removed, pool);
+    assert!(!fixture.pools().contains(&pool));
+    let margin = constants::native_redemption_rounding_margin!();
+    assert!(after.blast_totals().pool_assets() + 2 * margin >= before.blast_totals().pool_assets());
+    assert!(after.fun_totals().pool_assets() + 2 * margin >= before.fun_totals().pool_assets());
+    assert_eq!(after, fixture.snapshot());
+    fixture.redeem_blast(300 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+fun partial_recovery_remembers_the_old_pool_and_defers_delegation_in_safe_mode() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch();
+
+    let partial = fixture.recover(pool, 2 * MIST_PER_SUI);
+    assert_position(&partial.fun_position(pool), 0, 3 * MIST_PER_SUI, 3 * MIST_PER_SUI);
+    assert_position(&partial.blast_position(pool), 0, 0, 0);
+    fixture.rejoin_departed(1);
+    fixture.advance_epoch_safe_mode();
+
+    let after = fixture.recover(pool, std::u64::max_value!());
+    assert!(!fixture.pools().contains(&pool));
+    let (liquid, _) = after.vault_custody_liquid();
+    assert_eq!(liquid, 3 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!());
+    fixture.advance_epoch();
+    let normal = fixture.sync();
+    let (rest, _) = normal.vault_custody_liquid();
+    assert_eq!(rest, constants::fun_rounding_reserve_mist!());
+    assert_eq!(after.fun_totals().pool_assets(), normal.fun_totals().pool_assets());
+    fixture.end();
+}
+
+#[test]
+fun recovery_keeps_backing_liquid_when_the_last_validator_leaves() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.mint(pool, 3 * MIST_PER_SUI);
+    fixture.depart(0);
+    fixture.advance_epoch();
+
+    let after = fixture.recover(pool, std::u64::max_value!());
+    assert!(after.vault_custody_pools().is_empty());
+    let (fun_liquid, blast_liquid) = after.vault_custody_liquid();
+    assert_eq!(fun_liquid, 3 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!());
+    assert_eq!(blast_liquid, BOOTSTRAP);
+    fixture.redeem_fun(3 * MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = sui::balance::ENotEnough, location = sui::balance)]
+fun full_recovery_propagates_a_native_reward_shortfall() {
+    let (mut fixture, pool) = start_with_stuck_departure();
+    fixture.recover(pool, std::u64::max_value!());
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun recovery_rejects_a_live_validator() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.recover(pool, 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EZeroAmount, location = blast_sui::vault)]
+fun recovery_rejects_zero_before_checking_membership() {
+    let mut fixture = start(2, 1);
+    fixture.recover(object::id_from_address(@0xDEAD), 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun recovery_checks_the_package_before_the_amount() {
+    let mut fixture = start(2, 1);
+    fixture.version.set_version_for_testing(2);
+    fixture.recover(object::id_from_address(@0xDEAD), 0);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun recovery_waits_for_the_final_rate_search_before_writing_off_dust() {
+    let mut fixture = start_with_pending_rate_gap();
+    let pool = fixture.pools()[1];
+    fixture.recover(pool, std::u64::max_value!());
+    fixture.end();
+}
+
 /// The framework cannot pay this pool's last rewards, so a full withdrawal always aborts.
 #[test]
 #[expected_failure(abort_code = sui::balance::ENotEnough, location = sui::balance)]
@@ -2497,6 +2651,14 @@ fun remove(self: &mut Fixture, pool_id: ID): events::VaultCustody {
             pool_id,
             f.ctx!(),
         );
+    });
+
+    events::collect_one<events::VaultSynced>(0).vault_synced_custody()
+}
+
+fun recover(self: &mut Fixture, id: ID, limit: u64): events::VaultCustody {
+    self.next_tx!(USER, |f| {
+        f.vault!().recover_departed_validator(&f.version, f.system!(), id, limit, f.ctx!());
     });
 
     events::collect_one<events::VaultSynced>(0).vault_synced_custody()

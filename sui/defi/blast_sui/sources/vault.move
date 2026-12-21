@@ -838,6 +838,43 @@ public fun unpause(
     package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits);
 }
 
+/// Anyone may recover one departed pool and redelegate idle SUI to eligible validators.
+/// Takes all pending receipts and up to `max_pool_tokens` active tokens per ledger. Start with
+/// u64::MAX and retry a native reward shortfall in a new transaction with a smaller bound.
+/// Both ledgers must reach the rounding margin before retirement writes off their remainders.
+/// A partial recovery keeps the pool listed. Every successful step refreshes backing and emits
+/// VaultSynced after delegation. Without an eligible destination the SUI stays liquid.
+public fun recover_departed_validator(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    system_state: &mut SuiSystemState,
+    pool_id: ID,
+    max_pool_tokens: u64,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+    assert!(max_pool_tokens > 0, blast_sui::errors::zero_amount!());
+    self.assert_departed(system_state, &pool_id, ctx);
+
+    // Check the final valuation before deciding whether a remainder is dust.
+    self.refresh_pools(system_state, ctx);
+    let rate = self.pool_rates[&pool_id];
+    assert!(rate.checked_through_epoch() == ctx.epoch(), blast_sui::errors::stale_exchange_rate!());
+
+    let fun_done = self.fun_custody.recover_departed(
+        system_state, &pool_id, max_pool_tokens, rate, ctx,
+    );
+    let blast_done = self.blast_custody.recover_departed(
+        system_state, &pool_id, max_pool_tokens, rate, ctx,
+    );
+    if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx);
+
+    self.settle_ledgers(system_state, ctx);
+    self.stake_idle(system_state, ctx);
+
+    events::vault_synced(self.custody());
+}
+
 /// Anyone may retire one departed pool in isolation, moving its stake to liquid SUI.
 ///
 /// The framework aborts when the pool's rewards fall a few MIST short of the whole claim, which
@@ -985,6 +1022,11 @@ fun retire_pool(
 /// Brings both ledgers to the current epoch, then settles fun yield and exit liquidity.
 fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.refresh_pools(system_state, ctx);
+    self.settle_ledgers(system_state, ctx);
+}
+
+/// Settle against the revalued positions and any proceeds recovered from a departed pool.
+fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.resolve_receipts(system_state, ctx);
 
     self.sweep_fun_yield(ctx);
