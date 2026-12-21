@@ -35,8 +35,8 @@ fun init(otw: BLAST_SUI_PACKAGE, ctx: &mut TxContext) {
 
 // === Public Functions ===
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Asks the linked admin to activate this package's compiled version after commit.
+/// The version must pass the admin's upgrade rule. Vault calls require exact equality.
 public fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>,

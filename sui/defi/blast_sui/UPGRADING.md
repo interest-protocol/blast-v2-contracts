@@ -12,8 +12,9 @@ the candidate's dependency link and verify the upgraded ABI in the rehearsal.
    and stored layouts. From the repository root, run
    `python3 scripts/check_release_version.py upgrade blast_sui` before scheduling.
    It checks the compiled gates and activation against the live shared version.
-   The current admin requires exactly the next number. Record the digest and
-   dependency IDs. Check prior commits for duplicate version numbers.
+   Normally increment by one. Verify the linked admin's rule before skipping
+   a rejected build. Record the digest and dependency IDs. Check the history
+   of committed builds for duplicate version numbers.
    Rehearse steps 2–5 on a disposable network with the deployed version and existing vault state.
    Record the results. Stop if any check fails.
 2. Sign in as `blast_admin::package_admin::UpgradeAdmin<BLAST_SUI_PACKAGE>` and
@@ -28,8 +29,8 @@ the candidate's dependency link and verify the upgraded ABI in the rehearsal.
    it back. Record the package ID from the committed upgrade. The old version
    keeps serving, user exits included.
 4. In a second transaction sign in again and call only the reviewed package ID's
-   `blast_sui_package::activate_upgrade`. It aborts and changes nothing unless the
-   new bytecode compiles the stored version plus one.
+   `blast_sui_package::activate_upgrade`. It passes the compiled number to the
+   linked admin. An unchanged or lower version cannot activate.
 5. Verify the shared version matches the compiled version. Check that the old
    package rejects vault mutations and the new package accepts them. Redeem
    both funSUI and blastSUI and cancel a deposit receipt without the vault.
@@ -42,8 +43,10 @@ builds can operate immediately. Activating a higher version closes both.
 Keep a record of every committed ID and its compiled number, including builds
 that never activated. Never reuse their numbers or activate a superseded build.
 The script cannot detect prior use of an inactive number. If a rejected build
-already used the next number, stop. A repair that skips that number requires
-a verified shared admin upgrade and a matching release check first.
+already used the next number, use a higher unused number only after verifying
+that both the linked admin and the release checker support the jump. For example,
+if 1 is active and 2 was rejected, rehearse 1 to 3. Stop if either check still
+requires exactly the next version.
 
 No call narrows the upgrade policy. `make_immutable` is irreversible, needs a
 package wrapper that passes the package witness, and this package ships none.

@@ -672,7 +672,8 @@ Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
 in one PTB. The old version keeps serving until `blast_sui::blast_sui_package::activate_upgrade`
-runs in the new package, which aborts unless it compiles the next version. See the administration guide.
+runs in the reviewed package. The linked admin enforces the version increase.
+Vault calls still require equality with the active version. See the administration guide.
 Run `python3 scripts/check_release_version.py upgrade blast_sui` before scheduling.
 Repeat with `--scheduled` before committing to check the live version and digest.
 A build that reuses the live number can serve immediately. Activate only the
@@ -1077,8 +1078,8 @@ public struct PackageWitness() has drop;
 #### Functions
 
 ```move
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Asks the linked admin to activate this package's compiled version after commit.
+/// The version must pass the admin's upgrade rule. Vault calls require exact equality.
 public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_SUI_PACKAGE>>,

@@ -497,7 +497,8 @@ Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
 in one PTB. The old version keeps serving until `blast_sui::blast_sui_package::activate_upgrade`
-runs in the new package, which aborts unless it compiles the next version. See the administration guide.
+runs in the reviewed package. The linked admin enforces the version increase.
+Vault calls still require equality with the active version. See the administration guide.
 Run `python3 scripts/check_release_version.py upgrade blast_sui` before scheduling.
 Repeat with `--scheduled` before committing to check the live version and digest.
 A build that reuses the live number can serve immediately. Activate only the
