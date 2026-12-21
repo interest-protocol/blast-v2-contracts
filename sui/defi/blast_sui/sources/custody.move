@@ -17,8 +17,8 @@ module blast_sui::custody;
 
 // === Public Types ===
 
-/// A pool's last applied exchange-rate entry. `epoch` is the entry's table key; a refresh in
-/// an epoch without a usable entry keeps the previous one, so `epoch` may trail the transaction.
+/// A pool's last applied exchange rate. A refresh without a usable current entry searches
+/// for a later historical rate. `epoch` can trail both the search progress and the transaction.
 public struct PoolRate has copy, drop, store {
     epoch: u64,
     checked_through_epoch: u64,
@@ -404,7 +404,8 @@ public(package) fun revalue(self: &mut Custody, pool_id: &ID, rate: PoolRate) {
 /// assumes pool exchange rates never decrease (the framework accrues rewards only and never
 /// slashes principal). If a rate ever decreased, `active_sui` could overstate the position and
 /// this function would abort with `insufficient_native_redemption` instead of underpaying
-/// remaining holders: redemptions fail closed until a package upgrade reprices the ledger.
+/// remaining holders. A smaller exit can still succeed. A departed pool can be drained in
+/// parts. A persistent change to the framework's pricing assumptions would need a new valuation.
 public(package) fun withdraw_exact(
     self: &mut Custody,
     system_state: &mut SuiSystemState,

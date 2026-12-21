@@ -182,8 +182,9 @@ the blastSUI share price below one SUI.
    rewards and settled any earned pending rewards. Claims and instant
    mints wait. New SUI stays liquid.
 5. **A validator leaves.** The vault keeps the pool listed until a separate
-   retirement succeeds. Both redemptions keep working, and anyone can move its
-   stake to liquid SUI. Picking the departed pool or claiming its receipt
+   retirement succeeds. Both redemptions remain callable. A payout that needs
+   departed stake may have to wait for recovery. Anyone can withdraw that
+   stake in parts. Picking the departed pool or claiming its receipt
    aborts with `EValidatorNotAccepted`. The receipt owner can still cancel.
 6. **Empty list.** With no validator listed, mints, deposit requests, and claims
    abort; both redemptions, donations, top-ups, `sync`, and receipt cancellation
@@ -266,7 +267,9 @@ a complete record of the reward growth over `instant_terms.reward_lookback_epoch
 are missing it aborts with `EMissingRewardHistory`. In both cases offer the free receipt route
 if bit 2 is clear.
 
-A quote that rounds down to zero shares aborts with `EZeroBlastShares`.
+If the charges consume the entire input, the pricing function rejects the
+zero remainder with `EZeroAmount`. A positive remainder that rounds down to
+zero shares aborts with `EZeroBlastShares`.
 A positive output after both charges and rounding below `min_blast_out` aborts with
 `ESlippageExceeded`. An output equal to a positive minimum passes even if the
 fee changed. A successful call deposits all SUI into blast custody, attempts
@@ -707,7 +710,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 24 | `EEmptyMetadataField` | update coin metadata, update receipt display | pass a non-empty name and description |
 | 25 | `EInvalidMetadataUrl` | update coin metadata, update receipt display | use a printable ASCII HTTP(S) URL without spaces or a Base64 image data URL for artwork |
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
-| 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. If no listed pool has two usable rates yet, wait or use the receipt route |
+| 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. Wait for two usable rates and for any `unverified_epoch` to leave the lookback, or use the receipt route if bit 2 is clear |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared

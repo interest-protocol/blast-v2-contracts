@@ -92,6 +92,8 @@ def check_residual_exposure():
     split = Fraction((book + posting) * (supply - assets), supply)
     whole = assets + deposit + posting - (assets + posting + earlier_gain(deposit, posting, estimate))
     assert whole < split < deposit
+    assert round(whole / SUI, 3) == Fraction('997.909')
+    assert round(split / SUI, 3) == Fraction('997.994')
     print(f'Redeemable right after the posting: whole {float(whole / SUI):.6f} SUI, '
           f'split in ten {float(split / SUI):.6f} SUI, deposit {deposit // SUI} SUI')
 
