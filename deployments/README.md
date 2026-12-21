@@ -160,7 +160,7 @@ reductions wait the old notice.
   PTB.
 - Every release bumps the package's `constants::version`. `commit_upgrade` installs it without moving
   the stored version. The new bytecode then calls `activate_upgrade` with its own compiled version,
-  which must be the stored one plus one. Run the [release version check](#release-version-check) before
+  which must exceed the stored version. Run the [release version check](#release-version-check) before
   and after scheduling.
 - The shared UpgradeCap manager can destroy an enrolled cap after its
   immutability request matures. The vault uses its own witness and live
@@ -332,11 +332,9 @@ new transaction and schedule the migrators against the ID it creates. Nothing cl
 
 ## Release version check
 
-Every gated call compares the shared counter with the `constants::version!()` compiled into it. Only the
-new bytecode moves the counter: it calls `activate_upgrade` with its own number, which must be the counter
-plus one. A release that compiles the wrong number can never activate, and the old version keeps serving,
-but its repair waits a whole notice. Find the mistake before that. `wrap` still starts the counter at 1, so
-a fresh publication that compiles another number is closed until a repair activates:
+Every gated call requires `constants::version!()` to equal the shared version. Commit leaves that
+version unchanged. The reviewed package calls `activate_upgrade` with a strictly higher number,
+which becomes the shared version. A fresh publication must compile 1 because `wrap` starts at 1.
 
 ```
 python3 scripts/check_release_version.py upgrade <package>               # before scheduling
@@ -355,11 +353,11 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 - **Schedule the digest it prints**, and compare the dependency IDs it prints with the step's table.
 - **A fresh publication compiles version 1.** The launch packages compile 2 today, for the upgrade of the
   live lineage. Set them to 1 before publishing a new lineage.
-- **Repair rule.** A repair compiles the live counter plus one, the same number the broken release should
-  have compiled, since that release moved nothing.
-- **Activate only the reviewed package ID**, and record every rejected one. A build that skipped ahead can
-  activate once a later release brings the counter to one below it. A build that kept the live number is
-  callable beside the live version until the next activation.
+- **Use a fresh number.** Normally increment by one. If 1 is active and 2 was committed but rejected,
+  give the repair version 3 and activate it directly. The old version serves through the notice.
+- **Activate only the reviewed package ID.** Record every committed ID and compiled number. Check for
+  prior use manually because the script compares against the live counter. Reusing the live number
+  makes a build callable immediately. Reusing a rejected number lets both builds serve at activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate.
 - **The launchpad and the presale stay upgradeable.** Neither has a `make_immutable` wrapper, so its

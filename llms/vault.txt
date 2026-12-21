@@ -1026,8 +1026,7 @@ public fun unpause(
     bits: u8,
 )
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must exceed the shared version.
 public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_VAULT_PACKAGE>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_VAULT_PACKAGE>>,
@@ -2985,7 +2984,7 @@ public struct SuperAdminCapDestroyed has copy, drop {
     super_admin_cap_id: ID,
 }
 
-/// A package version moved to its next version; `container_id` is that `PackageVersion`.
+/// A package activated a higher compiled version. `container_id` is that `PackageVersion`.
 public struct VersionAdvanced<phantom OTW: drop> has copy, drop {
     container_id: ID,
     original_package_id: address,
@@ -3972,10 +3971,9 @@ public fun commit_upgrade<OTW: drop>(
     receipt: UpgradeReceipt,
 )
 
-/// Advances the version by one for the new bytecode, which passes its own compiled version and
-/// its package witness from a thin function of its own. Aborts unless that version is the next
-/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
-/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+/// The package passes its pinned witness and its own compiled version. Activation requires
+/// a strictly higher version and a live upgrade cap. A repair can skip a rejected release.
+/// The upgrade administrator must select the reviewed package ID.
 public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,

@@ -144,7 +144,7 @@ digests and the ABI check output. For later upgrades, increment
 natively and call `package_admin::commit_upgrade` in the same PTB. Then call
 `blast_migrators::activate_upgrade` in the new package.
 
-The activation refuses a release that compiles any number but the next one, and
+Activation requires a compiled version above the stored version, and
 the old code keeps serving while a repair waits a whole notice. Run the
 [release version check](../../../deployments/README.md#release-version-check)
 before scheduling and again before the commit, and stop if it does not pass.

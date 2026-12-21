@@ -357,12 +357,12 @@ grep -Fq 'sui::package::claim(otw, ctx)' "$package_version_file" \
 if production_lines "$package_version_file" | grep -E 'fun[[:space:]]+(activate|set_version|set_version)' >/dev/null; then
   fail "The version must expose no separate activation or arbitrary setter."
 fi
-grep -Fq 'compiled_version == previous_version + 1,' "$package_version_file" \
-  || fail "advance must require the caller to compile exactly the next version."
+grep -Fq 'compiled_version > previous_version,' "$package_version_file" \
+  || fail "advance must require the caller to compile a strictly higher version."
 [[ "$(non_test_lines "$package_version_file" | grep -cE 'self\.version[[:space:]]*=[^=]')" -eq 1 ]] \
-  || fail "Only advance may move the version, by exactly one."
-grep -Fq 'self.version = previous_version + 1;' "$package_version_file" \
-  || fail "advance must move the version by exactly one."
+  || fail "Only advance may move the version."
+grep -Fq 'self.version = compiled_version;' "$package_version_file" \
+  || fail "advance must store the compiled version."
 
 actual_package_admin_public="$(externally_callable_function_names "$package_admin_file" | sort)"
 expected_package_admin_public="$(printf '%s\n' \

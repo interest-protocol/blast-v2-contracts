@@ -163,8 +163,8 @@ case_dir="$(new_case adds_activation_path)"
 } >> "$case_dir/sources/package/package_version.move"
 expect_rejected "$case_dir"
 
-case_dir="$(new_case skips_versions)"
-edit 's/self.version = previous_version + 1;/self.version = previous_version + 2;/' \
+case_dir="$(new_case ignores_compiled_version)"
+edit 's/self.version = compiled_version;/self.version = previous_version + 1;/' \
   "$case_dir/sources/package/package_version.move"
 expect_rejected "$case_dir"
 
@@ -332,7 +332,7 @@ mv "$case_dir/next.move" "$case_dir/sources/package/package_admin.move"
 expect_rejected "$case_dir"
 
 case_dir="$(new_case unchecked_activation_version)"
-edit 's/compiled_version == previous_version + 1,/compiled_version > 0,/' \
+edit 's/compiled_version > previous_version,/compiled_version >= previous_version,/' \
   "$case_dir/sources/package/package_version.move"
 expect_rejected "$case_dir"
 

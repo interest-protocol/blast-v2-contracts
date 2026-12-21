@@ -369,10 +369,24 @@ fun activation_rejects_bytecode_that_kept_the_live_version() {
 
 #[test]
 #[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
-fun activation_rejects_bytecode_that_skips_a_version() {
+fun activation_rejects_a_lower_version() {
     let mut owned = start();
     let fixture = &mut owned;
     fixture.commit();
+    fixture.activate(3);
+
+    fixture.activate(2);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+fun activation_cannot_repeat_a_version_jump() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+    fixture.activate(3);
 
     fixture.activate(3);
 
@@ -380,9 +394,8 @@ fun activation_rejects_bytecode_that_skips_a_version() {
 }
 
 #[test]
-/// A wrong build never closes the package: the live version serves through it and through the
-/// repair's whole notice, and the repair compiles the same next version.
-fun a_wrong_build_leaves_the_live_version_serving_until_a_repair_activates() {
+/// The old version serves through both notices. Only the repair activates.
+fun a_repair_skips_a_committed_version_and_emits_the_actual_jump() {
     let mut owned = start();
     let fixture = &mut owned;
     fixture.commit();
@@ -390,10 +403,29 @@ fun a_wrong_build_leaves_the_live_version_serving_until_a_repair_activates() {
 
     fixture.commit();
     fixture.package_version.assert_current(1);
-    fixture.activate(2);
+    assert!(event::events_by_type<VersionAdvanced<PACKAGE_MARKER>>().is_empty());
+    fixture.activate(3);
+
+    fixture.package_version.assert_current(3);
+    assert_eq!(fixture.package_admin.upgrade_cap_version().destroy_some(), 3);
+    let advanced = blast_admin_events::collect_one<VersionAdvanced<PACKAGE_MARKER>>(0);
+    let (_, _, previous, current) = advanced.version_advanced_fields();
+    assert_eq!(previous, 1);
+    assert_eq!(current, 3);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EVersionMismatch, location = blast_admin::package_version)]
+fun the_skipped_version_cannot_serve_after_a_repair() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+    fixture.commit();
+    fixture.activate(3);
 
     fixture.package_version.assert_current(2);
-    assert_eq!(fixture.package_admin.upgrade_cap_version().destroy_some(), 3);
 
     owned.end();
 }
@@ -453,8 +485,8 @@ fun the_deprecated_commit_always_aborts() {
 }
 
 #[test]
-#[expected_failure(arithmetic_error, location = blast_admin::package_version)]
-/// Unreachable in practice; the activation aborts rather than wrap the version.
+#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+/// No compiled version can exceed the maximum stored value.
 fun activation_aborts_at_the_end_of_the_version_range() {
     let mut owned = start();
     let fixture = &mut owned;

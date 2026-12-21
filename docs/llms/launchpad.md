@@ -527,7 +527,7 @@ inside `sui::vec_set` when the entry already has the requested state.
   `UpgradeTicket` for an exact, scheduled digest; after the Upgrade command,
   `blast_admin::package_admin::commit_upgrade` commits the receipt and the old package keeps serving.
   Then `blast_fun::blast_fun::activate_upgrade` in the new package advances `PackageVersion`, and aborts
-  unless that package compiles the next version. Ending upgrades needs a launchpad wrapper around
+  unless that package compiles a higher version. Ending upgrades needs a launchpad wrapper around
   `blast_admin::package_admin::make_immutable`, which takes the launchpad's package witness; the
   launchpad has none, so it stays upgradeable under the upgrade notice. The admin guide documents
   these calls.

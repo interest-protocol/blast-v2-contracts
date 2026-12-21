@@ -352,7 +352,7 @@ Upgradeability is a product/security decision, not a default convenience.
   shared `PackageVersion` required by launch creation and routine configuration setters
   (ADR 0137).
   Committing an upgrade leaves the version alone. The new bytecode then activates
-  itself with its own compiled version, which must be exactly the next one
+  itself with its own compiled version, which must exceed the shared version
   (ADR 0149).
 - `blast_migrators` keeps its `UpgradeCap` in its generic
   `PackageAdmin<BLAST_MIGRATORS>` and stays upgradeable: Cetus and Bluefin gate

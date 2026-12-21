@@ -312,7 +312,7 @@ assert (activate[1].index('package_version.assert_package_witness<_, PackageWitn
         < activate[1].index('package_version.advance(compiled_version);')), activate
 assert {name for name, (_, body) in generic.items() if '.advance(' in body} == {'activate_upgrade'}
 advance = functions('admin', 'package_version')['advance'][1]
-assert advance.index('compiled_version == previous_version + 1') < advance.index('self.version = previous_version + 1;'), advance
+assert advance.index('compiled_version > previous_version') < advance.index('self.version = compiled_version;'), advance
 # Every package with a version must ship the call, or its next upgrade could never take over.
 for package, module, otw, witness, version in (
     ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()', 'constants::version!()'),

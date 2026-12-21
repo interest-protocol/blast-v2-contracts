@@ -706,7 +706,7 @@ inside `sui::vec_set` when the entry already has the requested state.
   `UpgradeTicket` for an exact, scheduled digest; after the Upgrade command,
   `blast_admin::package_admin::commit_upgrade` commits the receipt and the old package keeps serving.
   Then `blast_fun::blast_fun::activate_upgrade` in the new package advances `PackageVersion`, and aborts
-  unless that package compiles the next version. Ending upgrades needs a launchpad wrapper around
+  unless that package compiles a higher version. Ending upgrades needs a launchpad wrapper around
   `blast_admin::package_admin::make_immutable`, which takes the launchpad's package witness; the
   launchpad has none, so it stays upgradeable under the upgrade notice. The admin guide documents
   these calls.
@@ -1567,7 +1567,7 @@ The package uses Blast's generic package administration, typed by
 announces an exact 32-byte digest. After the notice, `blast_admin::package_admin::authorize_upgrade`
 returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade` commits the
 receipt while the old package keeps serving. `blast_migrators::blast_migrators::activate_upgrade` in the
-new package then moves `PackageVersion<BLAST_MIGRATORS>` to the next version. From then on every call to the old package's code aborts the version check, so integrators must
+new package then moves `PackageVersion<BLAST_MIGRATORS>` to the higher compiled version. From then on every call to the old package's code aborts the version check, so integrators must
 call the current package address; type names keep the original address. Upgrading this package
 leaves the products and the vault on their own versions; an upgrade of the vault requires a
 relink of this package, activated in the same transaction. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
@@ -2919,8 +2919,7 @@ public struct PackageWitness() has drop;
 #### Functions
 
 ```move
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must exceed the shared version.
 public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_FUN>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>>,
@@ -4155,8 +4154,7 @@ public struct PackageWitness() has drop;
 #### Functions
 
 ```move
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must exceed the shared version.
 public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_MIGRATORS>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>>,
@@ -5716,8 +5714,7 @@ public fun unpause(
     bits: u8,
 )
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must exceed the shared version.
 public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_VAULT_PACKAGE>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_VAULT_PACKAGE>>,
@@ -6854,7 +6851,7 @@ public struct SuperAdminCapDestroyed has copy, drop {
     super_admin_cap_id: ID,
 }
 
-/// A package version moved to its next version; `container_id` is that `PackageVersion`.
+/// A package activated a higher compiled version. `container_id` is that `PackageVersion`.
 public struct VersionAdvanced<phantom OTW: drop> has copy, drop {
     container_id: ID,
     original_package_id: address,
@@ -7841,10 +7838,9 @@ public fun commit_upgrade<OTW: drop>(
     receipt: UpgradeReceipt,
 )
 
-/// Advances the version by one for the new bytecode, which passes its own compiled version and
-/// its package witness from a thin function of its own. Aborts unless that version is the next
-/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
-/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+/// The package passes its pinned witness and its own compiled version. Activation requires
+/// a strictly higher version and a live upgrade cap. A repair can skip a rejected release.
+/// The upgrade administrator must select the reviewed package ID.
 public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,

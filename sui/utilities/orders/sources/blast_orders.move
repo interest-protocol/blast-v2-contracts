@@ -50,8 +50,7 @@ public fun unpause(
     package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits);
 }
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must exceed the shared version.
 public fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_ORDERS>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_ORDERS>>,

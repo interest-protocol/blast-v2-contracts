@@ -228,16 +228,16 @@ public(package) fun clear_pause_bits<OTW: drop>(
     blast_admin_events::unpaused<OTW>(self.id.to_inner(), bits, self.paused);
 }
 
-/// Moves to the next version, which the calling bytecode must compile; bytecode compiling any
-/// other version then fails every `assert_current`. Aborts on overflow rather than wrap.
+/// Activates a strictly higher compiled version. A repair can skip an unactivated build.
+/// Ordinary calls still require exact equality with the stored version.
 public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_version: u64) {
     let previous_version = self.version;
     assert!(
-        compiled_version == previous_version + 1,
+        compiled_version > previous_version,
         blast_admin::errors::not_next_version!(),
     );
 
-    self.version = previous_version + 1;
+    self.version = compiled_version;
 
     blast_admin_events::version_advanced<OTW>(
         self.id.to_inner(),

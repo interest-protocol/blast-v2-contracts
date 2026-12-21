@@ -182,7 +182,7 @@ witness, execute the native Upgrade command, then commit the matching receipt
 through `blast_admin::package_admin::commit_upgrade` in the same PTB. The old
 version keeps serving. In a second transaction call `blast_fun::activate_upgrade`
 in the new package. It aborts, and changes nothing, unless the new bytecode
-compiles `constants::version!()` one higher than the stored version. There is no
+compiles `constants::version!()` strictly above the stored version. There is no
 raw-cap escape path.
 
 The upgrade to version 2 also needs these operator steps:

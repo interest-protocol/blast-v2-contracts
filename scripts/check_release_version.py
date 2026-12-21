@@ -1,11 +1,10 @@
 """Refuse a release whose bytecode compiles the wrong package version.
 
-A committed upgrade takes over only when the new bytecode activates itself, and activation refuses any
-version but the live one plus one. A wrong build therefore changes nothing, but its repair waits the
-whole upgrade notice. This finds the mistake first. Run it before and after scheduling:
+Run before scheduling and again before committing. A build that repeats the live
+number could already serve after commit. A repair may skip an unactivated version.
+Use a fresh number above the live version and check the history for duplicates.
 
-  upgrade <package>              the build must compile the live version plus one and be able to
-                                 activate itself; prints its digest
+  upgrade <package>              require a higher compiled version and an activation call
   upgrade <package> --scheduled  and the digest scheduled on mainnet must be this build's
   upgrade <package> --relink LIVE=NEXT
                                  the digest this build will have once the dependency at LIVE is
@@ -15,7 +14,7 @@ whole upgrade notice. This finds the mistake first. Run it before and after sche
   wrap <package> --package-id ID --upgrade-cap ID --publication ID
                                  the published bytecode, native cap and package witness must match
 
-A repair is an ordinary upgrade here: it compiles the live counter plus one. Needs Python 3.11+ and the pinned Sui CLI. Reads mainnet; sends nothing.
+Needs Python 3.11+ and the pinned Sui CLI. Reads mainnet; sends nothing.
 """
 
 import argparse
@@ -88,10 +87,10 @@ def compiled_version(listings):
 
 
 def check_upgrade(compiled, stored):
-    if compiled != stored + 1:
+    if compiled <= stored:
         raise ValueError(
-            f"the build compiles version {compiled}, but the live counter is {stored} and only version "
-            f"{stored + 1} can activate: set constants::version!() to {stored + 1} and rebuild"
+            f"the build compiles version {compiled}, but the live counter is {stored}. "
+            "Set constants::version!() to a higher unused version and rebuild"
         )
 
 

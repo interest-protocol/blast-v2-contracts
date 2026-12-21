@@ -356,7 +356,7 @@ The package uses Blast's generic package administration, typed by
 announces an exact 32-byte digest. After the notice, `blast_admin::package_admin::authorize_upgrade`
 returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade` commits the
 receipt while the old package keeps serving. `blast_migrators::blast_migrators::activate_upgrade` in the
-new package then moves `PackageVersion<BLAST_MIGRATORS>` to the next version. From then on every call to the old package's code aborts the version check, so integrators must
+new package then moves `PackageVersion<BLAST_MIGRATORS>` to the higher compiled version. From then on every call to the old package's code aborts the version check, so integrators must
 call the current package address; type names keep the original address. Upgrading this package
 leaves the products and the vault on their own versions; an upgrade of the vault requires a
 relink of this package, activated in the same transaction. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
