@@ -1,4 +1,4 @@
-# 0145. Isolated retirement of departed staking pools
+# 0150. Isolated retirement of departed staking pools
 
 - Status: proposed
 - Date: 2026-12-12
@@ -56,8 +56,11 @@ read the pool's rewards balance in advance. Anyone can therefore call
 `withdraw_departed_stake` to settle all pending receipts and take a chosen number
 of active pool tokens while the pool stays listed. A partial redemption claims
 proportionally less, and one too small to claim 1 MIST of rewards cannot fail for
-lack of them, so repeated calls always drain the pool. Retirement then sends an active remainder
-worth at most the native margin of 30 MIST per ledger to `0x0` and frees the list slot.
+lack of them. Each call checks up to 32 more epochs of this pool's rates, even
+with a zero token bound, which settles receipts without touching active tokens.
+After checking through this epoch, retirement may send an active remainder
+worth at most 30 MIST per ledger to `0x0` and free the list slot. With an
+incomplete search, retirement attempts native redemption regardless of size.
 
 When the current entry is unusable, check up to 32 epochs after the last
 checked epoch. Preserve the rate epoch separately from search progress.

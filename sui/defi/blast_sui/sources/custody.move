@@ -69,11 +69,6 @@ public(package) fun record_refresh(self: &mut PoolRate, through: u64, departed: 
     self.departed = departed;
 }
 
-/// Remembers a departure and keeps the progress of the search for the final rate.
-public(package) fun record_departure(self: &mut PoolRate) {
-    self.departed = true;
-}
-
 /// Returns the epoch this rate was read at.
 public(package) fun epoch(self: &PoolRate): u64 {
     self.epoch
@@ -108,16 +103,20 @@ public(package) fun add_position(self: &mut Custody, pool_id: ID) {
 /// epoch, and destroys it.
 ///
 /// Native redemption aborts when the pool cannot pay the last MIST of rewards, and Move cannot
-/// catch that. So an active remainder worth at most the native rounding margin is sent to `@0x0`
-/// instead, which lets a position that `withdraw_departed` has drained always be retired.
+/// catch that. Write off at most the rounding margin after checking the rate through this
+/// epoch. If the search is incomplete, redeem even a small position at its native value.
 public(package) fun retire_position(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     pool_id: &ID,
+    rate: &PoolRate,
     ctx: &mut TxContext,
 ) {
     self.realize_every_pending(system_state, pool_id, ctx);
-    if (self.positions[pool_id].active_sui > constants::native_redemption_rounding_margin!()) {
+    if (
+        rate.checked_through_epoch() != ctx.epoch()
+            || self.positions[pool_id].active_sui > constants::native_redemption_rounding_margin!()
+    ) {
         self.redeem_all_active(system_state, pool_id, ctx);
     };
 
@@ -161,7 +160,9 @@ public(package) fun withdraw_departed(
     ctx: &mut TxContext,
 ) {
     self.realize_every_pending(system_state, pool_id, ctx);
-    self.redeem_active(system_state, pool_id, pool_tokens, rate, ctx);
+    if (pool_tokens > 0) {
+        self.redeem_active(system_state, pool_id, pool_tokens, rate, ctx);
+    };
 }
 
 /// Adds liquid SUI without changing any position.

@@ -1,6 +1,7 @@
 """Compare the Move quote with an exact four-owner ledger in a temporary package."""
 
 from fractions import Fraction
+from itertools import chain
 from math import ceil, floor
 from pathlib import Path
 from random import Random
@@ -12,7 +13,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 SUI = 10**9
 
 
-def vectors():
+def vectors(*, zero_fee=False):
     # The first account is locked seed. The other three can deposit repeatedly.
     rng = Random(299)
     balances = [10 * SUI, 8 * SUI, 0, 0]
@@ -23,6 +24,8 @@ def vectors():
             deposit, bps = edges[i]
         else:
             deposit, bps = rng.randint(SUI, 500 * SUI), rng.randint(1, 100)
+        if zero_fee:
+            bps = 0
         # Rewards already posted at the instant of the quote.
         assets += rng.randint(0, SUI // 10) if i % 3 else 0
         # The next posting, up to 1% of assets: funSUI backing can make it a large share.
@@ -95,7 +98,8 @@ def check_residual_exposure():
 
 def move_tests():
     yield '#[test_only]\nmodule blast_sui::instant_vectors;'
-    for i, (deposit, assets, supply, bps, posting, fee, charge, issued) in enumerate(vectors()):
+    cases = chain(vectors(), vectors(zero_fee=True))
+    for i, (deposit, assets, supply, bps, posting, fee, charge, issued) in enumerate(cases):
         if i % 20 == 0:
             yield f'#[test]\nfun instant_vector_{i}() {{'
         yield f'    let (f, c, m) = blast_sui::math::instant_mint_quote('

@@ -1,4 +1,4 @@
-# 0146. Blast SUI conversion budget and wallet metadata
+# 0151. Blast SUI conversion budget and wallet metadata
 
 - Status: proposed
 - Date: 2026-12-13

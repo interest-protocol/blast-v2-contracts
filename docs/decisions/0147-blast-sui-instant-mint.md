@@ -56,7 +56,7 @@ are worth at least A + F + C immediately after the mint. New shares are worth
 at most D − F − C. The depositor bears less than one MIST of rounding on each
 charge and less than one atomic share of issuance rounding. Subsequent native staking
 conversions and redemptions have their own rounding rules under
-[0146](0146-blast-sui-conversion-budget-and-metadata.md).
+[0151](0151-blast-sui-conversion-budget-and-metadata.md).
 
 For example, start with 10,000 SUI backing 10,000 blastSUI. At 20 basis
 points and with no expected posting, a deposit of 1,000 SUI pays 2 SUI and
@@ -200,7 +200,7 @@ top-up if the mint misses the user's minimum by one atomic share.
 
 From the repository root, run
 `python3 sui/defi/blast_sui/scripts/check_instant_quotes.py` to compare
-240 deterministic Move quotes with an exact four-owner ledger. The model
+480 deterministic Move quotes (240 with a zero flat fee) with an exact four-owner ledger. The model
 varies posted rewards, the expected posting, fee rates and repeat deposits. It
 checks that old shares keep their waiting value for every posting up to the
 estimate, and it pins the losses above. It excludes later native conversions.

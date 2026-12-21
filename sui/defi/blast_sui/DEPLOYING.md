@@ -3,6 +3,20 @@
 Use this runbook only for a new Blast SUI deployment. Store the normalized
 result in the format required by [`deployments/README.md`](../../../deployments/README.md).
 
+## Check the admin dependency before publishing
+
+The [mainnet record](../../governance/admin/Published.toml) in this checkout
+points to admin v1. That version lacks `package_admin::activate_upgrade`.
+Verify the live admin package and upgrade it first if necessary. Confirm its
+ABI includes `activate_upgrade` and `commit_upgrade`. Verify that the release
+record's `published-at` and the compiled Blast SUI dependency both use the
+upgraded package ID, preserving the original ID for type identity. Rehearse
+publish, wrap and activation on a disposable network with the release versions.
+The simulator publishes admin from source and cannot verify mainnet linkage.
+See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.md).
+
+## Publish and configure
+
 1. Publish the package. Preserve the original `UpgradeCap`; upgrading it before
    wrapping changes its package ID and makes intake fail. Publication hands the
    deployer an owned `Publication<BLAST_SUI_PACKAGE>` and shares no version.
@@ -59,8 +73,8 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    Bit 8 can stop and resume instant minting separately.
    See [proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md).
    Release refuses while
-   either delay is zero, a pending change would make one zero, or an admission
-   scheduled at the zero delay is still pending.
+   either delay is zero, a pending change would make one zero, or any
+   validator admission is still pending.
 9. Run a keeper that calls `vault::record_reward_growth` once after every epoch
    change, with `max_epochs` 10. It records only what is missing, so a normal day reads one
    rate per listed pool and a missed day is caught up. It works in safe mode and does not
@@ -89,7 +103,9 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    success and continue until the pool leaves the list. Recovery delegates
    available proceeds automatically. If unrelated settlement blocks recovery,
    use isolated `vault::withdraw_departed_stake` and `vault::retire_departed_validator`,
-   then sync when possible.
+   then sync when possible. A zero token bound on isolated withdrawal settles
+   pending receipts and advances only that pool's rate search. Repeat until
+   checked through this epoch before relying on the 30 MIST write-off per ledger.
    `vault::remove_validator` on a live pool gives up that pool's current epoch of
    rewards and can also forfeit deferred rewards in safe mode. Use it only
    when removal is urgent. If the sole validator rejoins under the same address
@@ -102,4 +118,4 @@ The package behavior and exact callable signatures live in source. The rationale
 lives in [ADR 0053](../../../docs/decisions/0053-single-validator-funsui-and-blastsui.md)
 [ADR 0136](../../../docs/decisions/0136-blast-sui-custody-before-activation-and-delayed-administration.md),
 [ADR 0141](../../../docs/decisions/0141-blast-sui-validator-list.md)
-and [proposed ADR 0146](../../../docs/decisions/0146-blast-sui-conversion-budget-and-metadata.md).
+and [proposed ADR 0151](../../../docs/decisions/0151-blast-sui-conversion-budget-and-metadata.md).

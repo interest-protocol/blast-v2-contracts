@@ -905,7 +905,8 @@ public fun recover_departed_validator(
 ///
 /// The framework aborts when the pool's rewards fall a few MIST short of the whole claim, which
 /// keeps membership and both ledgers intact. Then drain the pool with `withdraw_departed_stake`
-/// and retry: a remainder worth at most the native rounding margin per ledger is written off.
+/// and retry. Write off at most the native rounding margin per ledger once the rate is verified.
+/// Until then the vault attempts native redemption for the whole position.
 public fun retire_departed_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -922,7 +923,8 @@ public fun retire_departed_validator(
 /// Anyone may move part of a departed pool's stake to liquid SUI while it stays listed.
 ///
 /// Withdraws every pending receipt and up to `pool_tokens` active tokens from each ledger, which
-/// books rewards that pending principal was hiding. Pass zero to settle only the receipts. When
+/// books rewards that pending principal was hiding. A zero bound settles receipts and advances
+/// the rate search for this pool without redeeming active tokens. When
 /// the pool is too short of rewards to redeem an amount, a smaller one succeeds.
 public fun withdraw_departed_stake(
     self: &mut Vault,
@@ -935,8 +937,10 @@ public fun withdraw_departed_stake(
     package_version.assert_current(constants::version!());
 
     self.assert_departed(system_state, &pool_id, ctx);
-    // The validator can rejoin with a new pool before the next call, which hides the departure.
-    (&mut self.pool_rates[&pool_id]).record_departure();
+    // Remember the departure and advance this pool's rate search even if another pool cannot sync.
+    let epoch = ctx.epoch();
+    let entry = system_state.exchange_rate_at(&pool_id, epoch);
+    self.refresh_pool(system_state, pool_id, entry, true, epoch);
     let rate = self.pool_rates[&pool_id];
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
@@ -1037,8 +1041,9 @@ fun retire_pool(
     pool_id: ID,
     ctx: &mut TxContext,
 ) {
-    self.fun_custody.retire_position(system_state, &pool_id, ctx);
-    self.blast_custody.retire_position(system_state, &pool_id, ctx);
+    let rate = &self.pool_rates[&pool_id];
+    self.fun_custody.retire_position(system_state, &pool_id, rate, ctx);
+    self.blast_custody.retire_position(system_state, &pool_id, rate, ctx);
     self.validators.remove(pool_id);
     self.pool_rates.remove(&pool_id);
     let history = &mut self.reward_history;

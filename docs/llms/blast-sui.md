@@ -15,8 +15,10 @@ holders share one pooled yield:
   the vault's blast custody. It receives the staking rewards of its own SUI and
   of the SUI backing funSUI. Choose a free deposit receipt and claim after
   activation, or receive transferable blastSUI in one transaction for the instant
-  fee plus a charge for the next reward posting. The fee starts at 20 BPS (0.2%). Both routes issue the
-  same coin. Redemption starts at 2 BPS (0.02%) and the fee stays in the vault
+  fee plus a charge for the next reward posting. The flat fee defaults to 20 BPS
+  (0.2%). The planned launch setting is zero. Read the applied terms for a quote.
+  The reward charge still applies at zero flat fee. Both routes issue the same
+  coin. Redemption starts at 2 BPS (0.02%) and the fee stays in the vault
   for remaining holders.
 
 Both coins have 9 decimals (1 SUI = 10^9 MIST) and are registered in Sui's Coin
@@ -35,8 +37,8 @@ Registry.
 
 Roles in Blast's shared ACL (see the administration guide):
 
-- `blast_sui_domain::FeeAdmin`: schedules the redemption fee and its delay,
-  and the three instant terms with a fixed delay.
+- `blast_sui_domain::FeeAdmin` schedules the redemption fee and its delay.
+  It also schedules all four instant terms together with a fixed 48-hour delay.
 - `blast_sui_domain::MetadataAdmin` corrects both coins and the receipt Display.
 - `blast_sui_domain::ValidatorAdmin`: schedules validator admissions and their
   delay, and removes validators immediately.
@@ -252,8 +254,13 @@ for the rewards that earlier stake is about to post (see **Economics**).
 
 Instant deposits in one epoch, from all accounts together, are limited to a share
 (`instant_terms.epoch_limit_bps`, initially 1,000 BPS or 10%) of the blast assets that were
-there without them. A larger deposit aborts with `EInstantDepositLimitExceeded` until the next
-epoch. At 10% the route therefore needs at least 10 SUI of blast backing. It also needs
+there without them. Let `A` be refreshed blast assets and `I` be `instant_epoch_sui` if
+`instant_epoch` matches the current epoch, otherwise zero. Remaining capacity in MIST is
+`max(0, floor(max(0, A - I) * epoch_limit_bps / 10000) - I)`. For example, 100 SUI of
+backing followed by a 4 SUI instant mint leaves 6 SUI at 10%, assuming no other changes.
+A larger deposit aborts with `EInstantDepositLimitExceeded`. A receipt claim, donation
+or limit increase can reopen capacity before the epoch resets. At 10% the route
+needs at least 10 SUI of blast backing. It also needs
 a complete record of the reward growth over `instant_terms.reward_lookback_epochs` (initially
 30), with two usable rates of one listed pool. It adds up to ten missing epochs itself. If more
 are missing it aborts with `EMissingRewardHistory`. In both cases offer the free receipt route
@@ -366,8 +373,11 @@ far above it still dilutes earlier holders by a small, bounded amount.
    every pending receipt and up to that many active pool tokens from each ledger,
    keeps the pool listed and emits `VaultSynced`. A smaller amount succeeds where
    the whole does not, and an amount too small to claim 1 MIST of rewards always
-   does. Repeat until each ledger's remainder is worth at most 30 MIST, then retry
-   the retirement, which writes that remainder off.
+   does. Each withdrawal also advances the rate search for that pool alone.
+   Use zero tokens to advance the search and settle receipts without redeeming
+   active tokens. Once checked through this epoch, retirement can write off at
+   most 30 MIST per ledger. An incomplete search forces native redemption even
+   for a small balance, including on admin removal.
 
 #### Top up the fun reserve (anyone)
 
@@ -528,7 +538,7 @@ blastSUI). BPS are out of 10,000.
   any listed pool within the last `reward_lookback_epochs` epochs) and by
   `reward_multiplier_bps / 10,000`, rounded up. Donations and share supply do not change it.
   Dev-inspect the mint and read `posting_charge_sui` instead of rebuilding it.
-- **Instant example**. `A_b` = 10,000 SUI, `B` = 10,000 blastSUI, 355,000 SUI of fun
+- **Instant example with the 20 BPS default**. `A_b` = 10,000 SUI, `B` = 10,000 blastSUI, 355,000 SUI of fun
   backing, a 2% yearly rate. One epoch posts 20 SUI, so `P` = 21 SUI at 1.05 times. A 1,000
   SUI deposit pays `fee` = 2 SUI and `charge` = 1.901987477 SUI for 995.709487927
   blastSUI. Redeeming right after the 20 SUI post returns 997.709517997 SUI.
@@ -579,7 +589,8 @@ The vault has no public getters; read object content over RPC, or use events.
   delay), `pool_rates`, `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
   `active_stake`, `active_sui`), `blast_reserve`, `redeem_fee` and `instant_terms` (each
-  with `value`, `delay_ms` and any pending change), and `reward_history` (`from_epoch`,
+  with `value`, `delay_ms` and any pending change), `instant_epoch`, `instant_epoch_sui`,
+  and `reward_history` (`from_epoch`,
   `checked_through_epoch`, `rates`, the latest usable rate of each pool, `gaps`, up to one verified interval without a usable rate per listed pool, and `postings`, each
   with `epoch` and `growth`). `postings` holds only those larger than every later one, so the
   first with `epoch` in the lookback is the largest.
@@ -639,7 +650,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
 | `blast_sui::events::PoolUnwound` | completed `recover_departed_validator`, `retire_departed_validator` or removal of an admitted pool by `remove_validator` | `pool_id`, `custody` after it left |
 | `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, on a batch or search advance | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
-| `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `remove_validator`, `apply_validator` and `withdraw_departed_stake` (without refresh) | `custody` |
+| `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `withdraw_departed_stake` (selected pool only), `remove_validator` and `apply_validator` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 | `blast_sui::events::BlastReserveToppedUp` | `top_up_blast_reserve` | `sui_in`, `custody` |
 

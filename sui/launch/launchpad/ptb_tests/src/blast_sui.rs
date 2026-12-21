@@ -59,12 +59,17 @@ pub fn advance_epoch(h: &mut Harness) {
 impl BlastSui {
     /// Publishes `blast_admin` and `blast_sui` from the checkout, wraps the publication, creates
     /// the vault with `pools[0]`, admits the rest at the zero notice, raises the validator delay and
-    /// opens all four deposit paths, including instant issuance.
-    pub fn deploy(h: &mut Harness, work: &std::path::Path, pools: &[Pool]) -> Result<Self> {
+    /// applies any requested terms before opening all four deposit paths.
+    pub fn deploy(
+        h: &mut Harness,
+        work: &std::path::Path,
+        pools: &[Pool],
+        instant_terms: Option<[u64; 4]>,
+    ) -> Result<Self> {
         let admin_source = sui_dir().join("governance/admin");
         let (admin, admin_publication) = h.publish(build(&admin_source, &[], work)?)?;
         let code = build(&sui_dir().join("defi/blast_sui"), &[(admin_source.as_path(), admin)], work)?;
-        Self::deploy_code(h, admin, admin_publication, code, pools)
+        Self::deploy_code(h, admin, admin_publication, code, pools, instant_terms)
     }
 
     /// Bootstraps already compiled `blast_sui` bytecode against a published `blast_admin`.
@@ -74,6 +79,7 @@ impl BlastSui {
         admin_publication: Outcome,
         code: crate::CompiledPackage,
         pools: &[Pool],
+        instant_terms: Option<[u64; 4]>,
     ) -> Result<Self> {
         let (package, publication) = h.publish(code)?;
         let otw = parse_sui_type_tag(&format!("{package}::blast_sui_package::BLAST_SUI_PACKAGE"))?;
@@ -170,6 +176,9 @@ impl BlastSui {
         };
         for pool in &pools[1..] {
             stack.admit(h, pool)?;
+        }
+        if let Some(terms) = instant_terms {
+            stack.set_instant_terms(h, terms)?;
         }
         stack.release(h, unpause)?;
 
@@ -285,14 +294,14 @@ impl BlastSui {
         h.execute(b.finish())
     }
 
-    /// Schedules the default instant terms with another lookback and applies them after 48 hours.
-    pub fn set_reward_lookback(&self, h: &mut Harness, epochs: u64) -> Result<()> {
+    /// Schedules the fee, epoch limit, multiplier and lookback and applies them after 48 hours.
+    pub fn set_instant_terms(&self, h: &mut Harness, terms: [u64; 4]) -> Result<()> {
         let mut b = ProgrammableTransactionBuilder::new();
         let witness = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("FeeAdmin")?)?;
         let vault = b.obj(h.shared(self.vault, true))?;
         let version = b.obj(h.shared(self.version, false))?;
         let mut args = vec![vault, version, witness];
-        for term in [20u64, 1_000, 10_500, epochs] {
+        for term in terms {
             args.push(b.pure(term)?);
         }
         args.push(b.obj(h.shared(SUI_CLOCK_OBJECT_ID, false))?);

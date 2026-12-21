@@ -23,7 +23,7 @@ an admission, which waits its delay because it routes user funds. Anyone applies
 with the pool proven active and current; applying emits a custody snapshot that includes the
 pool without refreshing the others. Removal is immediate. It discards a pending admission
 or unwinds both positions into liquid SUI for a later sync, as specified in
-[ADR 0145](0145-blast-sui-isolated-retirement.md). `unpause` refuses
+[ADR 0150](0150-blast-sui-isolated-retirement.md). `unpause` refuses
 while the validator delay is unguarded or an admission is pending.
 
 **Independent veto.** The shared ACL permits one AdminCap to hold and use
@@ -42,7 +42,7 @@ with positions or gone, so there is no retiring state and no unwind-only vault.
 **Routing is the vault's, never the caller's.** Idle SUI splits evenly when each eligible pool
 gets the native minimum, and otherwise goes to the smallest position. Exits take liquid, then
 pending by principal, then active by `active_sui`, largest first, ties by list order. Departed
-pools come last, as specified in [ADR 0145](0145-blast-sui-isolated-retirement.md).
+pools come last, as specified in [ADR 0150](0150-blast-sui-isolated-retirement.md).
 
 **Departure.** A pool has departed when its validator address left the active set, or when it has
 no raw entry this epoch while another listed pool has one. Only safe mode leaves every pool

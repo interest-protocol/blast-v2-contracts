@@ -5,9 +5,9 @@ accepted in
 [ADR 0053](../../../docs/decisions/0053-single-validator-funsui-and-blastsui.md),
 staking across the short list of validators set by
 [ADR 0141](../../../docs/decisions/0141-blast-sui-validator-list.md).
-[Proposed ADR 0145](../../../docs/decisions/0145-blast-sui-isolated-retirement.md)
+[Proposed ADR 0150](../../../docs/decisions/0150-blast-sui-isolated-retirement.md)
 covers isolated retirement and pricing while exchange rates are missing.
-[Proposed ADR 0146](../../../docs/decisions/0146-blast-sui-conversion-budget-and-metadata.md)
+[Proposed ADR 0151](../../../docs/decisions/0151-blast-sui-conversion-budget-and-metadata.md)
 covers the funded blast conversion budget and wallet corrections by MetadataAdmin.
 [Proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md)
 covers instant issuance, fee allocation and the timing of reward postings.

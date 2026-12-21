@@ -188,7 +188,7 @@ public struct FunYieldSwept has copy, drop {
 }
 
 /// Final custody after sync or recovery refreshes the pools and delegates available SUI.
-/// Admission, admin removal and isolated departed withdrawal use cached rates.
+/// Admission and admin removal can use cached rates. Isolated withdrawal updates only its pool.
 public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }

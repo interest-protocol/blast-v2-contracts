@@ -22,7 +22,7 @@ fn deploy_listing(name: &str, listed: usize) -> Result<(Harness, BlastSui, Vec<P
     let mut h = Harness::with_committee(listed + 2)?;
     advance_epoch(&mut h);
     let pools = active_pools(&h);
-    let stack = BlastSui::deploy(&mut h, &test_work_dir().join(name), &pools[..listed])?;
+    let stack = BlastSui::deploy(&mut h, &test_work_dir().join(name), &pools[..listed], None)?;
 
     Ok((h, stack, pools))
 }
@@ -238,10 +238,14 @@ fn mint_instant(
 
 /// Deposits 1 SUI directly and returns the delivered shares.
 fn deliver_instant(h: &mut Harness, stack: &BlastSui, pool: ObjectID, minimum: u64) -> Result<u64> {
-    let held = stack.coins_of(h, "blast_sui::BLAST_SUI");
     let mut b = ProgrammableTransactionBuilder::new();
     mint_instant(h, stack, &mut b, pool, MIST_PER_SUI, minimum)?;
-    let outcome = h.execute(b.finish())?;
+    delivered_shares(h, stack, b.finish())
+}
+
+fn delivered_shares(h: &mut Harness, stack: &BlastSui, tx: ProgrammableTransaction) -> Result<u64> {
+    let held = stack.coins_of(h, "blast_sui::BLAST_SUI");
+    let outcome = h.execute(tx)?;
     outcome.assert_success();
     assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
     assert!(receipts(h).is_empty());
@@ -250,6 +254,33 @@ fn deliver_instant(h: &mut Harness, stack: &BlastSui, pool: ObjectID, minimum: u
     coins.retain(|coin| !held.contains(coin));
     assert_eq!(coins.len(), 1);
     Ok(h.object(coins[0]).get_coin_value_unsafe())
+}
+
+#[test]
+fn launch_applies_zero_flat_fee_before_opening_instant_mints() -> Result<()> {
+    let mut h = Harness::with_committee(LISTED + 2)?;
+    advance_epoch(&mut h);
+    let pools = active_pools(&h);
+    let stack = BlastSui::deploy(
+        &mut h, &test_work_dir().join("blast_sui_zero_fee"), &pools[..LISTED],
+        Some([0, 1_000, 10_500, 30]),
+    )?;
+    let pool = pools[0].pool_id;
+    deepen_backing(&mut h, &stack, pool)?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    mint_instant(&h, &stack, &mut b, pool, MIST_PER_SUI, 1)?;
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
+    // Event<T> wraps only T. Its first fields are pool, deposit, fee_bps and fee_sui.
+    let prefix = bcs::to_bytes(&(pool, MIST_PER_SUI, 0u64, 0u64))?;
+    assert!(outcome.events.iter().any(|event| {
+        matches!(event.type_.type_params.first(),
+            Some(TypeTag::Struct(payload)) if payload.name.as_str() == "BlastSuiInstantMinted")
+            && event.contents.starts_with(&prefix)
+    }));
+    assert_eq!(stack.coins_of(&h, "blast_sui::BLAST_SUI").len(), 1);
+    Ok(())
 }
 
 #[test]
@@ -360,7 +391,7 @@ fn the_longest_lookback_is_recorded_in_batches() -> Result<()> {
     for _ in 0..92 {
         advance_epoch(&mut h);
     }
-    stack.set_reward_lookback(&mut h, 90)?;
+    stack.set_instant_terms(&mut h, [20, 1_000, 10_500, 90])?;
     let at_once = stack.record_reward_growth(&mut h, 90)?;
     // One transaction may load 1,000 dynamic fields. The lookup past that fails in the runtime,
     // unlike an abort in the vault or a lack of gas.
@@ -393,34 +424,43 @@ fn split_gas_can_fund_both_rounding_reserves_without_admin_or_system_state() -> 
     Ok(())
 }
 
+fn instant_after_top_ups(
+    h: &Harness, stack: &BlastSui, pool: ObjectID, minimum: u64,
+) -> Result<ProgrammableTransaction> {
+    let mut b = ProgrammableTransactionBuilder::new();
+    let (vault, version, _) = stack.inputs(h, &mut b)?;
+    // A failed mint must also roll back both earlier contributions.
+    for function in ["top_up_fun_reserve", "top_up_blast_reserve"] {
+        let top_up = split_gas(&mut b, 1)?;
+        call(&mut b, stack.package, "vault", function, vec![], vec![vault, version, top_up]);
+    }
+    mint_instant(h, stack, &mut b, pool, MIST_PER_SUI, minimum)?;
+    Ok(b.finish())
+}
+
 #[test]
 fn instant_mint_one_unit_below_minimum_rolls_back_the_whole_transaction() -> Result<()> {
     // The simulator is seeded, so an identical deployment quotes the exact output.
     let quote = {
         let (mut h, stack, pools) = deploy("blast_sui_instant_quote")?;
         deepen_backing(&mut h, &stack, pools[0].pool_id)?;
-        deliver_instant(&mut h, &stack, pools[0].pool_id, 0)?
+        let tx = instant_after_top_ups(&h, &stack, pools[0].pool_id, 0)?;
+        delivered_shares(&mut h, &stack, tx)?
     };
 
     let (mut h, stack, pools) = deploy("blast_sui_instant_minimum")?;
     deepen_backing(&mut h, &stack, pools[0].pool_id)?;
-    let mut b = ProgrammableTransactionBuilder::new();
-    let (vault, version, _) = stack.inputs(&h, &mut b)?;
-    // A failed mint must also roll back both earlier contributions.
-    for function in ["top_up_fun_reserve", "top_up_blast_reserve"] {
-        let top_up = split_gas(&mut b, 1)?;
-        call(&mut b, stack.package, "vault", function, vec![], vec![vault, version, top_up]);
-    }
-    mint_instant(&h, &stack, &mut b, pools[0].pool_id, MIST_PER_SUI, quote + 1)?;
+    let rejected = instant_after_top_ups(&h, &stack, pools[0].pool_id, quote + 1)?;
     h.assert_rolled_back(
-        b.finish(),
+        rejected,
         Expected::Abort { package: stack.package, module: "vault", code: 7 }, // ESlippageExceeded
         &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
         &[h.sender],
     )?;
 
     // The exact output still passes, so the rejected minimum was one unit too high.
-    assert_eq!(deliver_instant(&mut h, &stack, pools[0].pool_id, quote)?, quote);
+    let accepted = instant_after_top_ups(&h, &stack, pools[0].pool_id, quote)?;
+    assert_eq!(delivered_shares(&mut h, &stack, accepted)?, quote);
     Ok(())
 }
 

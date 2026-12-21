@@ -3,6 +3,11 @@
 Use this runbook only for an existing Blast SUI deployment. Record the result
 as required by [`deployments/README.md`](../../../deployments/README.md).
 
+First [verify the admin dependency](DEPLOYING.md#check-the-admin-dependency-before-publishing).
+Use the verified upgraded admin package ID for all admin calls below, including
+`commit_upgrade`. The original v1 ID still accepts the old commit path. Check
+the candidate's dependency link and verify the upgraded ABI in the rehearsal.
+
 1. Build, verify, and audit the candidate bytecode against the published ABI
    and stored layouts. Before scheduling, verify that `constants::version!()`
    equals the live `PackageVersion` plus one: bytecode that compiles any other

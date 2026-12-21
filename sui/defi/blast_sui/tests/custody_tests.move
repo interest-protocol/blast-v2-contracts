@@ -311,6 +311,62 @@ fun protective_unwind_redeems_active_stake_beside_a_kept_receipt() {
     fixture.end();
 }
 
+/// A cached 30 MIST crosses the write-off limit after rewards. Recover the native payout.
+#[test]
+fun retirement_never_writes_off_stale_dust() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI)));
+    fixture.advance_epoch();
+    let cached;
+    fixture.next_tx!(USER, |f| {
+        let pool = f.pool();
+        let ledger = ledger.borrow_mut();
+        f.activate_at_par(ledger);
+        cached = f.current_rates()[&pool];
+        let mut rest = custody::new();
+        rest.add_position(pool);
+        let tokens = ledger.active_pool_tokens(&pool);
+        ledger.transfer_active_tokens(&mut rest, &pool, tokens - 30, cached, f.ctx!());
+        assert_eq!(ledger.assets(), 30);
+        destroy(rest);
+    });
+    fixture.advance_epoch_with_rewards(130);
+    fixture.next_tx!(USER, |f| {
+        let pool = f.pool();
+        let ledger = ledger.borrow_mut();
+        let epoch = f.ctx!().epoch();
+        let rate = &f.system!().pool_exchange_rates(&pool)[epoch];
+        assert!(30u64.mul_div(rate.sui_amount(), rate.pool_token_amount()) > 30);
+        ledger.retire_position(f.system!(), &pool, &cached, f.ctx!());
+        assert!(ledger.liquid_sui() > 30);
+    });
+    destroy(ledger);
+    fixture.end();
+}
+
+/// A pending-only withdrawal leaves the active stake untouched, even at the native event layer.
+#[test]
+fun pending_only_withdrawal_skips_native_active_redemption() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(2 * MIST_PER_SUI)));
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let pool = f.pool();
+        let ledger = ledger.borrow_mut();
+        f.activate_at_par(ledger);
+        let tokens = ledger.active_pool_tokens(&pool);
+        assert!(tokens > 0);
+        let rate = f.current_rates()[&pool];
+        ledger.withdraw_departed(f.system!(), &pool, 0, rate, f.ctx!());
+        assert_eq!(ledger.active_pool_tokens(&pool), tokens);
+        assert!(event::events_by_type<RedeemingFungibleStakedSuiEvent>().is_empty());
+    });
+    destroy(ledger);
+    fixture.end();
+}
+
 /// Retirement destroys the position, so it realizes every receipt whatever its activation epoch.
 #[test]
 fun retirement_realizes_every_pending_receipt() {
@@ -326,7 +382,8 @@ fun retirement_realizes_every_pending_receipt() {
         f.stake_more(ledger, 3 * MIST_PER_SUI);
 
         let pool_id = f.pool();
-        ledger.retire_position(f.system!(), &pool_id, f.ctx!());
+        let rate = f.current_rates()[&pool_id];
+        ledger.retire_position(f.system!(), &pool_id, &rate, f.ctx!());
 
         assert!(ledger.liquid_sui() >= 5 * MIST_PER_SUI);
         assert_eq!(ledger.assets(), ledger.liquid_sui());
@@ -735,9 +792,9 @@ use blast_sui::{custody::{Self, Custody, PoolRate}, errors};
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{balance, coin, test_scenario, sui::SUI, vec_map::{Self, VecMap}};
+use sui::{balance, coin, event, test_scenario, sui::SUI, vec_map::{Self, VecMap}};
 
-use sui_system::{sui_system::SuiSystemState, test_runner::{Self, TestRunner}, validator_builder};
+use sui_system::{sui_system::SuiSystemState, test_runner::{Self, TestRunner}, validator::RedeemingFungibleStakedSuiEvent, validator_builder};
 
 use fun custody_ctx as CustodyFixture.ctx;
 
