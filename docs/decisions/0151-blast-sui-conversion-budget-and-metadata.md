@@ -33,7 +33,21 @@ liquid SUI in a later live epoch with a usable current rate.
 
 Allow anyone to replenish the blast reserve with SUI, including while deposits
 are paused. A top-up changes only the unspent reserve. It creates no claim and
-requires no validator refresh. Keep ordinary donations in priced blast custody.
+requires no validator refresh.
+
+Remove general reward donations. A payment to the current supply would include
+shares issued just before payment. Reserve funding must never create a lump-sum
+reward or require a pause window. Anyone can add any positive amount of SUI
+to either reserve. Neither grants a withdrawal right. Unused balances stay
+liquid, earn no yield and never enter share pricing.
+
+Keep public funSUI contributions in a separate balance, initially empty.
+After revaluation, draw at most the missing amount to reach funSUI supply
+plus the 0.1 SUI rounding buffer. Recheck before a protective unwind and
+when settling a departed withdrawal or retiring a pool. This lets a team
+pre-fund recovery without immediately increasing priced blast backing.
+Custody snapshots record both unspent balances. Only the buffer funded
+at creation counts in the initial fun ledger.
 
 Grant wallet corrections to a dedicated MetadataAdmin through the shared
 ACL. Require the current package version and borrow the matching sealed
@@ -54,7 +68,7 @@ Creation requires at least 11.1 SUI, covering the 10 SUI blast reserve,
 the 0.1 SUI fun reserve and a minimum 1 SUI bootstrap. The blast reserve
 mints no shares and stays outside both ledgers until drawn. Unused funds
 earn no staking rewards and cannot be withdrawn. Indexers read the
-remaining balance separately in custody snapshots. Ordinary rewards and donations
+remaining balance separately in custody snapshots. Staking rewards
 can cover future conversions even after the reserve runs out. Native
 redemption losses and changes in pool value can still affect the share price.
 

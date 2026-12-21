@@ -59,17 +59,16 @@ refuses to release any bit while the delay is zero or a pending change would mak
 
 **Deposit-only pause.** `PackageVersion` carries three pause bits, one each for `mint_fun_sui`,
 `request_blast_sui`, and `claim_blast_sui`. `PauseAdmin<BLAST_SUI_PACKAGE>` sets them
-immediately. Redemptions, receipt cancellation, donations, `top_up_fun_reserve`, `sync`, and
+immediately. Redemptions, receipt cancellation, reserve top-ups, `sync`, and
 `create` never read them, so exits never pause. A paused claim strands nobody, because `cancel`
 needs neither the vault nor the version.
 
-**Fun-reserve recovery.** `vault::top_up_fun_reserve` adds SUI to fun custody without refreshing,
-minting, or delegating. If fun custody falls below the funSUI supply, anyone can cover the gap in
-one call and every exit reopens without an upgrade. While fun custody holds active stake, the
-top-up must exceed the gap by more than `fun_exit_low_water_mist` (61 MIST over the gap), so the
-next refresh skips the protective unwind, whose rounding could drop custody below the supply
-again. A smaller top-up loses nothing, and a larger one still recovers. Any excess above the
-supply plus the reserve moves to blast custody at the next refresh.
+**Fun-reserve recovery.** As amended by [ADR 0151](0151-blast-sui-conversion-budget-and-metadata.md),
+`vault::top_up_fun_reserve` funds a separate balance without refreshing, minting
+or delegating. Anyone may add funds before a loss or while a refresh would abort.
+The next settlement covers missing backing and restores the rounding buffer as
+far as funds allow. With active stake, cover the gap plus the low-water mark
+and one additional MIST to avoid a protective unwind. Unused SUI stays in reserve.
 
 **Unusable rate entries.** An entry with a zero component counts as missing, exactly like a
 safe-mode epoch. `create` rejects it and refresh keeps the cached rate.

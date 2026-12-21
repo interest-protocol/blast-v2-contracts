@@ -14,8 +14,8 @@ module blast_sui::vault;
 ///
 /// `fun_custody` backs only funSUI plus the protocol-funded rounding reserve, and
 /// `blast_custody` backs only blastSUI, including the seed shares locked at `@0x0` by `create`;
-/// blastSUI supply is therefore never zero after creation. `blast_reserve` is unpriced
-/// SUI used only to cover conversion shortfalls. `validators` lists the staking pools
+/// blastSUI supply is therefore never zero after creation. Both reserves hold unpriced
+/// SUI for fun backing and blast conversion shortfalls. `validators` lists the staking pools
 /// users may pick: admission waits its delay and removal is immediate. `pool_rates` caches each
 /// admitted pool's last usable exchange-rate entry; its keys always equal the admitted members,
 /// and refresh can backfill a missing rate without treating it as current.
@@ -29,6 +29,7 @@ public struct Vault has key {
     pool_rates: VecMap<ID, PoolRate>,
     fun_custody: Custody,
     blast_custody: Custody,
+    fun_standby: Balance<SUI>,
     blast_reserve: Balance<SUI>,
     instant_terms: Delayed<BlastSuiInstantTermsKey, BlastSuiInstantTerms>,
     instant_epoch: u64,
@@ -190,6 +191,7 @@ public fun create(
         pool_rates: vec_map::empty(),
         fun_custody: custody::new(),
         blast_custody: custody::new(),
+        fun_standby: balance::zero(),
         blast_reserve,
         instant_terms,
         instant_epoch: 0,
@@ -538,41 +540,9 @@ public fun mint_blast_sui_instant(
     coin
 }
 
-/// Adds external SUI rewards to blast custody without minting blastSUI.
-///
-/// The donation increases assets per existing share, including the permanently
-/// locked bootstrap shares. Anyone may donate; the caller receives no receipt,
-/// shares, or withdrawal authority. Idle donations are delegated to live pools
-/// with a current rate and remain liquid otherwise.
-public fun donate_sui(
-    self: &mut Vault,
-    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    system_state: &mut SuiSystemState,
-    sui_in: Coin<SUI>,
-    ctx: &mut TxContext,
-) {
-    package_version.assert_current(constants::version!());
-    self.assert_active_package();
-
-    let amount = sui_in.value();
-    assert!(amount > 0, blast_sui::errors::zero_amount!());
-    self.refresh(system_state, ctx);
-
-    self.blast_custody.deposit(sui_in.into_balance());
-    self.stake_idle(system_state, ctx);
-
-    events::blast_sui_donated(amount, self.custody());
-}
-
-/// Adds SUI to fun custody without refreshing, minting, or delegating.
-///
-/// A top-up can restore 1:1 backing even while a refresh would abort. While fun
-/// custody holds active stake, the top-up must exceed the gap by more than
-/// `fun_exit_low_water_mist`, so the next refresh skips the protective
-/// unwind, whose rounding could drop custody below the supply again. A smaller top-up loses
-/// nothing, and a larger one still recovers. Anyone may contribute; the caller receives
-/// nothing, and any amount above the supply plus the rounding reserve is swept to blast
-/// custody by the next refresh.
+/// Anyone may permanently fund the funSUI standby reserve, even during a deposit pause.
+/// This requires no refresh. Settlement draws only the gap to fun supply plus its rounding
+/// buffer. Unused SUI stays outside both ledgers, earns no yield and cannot be withdrawn.
 public fun top_up_fun_reserve(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -584,7 +554,7 @@ public fun top_up_fun_reserve(
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
 
-    self.fun_custody.deposit(sui_in.into_balance());
+    self.fun_standby.join(sui_in.into_balance());
 
     events::fun_reserve_topped_up(amount, self.custody());
 }
@@ -995,6 +965,7 @@ public fun withdraw_departed_stake(
     let rate = self.pool_rates[&pool_id];
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
+    self.refill_fun_buffer();
     self.assert_fun_backed();
 
     events::vault_synced(self.custody());
@@ -1117,6 +1088,7 @@ fun retire_pool(
     if (history.gaps.contains(&pool_id)) {
         history.gaps.remove(&pool_id);
     };
+    self.refill_fun_buffer();
     self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
@@ -1130,6 +1102,7 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
 
 /// Settle against the revalued positions and any proceeds recovered from a departed pool.
 fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
+    self.refill_fun_buffer();
     self.resolve_receipts(system_state, ctx);
 
     self.sweep_fun_yield(ctx);
@@ -1291,7 +1264,7 @@ fun expected_posting(self: &Vault, growth: u64, multiplier_bps: u64, epoch: u64)
 ///
 /// Native rate tables keep this history for every pool, so it predates the vault and a missed
 /// call loses nothing. An epoch's entries are final once it starts, so neither the caller, the
-/// batch size nor donations, deposits and shares can move the values. A newly listed pool counts
+/// batch size nor changes in deposits or supply can move the values. A newly listed pool counts
 /// in every epoch recorded from then on. Recorded epochs are never read again, so a removed pool
 /// keeps its postings when the lookback grows. Recording starts over at the oldest epoch of the
 /// lookback only when it stopped before it.
@@ -1648,12 +1621,22 @@ fun stake_idle(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut Tx
     self.blast_custody.stake_idle(system_state, &self.pool_rates, 0, ctx);
 }
 
+/// Restore only the missing backing and rounding buffer. A draw can never create sweepable yield.
+fun refill_fun_buffer(self: &mut Vault) {
+    let supply = self.treasury_cap<FUN_SUI>().total_supply();
+    let target = supply + constants::fun_rounding_reserve_mist!();
+    let gap = target.saturating_sub(self.fun_custody.assets());
+    let draw = gap.min(self.fun_standby.value());
+    if (draw > 0) self.fun_custody.deposit(self.fun_standby.split(draw));
+}
+
 /// Unwinds fun stake before another native rounding loss could consume its 1:1 backing.
 fun protect_fun_exit_liquidity(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     ctx: &mut TxContext,
 ) {
+    self.refill_fun_buffer();
     let fun_supply = self.treasury_cap<FUN_SUI>().total_supply();
     if (fun_supply == 0 || !self.fun_custody.has_active_stake()) return;
     if (self.fun_backing_buffer() > constants::fun_exit_low_water_mist!()) return;
@@ -1764,6 +1747,7 @@ fun custody(self: &Vault): events::VaultCustody {
     events::vault_custody(
         self.fun_custody.liquid_sui(),
         self.blast_custody.liquid_sui(),
+        self.fun_standby.value(),
         self.blast_reserve.value(),
         pools,
         self.treasury_cap<FUN_SUI>().total_supply(),
@@ -1953,7 +1937,7 @@ use blast_sui::{
 use std::string::String;
 
 use sui::{
-    balance::Balance,
+    balance::{Self, Balance},
     clock::Clock,
     coin::{Coin, TreasuryCap},
     coin_registry::{Currency, MetadataCap},

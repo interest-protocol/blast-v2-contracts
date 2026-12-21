@@ -38,10 +38,11 @@ public struct PoolSnapshot has copy, drop {
 /// can change either ledger. In particular, a yield sweep precedes settlement.
 ///
 /// A ledger's conservative backing is its liquid SUI plus, for every pool, its position's
-/// `pending_sui` and `active_sui`. The unspent `blast_reserve_sui` is separate from both ledgers.
+/// `pending_sui` and `active_sui`. Both unspent reserves are separate from the ledgers.
 public struct VaultCustody has copy, drop {
     fun_liquid: u64,
     blast_liquid: u64,
+    fun_standby_sui: u64,
     blast_reserve_sui: u64,
     pools: vector<PoolSnapshot>,
     fun_supply: u64,
@@ -149,13 +150,7 @@ public struct BlastSuiDepositCancelled has copy, drop {
     returned_sui: u64,
 }
 
-/// Emitted after external SUI enters blast custody without minting blastSUI.
-public struct BlastSuiDonated has copy, drop {
-    sui_in: u64,
-    custody: VaultCustody,
-}
-
-/// Emitted after SUI enters fun custody without minting, refreshing, or delegating.
+/// Emitted after SUI enters the fun standby reserve without minting, refreshing, or delegating.
 public struct FunReserveToppedUp has copy, drop {
     sui_in: u64,
     custody: VaultCustody,
@@ -244,12 +239,21 @@ public(package) fun pool_snapshot(
 public(package) fun vault_custody(
     fun_liquid: u64,
     blast_liquid: u64,
+    fun_standby_sui: u64,
     blast_reserve_sui: u64,
     pools: vector<PoolSnapshot>,
     fun_supply: u64,
     blast_supply: u64,
 ): VaultCustody {
-    VaultCustody { fun_liquid, blast_liquid, blast_reserve_sui, pools, fun_supply, blast_supply }
+    VaultCustody {
+        fun_liquid,
+        blast_liquid,
+        fun_standby_sui,
+        blast_reserve_sui,
+        pools,
+        fun_supply,
+        blast_supply,
+    }
 }
 
 /// Emits vault creation, locked bootstrap supply, and initial custody state.
@@ -404,12 +408,7 @@ public(package) fun blast_sui_deposit_cancelled(
     });
 }
 
-/// Emits an uncompensated SUI donation and the resulting custody state.
-public(package) fun blast_sui_donated(sui_in: u64, custody: VaultCustody) {
-    blast_sui::blast_events::emit_event(BlastSuiDonated { sui_in, custody });
-}
-
-/// Emits an uncompensated fun-custody top-up and the resulting custody state.
+/// Emits an uncompensated fun standby top-up and the resulting custody state.
 public(package) fun fun_reserve_topped_up(sui_in: u64, custody: VaultCustody) {
     blast_sui::blast_events::emit_event(FunReserveToppedUp { sui_in, custody });
 }
@@ -686,8 +685,8 @@ public fun blast_sui_deposit_cancelled_fields(
 }
 
 #[test_only]
-public fun blast_sui_donated_fields(self: &BlastSuiDonated): (u64, VaultCustody) {
-    (self.sui_in, self.custody)
+public fun fun_standby_sui(self: &VaultCustody): u64 {
+    self.fun_standby_sui
 }
 
 #[test_only]

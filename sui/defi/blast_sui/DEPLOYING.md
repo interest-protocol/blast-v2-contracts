@@ -82,10 +82,14 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    ten the route stays shut until someone records them. After a longer lookback is applied,
    repeat the call until it emits nothing.
    Run `vault::sync` after the epoch change. Monitor both rounding reserves.
-   Anyone can send a positive amount of SUI to `vault::top_up_fun_reserve` for
-   fun custody or `vault::top_up_blast_reserve` for the separate conversion
-   balance. Both contributions are permanent. Verify each top-up event and
-   resulting custody. Excess fun backing moves to blast custody on refresh.
+   Anyone may fund `vault::top_up_fun_reserve` or `vault::top_up_blast_reserve`.
+   Both accept any positive amount of SUI. **Funds cannot be reclaimed.**
+   Check `custody.fun_standby_sui` and `custody.blast_reserve_sui` before
+   sending funds and verify the corresponding top-up event. Unused balances
+   earn nothing and stay outside both ledgers. For funSUI recovery, fund in
+   a separate transaction before retrying `sync`. Check that the fun buffer
+   exceeds 900 MIST if active stake remains. The 0.1 SUI buffer target
+   places no limit on standby funding.
    Monitor the instant route while it is open. From each
    `BlastSuiInstantMinted`, take `N = sui_in - fee_sui`, `C = posting_charge_sui` and `A`, the
    blast assets in `custody` less `sui_in`. The estimated posting is

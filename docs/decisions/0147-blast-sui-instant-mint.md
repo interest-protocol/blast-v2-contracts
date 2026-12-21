@@ -141,7 +141,7 @@ peak from silently lowering the charge. Record before retirement after a long ga
 The growth comes from native rate tables, so it covers epochs in which nobody touched the
 vault. A newly listed pool counts from the next recorded epoch. A removed pool's postings stay
 until they leave the lookback. The stake is read at the deposit, so the charge
-follows the current ratio of fun to blast backing. Donations, deposits and share supply
+follows the current ratio of fun to blast backing. Top-ups, deposits and share supply
 cannot lower the growth. Taking the largest over pools and epochs
 keeps one quiet epoch or one validator's temporary commission from hiding the rewards.
 Without two usable rates at any listed pool the route stays shut instead of assuming zero.

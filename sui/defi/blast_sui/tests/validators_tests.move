@@ -495,9 +495,8 @@ fun after_the_last_validator_leaves_exits_and_recovery_still_work() {
     let custody = fixture.remove(pools[0]);
     assert!(custody.vault_custody_pools().is_empty());
 
-    let donated = fixture.donate(MIST_PER_SUI);
-    let (_, blast_liquid) = donated.vault_custody_liquid();
-    assert!(blast_liquid >= BOOTSTRAP + 4 * MIST_PER_SUI + MIST_PER_SUI);
+    let (_, blast_liquid) = custody.vault_custody_liquid();
+    assert!(blast_liquid >= BOOTSTRAP + 4 * MIST_PER_SUI);
 
     fixture.next_tx!(OWNER, |f| {
         f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
@@ -657,7 +656,7 @@ fun idle_sui_splits_evenly_at_exactly_the_per_member_minimum() {
     let mut fixture = start(2, 2);
     let pools = fixture.pools();
 
-    let custody = fixture.donate(2 * MIST_PER_SUI);
+    let custody = fixture.sync_with_idle_blast(2 * MIST_PER_SUI);
     assert_position(&custody.blast_position(pools[0]), BOOTSTRAP + MIST_PER_SUI, 0, 0);
     assert_position(&custody.blast_position(pools[1]), MIST_PER_SUI, 0, 0);
 
@@ -669,7 +668,7 @@ fun idle_sui_just_below_the_per_member_minimum_goes_to_the_smallest_position() {
     let mut fixture = start(2, 2);
     let pools = fixture.pools();
 
-    let custody = fixture.donate(2 * MIST_PER_SUI - 1);
+    let custody = fixture.sync_with_idle_blast(2 * MIST_PER_SUI - 1);
     assert_position(&custody.blast_position(pools[0]), BOOTSTRAP, 0, 0);
     assert_position(&custody.blast_position(pools[1]), 2 * MIST_PER_SUI - 1, 0, 0);
 
@@ -682,7 +681,7 @@ fun the_last_listed_member_takes_the_even_split_remainder() {
     let pools = fixture.pools();
     let half = 3 * MIST_PER_SUI / 2;
 
-    let custody = fixture.donate(3 * MIST_PER_SUI + 1);
+    let custody = fixture.sync_with_idle_blast(3 * MIST_PER_SUI + 1);
     assert_position(&custody.blast_position(pools[0]), BOOTSTRAP + half, 0, 0);
     assert_position(&custody.blast_position(pools[1]), half + 1, 0, 0);
 
@@ -694,15 +693,15 @@ fun smallest_first_breaks_ties_by_list_order() {
     let mut fixture = start(3, 3);
     let pools = fixture.pools();
 
-    let custody = fixture.donate(MIST_PER_SUI);
+    let custody = fixture.sync_with_idle_blast(MIST_PER_SUI);
     assert_position(&custody.blast_position(pools[1]), MIST_PER_SUI, 0, 0);
     assert_position(&custody.blast_position(pools[2]), 0, 0, 0);
 
-    let custody = fixture.donate(MIST_PER_SUI);
+    let custody = fixture.sync_with_idle_blast(MIST_PER_SUI);
     assert_position(&custody.blast_position(pools[1]), MIST_PER_SUI, 0, 0);
     assert_position(&custody.blast_position(pools[2]), MIST_PER_SUI, 0, 0);
 
-    let custody = fixture.donate(MIST_PER_SUI);
+    let custody = fixture.sync_with_idle_blast(MIST_PER_SUI);
     assert_position(&custody.blast_position(pools[1]), 2 * MIST_PER_SUI, 0, 0);
     assert_position(&custody.blast_position(pools[2]), MIST_PER_SUI, 0, 0);
 
@@ -856,7 +855,7 @@ fun departure_prices_the_final_reward_without_activating_or_delegating_stake() {
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(1_000);
 
-    let custody = fixture.donate(2 * MIST_PER_SUI);
+    let custody = fixture.sync_with_idle_blast(2 * MIST_PER_SUI);
     let (epoch, sui, tokens) = custody.rate_of(pool).exchange_rate_fields();
     fixture.next_tx!(USER, |f| {
         let now = f.ctx!().epoch();
@@ -900,7 +899,7 @@ fun hidden_blast_rewards_at_a_departed_pool_do_not_block_redemption() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
-    fixture.donate(2 * MIST_PER_SUI);
+    fixture.sync_with_idle_blast(2 * MIST_PER_SUI);
     fixture.advance_epoch();
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(240);
@@ -1825,7 +1824,7 @@ fun a_claim_is_blocked_by_a_stale_pool_holding_only_arrived_pending_stake() {
     let mut fixture = start(2, 2);
     let pools = fixture.pools();
 
-    fixture.donate(2 * MIST_PER_SUI);
+    fixture.sync_with_idle_blast(2 * MIST_PER_SUI);
     fixture.request(pools[0], 2 * MIST_PER_SUI);
     fixture.advance_epoch_safe_mode();
     fixture.advance_epoch_safe_mode();
@@ -2206,7 +2205,9 @@ fun random_sequences_across_pools_reconcile_every_ledger_and_supply() {
                 };
             },
             4 => {
-                fixture.donate(amount);
+                fixture.next_tx!(USER, |f| {
+                    f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(amount, f.ctx!()));
+                });
             },
             5 => {
                 fixture.advance_epoch_with_rewards((seed >> 20) % 200);
@@ -3020,19 +3021,17 @@ fun mint_blast(self: &mut Fixture, pool_id: ID, amount: u64): (u64, events::Vaul
     self.claim(0)
 }
 
-fun donate(self: &mut Fixture, amount: u64): events::VaultCustody {
+/// Seed idle proceeds and let sync select the eligible destinations.
+fun sync_with_idle_blast(self: &mut Fixture, amount: u64): events::VaultCustody {
     self.next_tx!(USER, |f| {
-        f.vault!().donate_sui(
-            &f.version,
+        f.vault!().add_blast_layers_for_testing(
             f.system!(),
+            coin::zero(f.ctx!()),
             coin::mint_for_testing(amount, f.ctx!()),
             f.ctx!(),
         );
     });
-
-    let donated = events::collect_one<events::BlastSuiDonated>(0);
-    let (_, custody) = donated.blast_sui_donated_fields();
-    custody
+    self.sync()
 }
 
 /// USER redeems `amount` funSUI across its received coins, merged first.
