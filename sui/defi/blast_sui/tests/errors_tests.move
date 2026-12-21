@@ -36,6 +36,7 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::invalid_metadata_url!(), 25);
     assert_eq!(errors::instant_deposit_limit_exceeded!(), 26);
     assert_eq!(errors::missing_reward_history!(), 27);
+    assert_eq!(errors::wrong_package!(), 28);
 }
 
 // === Imports ===

@@ -493,9 +493,13 @@ Admission lifecycle events come from `blast_admin::delayed_set`, typed by
 Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
-in one PTB. The old version keeps serving until `blast_sui::blast_sui_package::activate_upgrade`
-runs in the new package, which aborts unless it compiles the next version. See the administration guide.
-Rehearse the exact next version before scheduling.
+in one PTB. The old version keeps serving until the upgrade admin calls
+`blast_sui::vault::activate_upgrade` on the new package with the mutable vault,
+the package admin, the signed upgrade witness and the mutable package version.
+Activation requires the next compiled version and the release marker of the
+latest committed package. It changes the version and the vault's active ID together.
+Route vault transactions to `Vault.active_package`, even while a newer commit awaits activation.
+Each candidate must define a new release marker, including a repair.
 
 #### Wallet corrections (Blast admin)
 
@@ -597,7 +601,7 @@ blastSUI). BPS are out of 10,000.
 
 The vault has no public getters; read object content over RPC, or use events.
 
-- Vault fields: `validators` (the listed pools, any pending admissions, and the
+- Vault fields: `active_package` (the serving package ID), `validators` (the listed pools, any pending admissions, and the
   delay), `pool_rates`, `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
   `active_stake`, `active_sui`), `blast_reserve`, `redeem_fee` and `instant_terms` (each
@@ -711,10 +715,10 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 25 | `EInvalidMetadataUrl` | update coin metadata, update receipt display | use a printable ASCII HTTP(S) URL without spaces or a Base64 image data URL for artwork |
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
 | 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. Wait for two usable rates and for any `unverified_epoch` to leave the lookback, or use the receipt route if bit 2 is clear |
+| 28 | `EWrongPackage` | vault calls | use the active ID for operations and the latest committed build for activation |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
-Rebuild the PTB against the package whose compiled version matches the shared
-version. A paused deposit aborts with code 21 from the same module. A role
+Rebuild the PTB against `Vault.active_package` and check the shared version. A paused deposit aborts with code 21 from the same module. A role
 failure in `blast_acl::sign_in` aborts with `blast_admin` code 1 or 5.
 
 ### Pitfalls

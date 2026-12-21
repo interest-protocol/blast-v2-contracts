@@ -346,7 +346,15 @@ assert 'MAX_ADMINS' not in acl and 'Timelocked' not in acl
 # release that refuses while the fee delay is unguarded.
 governed('blast_sui', 'vault', {'redeem_fee': 'FeeAdmin'}, current='(constants::version!());')
 blast_sui_vault = functions('blast_sui', 'vault')
-blast_sui_current = 'package_version.assert_current(constants::version!());'
+blast_sui_current = 'package_version.assert_current(constants::version!()); self.assert_active_package();'
+activation = blast_sui_vault['activate_upgrade'][1]
+assert activation.index('package_admin.current_package_id().contains(&candidate)') < activation.index(
+    'blast_sui_package::activate_upgrade(') < activation.index('self.active_package = candidate;')
+assert [r[2] for r in facts('blast_sui', 'blast_sui_package')
+        if r[:2] == ['FN', 'activate_upgrade']] == ['package']
+require(blast_sui_vault['assert_active_package'][1], 'assert_release_id(self.active_package);')
+require(blast_sui_vault['create'][1], 'assert_release_id(active_package);')
+require(blast_sui_vault['assert_release_id'][1], 'expected == release_id()')
 for name, bit in [('mint_fun_sui', 'fun_mint'), ('request_blast_sui', 'blast_request'), ('claim_blast_sui', 'blast_claim')]:
     assert blast_sui_vault[name][1].startswith(
         f'{blast_sui_current} package_version.assert_not_paused(constants::{bit}_pause_bit!());'), name

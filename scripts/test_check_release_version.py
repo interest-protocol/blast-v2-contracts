@@ -75,6 +75,30 @@ class CompiledVersionTests(unittest.TestCase):
             check_activation([listing(2)])
 
 
+class BlastReleaseTests(unittest.TestCase):
+    def marker(self, number):
+        return (
+            f"module 0.blast_sui_package {{\nstruct Release{number} {{\n}}\n"
+            f"public(friend) release_id(): ID {{\nB0:\n"
+            f"\t0: Call type_name::defining_id<Release{number}>(): address\n}}\n}}"
+        )
+
+    def test_native_version_advances_even_if_repair_repeats_logical_version(self):
+        release.check_blast_release([self.marker(1)], 1)
+        release.check_blast_release([self.marker(3)], 3, [self.marker(2)])
+        with self.assertRaisesRegex(ValueError, "fresh Release3"):
+            release.check_blast_release([self.marker(2)], 3)
+
+    def test_refuses_a_previously_declared_marker(self):
+        with self.assertRaisesRegex(ValueError, "already defines"):
+            release.check_blast_release([self.marker(2)], 2, [self.marker(2)])
+
+    def test_refuses_a_fresh_declaration_but_an_old_reference(self):
+        stale = self.marker(2).replace("<Release2>", "<Release1>")
+        with self.assertRaisesRegex(ValueError, "must use Release2"):
+            release.check_blast_release([stale], 2)
+
+
 class CounterTests(unittest.TestCase):
     def test_an_upgrade_compiles_the_next_version(self):
         check_upgrade(compiled=2, stored=1)

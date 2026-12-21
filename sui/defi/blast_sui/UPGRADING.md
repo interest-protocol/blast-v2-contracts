@@ -10,10 +10,13 @@ the candidate's dependency link and verify the upgraded ABI in the rehearsal.
 
 1. Build, verify, and audit the candidate bytecode against the published ABI
    and stored layouts. Before scheduling, verify that `constants::version!()`
-   equals the live `PackageVersion` plus one. The check compares a number.
-   A same-version candidate can already pass vault checks before activation,
-   and a skipped version can become eligible later. Inventory previously
-   committed builds and reject duplicate or skipped versions before commit. Run an automated rehearsal of steps 2–5 on a
+   equals the live `PackageVersion` plus one. Add a new empty marker `ReleaseN` in
+   `blast_sui_package` and use it in `release_id`. N is the native UpgradeCap
+   version plus one, including for a repair. Keep every earlier marker.
+   Run `python3 scripts/check_release_version.py upgrade blast_sui` from the
+   repository root before scheduling and again with `--scheduled` before
+   authorization. A reused marker still identifies its first defining package.
+   Reject any build that reuses one. Run an automated rehearsal of steps 2–5 on a
    disposable network with the deployed version and existing vault state.
    Record the candidate digest and results. Stop if any check fails.
 2. Sign in as `blast_admin::package_admin::UpgradeAdmin<BLAST_SUI_PACKAGE>` and
@@ -24,10 +27,13 @@ the candidate's dependency link and verify the upgraded ABI in the rehearsal.
    upgrade, and pass the receipt to `commit_upgrade`. A failure at any step rolls all of
    it back. The old version keeps serving, user exits included.
 4. In a second transaction sign in again and call the new package's
-   `blast_sui_package::activate_upgrade`. It aborts and changes nothing unless the
-   new bytecode compiles the stored version plus one.
-5. Verify the shared version matches the compiled version. Check that the old
-   package rejects vault mutations and the new package accepts them. Redeem
+   `vault::activate_upgrade` with the mutable vault, package admin, upgrade
+   witness and mutable package version. It requires the next compiled version
+   and checks the marker's defining ID against the sealed cap's latest commit.
+5. Verify that `Vault.active_package` equals the committed ID and the shared
+   version matches the compiled version. Check the serving package before
+   and after activation. Verify rejection of a same-version candidate before
+   activation and of a superseded candidate after a repair. Redeem
    both funSUI and blastSUI and cancel a deposit receipt without the vault.
 6. Run the complete `scripts/verify.sh` gate and record the digest, transaction,
    source verification, version, and smoke-test evidence.

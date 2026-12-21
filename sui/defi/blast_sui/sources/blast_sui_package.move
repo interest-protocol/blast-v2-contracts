@@ -26,6 +26,9 @@ public struct BLAST_SUI_PACKAGE() has drop;
 /// outside this package.
 public struct PackageWitness() has drop;
 
+/// Identifies the first native publication. Preserve old markers across upgrades.
+public struct Release1()
+
 // === Private Initialization ===
 
 fun init(otw: BLAST_SUI_PACKAGE, ctx: &mut TxContext) {
@@ -33,11 +36,16 @@ fun init(otw: BLAST_SUI_PACKAGE, ctx: &mut TxContext) {
         .keep(ctx);
 }
 
-// === Public Functions ===
+// === Package Functions ===
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
-public fun activate_upgrade(
+/// Returns the native ID of this build. Each upgrade, including a repair, introduces
+/// a fresh marker. Sui binds its defining ID when the upgrade is committed.
+public(package) fun release_id(): ID {
+    std::type_name::defining_id<Release1>().to_id()
+}
+
+/// Only vault activation may advance the version and install the new release together.
+public(package) fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>,
     package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>,
@@ -49,8 +57,6 @@ public fun activate_upgrade(
         constants::version!(),
     );
 }
-
-// === Package Functions ===
 
 /// The package witness, for the package's own pause release and upgrade activation.
 public(package) fun package_witness(): PackageWitness {
@@ -76,9 +82,15 @@ public fun version_for_testing(ctx: &mut TxContext): PackageVersion<BLAST_SUI_PA
 public fun package_admin_for_testing(
     ctx: &mut TxContext,
 ): PackageAdmin<BLAST_SUI_PACKAGE> {
+    admin_at_for_testing(@blast_sui.to_id(), ctx)
+}
+
+#[test_only]
+/// Native upgrade tickets require a nonzero starting ID even in a local test build.
+public fun admin_at_for_testing(package_id: ID, ctx: &mut TxContext): PackageAdmin<BLAST_SUI_PACKAGE> {
     package_admin::new_for_testing(
         sui::package::test_claim(BLAST_SUI_PACKAGE(), ctx),
-        sui::package::test_publish(@blast_sui.to_id(), ctx),
+        sui::package::test_publish(package_id, ctx),
         ctx,
     )
 }
