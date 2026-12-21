@@ -1257,6 +1257,60 @@ fun a_record_that_begins_inside_a_gap_keeps_the_posting_after_it() {
     fixture.end();
 }
 
+/// A longer gap needs more than two calls. A quiet rate after it must not hide the peak.
+#[test]
+fun reward_backfill_resumes_across_a_long_gap_even_when_the_batch_size_changes() {
+    let mut fixture = start_with_commission(vector[0, 5_000]);
+    fixture.advance_epoch_with_rewards(20);
+    75u64.do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch_with_rewards(20);
+    25u64.do!(|_| fixture.advance_epoch());
+
+    let first = fixture.record(10);
+    let second = fixture.record(30);
+    let (first_through, _) = first[0].reward_growth_recorded_fields();
+    let (second_through, _) = second[0].reward_growth_recorded_fields();
+    assert_eq!(first_through, second_through);
+    assert!(second_through < second[0].reward_growth_recorded_from());
+    fixture.record(30);
+    assert!(fixture.record(30).is_empty());
+    assert!(fixture.recorded_growth() > 0);
+    fixture.assert_growth_matches_native();
+    let pool = fixture.pools()[1];
+    fixture.remove(pool);
+    fixture.end();
+}
+
+/// A wider window can introduce a posting with a missing base behind a complete recent record.
+#[test]
+fun an_older_reward_batch_waits_for_the_rate_before_a_long_gap() {
+    let mut fixture = start_with_commission(vector[0, 5_000]);
+    fixture.advance_epoch_with_rewards(20);
+    65u64.do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch_with_rewards(20);
+    10u64.do!(|_| fixture.advance_epoch());
+
+    fixture.set_lookback(7);
+    let recent = fixture.record(7)[0].reward_growth_recorded_from();
+    fixture.set_lookback(30);
+    assert_eq!(fixture.record(30)[0].reward_growth_recorded_from(), recent);
+    assert!(fixture.record(30)[0].reward_growth_recorded_from() < recent);
+    fixture.assert_growth_matches_native();
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
+fun quiet_rates_after_an_unresolved_gap_cannot_open_instant_minting() {
+    let mut fixture = start_with_commission(vector[0, 5_000]);
+    50u64.do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch_with_rewards(20);
+    25u64.do!(|_| fixture.advance_epoch());
+    fixture.record(30);
+    fixture.recorded_growth();
+    fixture.end();
+}
+
 /// The cap of fifteen pools, ten epochs a call. Daily calls then add one epoch each.
 #[test]
 fun fifteen_pools_record_in_three_batches_and_then_daily() {

@@ -102,7 +102,7 @@ its waiting value:
 ```
 
 **Record each epoch once.** The vault keeps the growth already recorded and the rate each
-pool ended on, so it never reads an epoch twice. `record_reward_growth` is public and takes
+pool ended on. An unfinished batch can be read again. `record_reward_growth` is public and takes
 the most epochs to add in one call. The first record of 30 epochs can take three calls
 of ten. After that a keeper adds one epoch a day, which reads one rate per pool. Fifteen
 pools at the longest lookback need 1,365 rates. One transaction may load 1,000 dynamic
@@ -121,9 +121,13 @@ postings could not be read again. Only a pause longer than the lookback starts t
 
 Safe mode writes no rates and holds rewards back, so the first posting after it covers the
 whole gap. When a record begins inside such a gap, that posting is measured against the pool's
-last usable rate before it, searched for up to 32 epochs back. Beyond that, a gap cannot be told from a pool
-that just started, and its first posting is left out. The route does not wait for it, because
-a new pool would otherwise keep the route shut.
+last usable rate before it. Each batch checks at most 32 earlier epochs per pool.
+Save one verified gap per listed pool so another call can skip it. Retry the
+batch until the baseline is known or the search reaches epoch zero. A new
+pool can therefore need extra calls. During the search, leave the batch outside
+the recorded interval and keep instant deposits closed if that interval is
+needed. Retirement discards the pool's cached rate and gap, preserving the
+recorded peaks until they age out.
 
 The growth comes from native rate tables, so it covers epochs in which nobody touched the
 vault. A newly listed pool counts from the next recorded epoch. A removed pool's postings stay

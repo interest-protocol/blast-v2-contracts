@@ -50,7 +50,7 @@ public struct BlastSuiInstantTerms has copy, drop, store {
     reward_lookback_epochs: u64,
 }
 
-/// Reward growth recorded epoch by epoch, so that each call reads only the epochs it adds.
+/// Recorded reward growth and at most one verified rate gap per listed pool.
 ///
 /// Every epoch from `from_epoch` through `checked_through_epoch` is recorded. `rates` holds each
 /// pool's latest usable rate up to the last one, which the next posting is measured against.
@@ -60,7 +60,15 @@ public struct RewardHistory has store {
     from_epoch: u64,
     checked_through_epoch: u64,
     rates: VecMap<ID, PoolRate>,
+    gaps: VecMap<ID, RateGap>,
     postings: vector<RewardPosting>,
+}
+
+/// A verified half-open interval of epochs with no usable rate for one listed pool.
+/// Each search can skip this interval, even if a different caller changes the batch size.
+public struct RateGap has copy, drop, store {
+    start: u64,
+    end: u64,
 }
 
 /// Largest growth of any listed pool's rate that landed at the start of `epoch`.
@@ -169,6 +177,7 @@ public fun create(
             from_epoch: 0,
             checked_through_epoch: 0,
             rates: vec_map::empty(),
+            gaps: vec_map::empty(),
             postings: vector[],
         },
         redeem_fee,
@@ -955,7 +964,8 @@ public fun sync(
 /// Anyone may record the reward growth of up to `max_epochs` more epochs for the instant route.
 ///
 /// The first recording covers the whole lookback, initially 30 epochs. Split it over several
-/// calls, for example three of ten: each call continues where the previous one stopped. After
+/// calls, for example three of ten. A long rate gap may need extra calls to find the prior rate.
+/// A search checks up to 32 earlier epochs per pool per batch and saves its progress. After
 /// that a keeper calls it once per epoch, which reads one rate per listed pool. After a longer
 /// lookback applies, calls also add the older epochs that it needs, latest first. Calls with
 /// nothing left to record do nothing. It neither syncs the vault nor needs current rates, so it
@@ -1031,6 +1041,13 @@ fun retire_pool(
     self.blast_custody.retire_position(system_state, &pool_id, ctx);
     self.validators.remove(pool_id);
     self.pool_rates.remove(&pool_id);
+    let history = &mut self.reward_history;
+    if (history.rates.contains(&pool_id)) {
+        history.rates.remove(&pool_id);
+    };
+    if (history.gaps.contains(&pool_id)) {
+        history.gaps.remove(&pool_id);
+    };
     self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
@@ -1232,7 +1249,9 @@ fun record_postings(
     if (newer + older == 0) return;
 
     if (newer > 0) self.record_newer(system_state, next, newer, epoch);
-    if (older > 0) self.record_older(system_state, older);
+    if (older > 0 && self.reward_history.checked_through_epoch == epoch) {
+        self.record_older(system_state, older);
+    };
 
     let history = &self.reward_history;
     events::reward_growth_recorded(
@@ -1250,7 +1269,9 @@ fun record_newer(
     count: u64,
     epoch: u64,
 ) {
-    let (growths, latest) = self.read_growths(system_state, next, count, self.reward_history.rates);
+    let known = self.reward_history.rates;
+    let (growths, latest) = self.read_growths(system_state, next, count, known);
+    if (growths.is_empty()) return;
 
     let history = &mut self.reward_history;
     history.checked_through_epoch = next + count - 1;
@@ -1265,6 +1286,7 @@ fun record_newer(
 fun record_older(self: &mut Vault, system_state: &mut SuiSystemState, count: u64) {
     let first = self.reward_history.from_epoch - count;
     let (mut growths, _) = self.read_growths(system_state, first, count, vec_map::empty());
+    if (growths.is_empty()) return;
 
     let history = &mut self.reward_history;
     history.from_epoch = first;
@@ -1282,8 +1304,11 @@ fun record_older(self: &mut Vault, system_state: &mut SuiSystemState, count: u64
 /// A pool's first posting is measured against its rate in `known`, or else its last usable rate
 /// before `first`. Rewards held back by safe mode post together, so a gap between two entries
 /// counts as one posting, also when `first` falls inside the gap.
+///
+/// An empty vector signals a search still in progress. Keep the gap evidence but commit
+/// no part of this batch until every posting has a known base or the search reached genesis.
 fun read_growths(
-    self: &Vault,
+    self: &mut Vault,
     system_state: &mut SuiSystemState,
     first: u64,
     count: u64,
@@ -1291,11 +1316,17 @@ fun read_growths(
 ): (vector<Option<u64>>, VecMap<ID, PoolRate>) {
     let mut growths = vector::tabulate!(count, |_| option::none<u64>());
     let mut latest = vec_map::empty();
+    let mut complete = true;
     self.pool_rates.keys().do!(|pool_id| {
         let rates = system_state.pool_exchange_rates(&pool_id);
-        let mut earlier = known.try_get(&pool_id).or!(rates.last_usable_rate_before(first));
+        let mut earlier = known.try_get(&pool_id);
         count.do!(|i| {
             rates.usable_rate_entry(first + i).do!(|later| {
+                if (earlier.is_none()) {
+                    let (base, resolved) = self.reward_history.find_base(rates, pool_id, first);
+                    earlier = base;
+                    if (!resolved) complete = false;
+                };
                 earlier.do_ref!(|rate| {
                     let growth = math::reward_growth_up(
                         rate.sui(),
@@ -1311,6 +1342,8 @@ fun read_growths(
         });
         earlier.do!(|rate| latest.insert(pool_id, rate));
     });
+
+    if (!complete) return (vector[], vec_map::empty());
 
     (growths, latest)
 }
@@ -1384,21 +1417,33 @@ fun usable_rate_entry(
     rates.rate_entry(epoch).filter!(|rate| math::is_usable_rate(rate.sui(), rate.pool_tokens()))
 }
 
-/// Reads the last entry that can value stake before `epoch`. The search is bounded, so a longer
-/// gap leaves the next posting without a base.
-fun last_usable_rate_before(
+/// Search at most 32 new epochs per call. Native entries are final, so it is safe to
+/// skip a range already checked for this pool. A new pool can have no earlier rate at all.
+fun find_base(
+    self: &mut RewardHistory,
     rates: &Table<u64, PoolTokenExchangeRate>,
-    epoch: u64,
-): Option<PoolRate> {
-    let oldest = epoch.saturating_sub(constants::rate_lookback_epochs!());
-    let mut cursor = epoch;
-    let mut found = option::none();
-    while (cursor > oldest && found.is_none()) {
+    pool_id: ID,
+    first: u64,
+): (Option<PoolRate>, bool) {
+    let gap = self.gaps.try_get(&pool_id);
+    let mut cursor = first;
+    let mut remaining = constants::rate_lookback_epochs!();
+    while (cursor > 0 && remaining > 0) {
+        gap.do_ref!(|range| {
+            if (cursor > range.start && cursor <= range.end) cursor = range.start;
+        });
+        // Only unfinished searches are saved, so a saved start is always positive.
         cursor = cursor - 1;
-        found = rates.usable_rate_entry(cursor);
+        let rate = rates.usable_rate_entry(cursor);
+        if (rate.is_some()) return (rate, true);
+        remaining = remaining - 1;
     };
 
-    found
+    if (cursor > 0) {
+        if (gap.is_some()) { self.gaps.remove(&pool_id); };
+        self.gaps.insert(pool_id, RateGap { start: cursor, end: first });
+    };
+    (option::none(), cursor == 0)
 }
 
 /// Whether an entry can value stake. An entry with a zero component counts as missing for
@@ -1689,6 +1734,7 @@ public fun largest_growths_for_testing(growths: vector<u64>): vector<u64> {
         from_epoch: 1,
         checked_through_epoch: 0,
         rates: vec_map::empty(),
+        gaps: vec_map::empty(),
         postings: vector[],
     };
     growths.length().do!(|i| history.add_posting(i + 1, growths[i]));
@@ -1797,5 +1843,3 @@ use fun exchange_rate_at as SuiSystemState.exchange_rate_at;
 use fun rate_entry as Table.rate_entry;
 
 use fun usable_rate_entry as Table.usable_rate_entry;
-
-use fun last_usable_rate_before as Table.last_usable_rate_before;

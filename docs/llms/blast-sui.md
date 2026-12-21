@@ -272,12 +272,17 @@ far above it still dilutes earlier holders by a small, bounded amount.
 #### Record the reward growth (anyone, after each epoch change)
 
 1. `blast_sui::vault::record_reward_growth` with the vault, version, system state and
-   `max_epochs`. It adds the next `max_epochs` epochs that are not recorded yet: for each, the
+   `max_epochs`. It adds up to that many unrecorded epochs. For each, it keeps the
    largest growth in one posting of any listed pool's rate. Every call continues where the last
    one stopped. Record the first 30 epochs with, for example, three calls of 10.
 2. A keeper then calls it after each epoch change. That reads one rate per listed pool. It does
    not sync the vault and also works in safe mode.
-3. Each call that adds an epoch emits `RewardGrowthRecorded`. The record is complete once
+3. If a batch needs a prior rate, it searches up to 32 earlier epochs per pool.
+   A longer gap can take extra calls, even back to epoch zero for a new pool.
+   Each call that advances the search or records an epoch emits `RewardGrowthRecorded`.
+   The interval can stay unchanged while a search advances. Submit separate
+   recording transactions until complete. A failed mint rolls back its own search.
+   The record is complete once
    `checked_through_epoch` is the current epoch and `from_epoch` is at or before the first epoch
    of the lookback. A call with nothing to add changes nothing and emits nothing. If a lookback
    is applied that reaches back before the record, further calls add the older epochs, latest
@@ -541,7 +546,7 @@ blastSUI). BPS are out of 10,000.
 - **Picks**: a pick directs stake only. Yield from every pool is shared by every
   blastSUI holder, and a pick pays no one.
 - **Yield**: blast custody keeps its own staking rewards, every redemption fee,
-  and every `donate_sui` contribution, and receives fun custody's yield above `F + R`. The locked
+  every `donate_sui` contribution and fun custody's yield above `F + R`. The locked
   seed shares earn their pro-rata part forever.
 - Example: `A_b` = 1,050 SUI, `B` = 1,000 blastSUI, fee 2 BPS. Redeeming 10
   blastSUI gives `gross` = 10,500,000,000 MIST, `fee` = 2,100,000 MIST, `net` =
@@ -575,7 +580,7 @@ The vault has no public getters; read object content over RPC, or use events.
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
   `active_stake`, `active_sui`), `blast_reserve`, `redeem_fee` and `instant_terms` (each
   with `value`, `delay_ms` and any pending change), and `reward_history` (`from_epoch`,
-  `checked_through_epoch`, `rates`, the latest usable rate of each pool, and `postings`, each
+  `checked_through_epoch`, `rates`, the latest usable rate of each pool, `gaps`, up to one verified interval without a usable rate per listed pool, and `postings`, each
   with `epoch` and `growth`). `postings` holds only those larger than every later one, so the
   first with `epoch` in the lookback is the largest.
 - Each entry in `pool_rates` stores `sui`, `pool_tokens` and `departed`.
@@ -633,7 +638,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
 | `blast_sui::events::PoolUnwound` | completed `recover_departed_validator`, `retire_departed_validator` or removal of an admitted pool by `remove_validator` | `pool_id`, `custody` after it left |
-| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, when it adds epochs | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
+| `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, on a batch or search advance | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
 | `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `remove_validator`, `apply_validator` and `withdraw_departed_stake` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 | `blast_sui::events::BlastReserveToppedUp` | `top_up_blast_reserve` | `sui_in`, `custody` |

@@ -2529,19 +2529,30 @@ fun instant_mint_charges_for_the_posting_after_a_gap_longer_than_the_lookback() 
     fixture.end();
 }
 
-/// The search for that rate is bounded. Past it, one usable entry measures nothing.
+/// A mint alone cannot finish more than one bounded search or commit a partial record.
 #[test]
 #[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
 fun instant_mint_stays_shut_after_a_gap_longer_than_the_rate_search() {
     let mut fixture = start_deep_vault();
     let gap = constants::default_reward_lookback_epochs!() + constants::rate_lookback_epochs!();
     gap.do!(|_| fixture.advance_epoch_safe_mode());
-    // The whole record and the search before it see no rate at all.
     let (_, growth) = fixture.record_growth()[0].reward_growth_recorded_fields();
     assert_eq!(growth, 0);
     fixture.advance_epoch();
-    fixture.record_growth();
     fixture.instant(MIST_PER_SUI, 1);
+    fixture.end();
+}
+
+#[test]
+fun a_keeper_search_lets_the_next_mint_finish_pricing_a_long_gap() {
+    let mut fixture = start_deep_vault();
+    let gap = constants::default_reward_lookback_epochs!() + constants::rate_lookback_epochs!();
+    gap.do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.record_growth();
+    fixture.advance_epoch_with_rewards(EPOCH_REWARD);
+    fixture.record_growth();
+    let (_, _, _, _, charge, _, _, _) = fixture.instant(MIST_PER_SUI, 1).instant_minted_fields();
+    assert!(charge > 0);
     fixture.end();
 }
 

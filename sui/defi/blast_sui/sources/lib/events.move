@@ -193,7 +193,8 @@ public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }
 
-/// Emitted when one or more epochs of reward growth are recorded for the instant route.
+/// Emitted when a batch records reward growth or advances a search for a prior rate.
+/// While searching, the recorded interval can stay unchanged or empty (from > through).
 ///
 /// Every epoch from `from_epoch` through `checked_through_epoch` is recorded. The history is
 /// complete once they span the lookback up to the current epoch. `growth` is the largest

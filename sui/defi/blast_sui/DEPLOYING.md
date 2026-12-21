@@ -48,7 +48,9 @@ result in the format required by [`deployments/README.md`](../../../deployments/
    `(0, 1000, 10500, 30)`. Keep bit 8 paused until the 48 hours have passed,
    `vault::apply_instant_terms` has run and the applied terms are verified.
    The reward charge still applies. Record the reward
-   growth with three calls of `vault::record_reward_growth` for ten epochs each. Call
+   growth in batches of ten with `vault::record_reward_growth`. Normally this takes
+   three calls. Repeat until a call emits nothing. A long rate gap may need more
+   calls even if the recorded interval stays unchanged. Call
    `vault::unpause` with mask 15 to open all four deposit paths. Confirm all bits are clear. Check a
    direct mint against the net share quote and confirm the receipt route
    has no entry fee. The direct route opens once blast backing reaches 10 SUI and
