@@ -94,7 +94,12 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    flat fee. At zero flat fee, only the multiplier provides a margin over the
    recorded peak. Pause with bit 8 before a known reward increase and review the
    multiplier. The receipt route remains available when bit 2 is clear.
-10. Call `vault::recover_departed_validator` separately for each departed pool.
+10. After a long gap, finish recording reward history before retirement
+   when possible. Retirement saves pending peaks by epoch. If even 32 extra
+   epochs before the 90-epoch scan cannot establish a posting's baseline,
+   instant issuance waits until `unverified_epoch` leaves the applied lookback.
+   Recovery and exits do not wait for this check.
+   Call `vault::recover_departed_validator` separately for each departed pool.
    Start with the maximum u64 for the active pool-token bound per ledger.
    If a native reward shortfall aborts the transaction, retry with half the
    larger remaining active token count, reducing the bound on further shortfalls.

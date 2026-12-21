@@ -25,7 +25,9 @@ public(package) fun assert_url(url: &String) {
 
     let has_host = vector[b"https://", b"http://"].any!(|scheme| {
         let scheme = (*scheme).to_string();
-        url.length() > scheme.length() && url.index_of(&scheme) == 0
+        url.length() > scheme.length()
+            && url.index_of(&scheme) == 0
+            && !b"/?#".contains(&url.as_bytes()[scheme.length()])
     });
     assert!(
         has_host && url.as_bytes().all!(|byte| *byte > 0x20 && *byte < 0x7F),

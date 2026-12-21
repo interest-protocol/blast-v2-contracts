@@ -126,8 +126,17 @@ Save one verified gap per listed pool so another call can skip it. Retry the
 batch until the baseline is known or the search reaches epoch zero. A new
 pool can therefore need extra calls. During the search, leave the batch outside
 the recorded interval and keep instant deposits closed if that interval is
-needed. Retirement discards the pool's cached rate and gap, preserving the
-recorded peaks until they age out.
+needed. Retirement must preserve each epoch's peak whether or not a keeper
+has already recorded it. Before dropping the pool ID, rate and gap, read
+missing postings for that pool over at most 90 epochs, plus up to 32 earlier
+epochs for a baseline. Aggregate the maximum per epoch across removals.
+Recording combines these maxima with the remaining pools. No retired pool ID
+is needed. Prune expired maxima at the next retirement, retaining at most 90.
+
+If the table has earlier entries and a posting still lacks a verified baseline,
+remember the latest such epoch. Do not issue instant shares until the lookback
+excludes it. This keeps exits independent of recording and prevents a missing
+peak from silently lowering the charge. Record before retirement after a long gap.
 
 The growth comes from native rate tables, so it covers epochs in which nobody touched the
 vault. A newly listed pool counts from the next recorded epoch. A removed pool's postings stay

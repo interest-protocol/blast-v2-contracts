@@ -273,8 +273,10 @@ fee changed. A successful call deposits all SUI into blast custody, attempts
 delegation to the pick, runs the idle rule and returns a blastSUI coin.
 There is no receipt to cancel. New shares participate in the next reward
 posting. The posting charge pays earlier holders for it in advance, from an
-estimate. The flat fee covers a posting somewhat above the estimate. A posting
-far above it still dilutes earlier holders by a small, bounded amount.
+estimate. If actual rewards exceed the estimate and any flat fee, earlier
+holders can receive less. The limit bounds new shares only at issuance. For
+example, if 10 shares join 100 and 99 older shares exit before rewards post,
+the 10 new shares receive 10/11 of the posting.
 
 #### Record the reward growth (anyone, after each epoch change)
 
@@ -294,6 +296,13 @@ far above it still dilutes earlier holders by a small, bounded amount.
    of the lookback. A call with nothing to add changes nothing and emits nothing. If a lookback
    is applied that reaches back before the record, further calls add the older epochs, latest
    first. Repeat until a call emits nothing.
+4. Retirement saves unrecorded peaks by epoch before dropping the pool. It
+   checks up to 90 epochs and up to 32 earlier epochs in one pool. If a
+   posting has an unknown baseline beyond that scan, `unverified_epoch`
+   keeps instant issuance closed while that posting is in the selected window.
+   To avoid that wait, record the lookback before retiring a validator after
+   a long gap. Recovery, redemptions and the receipt route stay independent
+   of this history check.
 
 #### Cancel a deposit (receipt owner)
 
@@ -593,7 +602,9 @@ The vault has no public getters; read object content over RPC, or use events.
   and `reward_history` (`from_epoch`,
   `checked_through_epoch`, `rates`, the latest usable rate of each pool, `gaps`, up to one verified interval without a usable rate per listed pool, and `postings`, each
   with `epoch` and `growth`). `postings` holds only those larger than every later one, so the
-  first with `epoch` in the lookback is the largest.
+  first with `epoch` in the lookback is the largest. `retired_peaks` saves up to
+  90 epoch maxima for backfill. `unverified_epoch` is zero or the most recent
+  epoch whose baseline retirement could not verify.
 - Each entry in `pool_rates` stores `sui`, `pool_tokens` and `departed`.
   `epoch` identifies the applied rate. `checked_through_epoch` records how far
   the vault has checked for a newer rate, including epochs with no usable entry.
@@ -720,8 +731,9 @@ failure in `blast_acl::sign_in` aborts with `blast_admin` code 1 or 5.
 - The fee applies to every blastSUI redemption, however small or large.
 - Vault calls take the shared `Vault` mutably, so vault transactions are
   sequenced through consensus.
-- After an upgrade, use the new package ID for vault calls. Receipt cancellation
-  remains independent of the shared version.
+- Use the approved active package ID. Keep using the old ID after commit until
+  the successor activates. A version match alone does not identify a package.
+  Receipt cancellation remains independent of the shared version.
 
 ### Q&A
 

@@ -1349,6 +1349,76 @@ fun a_newly_listed_pool_counts_from_the_next_epoch() {
     fixture.end();
 }
 
+/// Retiring before the keeper records the departure cannot erase the best posting.
+#[test]
+fun retirement_before_recording_keeps_the_same_peak() {
+    check_retirement_peak(false);
+}
+
+#[test]
+fun recovery_before_recording_keeps_the_same_peak() {
+    check_retirement_peak(true);
+}
+
+/// Aggregation keeps the higher peak even when the lower-earning pool leaves last.
+/// A longer lookback must see that peak until its original epoch ages out.
+#[test]
+fun retirement_preserves_unrecorded_older_peaks_and_expires_them() {
+    let mut fixture = start_with_commission(vector[10_000, 0, 5_000]);
+    let pools = fixture.pools();
+    fixture.advance_epoch_with_rewards(20);
+    9u64.do!(|_| fixture.advance_epoch());
+    let expected = fixture.native_growth(30);
+    assert!(expected > 0);
+    fixture.set_lookback(7);
+    fixture.record(7);
+    fixture.remove(pools[1]);
+    fixture.remove(pools[2]);
+    fixture.set_lookback(30);
+    fixture.record(30);
+    assert_eq!(fixture.recorded_growth(), expected);
+    91u64.do!(|_| fixture.advance_epoch());
+    fixture.remove(pools[0]);
+    fixture.record(30);
+    assert_eq!(fixture.recorded_growth(), 0);
+    fixture.end();
+}
+
+/// An unmeasurable gap may delay instant issuance but never pins a validator in the vault.
+#[test]
+#[expected_failure(abort_code = errors::EMissingRewardHistory, location = blast_sui::vault)]
+fun retirement_with_an_unverified_baseline_keeps_instant_mints_closed() {
+    let mut fixture = start_with_commission(vector[10_000, 0]);
+    125u64.do!(|_| fixture.advance_epoch_safe_mode());
+    fixture.advance_epoch_with_rewards(20);
+    let best = fixture.pools()[1];
+    fixture.remove(best);
+    assert!(!fixture.pools().contains(&best));
+    while (!fixture.record(30).is_empty()) {};
+    fixture.recorded_growth();
+    fixture.end();
+}
+
+/// A missed week resets a seven-epoch record. Extending it must still find a retired peak.
+#[test]
+fun retirement_keeps_a_recorded_peak_across_a_short_window_restart() {
+    let mut fixture = start_with_commission(vector[10_000, 0]);
+    fixture.advance_epoch_with_rewards(20);
+    fixture.record(30);
+    let peak = fixture.recorded_growth();
+    assert!(peak > 0);
+    let best = fixture.pools()[1];
+    fixture.remove(best);
+    fixture.set_lookback(7);
+    9u64.do!(|_| fixture.advance_epoch());
+    fixture.record(7);
+    assert_eq!(fixture.recorded_growth(), 0);
+    fixture.set_lookback(30);
+    fixture.record(30);
+    assert_eq!(fixture.recorded_growth(), peak);
+    fixture.end();
+}
+
 /// Removing the best pool never lowers the charge before its postings leave the lookback.
 #[test]
 fun a_removed_pool_keeps_its_recorded_postings() {
@@ -2798,6 +2868,28 @@ fun assert_growth_matches_native(self: &mut Fixture) {
 /// Recomputes the largest posting from every entry of every listed pool, from epoch zero, so a
 /// safe-mode gap before the lookback is measured from the entry before the gap.
 fun assert_growth_over_matches_native(self: &mut Fixture, lookback: u64) {
+    let expected = self.native_growth(lookback);
+    assert_eq!(self.recorded_growth(), expected);
+}
+
+fun check_retirement_peak(recover: bool) {
+    let mut fixture = start_with_commission(vector[10_000, 0, 10_000]);
+    let best = fixture.pools()[1];
+    fixture.record(30);
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(20);
+    let expected = fixture.native_growth(30);
+    assert!(expected > 0);
+    if (recover) {
+        fixture.recover(best, std::u64::max_value!());
+    } else fixture.retire_departed(best);
+    assert!(!fixture.pools().contains(&best));
+    fixture.record(30);
+    assert_eq!(fixture.recorded_growth(), expected);
+    fixture.end();
+}
+
+fun native_growth(self: &mut Fixture, lookback: u64): u64 {
     let pools = self.pools();
     let mut largest: u64 = 0;
     self.next_tx!(USER, |f| {
@@ -2820,7 +2912,7 @@ fun assert_growth_over_matches_native(self: &mut Fixture, lookback: u64) {
             });
         });
     });
-    assert_eq!(self.recorded_growth(), largest);
+    largest
 }
 
 /// Applies the default instant terms with another lookback.

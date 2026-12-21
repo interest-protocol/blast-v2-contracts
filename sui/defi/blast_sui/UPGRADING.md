@@ -10,8 +10,10 @@ the candidate's dependency link and verify the upgraded ABI in the rehearsal.
 
 1. Build, verify, and audit the candidate bytecode against the published ABI
    and stored layouts. Before scheduling, verify that `constants::version!()`
-   equals the live `PackageVersion` plus one: bytecode that compiles any other
-   value can never activate. Run an automated rehearsal of steps 2–5 on a
+   equals the live `PackageVersion` plus one. The check compares a number.
+   A same-version candidate can already pass vault checks before activation,
+   and a skipped version can become eligible later. Inventory previously
+   committed builds and reject duplicate or skipped versions before commit. Run an automated rehearsal of steps 2–5 on a
    disposable network with the deployed version and existing vault state.
    Record the candidate digest and results. Stop if any check fails.
 2. Sign in as `blast_admin::package_admin::UpgradeAdmin<BLAST_SUI_PACKAGE>` and

@@ -23,8 +23,9 @@ Pay exits from every position that the price counts. Draw on departed
 positions last, only when liquid SUI and all listed live stake fall short. An
 exit that live backing covers never touches a departed pool, so its native
 failure cannot block that exit. An exit that needs departed stake would
-otherwise abort for lack of funds. A single price thus holds for every holder,
-and the order of exits does not decide who is left with a stuck pool.
+otherwise abort for lack of funds. A common price cannot guarantee the same
+liquidity for every exit. Earlier exits can consume healthy backing and leave a
+later holder waiting for recovery of the departed stake.
 
 Anyone can retire one confirmed departure. Validator admins use the same
 isolated withdrawal for any admitted member and can discard a pending admission
@@ -90,3 +91,14 @@ transaction. A redeemer who skips settlement can receive less than one who settl
 first. Wallets should settle departed pools before quoting an exit.
 Operators should monitor pool membership and rates, retry retirements
 separately and keep the cancellation route visible.
+
+## Sources
+
+| Short ref | Full commit |
+| --- | --- |
+| `sui@06734f6` | `06734f6ff0af45d8632a14a4dc4b100197f6b1a2` |
+
+At this Sui revision, see `crates/sui-framework/packages/sui-system/sources/`.
+`sui_system.move` exposes the validator and pool exchange-rate accessors.
+`staking_pool.move` computes withdrawals of pending and fungible stake.
+`validator.move` emits the native redemption event.

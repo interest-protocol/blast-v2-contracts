@@ -62,6 +62,8 @@ public struct RewardHistory has store {
     rates: VecMap<ID, PoolRate>,
     gaps: VecMap<ID, RateGap>,
     postings: vector<RewardPosting>,
+    retired_peaks: VecMap<u64, u64>,
+    unverified_epoch: u64,
 }
 
 /// A verified half-open interval of epochs with no usable rate for one listed pool.
@@ -179,6 +181,8 @@ public fun create(
             rates: vec_map::empty(),
             gaps: vec_map::empty(),
             postings: vector[],
+            retired_peaks: vec_map::empty(),
+            unverified_epoch: 0,
         },
         redeem_fee,
     };
@@ -1041,6 +1045,9 @@ fun retire_pool(
     pool_id: ID,
     ctx: &mut TxContext,
 ) {
+    self.reward_history.capture_retiring_pool(
+        system_state.pool_exchange_rates(&pool_id), pool_id, ctx.epoch(),
+    );
     let rate = &self.pool_rates[&pool_id];
     self.fun_custody.retire_position(system_state, &pool_id, rate, ctx);
     self.blast_custody.retire_position(system_state, &pool_id, rate, ctx);
@@ -1319,7 +1326,7 @@ fun read_growths(
     count: u64,
     known: VecMap<ID, PoolRate>,
 ): (vector<Option<u64>>, VecMap<ID, PoolRate>) {
-    let mut growths = vector::tabulate!(count, |_| option::none<u64>());
+    let mut growths = vector::tabulate!(count, |i| self.reward_history.retired_peaks.try_get(&(first + i)));
     let mut latest = vec_map::empty();
     let mut complete = true;
     self.pool_rates.keys().do!(|pool_id| {
@@ -1353,6 +1360,66 @@ fun read_growths(
     (growths, latest)
 }
 
+/// Capture missing postings before deleting a pool. Keep only the maximum for each epoch, with
+/// no validator ID or stake. At most 90 epochs and 32 more for a baseline are read from one pool.
+/// Never block an exit on a missing baseline. If earlier entries exist outside the scan and the
+/// keeper has no baseline, instant issuance waits until that posting leaves the selected window.
+fun capture_retiring_pool(
+    self: &mut RewardHistory,
+    rates: &Table<u64, PoolTokenExchangeRate>,
+    pool_id: ID,
+    now: u64,
+) {
+    let first = now.saturating_sub(constants::max_reward_lookback_epochs!() - 1).max(1);
+    self.retired_peaks.keys().do!(|epoch| {
+        if (epoch < first) { self.retired_peaks.remove(&epoch); };
+    });
+    // A restart after a missed short window can be followed by a longer lookback.
+    // Keep the already recorded peaks too, since the pool cannot be read again.
+    self.postings.do!(|posting| {
+        if (posting.epoch >= first) self.save_retired_peak(posting.epoch, posting.growth);
+    });
+    if (self.from_epoch <= first && self.checked_through_epoch == now) return;
+
+    let start = first.saturating_sub(constants::rate_lookback_epochs!());
+    let mut earlier = option::none<PoolRate>();
+    let mut seen = 0;
+    let mut missing = 0;
+    start.range_do!(now + 1, |epoch| {
+        let entry = rates.rate_entry(epoch);
+        if (entry.is_some()) seen = seen + 1;
+        if (is_usable_entry(&entry)) {
+            let later = entry.destroy_some();
+            if (epoch >= first && (epoch < self.from_epoch || epoch > self.checked_through_epoch)) {
+                if (
+                    earlier.is_none() && epoch > self.checked_through_epoch
+                        && self.checked_through_epoch + 1 >= start
+                ) {
+                    earlier = self.rates.try_get(&pool_id);
+                };
+                if (earlier.is_some()) {
+                    let rate = earlier.destroy_some();
+                    let growth = math::reward_growth_up(
+                        rate.sui(), rate.pool_tokens(), later.sui(), later.pool_tokens(),
+                    );
+                    self.save_retired_peak(epoch, growth);
+                } else missing = epoch;
+            };
+            earlier = option::some(later);
+        };
+    });
+    // If every table entry was seen, the first usable rate is a baseline, not a posting.
+    if (seen < rates.length()) self.unverified_epoch = self.unverified_epoch.max(missing);
+}
+
+/// One value per epoch, independent of how many pools leave.
+fun save_retired_peak(self: &mut RewardHistory, epoch: u64, growth: u64) {
+    if (self.retired_peaks.contains(&epoch)) {
+        let peak = &mut self.retired_peaks[&epoch];
+        *peak = growth.max(*peak);
+    } else self.retired_peaks.insert(epoch, growth);
+}
+
 /// Returns the largest recorded growth, once every epoch of the lookback is recorded.
 fun recorded_reward_growth(self: &Vault, epoch: u64): u64 {
     let history = &self.reward_history;
@@ -1360,6 +1427,7 @@ fun recorded_reward_growth(self: &Vault, epoch: u64): u64 {
     let largest = history.largest_growth(oldest);
     assert!(
         history.from_epoch <= oldest
+            && history.unverified_epoch < oldest
             && history.checked_through_epoch == epoch
             && largest.is_some(),
         blast_sui::errors::missing_reward_history!(),
@@ -1741,6 +1809,8 @@ public fun largest_growths_for_testing(growths: vector<u64>): vector<u64> {
         rates: vec_map::empty(),
         gaps: vec_map::empty(),
         postings: vector[],
+        retired_peaks: vec_map::empty(),
+        unverified_epoch: 0,
     };
     growths.length().do!(|i| history.add_posting(i + 1, growths[i]));
     let largest = vector::tabulate!(
