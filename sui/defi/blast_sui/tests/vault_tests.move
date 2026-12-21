@@ -2769,7 +2769,7 @@ fun instant_fee_can_be_cancelled_when_ready() {
     fixture.end();
 }
 
-/// The three terms start at 0.2%, 10% and 1.05 times.
+/// Defaults are a 0.2% fee, 10% epoch limit, 1.05 multiplier and 30-epoch lookback.
 #[test]
 fun instant_terms_start_at_their_defaults() {
     let mut fixture = start_vault();

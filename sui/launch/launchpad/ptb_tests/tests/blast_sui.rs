@@ -244,6 +244,10 @@ fn deliver_instant(h: &mut Harness, stack: &BlastSui, pool: ObjectID, minimum: u
 }
 
 fn delivered_shares(h: &mut Harness, stack: &BlastSui, tx: ProgrammableTransaction) -> Result<u64> {
+    Ok(execute_instant(h, stack, tx)?.0)
+}
+
+fn execute_instant(h: &mut Harness, stack: &BlastSui, tx: ProgrammableTransaction) -> Result<(u64, Outcome)> {
     let held = stack.coins_of(h, "blast_sui::BLAST_SUI");
     let outcome = h.execute(tx)?;
     outcome.assert_success();
@@ -253,7 +257,7 @@ fn delivered_shares(h: &mut Harness, stack: &BlastSui, tx: ProgrammableTransacti
     let mut coins = stack.coins_of(h, "blast_sui::BLAST_SUI");
     coins.retain(|coin| !held.contains(coin));
     assert_eq!(coins.len(), 1);
-    Ok(h.object(coins[0]).get_coin_value_unsafe())
+    Ok((h.object(coins[0]).get_coin_value_unsafe(), outcome))
 }
 
 #[test]
@@ -269,9 +273,8 @@ fn launch_applies_zero_flat_fee_before_opening_instant_mints() -> Result<()> {
     deepen_backing(&mut h, &stack, pool)?;
     let mut b = ProgrammableTransactionBuilder::new();
     mint_instant(&h, &stack, &mut b, pool, MIST_PER_SUI, 1)?;
-    let outcome = h.execute(b.finish())?;
-    outcome.assert_success();
-    assert_eq!(emitted(&outcome, "BlastSuiInstantMinted"), 1);
+    let (shares, outcome) = execute_instant(&mut h, &stack, b.finish())?;
+    assert!(shares > 0);
     // Event<T> wraps only T. Its first fields are pool, deposit, fee_bps and fee_sui.
     let prefix = bcs::to_bytes(&(pool, MIST_PER_SUI, 0u64, 0u64))?;
     assert!(outcome.events.iter().any(|event| {
@@ -279,7 +282,6 @@ fn launch_applies_zero_flat_fee_before_opening_instant_mints() -> Result<()> {
             Some(TypeTag::Struct(payload)) if payload.name.as_str() == "BlastSuiInstantMinted")
             && event.contents.starts_with(&prefix)
     }));
-    assert_eq!(stack.coins_of(&h, "blast_sui::BLAST_SUI").len(), 1);
     Ok(())
 }
 
