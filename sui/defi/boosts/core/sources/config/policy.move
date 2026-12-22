@@ -217,8 +217,9 @@ public fun new_price_policy(
 ///
 /// The initial fee rates seed the live `State` rates; each stays at or below
 /// its cap, and both caps stay below 10,000 bps. `admin_share_cap_bps` bounds
-/// the share of future collected fees the admin may take and may equal
-/// 10,000; the Vault starts with an admin share of zero.
+/// the share of future collected fees the admin may take and is at most
+/// `max_admin_share_cap_bps`, 5,000, so at least half of every fee funds the
+/// reserve; the Vault starts with an admin share of zero.
 /// `min_order_lots` is at least two and at most `max_min_order_lots`.
 /// Two only excludes the vacuous one-lot rounding bound; each product still
 /// needs a simulated minimum for its band, seed and intended growth.
@@ -247,7 +248,7 @@ public fun new_vault_policy(
     assert!(
         initial_mint_fee_bps <= mint_fee_cap_bps && mint_fee_cap_bps < bps
             && initial_redeem_fee_bps <= redeem_fee_cap_bps && redeem_fee_cap_bps < bps
-            && admin_share_cap_bps <= bps,
+            && admin_share_cap_bps <= constants::max_admin_share_cap_bps!(),
         blast_boosts_core::errors::fee_cap_exceeded!(),
     );
     assert!(

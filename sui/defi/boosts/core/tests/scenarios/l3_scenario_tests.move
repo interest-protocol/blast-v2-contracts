@@ -77,7 +77,7 @@ fun stopping_after_two_partial_recovery_sessions_cannot_mint_shares() {
 fun shrunk_vault(side: PositionSide): Vault {
     let vault_policy = policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 500, 10),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, 2, 1_000,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, 2, 1_000,
     );
     let mut vault = test_adapter::calm_venue().with_side(side).issue_with(vault_policy, 1_000_000, 1_000_000_000)
         .activate(3_750, 0);

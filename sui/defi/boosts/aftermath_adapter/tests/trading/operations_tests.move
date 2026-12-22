@@ -221,6 +221,215 @@ fun protected_notice_cannot_be_accelerated_or_survive_a_supply_change() {
     fixture.end();
 }
 
+/// A third-party liquidation refuses every ordinary exit. Nobody reconciles it,
+/// so after 48 hours any caller closes the vault, and the payout splits like any
+/// protected closure: the seed's share stays behind.
+#[test]
+fun unresolved_drift_lets_anyone_close_after_the_notice() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    let mut replay = replay_issued(events::collect_one<events::VaultIssued<Product>>(0));
+    replay.replay_initialized(events::collect_one<events::VaultInitialized<Product>>(0));
+    let locked = vault.locked_shares();
+    let shares = vault.mint_shares(locked, fixture.ctx!());
+    replay.supply = replay.supply + locked;
+    let liquidated = recovery_checkpoint(700, 900);
+    let liquidated_again = recovery_checkpoint(500, 400);
+
+    vault.begin_drift_shutdown_for_testing(&fixture.version, liquidated, REFERENCE_AT_MS);
+    let ready_at_ms = REFERENCE_AT_MS + 172_800_000;
+    assert_drift_notices(vault.id(), vector[ready_at_ms], vector[]);
+    let (_, noticed, _) = events::collect_one<events::DriftNoticeStarted<Product>>(0)
+        .drift_notice_started_fields();
+    assert_eq!(noticed, liquidated);
+
+    // A further venue change neither restarts the clock nor shortens it.
+    vault.begin_drift_shutdown_for_testing(&fixture.version, liquidated_again, ready_at_ms - 1);
+    vault.state().assert_active();
+    assert_drift_notices(vault.id(), vector[ready_at_ms], vector[]);
+
+    vault.begin_drift_shutdown_for_testing(&fixture.version, liquidated_again, ready_at_ms);
+    vault.state().assert_unwinding();
+    assert_eq!(*vault.venue().checkpoint(), liquidated_again);
+    assert_drift_notices(vault.id(), vector[ready_at_ms], vector[ready_at_ms]);
+    replay.replay_drift(events::collect_one<events::CheckpointDrifted<Product>>(0));
+    replay.replay_protected_shutdown(events::collect_one<events::ProtectedShutdownBegun<Product>>(0));
+    assert!(replay.unresolved_checkpoint.is_none());
+    replay.assert_replay(&vault);
+
+    vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(501, fixture.ctx!()));
+    replay.replay_finalization(events::collect_one<events::ShutdownFinalized<Product>>(0));
+    replay.assert_replay(&vault);
+    assert_eq!(vault.terminal_cash_for_testing(), 250);
+    assert_eq!(vault.protected_cash_for_testing(), 251);
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+/// A full liquidation leaves nothing to trade; the close still opens, so the
+/// remaining cash can be recovered. Short products follow the same rule.
+#[test]
+fun unresolved_drift_closes_flat_and_short_positions() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    let shares = vault.mint_shares(1, fixture.ctx!());
+    vault.close_after_drift(&fixture, recovery_checkpoint(300, 0));
+    destroy(shares);
+    destroy(vault);
+
+    let mut vault = issue_and_activate_product_with_side(
+        &mut fixture, OtherProduct(), short_recovery_checkpoint(1_000, 1_800),
+        standard_vault_policy_for_side(policy::short()), policy::short(),
+    );
+    let shares = vault.mint_shares(1, fixture.ctx!());
+    vault.close_after_drift(&fixture, short_recovery_checkpoint(700, 900));
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+/// A lot change can leave a position off the grid, which RiskAdmin cannot
+/// rebaseline. Holders must still be able to start the close.
+#[test]
+fun a_misaligned_lot_change_can_be_closed_after_the_notice() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, protected_checkpoint(100_000_000_000, 1, 0, 0, 0));
+    let shares = vault.mint_shares(900_000, fixture.ctx!());
+    vault.close_after_drift(&fixture, protected_checkpoint(100_000_000_000, 3, 0, 0, 0));
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+/// Reconciling the vault ends the clock, and a later change starts a full one.
+#[test]
+fun a_clean_synchronization_ends_the_drift_notice() {
+    let mut fixture = start();
+    let initial = recovery_checkpoint(1_000, 1_800);
+    let drifted = recovery_checkpoint(700, 900);
+    let mut vault = issue_and_activate(&mut fixture, initial);
+    let shares = vault.mint_shares(1, fixture.ctx!());
+
+    vault.begin_drift_shutdown_for_testing(&fixture.version, drifted, 0);
+    vault.apply_connected_change(drifted, checkpoint::unexpected_change());
+    assert_drift_notices(vault.id(), vector[172_800_000], vector[]);
+    vault.apply_connected_change(initial, checkpoint::unchanged_change());
+    assert_drift_notices(vault.id(), vector[172_800_000], vector[172_800_000]);
+
+    vault.begin_drift_shutdown_for_testing(&fixture.version, drifted, 172_800_000);
+    vault.state().assert_active();
+    assert_drift_notices(vault.id(), vector[172_800_000, 345_600_000], vector[172_800_000]);
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
+fun a_reviewed_rebaseline_ends_the_drift_notice() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    let shares = vault.mint_shares(1, fixture.ctx!());
+    let reduced = recovery_checkpoint(550, 900);
+    vault.begin_drift_shutdown_for_testing(&fixture.version, reduced, REFERENCE_AT_MS);
+
+    fixture.recover(&mut vault, reduced, 550, 900, true, true, REFERENCE_AT_MS);
+
+    vault.state().assert_active();
+    let ready_at_ms = REFERENCE_AT_MS + 172_800_000;
+    assert_drift_notices(vault.id(), vector[ready_at_ms], vector[ready_at_ms]);
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+/// ShutdownAdmin does not wait for the notice, and keeps its own distribution.
+#[test]
+fun an_administrator_can_shut_down_during_the_drift_notice() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    let locked = vault.locked_shares();
+    let shares = vault.mint_shares(locked, fixture.ctx!());
+    vault.begin_drift_shutdown_for_testing(&fixture.version, recovery_checkpoint(700, 900), 0);
+    let clock = fixture.reference_clock();
+    vault.begin_shutdown(
+        &fixture.version, &blast_acl::witness_for_testing(), lifecycle::observed_venue_change_reason(), &clock,
+    );
+    vault.finalize_recovered(sui::coin::mint_for_testing<Collateral>(501, fixture.ctx!()));
+    assert_eq!(vault.terminal_cash_for_testing(), 501);
+    assert_eq!(vault.protected_cash_for_testing(), 0);
+    destroy(clock);
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ECheckpointNotDrifted, location = blast_boosts_aftermath::operations)]
+fun drift_shutdown_rejects_an_unchanged_account() {
+    let accepted = recovery_checkpoint(1_000, 1_800);
+    drift_trigger_case(accepted, accepted, 1);
+}
+
+/// Funding another caller settled is explainable: `sync_health` books it.
+#[test]
+#[expected_failure(abort_code = errors::ECheckpointNotDrifted, location = blast_boosts_aftermath::operations)]
+fun drift_shutdown_rejects_settled_funding() {
+    let settled = checkpoint::checkpoint_for_testing(
+        0, 995 * ATOM_FIXED, 1_800 * ATOM_FIXED, 1_800 * ATOM_FIXED,
+        RATE + 1, RATE + 1, RATE + 1, RATE + 1, LOT_SIZE, 0, 0, 0, 0, false, 1, 1, 1,
+    );
+    drift_trigger_case(recovery_checkpoint(1_000, 1_800), settled, 1);
+}
+
+/// The venue's market-wide switches move without touching the account.
+#[test]
+#[expected_failure(abort_code = errors::ECheckpointNotDrifted, location = blast_boosts_aftermath::operations)]
+fun drift_shutdown_rejects_a_market_pause() {
+    let paused = checkpoint::checkpoint_for_testing(
+        0, 1_000 * ATOM_FIXED, 1_800 * ATOM_FIXED, 1_800 * ATOM_FIXED,
+        RATE, RATE, RATE, RATE, LOT_SIZE, 0, 0, 0, 1, true, 1, 2, 2,
+    );
+    drift_trigger_case(recovery_checkpoint(1_000, 1_800), paused, 1);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ETerminalVenueUnsettled, location = blast_boosts_aftermath::checkpoint)]
+fun drift_shutdown_rejects_resting_orders() {
+    drift_trigger_case(
+        protected_checkpoint(100_000_000_000, 1, 0, 0, 0), protected_checkpoint(100_000_000_000, 1, 1, 0, 1), 1,
+    );
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidUnwindExposure, location = blast_boosts_aftermath::orders)]
+fun drift_shutdown_rejects_exposure_on_the_other_side() {
+    drift_trigger_case(recovery_checkpoint(1_000, 1_800), short_recovery_checkpoint(1_000, 1_800), 1);
+}
+
+#[test]
+#[expected_failure(abort_code = blast_boosts_core::errors::EProtectedShutdownNotAllowed, location = blast_boosts_core::state)]
+fun a_seed_only_vault_cannot_start_the_drift_notice() {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, recovery_checkpoint(1_000, 1_800));
+    vault.begin_drift_shutdown_for_testing(&fixture.version, recovery_checkpoint(700, 900), REFERENCE_AT_MS);
+    destroy(vault);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
+fun drift_shutdown_version_precedes_lifecycle_and_account_checks() {
+    let mut fixture = start();
+    let accepted = recovery_checkpoint(1_000, 1_800);
+    let mut vault = issue_and_activate(&mut fixture, accepted);
+    fixture.version.set_version_for_testing(3);
+    vault.set_unwinding_for_testing();
+    vault.begin_drift_shutdown_for_testing(&fixture.version, accepted, REFERENCE_AT_MS);
+    destroy(vault);
+    fixture.end();
+}
+
 /// Every edge of the closure clock is replayable: the start, the silent repeat,
 /// the replacement on a changed lot, the clearing by a supply change, and the
 /// removal that shutdown itself performs.
@@ -926,6 +1135,18 @@ fun a_full_close_books_only_reviewed_funding_up_to_the_stored_base() {
         );
         assert_eq!(change.is_cost(), booked > 0);
         assert_eq!(change.raw_amount(), (booked as u256) * ATOM_FIXED);
+    });
+}
+
+/// A cumulative rate that returns to its stored value hides what settled on the
+/// larger base, so no reviewed amount is booked and the cost stays in NAV.
+#[test]
+fun a_rate_that_came_back_books_no_historical_funding() {
+    let stored = recovery_checkpoint(1_000, 1_800);
+    let reduced = recovery_checkpoint(550, 900);
+    vector[0u64, 45, 1_000_000].do!(|reviewed| {
+        let change = stored.historical_funding(&reduced, ONE_FIXED, (reviewed as u256) * ATOM_FIXED);
+        assert_eq!(change.raw_amount(), 0);
     });
 }
 
@@ -3388,6 +3609,30 @@ fun emergency_rebalances_accept_priority_gas_for_both_sides() {
 }
 
 #[test]
+fun a_close_accepts_priority_gas_only_once_it_is_overdue() {
+    let state = unwinding_state();
+    vector[0, 3_599_999, 3_600_000].do!(|elapsed_duration_ms| {
+        let now_at_ms = REFERENCE_AT_MS + elapsed_duration_ms;
+        state.assert_unwind_gas_price_for_testing(now_at_ms, &ctx_at_gas_price(REFERENCE_GAS_PRICE - 1));
+        state.assert_unwind_gas_price_for_testing(now_at_ms, &ctx_at_gas_price(REFERENCE_GAS_PRICE));
+    });
+    state.assert_unwind_gas_price_for_testing(
+        REFERENCE_AT_MS + 3_600_000, &ctx_at_gas_price(std::u64::max_value!()),
+    );
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EPriorityGasPrice, location = blast_boosts_aftermath::operations)]
+fun a_close_rejects_priority_gas_inside_its_first_hour() {
+    let state = unwinding_state();
+    state.assert_unwind_gas_price_for_testing(
+        REFERENCE_AT_MS + 3_599_999, &ctx_at_gas_price(REFERENCE_GAS_PRICE + 1),
+    );
+    state.destroy_for_testing();
+}
+
+#[test]
 #[expected_failure(abort_code = blast_boosts_core::errors::ERebalanceInsideBand, location = blast_boosts_core::state)]
 fun an_inside_band_position_is_rejected_before_its_priority_gas_bid() {
     assert_rebalance_gas_at(policy::long(), 1_800, REFERENCE_GAS_PRICE + 1);
@@ -5504,6 +5749,41 @@ fun assert_closure_notices(
     assert_eq!(cleared_rows, cleared);
 }
 
+/// Asserts the complete drift notice history as `ready_at_ms` values.
+fun assert_drift_notices(vault_id: ID, started: vector<u64>, cleared: vector<u64>) {
+    let started_rows = events::collect<events::DriftNoticeStarted<Product>>().map!(|event| {
+        let (id, _, ready_at_ms) = event.drift_notice_started_fields();
+        assert_eq!(id, vault_id);
+        ready_at_ms
+    });
+    let cleared_rows = events::collect<events::DriftNoticeCleared<Product>>().map!(|event| {
+        let (id, ready_at_ms) = event.drift_notice_cleared_fields();
+        assert_eq!(id, vault_id);
+        ready_at_ms
+    });
+    assert_eq!(started_rows, started);
+    assert_eq!(cleared_rows, cleared);
+}
+
+/// Serves the full notice on one unresolved change, then closes from it.
+fun close_after_drift<Tag>(vault: &mut Vault<Tag, Collateral>, fixture: &Fixture, drifted: Checkpoint) {
+    vault.begin_drift_shutdown_for_testing(&fixture.version, drifted, REFERENCE_AT_MS);
+    vault.state().assert_active();
+    vault.begin_drift_shutdown_for_testing(&fixture.version, drifted, REFERENCE_AT_MS + 172_800_000);
+    vault.state().assert_unwinding();
+    assert_eq!(*vault.venue().checkpoint(), drifted);
+}
+
+fun drift_trigger_case(accepted: Checkpoint, observed: Checkpoint, minted: u64) {
+    let mut fixture = start();
+    let mut vault = issue_and_activate(&mut fixture, accepted);
+    let shares = vault.mint_shares(minted, fixture.ctx!());
+    vault.close_after_drift(&fixture, observed);
+    destroy(shares);
+    destroy(vault);
+    fixture.end();
+}
+
 fun protected_policy_case(pause: u8, frozen: bool, base: u256, lot: u64) {
     let mut fixture = start();
     let before = protected_checkpoint(100_000_000_000, 1, 0, 0, 0);
@@ -5966,7 +6246,7 @@ fun recover(
     vault.rebaseline_from_captures_for_testing(&fixture.version, &risk_admin(), before_funding, capture, 0, now_at_ms);
 }
 
-fun assert_rebalance_gas_at(side: PositionSide, notional: u64, gas_price: u64) {
+fun seeded_state(side: PositionSide): State<Product> {
     let (state, _, _) = state::issue<Product>(
         &vault_issuer(),
         fee_capped_vault_policy_for_side(side),
@@ -5975,6 +6255,18 @@ fun assert_rebalance_gas_at(side: PositionSide, notional: u64, gas_price: u64) {
         9,
         6,
     ).activate(position_observation_for_side(SEED_EQUITY, side), SEED_RESERVE, REFERENCE_AT_MS);
+    state
+}
+
+/// Shutdown began at `REFERENCE_AT_MS`.
+fun unwinding_state(): State<Product> {
+    let mut state = seeded_state(policy::long());
+    state.begin_shutdown(REFERENCE_AT_MS);
+    state
+}
+
+fun assert_rebalance_gas_at(side: PositionSide, notional: u64, gas_price: u64) {
+    let state = seeded_state(side);
     let position = active_position_for_side(SEED_EQUITY, notional, side);
     let plan = state.prepare_rebalance(position, 10, REFERENCE_AT_MS);
     plan.assert_gas_price(&ctx_at_gas_price(gas_price));
@@ -7263,6 +7555,9 @@ fun replay_protected_shutdown<Tag>(
     let (id, checkpoint, supply, locked) = event.protected_shutdown_begun_fields();
     assert_eq!(id, replay.vault_id);
     assert_eq!(vector[supply, locked], vector[replay.supply, replay.locked_shares]);
+    // A drift closure adopts exactly the change it just reported.
+    replay.unresolved_checkpoint.do!(|drifted| assert_eq!(drifted, checkpoint));
+    replay.unresolved_checkpoint = option::none();
     replay.checkpoint = option::some(checkpoint);
     replay.lifecycle = 2;
 }
@@ -7594,8 +7889,8 @@ use blast_boosts_aftermath::{
 };
 
 use blast_boosts_core::{
-    lifecycle::ShutdownReason,
-    state::{Self, ActivePosition, RebalancePlan},
+    lifecycle::{Self, ShutdownReason},
+    state::{Self, ActivePosition, RebalancePlan, State},
     observation::{Self, PositionObservation},
     policy::{Self, PositionSide, VaultPolicy},
     blast_boosts_core::{RiskAdmin, ShutdownAdmin, VaultIssuer},
@@ -7619,6 +7914,8 @@ use sui::{
 };
 
 use fun apply_connected_change as Vault.apply_connected_change;
+
+use fun close_after_drift as Vault.close_after_drift;
 
 use fun assert_unexpected_sync_change as Checkpoint.assert_unexpected_sync_change;
 
@@ -7674,3 +7971,7 @@ use fun operations::rebaseline_from_captures_for_testing as Vault.rebaseline_fro
 use fun operations::complete_profit_realization_for_testing as Vault.complete_profit_realization_for_testing;
 
 use fun operations::begin_protected_shutdown_for_testing as Vault.begin_protected_shutdown_for_testing;
+
+use fun operations::begin_drift_shutdown_for_testing as Vault.begin_drift_shutdown_for_testing;
+
+use fun operations::assert_unwind_gas_price_for_testing as State.assert_unwind_gas_price_for_testing;

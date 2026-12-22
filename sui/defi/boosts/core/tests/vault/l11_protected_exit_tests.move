@@ -241,12 +241,78 @@ fun protected_shutdown_blocks_ordinary_redemptions() {
     state.destroy_for_testing();
 }
 
+/// Drift shutdown needs no size lock, and seals the same protected split.
+#[test]
+fun drift_shutdown_protects_the_seed_share_of_an_unlocked_position() {
+    let mut state = seeded(policy::long(), 100);
+    assert!(!state.is_redemption_size_locked(130, 1, 1_000, 500));
+
+    state.begin_drift_shutdown(1_000, 500, NOW);
+    state.assert_unwinding();
+
+    let (eligible, protected_reserve, protected_seed) = state.finalize_shutdown(1_000, 500, 1_001);
+    assert_eq!(vector[eligible, protected_reserve, protected_seed], vector[500, 0, 501]);
+    state.assert_settled();
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EProtectedShutdownNotAllowed, location = blast_boosts_core::state)]
+fun drift_shutdown_needs_a_redeemable_share() {
+    let mut state = seeded(policy::long(), 100);
+    state.begin_drift_shutdown(500, 500, NOW);
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EProtectedShutdownNotAllowed, location = blast_boosts_core::state)]
+fun drift_shutdown_needs_locked_shares_to_protect() {
+    let mut state = seeded(policy::long(), 100);
+    state.begin_drift_shutdown(500, 0, NOW);
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EOperationNotPermittedInLifecycle, location = blast_boosts_core::lifecycle)]
+fun drift_shutdown_cannot_restart_an_administrator_shutdown() {
+    let mut state = seeded(policy::long(), 100);
+    state.begin_shutdown(NOW);
+    state.begin_drift_shutdown(1_000, 500, NOW + 1);
+    state.destroy_for_testing();
+}
+
+/// The hour runs from the shutdown, whichever way it began.
+#[test]
+fun a_close_is_overdue_exactly_one_hour_after_shutdown_began() {
+    3u8.do!(|mode| {
+        let mut state = seeded(policy::long(), 100);
+        if (mode == 0) state.begin_shutdown(NOW)
+        else if (mode == 1) state.begin_protected_shutdown(64, 1, 1_000, 500, NOW)
+        else state.begin_drift_shutdown(1_000, 500, NOW);
+
+        assert!(!state.is_unwind_overdue(NOW - 1));
+        assert!(!state.is_unwind_overdue(NOW));
+        assert!(!state.is_unwind_overdue(NOW + 3_599_999));
+        assert!(state.is_unwind_overdue(NOW + 3_600_000));
+        assert!(state.is_unwind_overdue(MAX));
+        state.destroy_for_testing();
+    });
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EOperationNotPermittedInLifecycle, location = blast_boosts_core::lifecycle)]
+fun an_active_vault_has_no_overdue_close() {
+    let state = seeded(policy::long(), 100);
+    state.is_unwind_overdue(MAX);
+    state.destroy_for_testing();
+}
+
 // === Test Helpers ===
 
 fun seeded(side: PositionSide, reserve: u64): State<Product> {
     let vault_policy = policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 200, 100),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, 65, 5_000,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, 65, 5_000,
     );
     let (mut state, _, _) = state::issue<Product>(
         &blast_acl::witness_for_testing(), vault_policy, 1_000_000, 1_000_000, 0, 0,

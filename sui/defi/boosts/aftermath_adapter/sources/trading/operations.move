@@ -588,7 +588,9 @@ public fun donate<Product, Collateral>(
 /// bound that earlier amount without fixing it: `historical_funding` is its raw
 /// IFixed magnitude from the venue's settlement events, clamped between the
 /// recorded rate move on the remaining base and on the stored base. Pass zero
-/// for the lower bound. A change of lot alone is exact and ignores it. Recovery checks
+/// for the lower bound. A rate that turned back in between can put the true amount
+/// outside that range; the rest stays in holder NAV.
+/// A change of lot alone is exact and ignores it. Recovery checks
 /// prices and positive NAV without requiring margin for opening another trade.
 /// Sign the Blake2b-256 digest of BCS vault ID, accepted checkpoint and observed
 /// pre-settlement checkpoint concatenated in that order. The maximum absolute
@@ -701,6 +703,39 @@ public fun begin_protected_shutdown<Product, Collateral>(
         );
 
     vault.begin_protected_shutdown_from_checkpoint(checkpoint, clock.timestamp_ms());
+}
+
+/// First call records a 48-hour notice that the venue changed the account in a
+/// way no synchronization explains, such as a liquidation, auto-deleveraging or
+/// a lot change. Every ordinary exit is refused from then on. If nothing
+/// reconciles the Vault in time, a second call starts irreversible protected
+/// closure, so holders never depend on an administrator to leave. RiskAdmin can
+/// rebaseline and ShutdownAdmin can shut down throughout the notice.
+/// Anyone may call with the bound account and market. Reads account facts
+/// without prices and adopts them as the baseline the close starts from.
+public fun begin_drift_shutdown<Product, Collateral>(
+    vault: &mut Vault<Product, Collateral>,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
+    account: &Account<Collateral>,
+    registry: &Registry,
+    clearing_house: &ClearingHouse<Collateral>,
+    base_oracle: &PriceFeedStorage,
+    collateral_oracle: &PriceFeedStorage,
+    clock: &Clock,
+) {
+    vault.assert_can_begin_protected_shutdown(version);
+    let checkpoint = vault
+        .venue()
+        .binding()
+        .capture_checkpoint(
+            account,
+            registry,
+            clearing_house,
+            base_oracle,
+            collateral_oracle,
+        );
+
+    vault.begin_drift_shutdown_from_checkpoint(checkpoint, clock.timestamp_ms());
 }
 
 /// Recovers all actual collateral only from an exactly settled bound account.
@@ -958,8 +993,10 @@ entry fun rebalance<Product, Collateral>(
 /// venue has paused only by the venue's own settlement, once it has closed the
 /// market and enabled settlement prices; a frozen clearing house aborts every
 /// venue call on its version check, so it is refused here until unfrozen.
-/// Priority gas is allowed so closings can compete during congestion; holders
-/// bear the venue's extra trading fee on any priority-priced fills.
+/// Market closes run at or below the reference gas price for the first hour
+/// after shutdown begins. A close still open after that may pay priority gas to
+/// compete during congestion; holders bear the venue's extra trading fee on
+/// those fills. Venue settlement places no order, so any gas price may submit it.
 /// Private entry prevents a preceding venue session from supplying the shared market.
 /// Shares the ClearingHouse internally, ending its use in this transaction.
 entry fun unwind<Product, Collateral>(
@@ -987,6 +1024,7 @@ entry fun unwind<Product, Collateral>(
             collateral_oracle
         );
     } else {
+        vault.state().assert_unwind_gas_price(clock.timestamp_ms(), ctx);
         clearing_house =
             vault.unwind_market(
                 account,
@@ -1214,6 +1252,15 @@ fun fund_mint<Product, Collateral>(
 fun assert_rebalance_gas_price<Product>(plan: &RebalancePlan<Product>, ctx: &TxContext) {
     assert!(
         plan.is_emergency_rebalance() || ctx.gas_price() <= ctx.reference_gas_price(),
+        blast_boosts_aftermath::errors::priority_gas_price!(),
+    );
+}
+
+/// A close may pass the venue's priority trading fee to holders only once it is
+/// overdue. The core fixes when that is from the time shutdown began.
+fun assert_unwind_gas_price<Product>(state: &State<Product>, now_at_ms: u64, ctx: &TxContext) {
+    assert!(
+        ctx.gas_price() <= ctx.reference_gas_price() || state.is_unwind_overdue(now_at_ms),
         blast_boosts_aftermath::errors::priority_gas_price!(),
     );
 }
@@ -1452,9 +1499,9 @@ fun complete_rebaseline<Product, Collateral>(
 
 /// Reconciles the stored checkpoint with one the venue just showed, given the
 /// net funding classified between them. A clean interval books the funding,
-/// adopts the checkpoint and emits the settlement; anything else emits the
-/// drift and leaves the accepted checkpoint standing. Every synchronization
-/// and every unwind step passes through here.
+/// adopts the checkpoint, ends any drift notice and emits the settlement;
+/// anything else emits the drift and leaves the accepted checkpoint standing.
+/// Every synchronization and every unwind step passes through here.
 fun apply_post_capture<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
     checkpoint: Checkpoint,
@@ -1467,6 +1514,7 @@ fun apply_post_capture<Product, Collateral>(
 
     if (checkpoint_clean) {
         vault.venue_mut().replace_checkpoint(checkpoint);
+        vault.clear_drift_notice();
     } else {
         events::checkpoint_drifted<Product>(vault.id(), checkpoint);
     };
@@ -1832,6 +1880,31 @@ fun begin_protected_shutdown_from_checkpoint<Product, Collateral>(
     events::protected_shutdown_begun<Product>(vault.id(), checkpoint, total_supply, locked);
 }
 
+/// Unlike a size lock, drift proves nothing about the position except that the
+/// venue moved it, so only the state a close cannot finish from is refused. The
+/// close books later funding from the adopted checkpoint.
+fun begin_drift_shutdown_from_checkpoint<Product, Collateral>(
+    vault: &mut Vault<Product, Collateral>,
+    checkpoint: Checkpoint,
+    now_at_ms: u64,
+) {
+    let (total_supply, locked) = (vault.total_share_supply(), vault.locked_shares());
+    vault.state().assert_can_begin_drift_shutdown(total_supply, locked);
+    assert!(
+        vault.venue().checkpoint().classify_preexisting(&checkpoint).is_unexpected(),
+        blast_boosts_aftermath::errors::checkpoint_not_drifted!(),
+    );
+    checkpoint.assert_closable(vault.state().side());
+
+    if (!vault.drift_notice_elapsed(checkpoint, now_at_ms)) return;
+
+    vault.state_mut().begin_drift_shutdown(total_supply, locked, now_at_ms);
+    vault.venue_mut().replace_checkpoint(checkpoint);
+
+    events::checkpoint_drifted<Product>(vault.id(), checkpoint);
+    events::protected_shutdown_begun<Product>(vault.id(), checkpoint, total_supply, locked);
+}
+
 // === Test-Only Functions ===
 
 #[test_only]
@@ -1843,6 +1916,17 @@ public fun begin_protected_shutdown_for_testing<Product, Collateral>(
 ) {
     vault.assert_can_begin_protected_shutdown(version);
     vault.begin_protected_shutdown_from_checkpoint(checkpoint, now_at_ms);
+}
+
+#[test_only]
+public fun begin_drift_shutdown_for_testing<Product, Collateral>(
+    vault: &mut Vault<Product, Collateral>,
+    version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
+    checkpoint: Checkpoint,
+    now_at_ms: u64,
+) {
+    vault.assert_can_begin_protected_shutdown(version);
+    vault.begin_drift_shutdown_from_checkpoint(checkpoint, now_at_ms);
 }
 
 /// Substitutes external captures after the two independently proven fills.
@@ -2027,6 +2111,16 @@ public fun assert_rebalance_gas_price_for_testing<Product>(
 }
 
 #[test_only]
+#[allow(lint(prefer_mut_tx_context))]
+public fun assert_unwind_gas_price_for_testing<Product>(
+    state: &State<Product>,
+    now_at_ms: u64,
+    ctx: &TxContext
+) {
+    state.assert_unwind_gas_price(now_at_ms, ctx);
+}
+
+#[test_only]
 public fun assert_settlement_valuation_for_testing(
     enabled: bool,
     base_price: u256,
@@ -2167,7 +2261,15 @@ use blast_boosts_core::{
     blast_boosts_core::RiskAdmin,
     observation::{Self, PositionObservation},
     policy::{Self, PositionSide},
-    state::{ActivePosition, Issuance, MintPlan, ProfitRealizationPlan, RebalancePlan, RedemptionPlan},
+    state::{
+        ActivePosition,
+        Issuance,
+        MintPlan,
+        ProfitRealizationPlan,
+        RebalancePlan,
+        RedemptionPlan,
+        State,
+    },
 };
 
 use blast_partners::blast_partners::Partner;
@@ -2207,9 +2309,13 @@ use fun assert_can_begin_protected_shutdown as Vault.assert_can_begin_protected_
 
 use fun begin_protected_shutdown_from_checkpoint as Vault.begin_protected_shutdown_from_checkpoint;
 
+use fun begin_drift_shutdown_from_checkpoint as Vault.begin_drift_shutdown_from_checkpoint;
+
 use fun complete_mint as Vault.complete_mint;
 
 use fun assert_rebalance_gas_price as RebalancePlan.assert_gas_price;
+
+use fun assert_unwind_gas_price as State.assert_unwind_gas_price;
 
 use fun complete_rebalance as Vault.complete_rebalance;
 
@@ -2244,6 +2350,8 @@ use fun synchronize_or_fail as Vault.synchronize_or_fail;
 use fun unwind_market as Vault.unwind_market;
 
 use fun unwind_settlement as Vault.unwind_settlement;
+
+use fun orders::assert_closable as Checkpoint.assert_closable;
 
 use fun orders::base_to_close as Checkpoint.base_to_close;
 

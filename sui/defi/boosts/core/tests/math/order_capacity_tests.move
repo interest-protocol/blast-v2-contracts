@@ -364,7 +364,7 @@ fun nvda_state(): State<Product> {
         policy::long(),
         policy::new_rebalance_policy(18_000, 20_000, 22_000, 25_000, 30, 100, 10),
         policy::new_price_policy(30_000, 2_000, 100, 500),
-        0, 0, 100, 100, 10_000, 65, 1_000,
+        0, 0, 100, 100, 5_000, 65, 1_000,
     );
     let now = 100_000;
     let (state, _, _) = state::issue<Product>(

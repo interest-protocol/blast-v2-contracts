@@ -145,9 +145,13 @@ trade size exists anywhere.
   collateral, so `max_confidence_bps` has no effect on an Aftermath Vault: no
   price is refused as uncertain. Age and, for the base price, divergence from
   the venue mark are the live checks. Judge feed quality before issuance.
+  `max_mark_divergence_bps` does two jobs. NAV values the position at the
+  oracle price while Aftermath margins it at its own mark, so the bound is also
+  the largest gap, as a share of the oracle price, between the price holders
+  trade shares at and the price the venue can liquidate at.
 - Fees: `initial_mint_fee_bps <= mint_fee_cap_bps < 10,000`,
   `initial_redeem_fee_bps <= redeem_fee_cap_bps < 10,000`,
-  `admin_share_cap_bps <= 10,000`.
+  `admin_share_cap_bps <= 5,000`, so at least half of every fee funds the reserve.
 - `min_order_lots`: 2 to 1,000,000; the minimum proportional order in venue lots.
   Two is only the structural floor; each product needs a simulated minimum.
 - `max_reserve_bps`: 1 to 10,000; ceiling on the reserve as a share of notional.
@@ -165,14 +169,14 @@ only from activation, so it is born `Active`.
 
 | State | Entered by | Allowed |
 | --- | --- | --- |
-| `Active` | `operations::initialize` | mint, redeem (plain and partner), `realize_profit`, rebalance, `needs_rebalance`, donate, `sync_health`, RiskAdmin `rebaseline`, all admin settings, `begin_shutdown`, `begin_protected_shutdown` |
-| `Unwinding` | `blast_boosts_aftermath::vault::begin_shutdown` (ShutdownAdmin) or `operations::begin_protected_shutdown` (anyone, proven size lock) | `operations::unwind`, `operations::sync_health`, `operations::finalize_shutdown`, `apply_nav_cap`, `apply_max_order_notional`, `update_metadata`, `withdraw_admin_fees` |
+| `Active` | `operations::initialize` | mint, redeem (plain and partner), `realize_profit`, rebalance, `needs_rebalance`, donate, `sync_health`, RiskAdmin `rebaseline`, all admin settings, `begin_shutdown`, `begin_protected_shutdown`, `begin_drift_shutdown` |
+| `Unwinding` | `blast_boosts_aftermath::vault::begin_shutdown` (ShutdownAdmin) or, by anyone after 48 hours, `operations::begin_protected_shutdown` (proven size lock) or `operations::begin_drift_shutdown` (unresolved venue change) | `operations::unwind`, `operations::sync_health`, `operations::finalize_shutdown`, `apply_nav_cap`, `apply_max_order_notional`, `update_metadata`, `withdraw_admin_fees` |
 | `Settled` | `operations::finalize_shutdown` (anyone) | `blast_boosts_aftermath::vault::redeem_shutdown`, `apply_nav_cap`, `apply_max_order_notional`, `update_metadata`, `withdraw_admin_fees` |
 
 `apply_fees` works only in `Active`. Nothing reopens a Vault. Health reporting
 (`sync_health`, `CheckpointDrifted`) never changes lifecycle. ShutdownAdmin or
-an explicit, proven permissionless size-lock trigger moves `Active` to
-`Unwinding`. Entry seals whether settlement protects the seed and reserves.
+an explicit permissionless trigger, for a proven size lock or a venue change
+nobody resolved in 48 hours, moves `Active` to `Unwinding`. Entry seals whether settlement protects the seed and reserves.
 
 ### Flows
 
@@ -557,7 +561,8 @@ still abort. A failed transaction does not emit `CheckpointDrifted`.
 #### Recover a reviewed forced reduction or aligned lot change (Blast admin: RiskAdmin)
 
 `operations::rebaseline` takes the Vault, PackageVersion, a live
-`AdminWitness<RiskAdmin>`, reviewed digest, maximum historical delta, bound account, registry, clearing house, both current
+`AdminWitness<RiskAdmin>`, reviewed digest, maximum historical delta, historical
+funding (`u256`), bound account, registry, clearing house, both current
 oracle storages and Clock. The clearing house is borrowed mutably; no object or
 coin is returned. An administrator obtains the witness through the shared ACL
 earlier in the same PTB, then calls this function. Recovery is Active-only.
@@ -580,7 +585,8 @@ the venue settled between the stored checkpoint and this call, read from the
 venue's events. The change in the position's funding snapshot fixes its
 direction and bounds its size: the call clamps the number between that change
 on the remaining base and on the stored base. Zero books the lower bound, so a
-full close with zero books nothing. `CheckpointRebaselined` records stored state
+full close with zero books nothing. If the rate turned back in the interval, the
+true amount can lie outside those bounds; the part not booked stays in holder NAV. `CheckpointRebaselined` records stored state
 to the capture before local funding, the whole collateral change, and the
 funding part that was booked. Any local settlement must match the ordinary
 funding calculation exactly. Both parts are netted, booked under normal
@@ -650,11 +656,29 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    first while the venue permits it, then the trigger (in the same transaction
    if desired). The offline planner leaves this optional: unconditional sync
    would block closed markets. Entry places no trade and pays no reward.
+   Anyone may also call `operations::begin_drift_shutdown` with the same
+   arguments when the venue changed the account in a way no synchronization
+   explains, such as a liquidation, ADL or a lot change. Mint, redeem, donate
+   and rebalance abort with adapter code 29 for as long as that lasts. The first
+   call stores a ready time 48 hours ahead under the Vault's
+   `blast_boosts_aftermath::vault::DriftNoticeKey` dynamic field and emits
+   `DriftNoticeStarted`. Later venue changes neither restart nor extend it. A
+   synchronization that explains the account again, or RiskAdmin's
+   `operations::rebaseline`, removes it with `DriftNoticeCleared`. Otherwise a
+   call from the ready time on emits `DriftNoticeCleared`, `CheckpointDrifted`
+   and `ProtectedShutdownBegun`, adopts the live account as the accepted
+   checkpoint and starts the same protected closure. It reads no live prices, so
+   it also works on a paused market. Every call, the first included, refuses a
+   Vault with no circulating share (core code 71), an account that has not drifted
+   (adapter code 41), resting orders (30) and exposure on the other side (31).
 2. **Unwind** (anyone, repeat until flat). `operations::unwind<Product,
    Collateral>(vault, package_version, account, registry, clearing_house, base_oracle,
-   collateral_oracle, clock)`. Any gas price is allowed, including a higher
-   bid to compete during congestion. Holders pay the venue's priority trading
-   surcharge on those fills; the caller pays network gas. The call is refused
+   collateral_oracle, clock)`. For the first hour after shutdown began, a
+   market close needs a gas price at or below the reference (adapter code 34).
+   A close still open after that may bid higher to compete during congestion.
+   Holders pay the venue's priority trading surcharge on those fills; the
+   caller pays network gas. A closed-market settlement places no order and
+   accepts any gas price. The call is refused
    while the clearing house is frozen (adapter code 32). This private `entry`
    call shares the clearing house internally and returns nothing. Pass the
    shared market directly, without a preceding trading session. Repeat unwind
@@ -673,7 +697,9 @@ active checks still apply. No shares, no fees. Emits `Donated`.
    - Market paused by Aftermath: once Aftermath has enabled positive
      settlement prices, the step closes the position at those prices without a
      venue order (`UnwindProgress` with `market_orders = 0`,
-     `filled_quote = none`). Before that it aborts (adapter code 30).
+     `filled_quote = none`). Before that it aborts (adapter code 30). A closing
+     Vault can pay nobody while Aftermath keeps the market paused without
+     settlement prices: only Aftermath can resume or settle it.
 3. **Finalize** (anyone). `operations::finalize_shutdown<Product,
    Collateral>(vault, package_version, account, registry, clearing_house, base_oracle,
    collateral_oracle, clock)`. Requires exactly zero base and quote, no orders,
@@ -999,12 +1025,14 @@ types below from the adapter's `events` module (for example
 | `Rebalanced` | `rebalance` | equity and base before and after, direction. Equity change is the execution cost (or gain) at the fixed pair. |
 | `FundingSettled` | synchronization or direct settlement unwind that adopts a changed checkpoint | cost or credit, raw IFixed and atom amounts (both may be 0), absorbed, uncovered, restored, reserve after, previous and new checkpoint. In a direct close the new checkpoint includes the close, but only explicit funding amounts affect reserves. Following terminal `CheckpointDrifted`, the previous checkpoint is that live baseline; unknown history is excluded. |
 | `CheckpointRebaselined` | RiskAdmin `operations::rebaseline` | vault ID, stored checkpoint, capture before local funding, historical loss flag, raw delta and maximum, then the funding part booked from it (cost flag and raw amount). A following `FundingSettled` carries that funding netted with the local settlement to the final checkpoint and reserve. |
-| `CheckpointDrifted` | `sync_health` or `unwind` that finds unexplained venue state | After `sync_health` the accepted checkpoint stands and priced operations abort until ordinary synchronization or RiskAdmin recovery accepts it; `unwind` adopts the live state and closes it. |
+| `CheckpointDrifted` | `sync_health`, `unwind` or a completed `begin_drift_shutdown` that finds unexplained venue state | After `sync_health` the accepted checkpoint stands and priced operations abort until ordinary synchronization or RiskAdmin recovery accepts it; `unwind` and `begin_drift_shutdown` adopt the live state. |
 | `Donated` | `donate` | amount, reserve after. |
 | `ShutdownBegun` | `begin_shutdown` | declared reason. |
 | `ClosureNoticeStarted` | first `begin_protected_shutdown`, or one that replaces a stale notice | vault ID, locked base, lot size, time the second call becomes possible. Alert holders: they have 48 hours to react. |
 | `ClosureNoticeCleared` | mint, redeem, rebalance, rebaseline, a replacement notice or protected shutdown | vault ID and the removed notice's base, lot size and ready time. |
-| `ProtectedShutdownBegun` | `begin_protected_shutdown` | accepted raw checkpoint, total supply and locked shares. |
+| `DriftNoticeStarted` | first `begin_drift_shutdown` on an unexplained venue change | vault ID, the live checkpoint, time the closing call becomes possible. Alert holders and Blast: RiskAdmin has 48 hours to reconcile it. |
+| `DriftNoticeCleared` | a synchronization that explains the account again, `rebaseline` or the closing `begin_drift_shutdown` | vault ID and the removed notice's ready time. |
+| `ProtectedShutdownBegun` | `begin_protected_shutdown`, `begin_drift_shutdown` | accepted raw checkpoint, total supply and locked shares. Directly after `CheckpointDrifted` it marks a drift closure. |
 | `UnwindProgress` | `unwind` | live pre-close capture, after checkpoint, orders placed (`market_orders`), filled quote (`none` for settlement-price closes). For a direct settlement, the preceding `FundingSettled` already advances the reducer to the after checkpoint; the pre-close capture may differ from the previously stored checkpoint. |
 | `ShutdownFinalized` | `finalize_shutdown` | total recovered cash, eligible supply, final checkpoint, raw unrecoverable remainder (below one atom), protected reserve and seed cash (only seed protection is always zero for admin shutdown). Subtract protected cash to replay the holder pool. |
 | `ShutdownRedeemed` | `redeem_shutdown` | shares, cash paid, cash and eligible supply remaining. |
@@ -1048,18 +1076,19 @@ aborts there with code 27 (`ENotNextVersion`).
 | 26 | A fill changed venue fields it should not | Retry. |
 | 27 | The share coin amount differs from the sealed redemption amount | Use the share amount from the redemption plan. |
 | 28 | The market's trading fee is not a usable rate (initialization, rebalance or profit realization) | Wait; venue configuration. |
-| 29 | Unaccepted account change, or unrepresentable net funding at direct settlement | Before protected entry, use `sync_health` for already-settled attributable funding while the venue permits it. For unexplained drift inspect `CheckpointDrifted`; RiskAdmin may recover an admitted forced reduction with `operations::rebaseline`. |
+| 29 | Unaccepted account change, or unrepresentable net funding at direct settlement | Before protected entry, use `sync_health` for already-settled attributable funding while the venue permits it. For unexplained drift inspect `CheckpointDrifted`; RiskAdmin may recover an admitted forced reduction with `operations::rebaseline`, and anyone may start the 48-hour notice of `operations::begin_drift_shutdown`. |
 | 30 | Terminal step not possible: orders open, funding unsettled, settlement prices not enabled, or wrong order count | Settle funding with `sync_health` first, or wait for Aftermath. |
 | 31 | Unwind or protected entry found no exact whole-lot position on the bound side (including flat) | During Unwinding, finalize if fully settled. During Active, protected entry is unavailable; use the applicable ordinary or admin recovery path. |
 | 32 | Venue not ready: resting orders, paused/frozen market, or insufficient opening margin on a strict path | Reductions and donations need no opening margin; other guards still apply. |
 | 33 | Metadata update changes nothing | Admin only. |
-| 34 | Ordinary rebalance or profit realization above the reference gas price | Submit at the reference gas price. |
+| 34 | Ordinary rebalance, profit realization, or a market close in the first hour of shutdown, above the reference gas price | Submit at the reference gas price. |
 | 35 | Recovery does not match the admitted forced-reduction or lot-change shape | RiskAdmin must review the venue event; recovery cannot accept arbitrary drift. |
 | 36 | Redemption payout exceeds cash the venue can release even after realizing profit | With an unrealized loss, rebalance first. With profit, the shortfall needs more than 8 rounds: run `operations::realize_profit` until it clears, or redeem less, then quote again. |
 | 37 | Profit realization did not sufficiently improve cash | Wait for better execution or cash conditions. |
 | 38 | The other capacity setting has a pending change | Apply or cancel it first. |
 | 39 | This mint would leave every circulating share too small to redeem | Mint more. |
 | 40 | Protected shutdown: circulating shares can still redeem together | Redeem instead; seed-only Vaults are ineligible. |
+| 41 | Drift shutdown: synchronization can explain the account | Run `sync_health`, then use the ordinary exits. |
 
 #### Core (`blast_boosts_core`)
 
@@ -1091,7 +1120,7 @@ aborts there with code 27 (`ENotNextVersion`).
 | 64 | No positive cash shortfall or profit to realize | No recovery trade is needed or possible. |
 | 65 | Profit realization is uneconomic or exceeds its cost allowance | Wait for better prices or sufficient profit. |
 | 66 | Initial margin leaves no cushion under the issuance policy and live venue rates | Choose compatible issuance settings before activation; the venue minimum still applies. |
-| 71 | Permissionless shutdown found no exact redemption size lock | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. The adapter checks first and reports code 40, or 31 for an invalid observation. |
+| 71 | Permissionless shutdown found no exact redemption size lock, or drift shutdown found no circulating share | Use an ordinary exit or reconcile the position first; seed-only positions are ineligible. The adapter checks first and reports code 40, or 31 for an invalid observation. |
 | 17, 23, 39, 40, 47, 48, 58 | Admin transition or setting rejected (wrong state, invalid, above cap, unchanged) | Admin only. |
 
 ### Pitfalls
@@ -1112,17 +1141,17 @@ aborts there with code 27 (`ENotNextVersion`).
   session), or a fill charged above the cap outside its exceptions
   aborts the whole transaction.
 - Submitting an ordinary `rebalance` with a priority gas price (34).
-  Emergency rebalances and `unwind` permit it, and holders bear the extra
-  venue trading fee. Venue priority support, usable liquidity and the existing
+  Emergency rebalances permit it, and so does `unwind` from one hour after
+  shutdown began; holders bear the extra venue trading fee. Venue priority support, usable liquidity and the existing
   price, margin and progress checks still apply; permission to bid higher is
   not a guarantee of execution. For mint and redeem, a higher gas price is
   allowed and the user pays the extra trading fee through fewer shares or a
   lower payout.
 - Reading `CheckpointDrifted` from a failed mint: aborted transactions emit
-  nothing. Only `sync_health` and `unwind` record drift. Drift from a
+  nothing. Only `sync_health`, `unwind` and `begin_drift_shutdown` record drift. Drift from a
   lasting account change does not clear on its own. RiskAdmin can recover an
-  admitted forced reduction; other drift may require ShutdownAdmin to shut
-  the Boost down. Market-wide margin changes are accepted automatically.
+  admitted forced reduction. ShutdownAdmin can shut the Boost down at once, and
+  anyone can after the 48-hour notice of `begin_drift_shutdown`. Market-wide margin changes are accepted automatically.
 - Decoding an abort by code alone. Core and adapter codes overlap.
 - Calling an old adapter package after activation (`blast_admin::package_version` code 9). Types
   keep their original package IDs; calls must target the current package.
@@ -1184,10 +1213,11 @@ unwind, finalize and claim your pro-rata cash. A large holder can always leave
 first, and a new mint that restores the minimum cancels the notice.
 
 **What happens on shutdown?** Blast's ShutdownAdmin calls `begin_shutdown`,
-or anyone proves a size lock through `begin_protected_shutdown`. Anyone then calls `operations::unwind` until flat and
+or anyone does after a 48-hour notice: `begin_protected_shutdown` for a size lock,
+`begin_drift_shutdown` for a venue change nobody resolved. Anyone then calls `operations::unwind` until flat and
 `operations::finalize_shutdown`. Holders call
 `blast_boosts_aftermath::vault::redeem_shutdown` for a fee-free pro-rata share
-of the holder cash pool. Permissionless size-locked closure
+of the holder cash pool. Permissionless closure
 retains only the locked seed fraction with no holder or admin withdrawal
 path; the adapter remains upgradeable. The last claimant gets only the
 holder pool's dust. Administrator-approved closure retains its original payout.
@@ -1196,6 +1226,7 @@ holder pool's dust. Administrator-approved closure retains its original payout.
 declares liquidation on chain; a liquidation appears as `CheckpointDrifted`,
 priced operations stop, and RiskAdmin may recover the admitted reduction shape
 once the remaining position is healthy. Otherwise ShutdownAdmin may shut the
-Boost down so holders can claim what remains.
+Boost down so holders can claim what remains. If neither acts, anyone can: call
+`operations::begin_drift_shutdown`, wait 48 hours and call it again.
 
 **Is there a testnet deployment?** No. Blast deploys Boosts on Sui mainnet only.

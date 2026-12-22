@@ -414,7 +414,7 @@ fun new_state_with_minimum(side: PositionSide, minimum_lots: u64): State<Product
     let witness = blast_acl::witness_for_testing();
     let policy = policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 500, 10),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, minimum_lots, 1_000,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, minimum_lots, 1_000,
     );
     let (state, _, _) = state::issue<Product>(&witness, policy, 1_000_000, 1_000_000, 0, 0)
         .activate(position(side, (minimum_lots + 8) * LOT / 2, (minimum_lots + 8) * LOT), 0, NOW);

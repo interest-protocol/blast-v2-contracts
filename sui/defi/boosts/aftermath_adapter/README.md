@@ -109,7 +109,9 @@ It then submits one close-only immediate-or-cancel order per transaction
 for whole lots. Repeat until flat. A sub-lot remainder needs a compatible
 grid or venue settlement. Fresh oracles set a bound that opens at the ordinary
 tolerance and widens to the emergency tolerance over the day after shutdown
-began. A market the venue has
+began. Market closes run at or below the reference gas price for the first
+hour after shutdown began; a close still open then may pay priority gas, whose
+venue surcharge holders bear. A market the venue has
 paused admits no session, funding update or settlement; once the venue has
 closed it and enabled settlement prices, the step reconciles without a venue
 call and uses only the pinned direct settlement operation at those prices. That
@@ -140,6 +142,14 @@ and finality protections then apply. At recovery the locked shares' portion of f
 stays segregated in the vault with no holder or admin withdrawal path, including
 after the last holder exits. The adapter remains upgradeable; upgrade
 governance is a trust assumption.
+
+For a venue change no synchronization explains, anyone may start a notice with
+`operations::begin_drift_shutdown` and close the vault with a second call after
+48 hours. Such drift refuses every ordinary exit, so holders must not depend on
+an administrator to leave. The notice names no position: further venue changes
+do not restart it, and only a clean synchronization or a rebaseline removes it.
+Closure adopts the live account and protects the seed share like a size lock.
+`DriftNoticeStarted` and `DriftNoticeCleared` announce the clock.
 See [ADR 0130](../../../../docs/decisions/0130-protected-permissionless-shutdown.md)
 and [proposed ADR 0148](../../../../docs/decisions/0148-boosts-closure-and-venue-recovery.md).
 

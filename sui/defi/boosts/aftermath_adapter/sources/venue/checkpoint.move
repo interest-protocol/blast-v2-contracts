@@ -84,9 +84,11 @@ public(package) fun reviewed_delta(
 /// position a forced reduction has since shrunk. The checkpoints fix its sign
 /// and rate move but not how much of it settled before the reduction, so the
 /// reviewed magnitude is clamped between the same rate move on the remaining
-/// base and on the stored base. Zero therefore books only what no reduction
-/// timing can dispute, and no reviewed number books more than the full stored
-/// position could have moved. Realized PnL and fees never enter.
+/// base and on the stored base. Zero books the smaller of the two, and no reviewed
+/// number books more than the larger. The range is exact while the rate moved one
+/// way. If it turned back, the true amount can lie outside, by at most the funding
+/// the removed base settled before the reduction; that part stays in holder NAV.
+/// Realized PnL and fees never enter.
 public(package) fun historical_funding(
     self: &Checkpoint,
     observed: &Checkpoint,

@@ -167,10 +167,13 @@ assert '.assert_allocated_deposit_checkpoint(' in completion
 initialize = function(source, 'public fun initialize<')
 assert initialize.index('.assert_initial_margin(') < initialize.index('.open_venue_account(')
 assert '.priority_taker_fee()' in initialize and '.collateral_haircut()' in initialize
-assert 'assert_gas_price' not in unwind and '.gas_price(' not in unwind, \
-    'Shutdown unwind must remain free of the gas-price restriction.'
-assert source.count('.gas_price(') == 2 and source.count('.reference_gas_price(') == 2, \
-    'Only rebalance and profit realization may inspect gas prices.'
+assert unwind.count('.assert_unwind_gas_price(clock.timestamp_ms(),ctx)') == 1 and unwind.index('.unwind_settlement(') < unwind.index('}else{vault.state().assert_unwind_gas_price(') < unwind.index('.unwind_market('), \
+    'Unwind must check its gas policy before a market close, and only there.'
+unwind_gas = function(source, 'fun assert_unwind_gas_price<')
+assert 'ctx.gas_price()<=ctx.reference_gas_price()||state.is_unwind_overdue(now_at_ms)' in unwind_gas, \
+    'Only a close the core calls overdue may pay priority gas.'
+assert source.count('.gas_price(') == 3 and source.count('.reference_gas_price(') == 3, \
+    'Only rebalance, profit realization and unwind may inspect gas prices.'
 assert source.count('.assert_gas_price(') == 1, \
     'Only rebalance may invoke the gas-price restriction.'
 dust = function(source, 'public fun begin_protected_shutdown<')
@@ -183,6 +186,16 @@ assert '.capture(' not in dust and '.into_observation(' not in dust and 'AdminWi
 dust_completion = function(source, 'fun begin_protected_shutdown_from_checkpoint<')
 assert dust_completion.index('.matches_closure(&checkpoint)') < dust_completion.index('.base_to_close(') < dust_completion.index('.begin_protected_shutdown(') < dust_completion.index('.replace_checkpoint(') < dust_completion.index('events::protected_shutdown_begun')
 assert '.total_share_supply()' in dust_completion and '.locked_shares()' in dust_completion
+drift = function(source, 'public fun begin_drift_shutdown<')
+assert drift.index('.assert_can_begin_protected_shutdown(version)') < drift.index('.capture_checkpoint(') < drift.index('.begin_drift_shutdown_from_checkpoint(')
+drift_seam = function(Path(sys.argv[1]).read_text(), 'public fun begin_drift_shutdown_for_testing<')
+assert drift_seam.index('.assert_can_begin_protected_shutdown(version)') < drift_seam.index('.begin_drift_shutdown_from_checkpoint(')
+assert '.capture(' not in drift and '.into_observation(' not in drift and 'AdminWitness' not in drift
+drift_completion = function(source, 'fun begin_drift_shutdown_from_checkpoint<')
+assert drift_completion.index('.assert_can_begin_drift_shutdown(') < drift_completion.index('.is_unexpected()') < drift_completion.index('.assert_closable(') < drift_completion.index('.drift_notice_elapsed(') < drift_completion.index('.begin_drift_shutdown(') < drift_completion.index('.replace_checkpoint(') < drift_completion.index('events::checkpoint_drifted') < drift_completion.index('events::protected_shutdown_begun')
+reconciliation = function(source, 'fun apply_post_capture<')
+assert 'if(checkpoint_clean){vault.venue_mut().replace_checkpoint(checkpoint);vault.clear_drift_notice();}' in reconciliation and source.count('.clear_drift_notice(') == 1, \
+    'Exactly the clean reconciliation ends a drift notice.'
 custody = Path(sys.argv[2]).read_text().split('// === Test-Only Functions ===')[0]
 assert custody.count('self.protected_cash.') == 1 and 'self.protected_cash.join(recovered.split(protected_amount))' in custody
 assert '.protected_cash.split(' not in custody, 'Protected cash must have no holder or administrator withdrawal path.'

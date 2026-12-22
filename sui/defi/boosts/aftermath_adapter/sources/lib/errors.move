@@ -171,6 +171,10 @@ const EWouldLockRedemptions: u64 = 39;
 /// Protected shutdown needs circulating shares below the redemption minimum: none circulate, or they can still redeem.
 const ERedemptionsNotSizeLocked: u64 = 40;
 
+#[test_only]
+/// Drift shutdown needs an account change that synchronization cannot explain, and none is visible.
+const ECheckpointNotDrifted: u64 = 41;
+
 macro public(package) fun invalid_product_witness_type(): u64 { 0 }
 
 macro public(package) fun admin_cap_account_mismatch(): u64 { 1 }
@@ -252,3 +256,5 @@ macro public(package) fun capacity_change_pending(): u64 { 38 }
 macro public(package) fun would_lock_redemptions(): u64 { 39 }
 
 macro public(package) fun redemptions_not_size_locked(): u64 { 40 }
+
+macro public(package) fun checkpoint_not_drifted(): u64 { 41 }

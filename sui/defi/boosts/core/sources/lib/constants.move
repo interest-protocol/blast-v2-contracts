@@ -74,3 +74,18 @@ macro public(package) fun max_rebalance_orders(): u64 {
 macro public(package) fun unwind_bound_widening_duration_ms(): u64 {
     86_400_000
 }
+
+/// How long after shutdown begins a close still open counts as overdue: one hour.
+///
+/// The venue adds a flat fee to fills that buy faster inclusion, and holders
+/// pay it. Most closes finish inside the hour without it; a close that
+/// congestion holds up longer may then buy its way in.
+macro public(package) fun unwind_overdue_delay_ms(): u64 {
+    3_600_000
+}
+
+/// The most any policy may let the admin keep of each fee: half, in basis
+/// points. The rest always funds the maintenance reserve.
+macro public(package) fun max_admin_share_cap_bps(): u64 {
+    5_000
+}

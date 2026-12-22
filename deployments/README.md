@@ -206,8 +206,14 @@ over. Work from a clean checkout of the reviewed commit.
    no effect on Aftermath, whose feeds publish no interval: base and collateral
    prices carry no uncertainty bound from us. The order cap should cover at least a
    normal redemption. Minimum-size holder orders work at any cap, larger ones do
-   not.
-7. **Rehearse** a mint, a redemption out of profit in both directions, a rebalance,
+   not. `max_mark_divergence_bps` also bounds the gap between the oracle price NAV
+   uses and the mark Aftermath liquidates at, so size it for both. The admin share
+   cap cannot exceed 5,000: at least half of every fee funds the reserve.
+7. **Publish what each tag means before issuing it.** No code ties a product tag to
+   its market, side or leverage. Record the tag's full type, the Aftermath market
+   ID, side, target leverage and band in the deployment record, publish it, and only
+   then sign the issuance. After issuance, compare the live vault with the record.
+8. **Rehearse** a mint, a redemption out of profit in both directions, a rebalance,
    an exit that leaves dust followed by the 48-hour closure, and an upgrade.
 
 ### Boosts monitoring
@@ -217,14 +223,26 @@ over. Work from a clean checkout of the reviewed commit.
   forced reduction, or both, read the venue history and have RiskAdmin call
   `operations::rebaseline` promptly. Keep the digest of the reviewed
   checkpoints, the movement cap and the funding settled before the reduction
-  with the review. A wrong or missing funding value books the smallest amount
-  the rates allow, so state it when the history shows it.
+  with the review. The call limits the funding value to what the recorded rate move
+  allows: a value that is too small, or zero, books the lower limit, and one that is
+  too large books the upper limit. If the rate turned back in between, the true
+  amount can lie outside those limits, so synchronize often and review soon.
+- `DriftNoticeStarted`: page RiskAdmin and ShutdownAdmin. Anyone can close the vault
+  for good 48 hours after it unless `operations::rebaseline` or a clean
+  synchronization emits `DriftNoticeCleared` first. If Aftermath reverts its own
+  change, run `operations::sync_health` at once: until a synchronization removes the
+  old notice, it would also cover the next change. Rebaseline needs an open market
+  and fresh prices, so for a stock market act before it closes for the weekend.
+- `ShutdownBegun` or `ProtectedShutdownBegun`: run `operations::unwind` at the
+  reference gas price until flat. After one hour any caller may pay priority gas, and
+  holders bear Aftermath's surcharge, so finish inside the hour. While Aftermath
+  keeps the market paused without settlement prices nobody can be paid: contact them.
 - `ClosureNoticeStarted`: anyone can close the vault for good 48 hours after it
   unless the size lock ends first. A mint that restores the minimum emits
   `ClosureNoticeCleared`.
-- `redemption_exceeds_releasable` failures: the vault is above its hard cap, at a
-  loss, or the order cap is too small to free the payout. Rebalance, review the
-  cap, or run `realize_profit`.
+- `redemption_exceeds_releasable` failures: the vault is at a loss, its leverage is
+  too high for the venue's margin, or the order cap is too small to free the payout.
+  Rebalance, review the cap, or run `realize_profit`.
 
 ## Upgrading the live launch stack
 

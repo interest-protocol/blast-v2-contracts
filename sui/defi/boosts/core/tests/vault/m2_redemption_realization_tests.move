@@ -115,6 +115,34 @@ fun a_losing_position_is_not_churned() {
     state.destroy_for_testing();
 }
 
+/// Above the hard cap the exit stays open when the venue asks for less margin
+/// than the cap implies, here a tenth. The redeemer is paid from realized profit,
+/// the kept exposure is exact and the leverage of those who stay does not rise.
+#[test]
+fun an_exit_above_the_hard_cap_pays_when_the_venue_margin_allows_it() {
+    let mut state = new_state(policy::long(), 10_000 * USDC);
+    let mut venue = ProfitVenue {
+        cash: 20 * USDC, base: 400 * USDC * BASE_PER_ATOM, entry: 320 * USDC,
+        side: policy::long(), slippage_bps: 0, taker_fee_bps: 0, haircut_bps: 0,
+    };
+    let plan = state.prepare_redemption(venue.observe(), 100_000_000, SUPPLY, 0, NOW);
+    venue.close(plan.base_to_sell());
+    let (margin, kept_base) = (venue.value() / 10, venue.base);
+    assert!(venue.cash < margin);
+
+    let base = state.redemption_realization_base(
+        &plan, venue.observe(), 0, margin - venue.cash, venue.profit(), NOW,
+    );
+    venue.close(base);
+    venue.open(base);
+    let (net, admin, _, _) = state.complete_redemption(plan, venue.observe(), NOW);
+
+    assert!(net > 0 && net + admin <= venue.cash - margin);
+    assert_eq!(venue.base, kept_base);
+    assert!(venue.value() * 100 <= 400 * (venue.equity() - net - admin));
+    state.destroy_for_testing();
+}
+
 /// The capped rounds add up: a 25-unit order cap needs several and still pays.
 #[test]
 fun a_small_order_cap_realizes_over_several_rounds() {

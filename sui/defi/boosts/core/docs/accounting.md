@@ -341,8 +341,9 @@ Zero-policy validity:
   integration and simulation gate.
 - `max_price_ahead_ms` may be zero. Zero is the strictest clock-skew policy and
   rejects the first millisecond after the reference time.
-- `max_confidence_bps` and `max_mark_divergence_bps` may be zero, which demands
-  an exact price and an exact mark. Both must stay below 10,000: at or above the
+- `max_confidence_bps` may be zero, which demands an exact price.
+  `max_mark_divergence_bps` must be positive: zero would refuse any mark that
+  differs from the index at all. Both must stay below 10,000: at or above the
   denominator a confidence interval may span the complete price and a divergence
   bound admits a zero mark, so the gate would stop constraining the observation.
 - No upper millisecond bound is structural. The deployed source cadence, keeper

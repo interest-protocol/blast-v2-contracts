@@ -253,6 +253,9 @@ expected_state_public="$(printf '%s\n' \
   begin_shutdown \
   is_redemption_size_locked \
   begin_protected_shutdown \
+  begin_drift_shutdown \
+  assert_can_begin_drift_shutdown \
+  is_unwind_overdue \
   bound \
   collateral_price \
   complete_mint \

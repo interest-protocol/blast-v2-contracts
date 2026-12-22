@@ -9,7 +9,10 @@ every explorer and wallet. `BULL` tracks the perp long, `BEAR` the inverse.
 
 A bull and a bear 2X tag are declared for every Aftermath perpetual market
 live on 2026-09-18. A declared tag is not a live product: issuing its currency
-requires the Series1 issuer role in the adapter that custodies it.
+requires the Series1 issuer role in the adapter that custodies it. The chain does
+not tie a tag to a market, side or leverage: the issuer chooses all three. The
+[publication steps](../../../../deployments/README.md#boosts-publication) make
+Blast publish them for each tag before it issues the currency.
 
 The package is immutable from its first transaction. Whoever could upgrade it
 could add public code under the name that every Boost coin shows, and an

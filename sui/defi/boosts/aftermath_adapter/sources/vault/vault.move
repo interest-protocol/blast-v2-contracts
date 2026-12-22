@@ -64,7 +64,8 @@ public struct Vault<phantom Product, phantom Collateral> has key {
     admin_cash: Balance<Collateral>,
     /// Recovered holder collateral after finalization, never mixed with admin cash.
     terminal_cash: Balance<Collateral>,
-    /// Seed-backed cash and reserve retained by protected size-locked closure.
+    /// Seed-backed cash retained by a protected closure, whether a size lock or
+    /// lasting venue drift opened it.
     /// No holder or admin withdrawal path; adapter upgrade governance remains trusted.
     protected_cash: Balance<Collateral>,
 }
@@ -77,6 +78,10 @@ public struct ClosureNotice has copy, drop, store {
     lot: u64,
     ready_at_ms: u64,
 }
+
+/// Key of the time from which unresolved venue drift lets anyone close the
+/// Vault. The entry exists only while the drift stays unreconciled.
+public struct DriftNoticeKey() has copy, drop, store;
 
 /// Dynamic-object-field key for one Vault's share mint authority.
 public struct TreasuryKey<phantom Product>() has copy, drop, store;
@@ -520,6 +525,35 @@ public(package) fun clear_notice<Product, Collateral>(self: &mut Vault<Product, 
     };
 }
 
+/// The first unexplained observation starts the notice. It names no position,
+/// so later venue changes cannot restart it; only a reconciliation removes it.
+public(package) fun drift_notice_elapsed<Product, Collateral>(
+    self: &mut Vault<Product, Collateral>,
+    drifted: Checkpoint,
+    now_at_ms: u64,
+): bool {
+    if (sui::dynamic_field::exists(&self.id, DriftNoticeKey())) {
+        let ready_at_ms: u64 = *sui::dynamic_field::borrow(&self.id, DriftNoticeKey());
+        if (now_at_ms < ready_at_ms) return false;
+
+        self.clear_drift_notice();
+        return true
+    };
+
+    let ready_at_ms = now_at_ms + POLICY_NOTICE_MS;
+    sui::dynamic_field::add(&mut self.id, DriftNoticeKey(), ready_at_ms);
+    events::drift_notice_started<Product>(self.id(), drifted, ready_at_ms);
+    false
+}
+
+/// Removes a stored drift notice and announces it; silent when none is stored.
+public(package) fun clear_drift_notice<Product, Collateral>(self: &mut Vault<Product, Collateral>) {
+    if (sui::dynamic_field::exists(&self.id, DriftNoticeKey())) {
+        let ready_at_ms: u64 = sui::dynamic_field::remove(&mut self.id, DriftNoticeKey());
+        events::drift_notice_cleared<Product>(self.id(), ready_at_ms);
+    };
+}
+
 /// Segregates protected cash before sealing the holder claim pool.
 /// Only an administrator-approved, seed-only shutdown sends recovery to admin cash.
 public(package) fun seal_terminal_cash<Product, Collateral>(
@@ -723,6 +757,7 @@ use blast_boosts_aftermath::{
     constants,
     events,
     blast_boosts_aftermath::{Self as marker, BLAST_BOOSTS_AFTERMATH},
+    checkpoint::Checkpoint,
     venue_account::VenueAccount,
 };
 

@@ -174,6 +174,19 @@ public(package) fun base_to_close(self: &Checkpoint, side: PositionSide): u64 {
     whole
 }
 
+/// Refuses the two account states no close can finish from: an order on the book
+/// and exposure on the other side. A flat or off-grid position passes; what is
+/// left below one lot needs a compatible grid or venue settlement.
+public(package) fun assert_closable(self: &Checkpoint, side: PositionSide) {
+    self.assert_no_orders();
+
+    let base = self.signed_base();
+    assert!(
+        base == 0 || base.is_neg() != (side == policy::long()),
+        blast_boosts_aftermath::errors::invalid_unwind_exposure!(),
+    );
+}
+
 /// Reads the ordinary taker fee for increase sizing. Only emergency reductions
 /// can use priority gas; those size and prove progress from actual post-fill equity.
 public(package) fun live_venue_fee_bps<Collateral>(

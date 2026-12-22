@@ -28,8 +28,12 @@ redemption the venue can already pay places no extra order.
   keeps its private entry, gas price cap and benefit test.
 - **Order size.** The rounds are holder orders: they obey the live cap except
   for the guaranteed minimum slice of [0148](0148-boosts-closure-and-venue-recovery.md).
-- **Limits.** Above the hard cap, on a losing position, or beyond eight rounds
-  the named check `redemption_exceeds_releasable` still refuses. A very small
+- **Limits.** On a losing position, or beyond eight rounds, the named check
+  `redemption_exceeds_releasable` still refuses. Above the hard cap a redemption may
+  still run its rounds: the exit pays whenever the venue's own margin allows it, and
+  is refused otherwise. The reopen restores the kept base, so it raises nobody's
+  exposure, and the redeemer pays its cost. Only `realize_profit`, which charges
+  every holder, requires leverage at or below the cap. A very small
   claim in a vault with a large shortfall can be worth less than the conversion
   cost and is refused by the payout quote; run `realize_profit` first.
 

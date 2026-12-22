@@ -96,7 +96,7 @@ export function buildActivePlan(input) {
 }
 
 export function renderUnsignedPtbArgs(input) {
-    const plan = ['begin_shutdown', 'begin_protected_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(input.operation)
+    const plan = ['begin_shutdown', 'begin_protected_shutdown', 'begin_drift_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(input.operation)
         ? buildTerminalPlan(input) : buildActivePlan(input);
     const args = ['client', '--client.env', input.network, 'ptb'];
     for (const command of plan.commands) {
@@ -114,7 +114,7 @@ export function buildTerminalPlan(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('input object required');
     for (const key of Object.keys(input)) if (!allowed.has(key)) throw Error(`unexpected field ${key}`);
     const operation = input.operation;
-    if (!['begin_shutdown', 'begin_protected_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(operation)) throw Error('unsupported terminal operation');
+    if (!['begin_shutdown', 'begin_protected_shutdown', 'begin_drift_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(operation)) throw Error('unsupported terminal operation');
     const adapter = address(input.adapterPackage), product = type(input.productType);
     address(input.sender);
     if (input.network !== 'mainnet') throw Error('network must be mainnet');

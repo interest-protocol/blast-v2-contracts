@@ -373,7 +373,7 @@ fun complete_ordinary_batches_cover_shrinking_tail_orders_with_cheaper_fills() {
             0,
             100,
             100,
-            10_000,
+            5_000,
             2,
             1_000,
         );
@@ -625,7 +625,7 @@ fun new_state(side: PositionSide): State<Product> {
 fun vault_policy(side: PositionSide, improvement: u64): VaultPolicy {
     policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 500, improvement),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, 2, 1_000,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, 2, 1_000,
     )
 }
 

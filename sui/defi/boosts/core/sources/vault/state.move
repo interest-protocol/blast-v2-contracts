@@ -1245,6 +1245,42 @@ public fun begin_protected_shutdown<Product>(
     self.lifecycle.begin_protected_shutdown(now_at_ms);
 }
 
+/// Starts protected closure after the venue changed the account in a way no
+/// synchronization explains, which refuses every ordinary exit. The adapter
+/// proves the change, serves its notice and authenticates native supply.
+public fun begin_drift_shutdown<Product>(
+    self: &mut State<Product>,
+    total_share_supply: u64,
+    locked_shares: u64,
+    now_at_ms: u64,
+) {
+    self.assert_can_begin_drift_shutdown(total_share_supply, locked_shares);
+
+    self.lifecycle.begin_protected_shutdown(now_at_ms);
+}
+
+/// A drift closure needs a redeemable share, because finalization splits the
+/// recovery between circulating and locked shares. An adapter that serves
+/// notice checks this first, so it never announces a closure that cannot open.
+public fun assert_can_begin_drift_shutdown<Product>(
+    self: &State<Product>,
+    total_share_supply: u64,
+    locked_shares: u64,
+) {
+    self.lifecycle.assert_active();
+    assert!(
+        locked_shares > 0 && total_share_supply > locked_shares,
+        blast_boosts_core::errors::protected_shutdown_not_allowed!(),
+    );
+}
+
+/// Returns whether a close still open at `now_at_ms` has run for at least
+/// `unwind_overdue_delay_ms`. Only then may the adapter let a caller buy faster
+/// inclusion at the holders' expense.
+public fun is_unwind_overdue<Product>(self: &State<Product>, now_at_ms: u64): bool {
+    self.lifecycle.unwinding_duration_ms(now_at_ms) >= constants::unwind_overdue_delay_ms!()
+}
+
 /// Authorizes only close-only venue progress before finalization.
 public fun assert_unwinding<Product>(self: &State<Product>) {
     self.lifecycle.assert_unwinding();
@@ -1268,11 +1304,10 @@ public fun unwind_constraints<Product>(
     price_policy.assert_oracle_admitted(&collateral_oracle, now_at_ms);
 
     let (base_price, collateral_price) = (base_oracle.price(), collateral_oracle.price());
-    let shutdown_began_at_ms = self.lifecycle.shutdown_began_at_ms();
-    let elapsed_duration_ms = if (now_at_ms > shutdown_began_at_ms) {
-        now_at_ms - shutdown_began_at_ms
-    } else { 0 };
-    let bound = self.vault_policy.rebalance_policy().unwind_execution_bound(elapsed_duration_ms);
+    let bound = self
+        .vault_policy
+        .rebalance_policy()
+        .unwind_execution_bound(self.lifecycle.unwinding_duration_ms(now_at_ms));
     let max_order_base = rebalance_math::base_for_execution_notional_down(
         self.max_order_notional,
         base_price,

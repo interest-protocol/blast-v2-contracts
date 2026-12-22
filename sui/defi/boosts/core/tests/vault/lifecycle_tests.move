@@ -44,23 +44,25 @@ fun active_can_begin_shutdown() {
     lifecycle.begin_shutdown(SHUTDOWN_AT_MS);
 
     assert!(lifecycle.is_unwinding());
-    assert_eq!(lifecycle.shutdown_began_at_ms(), SHUTDOWN_AT_MS);
+    assert_eq!(lifecycle.unwinding_duration_ms(SHUTDOWN_AT_MS - 1), 0);
+    assert_eq!(lifecycle.unwinding_duration_ms(SHUTDOWN_AT_MS), 0);
+    assert_eq!(lifecycle.unwinding_duration_ms(SHUTDOWN_AT_MS + 1), 1);
 }
 
 #[test]
 #[expected_failure(
     abort_code = errors::EOperationNotPermittedInLifecycle, location = blast_boosts_core::lifecycle,
 )]
-fun an_active_lifecycle_has_no_shutdown_start() {
-    lifecycle::active().shutdown_began_at_ms();
+fun an_active_lifecycle_has_no_unwinding_duration() {
+    lifecycle::active().unwinding_duration_ms(SHUTDOWN_AT_MS);
 }
 
 #[test]
 #[expected_failure(
     abort_code = errors::EOperationNotPermittedInLifecycle, location = blast_boosts_core::lifecycle,
 )]
-fun a_settled_lifecycle_has_no_shutdown_start() {
-    lifecycle::settled_for_testing().shutdown_began_at_ms();
+fun a_settled_lifecycle_has_no_unwinding_duration() {
+    lifecycle::settled_for_testing().unwinding_duration_ms(SHUTDOWN_AT_MS);
 }
 
 #[test]
