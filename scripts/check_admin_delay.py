@@ -78,7 +78,7 @@ otw_source = (ROOT / 'sui/launch/launchpad/sources/blast_fun.move').read_text()
 require(otw_source, 'public struct BLAST_FUN() has drop;', 'public struct PackageWitness() has drop;',
         'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
 otw_fs = functions('launchpad', 'blast_fun')
-assert set(otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, otw_fs
+assert set(otw_fs) == {'init', 'activate_upgrade', 'package_witness'}, otw_fs
 assert otw_fs['package_witness'][1] == 'PackageWitness()', otw_fs['package_witness']
 # The package witness is constructed only by its module; no launchpad function stores it, takes it,
 # or returns it except the package-only constructor.
@@ -110,7 +110,7 @@ presale_otw_source = (ROOT / 'sui/launch/presale/sources/blast_presale_package.m
 require(presale_otw_source, 'public struct BLAST_PRESALE_PACKAGE() has drop;', 'public struct PackageWitness() has drop;',
         'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
 presale_otw_fs = functions('presale', 'blast_presale_package')
-assert set(presale_otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, presale_otw_fs
+assert set(presale_otw_fs) == {'init', 'activate_upgrade', 'package_witness'}, presale_otw_fs
 assert presale_otw_fs['package_witness'][1] == 'PackageWitness()', presale_otw_fs['package_witness']
 for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
     for name, (signature, _) in functions('presale', path.stem).items():
@@ -242,16 +242,11 @@ for name, action, effect in [('authorize_upgrade', 'Upgrade(digest)', 'upgrade_c
 # Only the package's own code, with its pinned package witness, ends its upgrades; checked first.
 require(generic['make_immutable'][0], '_: PackageWitness', 'package_version: &PackageVersion<OTW>')
 assert generic['make_immutable'][1].startswith('package_version.assert_package_witness<_, PackageWitness>();')
-# The vault (#195) and each product wrap it on their live version only.
-for package, module, otw, witness in (
-    ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()'),
-    ('presale', 'blast_presale_package', 'BLAST_PRESALE_PACKAGE', 'package_witness()'),
-    ('launchpad', 'blast_fun', 'BLAST_FUN', 'package_witness()'),
-):
-    signature, body = functions(package, module)['make_immutable']
-    require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &PackageVersion<{otw}>')
-    assert body.startswith('package_version.assert_current(constants::version!());'), body
-    require(body, f'package_admin.make_immutable(upgrade_admin, {witness}, package_version, clock)')
+# The vault (#195) wraps it on its live version only; the upgradeable products have no wrapper.
+signature, body = functions('vault', 'blast_vault_package')['make_immutable']
+require(signature, '&AdminWitness<UpgradeAdmin<BLAST_VAULT_PACKAGE>>', 'package_version: &PackageVersion<BLAST_VAULT_PACKAGE>')
+assert body.startswith('package_version.assert_current(constants::version!());'), body
+require(body, 'package_admin.make_immutable(upgrade_admin, PackageWitness(), package_version, clock)')
 # The vault's unpause runs on its live version only and, like the products', refuses while its
 # own admission delay or the core treasury's delay is unguarded.
 vault_callers = [(path.stem, name) for path in (ROOT / 'sui/launch/vault/sources').rglob('*.move')
@@ -264,27 +259,39 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith('package_version.assert_current(constants::version!());'), body
-for guard in ('self.witnesses.is_guarded()', '(!self.has_issuers() || self.issuers().is_guarded())', 'treasury.is_guarded()'):
+for guard in ('self.witnesses.is_guarded()', '(!self.has_terms_witnesses() || self.terms_witnesses().is_guarded())', 'treasury.is_guarded()'):
     assert body.index(guard) < body.index('clear_pause_bits('), body
-# Venues and issuers are separate delayed lists. The one call that moves the products off the first
-# release's single list needs VenueAdmin, runs once, and takes only witnesses already admitted.
+# Venues and terms witnesses are independent delayed lists with the same roles. No call moves a
+# witness between them, and only the terms-witness list's own accessor creates it, with the venue
+# list's applied delay.
 registry_fs = functions('vault', 'blast_vault_package')
-for name, role in (('schedule_issuer', 'VenueAdmin'), ('remove_issuer', 'VenueAdmin'), ('schedule_issuer_delay', 'VenueAdmin'),
-                   ('cancel_issuer', 'CancelAdmin'), ('cancel_issuer_delay', 'CancelAdmin'), ('separate_issuers', 'VenueAdmin'),
-                   ('apply_issuer', None), ('apply_issuer_delay', None)):
+for name, role in (('schedule_terms_witness', 'VenueAdmin'), ('remove_terms_witness', 'VenueAdmin'),
+                   ('schedule_terms_witness_delay', 'VenueAdmin'), ('cancel_terms_witness', 'CancelAdmin'),
+                   ('cancel_terms_witness_delay', 'CancelAdmin'), ('apply_terms_witness', None),
+                   ('apply_terms_witness_delay', None)):
     entry, effect = registry_fs[name]
     assert effect.startswith('package_version.assert_current(constants::version!());'), name
+    require(effect, 'self.terms_witnesses_mut().')
+    assert 'self.witnesses' not in effect, name
     if role:
         require(entry, f'&AdminWitness<{role}>')
     else:
         assert 'AdminWitness' not in entry, name
-separate = registry_fs['separate_issuers'][1]
-assert separate.index('!self.has_issuers()') < separate.index('self.witnesses.contains(&issuer)') < separate.index('self.witnesses.remove(issuer)'), separate
+creators = sorted(name for name, (_, effect) in registry_fs.items() if 'dynamic_field::add(' in effect)
+assert creators == ['new_registry', 'terms_witnesses_mut'], creators
+require(registry_fs['terms_witnesses_mut'][1],
+        'delayed_set::new<_, TypeName>( TermsWitnessesKey(), &self.id, self.witnesses.delay_ms(), )')
 require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
-require(registry_fs['assert_package_witness'][1], 'if (self.has_issuers()) self.issuers().contains(')
+# The terms-witness list answers only once it holds an admitted witness; until then, and again
+# when it holds none, the venue list of the first release answers.
+require(registry_fs['assert_terms_witness'][1],
+        'let terms_witnesses_answer = self.has_terms_witnesses() && self.terms_witnesses().length() > 0;',
+        'if (terms_witnesses_answer) self.terms_witnesses().contains(&package_witness)',
+        'else self.witnesses.contains(&package_witness);')
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
-for path in (LAUNCH / 'migrators/sources').rglob('*.move'):
-    assert '.make_immutable(' not in path.read_text(), path
+for package in ('launchpad', 'presale', 'migrators'):
+    for path in (LAUNCH / package / 'sources').rglob('*.move'):
+        assert '.make_immutable(' not in path.read_text(), path
 require(generic['cancel_upgrade_action'][0], '&AdminWitness<CancelAdmin<OTW>>')
 require(generic['cancel_upgrade_action'][1], 'self.upgrade.cancel()')
 require(generic['schedule_upgrade_delay'][1], 'self.upgrade.schedule_delay(delay_ms, clock)')
@@ -305,7 +312,7 @@ assert (activate[1].index('package_version.assert_package_witness<_, PackageWitn
         < activate[1].index('package_version.advance(compiled_version);')), activate
 assert {name for name, (_, body) in generic.items() if '.advance(' in body} == {'activate_upgrade'}
 advance = functions('admin', 'package_version')['advance'][1]
-assert advance.index('compiled_version == previous_version + 1') < advance.index('self.version = previous_version + 1;'), advance
+assert advance.index('compiled_version > previous_version') < advance.index('self.version = compiled_version;'), advance
 # Every package with a version must ship the call, or its next upgrade could never take over.
 for package, module, otw, witness, version in (
     ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()', 'constants::version!()'),

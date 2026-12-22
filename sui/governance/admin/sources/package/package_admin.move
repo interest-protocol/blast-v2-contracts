@@ -197,10 +197,9 @@ public fun commit_upgrade<OTW: drop>(
     );
 }
 
-/// Advances the version by one for the new bytecode, which passes its own compiled version and
-/// its package witness from a thin function of its own. Aborts unless that version is the next
-/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
-/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+/// The package passes its pinned witness and its own compiled version. Activation requires
+/// a strictly higher version and a live upgrade cap. A repair can skip a rejected release.
+/// The upgrade administrator must select the reviewed package ID.
 public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,

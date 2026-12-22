@@ -536,8 +536,8 @@ version, so the venues must be able to relink after a venue upgrade, and its
 `UpgradeCap` is never destroyed. Every migrators upgrade uses the compatible
 policy, which no path narrows, and must bump `constants::version`:
 `blast_migrators::activate_upgrade` passes it to the generic administration,
-which refuses any version but the next one, so a build that keeps the old
-constant can never take over from the live version. Source omission
+which requires a higher version for activation. A build reusing the live
+constant could already serve immediately after commit. Source omission
 does not make principal custody permanent while this package or `blast_vault`
 has an `UpgradeCap`: a compatible upgrade of either could add an extraction
 function, since the venue's witness borrows its position from the vault. The correct

@@ -263,9 +263,9 @@ only way a funded sale cannot migrate). Settlement cancels only an
 underfunded sale; a sale that met its raise and is first settled after the
 deadline becomes funded and may still migrate or be cancelled. Cancellation never
 releases Quote to the creator; participants receive full refunds, while the cap
-holder may destroy the now-useless `PresaleCap`. No minted SaleToken allocation of
-a cancelled sale ever circulates: it stays in the presale until anyone retires the
-whole supply (0143), and the consumed TreasuryCap is never recreated.
+holder may destroy the now-useless `PresaleCap`. Every minted SaleToken
+allocation remains permanently locked in the cancelled presale, and the consumed
+TreasuryCap is never recreated.
 
 After migration, participant `i` with commitment `c_i` receives:
 

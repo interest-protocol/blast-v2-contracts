@@ -176,24 +176,12 @@ const EUnprovenAllowlist: u64 = 40;
 const ENoCancellationNotice: u64 = 41;
 
 #[test_only]
-/// Only the reopening call clears the migration pause, because it records the time, and it needs that bit.
+/// Only the reopening call clears the migration pause, because it records the time, and it needs that bit paused.
 const EMigrationReopeningRequired: u64 = 42;
 
 #[test_only]
-/// The LP-fee split is set once, and a sale whose venue creates no vault starts with its own.
-const EFeeSplitAlreadySet: u64 = 43;
-
-#[test_only]
-/// A sale whose venue creates no vault cannot name a partner.
-const EVenueCreatesNoVault: u64 = 44;
-
-#[test_only]
-/// The cancelled sale holds no tokens left to retire.
-const ESupplyAlreadyRetired: u64 = 45;
-
-#[test_only]
 /// A Quote symbol must fit the 32 bytes every venue accepts.
-const EQuoteSymbolTooLong: u64 = 46;
+const EQuoteSymbolTooLong: u64 = 43;
 
 macro public(package) fun unguarded_delay(): u64 { 0 }
 
@@ -281,10 +269,4 @@ macro public(package) fun no_cancellation_notice(): u64 { 41 }
 
 macro public(package) fun migration_reopening_required(): u64 { 42 }
 
-macro public(package) fun fee_split_already_set(): u64 { 43 }
-
-macro public(package) fun venue_creates_no_vault(): u64 { 44 }
-
-macro public(package) fun supply_already_retired(): u64 { 45 }
-
-macro public(package) fun quote_symbol_too_long(): u64 { 46 }
+macro public(package) fun quote_symbol_too_long(): u64 { 43 }

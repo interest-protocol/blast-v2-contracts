@@ -114,21 +114,22 @@ at the price the two balances imply, locks or burns the position, and creates th
 call, so the transaction completes whole or not at all. A stranger cannot forge a vault that claims
 a launch, and an unadmitted venue cannot take a launch's liquidity.
 
-The vault keeps two delayed lists of admitted witnesses, one of venues and one of issuers (amended
-by [0143](0143-launch-recovery-and-payouts.md); the first release kept one list for both roles).
-`vault::new` requires the calling venue's witness to be on the venue list and the witness that
-sealed the vault's terms to be on the issuer list. The launchpad and presale are issuers. A venue
+The vault keeps two delayed lists of admitted witnesses, one of venues and one of terms witnesses
+(amended by [0143](0143-launch-recovery-and-payouts.md); the first release kept one list for both
+roles). `vault::new` requires the calling venue's witness to be on the venue list and the witness
+that sealed the vault's terms to be on the terms-witness list. The launchpad and presale are terms
+witnesses. A venue
 that one day seals its own terms is admitted to both lists on purpose. Because `VaultTerms` is `copy`, an admitted venue obtains
 terms only from the migration it redeems or by sealing its own, and never accepts them from its
-caller; otherwise anyone holding a sale's terms could create a second vault for it. Gating issuers
-keeps a stranger package, which could otherwise seal its own terms and migrate through an admitted
+caller; otherwise anyone holding a sale's terms could create a second vault for it. Gating terms
+witnesses keeps a stranger package, which could otherwise seal its own terms and migrate through an admitted
 venue, from creating Blast vaults with a Blast share and partner of its choosing.
 
 Each product keeps its own creator authority (the launchpad's reassignable curve-fee cap, the
 presale's transferable cap). A product proves ownership to the vault with a non-droppable owner proof
 sealed by its witness, so the vault imports neither product. Terms, owner proofs, and protocol-fee
 ledgers borrow the originating object's `&UID` when issued and store its ID. The UID establishes
-access to that object's identity; the private package witness identifies the issuer, and the
+access to that object's identity; the private package witness identifies the terms witness, and the
 product still checks creator authority before issuing an owner proof. A bare ID remains suitable
 when naming another object, such as an admitted cap or a pool, rather than attesting an origin.
 
@@ -140,7 +141,7 @@ when naming another object, such as an admitted cap or a pool, rather than attes
   `CancelAdmin`) are generic over the package marker in `blast_admin`, so each package's grants stay
   separate.
 - A venue needs two admissions: each product's own venue allowlist, which lets new sales name it,
-  and the vault's venue list. The vault's issuer list holds each product's package witness.
+  and the vault's venue list. The vault's terms-witness list holds each product's package witness.
   Each product checks its venue list when creating a sale and issuing preparation admission
   for a sealed-cap borrow. Removing a venue from a product's list prevents new sales but does
   not change an existing sale's selected venue.
@@ -148,20 +149,21 @@ when naming another object, such as an admitted cap or a pool, rather than attes
   registry for both the venue and the issuing product. The vault therefore lists the products
   and a venue before any product admits it. Removing either from the vault registry strands
   migrations that need it until it is listed again; Blast reserves that removal for a venue or
-  issuer found unsafe. Product migration pause remains a separate control over existing sales.
+  terms witness found unsafe. Product migration pause remains a separate control over existing sales.
 - Launches, presales and vaults have derived object IDs, so a client computes each from the coin
   type or the sale without an indexer: a launch from an id-only `LaunchRegistry` and
   `LaunchKey<Meme>`, a presale from `PresaleRegistry` and `PresaleKey<SaleToken>`, and a vault from
-  the `VaultRegistry` and `VaultKey { issuer, origin }`. Keying the vault by the sealing witness as
-  well as the sale keeps each issuer in its own namespace, so no venue can claim another issuer's
+  the `VaultRegistry` and `VaultKey { package_witness, origin }`. Keying the vault by the sealing witness as
+  well as the sale keeps each terms witness in its own namespace, so no venue can claim another terms witness's
   sale's vault address first. A second claim of a key aborts, which makes one launch or presale per
   coin and one vault per sale structural; a presale that is cancelled keeps its coin's key, so that
   coin can never be presold again. Holder-reward rounds keep ordinary IDs; their claimants
   read the round from its publication event and its off-chain manifest.
-- Products start fully paused and use pause bits create 1, trade or commit 2, migrate 4. The vault
-  pauses only administrator operations; collection, owner claims and reward claims never pause. The
-  venues have no pause bits: the product's migration bit gates migration, and collection must never
-  freeze.
+- Products start fully paused and use pause bits create 1, trade or commit 2, migrate 4. The vault's
+  admin bit pauses administrator operations and fee collection (collection amended by
+  [0143](0143-launch-recovery-and-payouts.md); the first release never paused it); owner claims and
+  reward claims never pause. The venues have no pause bits: the product's migration bit gates
+  migration.
 - Every package emits raw events from an `events` module; the launchpad's `Event<T>` envelope is
   dropped. Every package uses a numeric `errors` registry renumbered from zero, with exact-abort
   tests.
@@ -294,7 +296,7 @@ presale's venue copies, its venue configuration and its pool-price math are dele
 and the seedable-price bounds both CLMMs share live once in `blast_core::migration`, the one package both the presale and the venues import. Aftermath
 leaves the migrators and the presale (owner, 2026-11-04). The Aftermath DAO vendor
 (`blast_aftermath_dao_presale`) is a plain venue over `blast_core` instead of a wrapper around the presale's version-gated calls: its `AdminCap` prepares a
-sale token, binding the reservation to the issuer it names (the presale's package witness), and
+sale token, binding the reservation to the terms witness it names (the presale's package witness), and
 returns the `VenueTicket` the presale redeems; its `migrate` takes the `Migration` from the PTB,
 seeds the pool and pays the DAO fee to the partner's compiled treasury. It creates no vault, so only
 the presale's creation policy admits it, never the vault registry. Because it imports no product, a
@@ -305,8 +307,8 @@ next PTB command passes it to the stored venue's `migrate`. Products and venues 
 other, so a product upgrade forces no venue relink, and one venue serves both products.
 
 **Standalone vaults are cut**, where a venue would have sealed its own vault terms. No caller existed, and sealing its own terms was the only reason
-a venue would be an issuer. The vault registry therefore lists the two product package witnesses as
-issuers and the venue witnesses as venues; a venue obtains terms only from the `Migration` it
+a venue would be a terms witness. The vault registry therefore lists the two product package witnesses as
+terms witnesses and the venue witnesses as venues; a venue obtains terms only from the `Migration` it
 redeems. Adding standalone vaults later is a migrators upgrade plus a registry entry.
 
 **One package witness per package.** Each package declares one `PackageWitness`, pinned by its
@@ -349,10 +351,11 @@ already shared object to be re-shared; key-only custody and the sharing native d
 freshness. The stored binding and the permanent position key enforce that lifecycle locally.
 
 **The migrators package has no pause bits.** Its version starts unpaused and it has no unpause.
-Migration stops with each product's migration bit and buyback with the vault's admin bit.
-Residual risk, accepted: `prepare`, fee collection and the settled fee-split update have no
-emergency stop of their own; only a delayed upgrade that advances the version retires them.
-Collection must never freeze, and these calls move only a vault's own fees under its stored split.
+Migration stops with each product's migration bit, and buyback, fee collection and the settled
+fee-split update with the vault's admin bit (collection and settlement amended by
+[0143](0143-launch-recovery-and-payouts.md); the first release gave them no stop, so that
+collection never froze). Residual risk, accepted: `prepare` has no emergency stop of its own;
+only a delayed upgrade whose activation advances the version retires it.
 
 **Complete public API in the immutable packages** (owner rule, 2026-11-05). `blast_admin`,
 `blast_partners` and `blast_core` give every struct its readers and, where a value can end, its

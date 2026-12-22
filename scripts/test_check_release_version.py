@@ -79,15 +79,15 @@ class CounterTests(unittest.TestCase):
     def test_an_upgrade_compiles_the_next_version(self):
         check_upgrade(compiled=2, stored=1)
 
-    def test_refuses_a_stale_or_skipped_version(self):
-        for compiled in (1, 3):
-            with self.assertRaisesRegex(ValueError, r"to 2 and rebuild"):
-                check_upgrade(compiled, stored=1)
+    def test_refuses_a_lower_or_unchanged_version(self):
+        for compiled in (1, 2):
+            with self.subTest(compiled=compiled), self.assertRaisesRegex(ValueError, "higher unused version"):
+                check_upgrade(compiled, stored=2)
 
-    def test_a_repair_compiles_the_next_live_version(self):
-        with self.assertRaisesRegex(ValueError, r"to 3 and rebuild"):
-            check_upgrade(compiled=2, stored=2)
-        check_upgrade(compiled=3, stored=2)
+    def test_a_repair_can_skip_a_rejected_build(self):
+        check_upgrade(compiled=3, stored=1)
+        with self.assertRaisesRegex(ValueError, "higher unused version"):
+            check_upgrade(compiled=3, stored=3)
 
     def test_a_fresh_publication_compiles_version_one(self):
         check_fresh(1)
