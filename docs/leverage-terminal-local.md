@@ -25,7 +25,14 @@ margin is required. Already-settled funding must be accounted first; the planner
 does not force sync because venue funding calls can fail on paused markets.
 The settlement allocation mode is sealed at entry.
 
-`operations::unwind` allows a higher gas bid during congestion. Holders pay
+Anyone can also call `operations::begin_drift_shutdown` when the venue changed the
+account in a way no synchronization explains. A second call 48 hours later closes
+the vault unless a clean synchronization or RiskAdmin ended the notice (ADR 0148).
+The offline planner builds both calls.
+
+`operations::unwind` keeps market closes at or below the reference gas price for
+the first hour after shutdown began. A close still open then may bid higher during
+congestion. Holders pay
 Aftermath's priority trading surcharge; callers pay network gas. It derives configured
 direction and exact remaining
 whole-lot base from the authenticated position, consumes fresh bound price

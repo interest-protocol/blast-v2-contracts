@@ -78,42 +78,42 @@ fun exact_trigger_matches_enumerating_every_accessible_burn() {
 }
 
 #[test]
-fun protected_exit_keeps_seed_reserve_and_rounding_out_of_holder_claims() {
+fun protected_exit_keeps_seed_and_rounding_out_of_holder_claims() {
     vector[policy::long(), policy::short()].do!(|side| {
         let mut state = seeded(side, 100);
         state.begin_protected_shutdown(64, 1, 1_000, 500, NOW);
         state.assert_unwinding();
         let (eligible, reserve, seed) = state.finalize_shutdown(1_000, 500, 1_001);
-        assert_eq!(vector[eligible, reserve, seed], vector[500, 100, 451]);
+        assert_eq!(vector[eligible, reserve, seed], vector[500, 0, 501]);
         let pool = 1_001 - reserve - seed;
         let first = state.shutdown_claim_quote(pool, 1_000, 500, 200, 0);
         let last = state.shutdown_claim_quote(pool - first, 800, 500, 300, 0);
-        assert_eq!(vector[first, last, reserve + seed], vector[180, 270, 551]);
+        assert_eq!(vector[first, last, reserve + seed], vector[200, 300, 501]);
         assert_eq!(state.maintenance_reserve(), 0);
         state.destroy_for_testing();
     });
 }
 
 #[test]
-fun losses_and_recorded_reserve_can_leave_zero_holder_cash() {
+fun recovered_reserve_is_shared_even_after_losses() {
     vector[0, 30, 100].do!(|recovered| {
         let mut state = seeded(policy::long(), 100);
         state.begin_protected_shutdown(64, 1, 1_000, 500, NOW);
         let (eligible, reserve, seed) = state.finalize_shutdown(1_000, 500, recovered);
-        assert_eq!(vector[eligible, reserve, seed], vector[500, recovered, 0]);
-        assert_eq!(state.shutdown_claim_quote(0, 1_000, 500, 500, 0), 0);
+        assert_eq!(vector[eligible, reserve, seed], vector[500, 0, recovered / 2]);
+        assert_eq!(state.shutdown_claim_quote(recovered - seed, 1_000, 500, 500, 0), recovered / 2);
         state.destroy_for_testing();
     });
 }
 
 #[test]
-fun finalization_uses_full_recorded_reserve_and_settled_funding() {
+fun finalization_splits_full_equity_after_settled_funding() {
     let mut state = seeded(policy::long(), 2_000);
     state.begin_protected_shutdown(64, 1, 1_000, 500, NOW);
     state.settle_funding(observation::funding_cost(400));
     state.settle_funding(observation::funding_credit(100));
     let (_, reserve, seed) = state.finalize_shutdown(1_000, 500, 2_000);
-    assert_eq!(vector[reserve, seed], vector[1_700, 150]);
+    assert_eq!(vector[reserve, seed], vector[0, 1_000]);
     state.destroy_for_testing();
 }
 
@@ -176,8 +176,28 @@ fun a_rebalance_can_shrink_below_the_accessible_minimum_then_holders_exit() {
     });
 }
 
+/// At 200,000 collateral units per lot, four lots fit one capped order, so the
+/// 65-lot minimum would need a seventeenth. Nine-lot slices finish it in eight.
 #[test]
-fun administrator_approved_shutdown_retains_its_existing_allocation() {
+fun a_minimum_past_the_capped_order_budget_still_redeems() {
+    let state = seeded(policy::long(), 0);
+    let price = 200_000 * PRICE;
+    let live = observation::new_position(
+        20_000_000, 200, 1, policy::long(), observation::new_price(price, 0, NOW),
+        observation::new_price(PRICE, 0, NOW), price,
+    );
+    let plan = state.prepare_redemption(live, 325, 1_000, 0, NOW);
+    let position = plan.redemption_position();
+    assert_eq!(plan.base_to_sell(), 65);
+    assert_eq!(state.max_order_base(&position, true), 4);
+    assert_eq!(state.max_holder_order_base(&position), 9);
+    assert!(plan.base_to_sell() <= 9 * state::max_active_orders());
+    destroy(plan);
+    state.destroy_for_testing();
+}
+
+#[test]
+fun admin_shutdown_includes_the_priced_reserve() {
     let mut state = seeded(policy::long(), 100);
     state.begin_shutdown(NOW);
     let (eligible, reserve, seed) = state.finalize_shutdown(1_000_001, 1_000_000, 1_001);
@@ -221,12 +241,78 @@ fun protected_shutdown_blocks_ordinary_redemptions() {
     state.destroy_for_testing();
 }
 
+/// Drift shutdown needs no size lock, and seals the same protected split.
+#[test]
+fun drift_shutdown_protects_the_seed_share_of_an_unlocked_position() {
+    let mut state = seeded(policy::long(), 100);
+    assert!(!state.is_redemption_size_locked(130, 1, 1_000, 500));
+
+    state.begin_drift_shutdown(1_000, 500, NOW);
+    state.assert_unwinding();
+
+    let (eligible, protected_reserve, protected_seed) = state.finalize_shutdown(1_000, 500, 1_001);
+    assert_eq!(vector[eligible, protected_reserve, protected_seed], vector[500, 0, 501]);
+    state.assert_settled();
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EProtectedShutdownNotAllowed, location = blast_boosts_core::state)]
+fun drift_shutdown_needs_a_redeemable_share() {
+    let mut state = seeded(policy::long(), 100);
+    state.begin_drift_shutdown(500, 500, NOW);
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EProtectedShutdownNotAllowed, location = blast_boosts_core::state)]
+fun drift_shutdown_needs_locked_shares_to_protect() {
+    let mut state = seeded(policy::long(), 100);
+    state.begin_drift_shutdown(500, 0, NOW);
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EOperationNotPermittedInLifecycle, location = blast_boosts_core::lifecycle)]
+fun drift_shutdown_cannot_restart_an_administrator_shutdown() {
+    let mut state = seeded(policy::long(), 100);
+    state.begin_shutdown(NOW);
+    state.begin_drift_shutdown(1_000, 500, NOW + 1);
+    state.destroy_for_testing();
+}
+
+/// The hour runs from the shutdown, whichever way it began.
+#[test]
+fun a_close_is_overdue_exactly_one_hour_after_shutdown_began() {
+    3u8.do!(|mode| {
+        let mut state = seeded(policy::long(), 100);
+        if (mode == 0) state.begin_shutdown(NOW)
+        else if (mode == 1) state.begin_protected_shutdown(64, 1, 1_000, 500, NOW)
+        else state.begin_drift_shutdown(1_000, 500, NOW);
+
+        assert!(!state.is_unwind_overdue(NOW - 1));
+        assert!(!state.is_unwind_overdue(NOW));
+        assert!(!state.is_unwind_overdue(NOW + 3_599_999));
+        assert!(state.is_unwind_overdue(NOW + 3_600_000));
+        assert!(state.is_unwind_overdue(MAX));
+        state.destroy_for_testing();
+    });
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EOperationNotPermittedInLifecycle, location = blast_boosts_core::lifecycle)]
+fun an_active_vault_has_no_overdue_close() {
+    let state = seeded(policy::long(), 100);
+    state.is_unwind_overdue(MAX);
+    state.destroy_for_testing();
+}
+
 // === Test Helpers ===
 
 fun seeded(side: PositionSide, reserve: u64): State<Product> {
     let vault_policy = policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 200, 100),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, 65, 5_000,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, 65, 5_000,
     );
     let (mut state, _, _) = state::issue<Product>(
         &blast_acl::witness_for_testing(), vault_policy, 1_000_000, 1_000_000, 0, 0,

@@ -163,11 +163,18 @@ public fun new_rebalance_policy(
 /// larger than a staleness budget, and the rule catches a transposed pair
 /// that would otherwise reject every aged update and admit future-dated ones.
 ///
-/// Both relative bounds may be zero, which demands an exact price and an exact
-/// mark, and both must stay below the 10,000 basis-point denominator. At or
+/// Confidence may be zero. Mark divergence must allow at least one basis
+/// point of movement. Both bounds must stay below the 10,000 basis-point denominator. At or
 /// above the denominator a confidence interval may span the complete price and
 /// a divergence bound admits a zero mark, so the gate would stop constraining
 /// the observation at all.
+///
+/// The confidence bound constrains only a venue whose adapter reports an
+/// interval with its prices. Where its feeds publish none, the adapter reports
+/// zero, every positive price passes and `max_confidence_bps` has no effect.
+/// Base and collateral prices are then admitted on freshness alone, plus the
+/// mark divergence for the base and whatever the venue itself enforces. Do not
+/// rely on this setting to bound oracle uncertainty there.
 ///
 /// No upper millisecond bound is structural. The deployed source cadence,
 /// keeper latency, venue margin parameters, and simulation select every value
@@ -192,7 +199,7 @@ public fun new_price_policy(
         blast_boosts_core::errors::invalid_max_confidence_bps!(),
     );
     assert!(
-        max_mark_divergence_bps < constants::basis_points_denominator!(),
+        max_mark_divergence_bps > 0 && max_mark_divergence_bps < constants::basis_points_denominator!(),
         blast_boosts_core::errors::invalid_max_mark_divergence_bps!(),
     );
 
@@ -210,8 +217,9 @@ public fun new_price_policy(
 ///
 /// The initial fee rates seed the live `State` rates; each stays at or below
 /// its cap, and both caps stay below 10,000 bps. `admin_share_cap_bps` bounds
-/// the share of future collected fees the admin may take and may equal
-/// 10,000; the Vault starts with an admin share of zero.
+/// the share of future collected fees the admin may take and is at most
+/// `max_admin_share_cap_bps`, 5,000, so at least half of every fee funds the
+/// reserve; the Vault starts with an admin share of zero.
 /// `min_order_lots` is at least two and at most `max_min_order_lots`.
 /// Two only excludes the vacuous one-lot rounding bound; each product still
 /// needs a simulated minimum for its band, seed and intended growth.
@@ -240,7 +248,7 @@ public fun new_vault_policy(
     assert!(
         initial_mint_fee_bps <= mint_fee_cap_bps && mint_fee_cap_bps < bps
             && initial_redeem_fee_bps <= redeem_fee_cap_bps && redeem_fee_cap_bps < bps
-            && admin_share_cap_bps <= bps,
+            && admin_share_cap_bps <= constants::max_admin_share_cap_bps!(),
         blast_boosts_core::errors::fee_cap_exceeded!(),
     );
     assert!(
@@ -278,10 +286,10 @@ public fun slippage_bps(self: &ExecutionBound): u64 {
 /// moved by the bound against the order, up for a bid and down for an ask,
 /// then rounded to a multiple of `tick_size` back toward the reference.
 ///
-/// The limit always stays inside the bound, so a venue that honors it cannot
-/// fill outside the bound, and the fill proof against the same reference
-/// cannot then fail on price. A tick wider than the bound leaves no such
-/// price and aborts; a zero reference or tick aborts first.
+/// A coarse tick may improve the price beyond the opposite edge. Never
+/// cross the adverse edge or send a zero bid. Venues place prices strictly
+/// between 0 and 2^63: a bid above that range uses the largest tick multiple
+/// inside it, and an ask at or above 2^63 aborts with `arithmetic_overflow`.
 public fun limit_price(
     self: &ExecutionBound,
     reference_price: u64,
@@ -300,32 +308,56 @@ public fun limit_price(
     let limit = if (is_ask) {
         (reference * (denominator - slippage)).div_ceil(denominator).div_ceil(tick) * tick
     } else {
-        reference * (denominator + slippage) / denominator / tick * tick
+        (reference * (denominator + slippage) / denominator)
+            .min(constants::max_limit_price!() as u128) / tick * tick
     };
     assert!(
-        limit <= std::u64::max_value!() as u128,
+        limit <= constants::max_limit_price!() as u128,
         blast_boosts_core::errors::arithmetic_overflow!()
     );
     assert!(
-        is_within_relative_tolerance(self.slippage_bps, reference_price, limit as u64),
+        limit > 0,
         blast_boosts_core::errors::execution_outside_max_slippage!(),
     );
 
     limit as u64
 }
 
+/// Proves the adverse edge for a directed fill. Price improvement is unlimited.
+/// A zero executed price aborts with `invalid_price` in either direction.
+public fun assert_order_execution(
+    self: &ExecutionBound,
+    reference_price: u64,
+    executed_price: u64,
+    is_ask: bool,
+) {
+    assert!(executed_price > 0, blast_boosts_core::errors::invalid_price!());
+    let adverse_price = if (is_ask) {
+        executed_price.min(reference_price)
+    } else {
+        executed_price.max(reference_price)
+    };
+    self.assert_execution(reference_price, adverse_price);
+}
+
+// === Package Functions ===
+
 /// Rejects a price outside this bound of the reference; a zero reference
 /// price aborts first. Inclusive:
 /// `|executed_price - reference_price| * 10_000 <= slippage_bps * reference_price`.
-public fun assert_execution(self: &ExecutionBound, reference_price: u64, executed_price: u64) {
+/// Symmetric, so it also refuses improvement past the band. Adapters prove
+/// fills with the directed `assert_order_execution` instead.
+public(package) fun assert_execution(
+    self: &ExecutionBound,
+    reference_price: u64,
+    executed_price: u64
+) {
     assert!(reference_price > 0, blast_boosts_core::errors::invalid_price!());
     assert!(
         is_within_relative_tolerance(self.slippage_bps, reference_price, executed_price),
         blast_boosts_core::errors::execution_outside_max_slippage!(),
     );
 }
-
-// === Package Functions ===
 
 /// Configuration budget at the hard cap, assuming fully realized and allocated
 /// equity and no reserve credit. Charge full-notional emergency execution costs,
@@ -504,7 +536,8 @@ public(package) fun assert_price_fresh(
     };
 }
 
-/// Rejects a share-pricing price whose confidence interval is too wide.
+/// Rejects a share-pricing price whose reported confidence interval is too wide.
+/// A source that reports no interval passes zero, which every bound admits.
 ///
 /// `confidence` is the absolute interval reported with `price`, in the same
 /// units and scale as `price`. The gate is

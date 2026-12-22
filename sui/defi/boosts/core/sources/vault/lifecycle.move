@@ -8,7 +8,8 @@ module blast_boosts_core::lifecycle;
 
 // === Public Types ===
 
-/// A Vault is born active; authorized shutdown or a proven size lock moves it forward.
+/// A Vault is born active; authorized shutdown, a proven size lock or lasting venue
+/// drift moves it forward.
 public enum Lifecycle has drop, store {
     Active,
     /// Shutdown began at the recorded adapter clock time; the close-only
@@ -62,7 +63,8 @@ public(package) fun begin_shutdown(self: &mut Lifecycle, now_at_ms: u64) {
     *self = Lifecycle::Unwinding { began_at_ms: now_at_ms, protect_balances: false };
 }
 
-/// The core must first prove that every ordinary redemption is size-locked.
+/// The core must first prove that holders have no ordinary exit: every redemption
+/// is size-locked, or the adapter served notice on a change it cannot reconcile.
 public(package) fun begin_protected_shutdown(self: &mut Lifecycle, now_at_ms: u64) {
     assert!(self.is_active(), blast_boosts_core::errors::invalid_lifecycle_transition!());
 
@@ -84,10 +86,11 @@ public(package) fun is_unwinding(self: &Lifecycle): bool {
     }
 }
 
-/// The adapter clock reading shutdown began at; only an unwinding Vault has one.
-public(package) fun shutdown_began_at_ms(self: &Lifecycle): u64 {
+/// How long the Vault has been unwinding at the adapter clock reading
+/// `now_at_ms`; zero for a reading at or before the one shutdown began at.
+public(package) fun unwinding_duration_ms(self: &Lifecycle, now_at_ms: u64): u64 {
     match (self) {
-        Lifecycle::Unwinding { began_at_ms, .. } => *began_at_ms,
+        Lifecycle::Unwinding { began_at_ms, .. } => now_at_ms - now_at_ms.min(*began_at_ms),
         _ => abort blast_boosts_core::errors::operation_not_permitted_in_lifecycle!(),
     }
 }

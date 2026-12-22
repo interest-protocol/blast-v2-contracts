@@ -21,6 +21,10 @@ Every record must contain at least:
   carries or whose recorded digests both differ from the current source. The
   `codeDigest` ignores whole-line comments, so a wrong comment can be corrected
   while the deployed bytecode stays bound.
+  The immutable Boosts core and products packages follow the same rule through
+  `sui/defi/boosts/core/scripts/check_published_source.sh`;
+- for every owned authority object, its holder and the holder's signer structure:
+  key scheme, number of signers and threshold.
 
 Raw simulator or broadcast output stays generated and ignored. Public
 normalized records must not contain secrets.
@@ -78,6 +82,10 @@ replace:
   vesting package.
 - `2026-09-22-nvda-alpha-boosts*.json` and `assets/`: the Boosts alpha
   deployment, its rehearsal and its metadata updates.
+  [`2026-10-14-nvda-alpha-boosts-adapter-upgrade.json`](sui/mainnet/2026-10-14-nvda-alpha-boosts-adapter-upgrade.json)
+  records its adapter upgrade and who holds its authorities. This is a test
+  deployment built from a dirty checkout and controlled by one key. It is not the
+  lineage the current source publishes.
 
 ## Fresh launch stack
 
@@ -166,6 +174,75 @@ reductions wait the old notice.
   immutability request matures. The vault uses its own witness and live
   `PackageVersion` to destroy its cap through its PackageAdmin (see
   [Vault immutability](#vault-immutability)).
+
+## Boosts publication
+
+The current source is a fresh lineage. Nothing in the alpha deployment carries
+over. Work from a clean checkout of the reviewed commit.
+
+1. **Custody first.** Create the multisig that will hold the authorities and
+   disclose its address, signers and threshold. No single key may hold the ACL
+   `SuperAdminCap`, an `AdminCap` with the Boosts issuer, risk or shutdown role, or
+   upgrade authority, at any time after the first deposit.
+2. **Publish the core** with its `publish_immutable.sh`
+   ([procedure](../sui/defi/boosts/core/DEPLOYING.md)), then **the products** with
+   theirs, after a last check of the tag list. Both consume the `UpgradeCap` in the
+   publishing transaction. Burn the products `Publisher`.
+3. **Publish the adapter**, then wrap its publication proof and `UpgradeCap` in
+   the shared `PackageAdmin`. Its 48-hour notice delays every upgrade. Set
+   each production notice before the first deposit and grant `UpgradeAdmin` to the
+   multisig only.
+4. **Verify.** Compare the bytecode of `blast_admin`, the core, the products and
+   the adapter with the clean checkout, using `sui client verify-source`. Record
+   each `sourceDigest`, commit and transaction digest.
+5. **Calibrate before issuing.** Run
+   `node sui/defi/boosts/core/scripts/calibrate_mint_minimum.mjs` on the product's
+   live lot, band, policy and expected supply. Use the `min_order_lots` it selects:
+   65 for the recorded NVDA profile, never a hand-picked value. The activation tool
+   checks the profile. The core refuses a minimum below two lots, and a mint
+   that ends outside the leverage band fails, but neither finds the right
+   minimum for you.
+6. **Choose the remaining terms knowing their limits.** `max_confidence_bps` has
+   no effect on Aftermath, whose feeds publish no interval: base and collateral
+   prices carry no uncertainty bound from us. The order cap should cover at least a
+   normal redemption. Minimum-size holder orders work at any cap, larger ones do
+   not. `max_mark_divergence_bps` also bounds the gap between the oracle price NAV
+   uses and the mark Aftermath liquidates at, so size it for both. The admin share
+   cap cannot exceed 5,000: at least half of every fee funds the reserve.
+7. **Publish what each tag means before issuing it.** No code ties a product tag to
+   its market, side or leverage. Record the tag's full type, the Aftermath market
+   ID, side, target leverage and band in the deployment record, publish it, and only
+   then sign the issuance. After issuance, compare the live vault with the record.
+8. **Rehearse** a mint, a redemption out of profit in both directions, a rebalance,
+   an exit that leaves dust followed by the 48-hour closure, and an upgrade.
+
+### Boosts monitoring
+
+- `CheckpointDrifted`: the venue changed the position or its lot size and priced
+  operations stop until it is reconciled. Alert on it. After a lot change, a
+  forced reduction, or both, read the venue history and have RiskAdmin call
+  `operations::rebaseline` promptly. Keep the digest of the reviewed
+  checkpoints, the movement cap and the funding settled before the reduction
+  with the review. The call limits the funding value to what the recorded rate move
+  allows: a value that is too small, or zero, books the lower limit, and one that is
+  too large books the upper limit. If the rate turned back in between, the true
+  amount can lie outside those limits, so synchronize often and review soon.
+- `DriftNoticeStarted`: page RiskAdmin and ShutdownAdmin. Anyone can close the vault
+  for good 48 hours after it unless `operations::rebaseline` or a clean
+  synchronization emits `DriftNoticeCleared` first. If Aftermath reverts its own
+  change, run `operations::sync_health` at once: until a synchronization removes the
+  old notice, it would also cover the next change. Rebaseline needs an open market
+  and fresh prices, so for a stock market act before it closes for the weekend.
+- `ShutdownBegun` or `ProtectedShutdownBegun`: run `operations::unwind` at the
+  reference gas price until flat. After one hour any caller may pay priority gas, and
+  holders bear Aftermath's surcharge, so finish inside the hour. While Aftermath
+  keeps the market paused without settlement prices nobody can be paid: contact them.
+- `ClosureNoticeStarted`: anyone can close the vault for good 48 hours after it
+  unless the size lock ends first. A mint that restores the minimum emits
+  `ClosureNoticeCleared`.
+- `redemption_exceeds_releasable` failures: the vault is at a loss, its leverage is
+  too high for the venue's margin, or the order cap is too small to free the payout.
+  Rebalance, review the cap, or run `realize_profit`.
 
 ## Upgrading the live launch stack
 
@@ -314,7 +391,8 @@ python3 scripts/check_release_version.py publish <package>               # befor
 python3 scripts/check_release_version.py wrap <package> --package-id <id> --upgrade-cap <id> --publication <id>
 ```
 
-`<package>` is `launchpad`, `presale`, `vault`, `migrators` or `blast_sui`. The script builds the
+`<package>` is `launchpad`, `presale`, `vault`, `migrators`, `blast_sui` or `boosts`. The Boosts adapter
+builds for mainnet only once its core is published. The script builds the
 checked-out source, reads the constant at every version gate of the bytecode, and reads the live
 counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 
@@ -332,8 +410,7 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate.
 
-OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
-activates its own Protocol generation the same way, in a separate call that checks its own compiled value.
+OTC is not covered. It keeps its own generation, as described above.
 
 ## Moving an authority
 
@@ -390,19 +467,17 @@ Record the verified package IDs with the release evidence.
 1. Wrap the adapter's single publication proof and original native UpgradeCap
    through the shared admin package. Record the typed PackageAdmin and PackageVersion.
    Check the live Blast ACL grants and treasury destination before releasing deposits.
-2. For an upgrade, compile the successor with the active Protocol generation plus one.
-   Schedule its exact digest through the shared PackageAdmin. Once ready, the
-   scoped UpgradeAdmin authorizes the digest, upgrades, and calls
-   `commit_upgrade` with the receipt. The
-   native count advances while the active Protocol generation stays the same.
-3. From the newly installed package ID, in a **second transaction**, sign in
-   again and call `package_admin::activate_upgrade(protocol, witness)`. It checks
-   its own compiled version; no caller supplies a version number. Failure leaves
-   the old version usable. Publish a corrected successor through the same
-   repair path and retry; native and operational counts can diverge.
+2. For an upgrade, compile the live version plus one and run the
+   [release version check](#release-version-check) for `boosts`. Schedule the exact digest through the
+   shared PackageAdmin. Once ready, the scoped UpgradeAdmin authorizes the digest, upgrades, and calls
+   `commit_upgrade` with the receipt. The live version does not change.
+3. In a **second transaction**, sign in again and call the new package's
+   `package_admin::activate_upgrade(package_admin, witness, package_version)`. It passes its own compiled
+   version; no caller supplies one. Failure leaves the old version usable. Schedule a corrected
+   upgrade and retry; native and package versions can diverge.
 4. Record both transaction digests, original and installed package IDs, exact
    source/toolchain/digest, dependencies, native count, version,
-   custody/Protocol IDs, UpgradeCommitted and GenerationActivated events,
+   custody and version IDs, UpgradeCommitted and VersionAdvanced events,
    and before/after checks of old rejection, new operations and required exits.
    Direct callers and dependent packages to the reviewed activated release.
 

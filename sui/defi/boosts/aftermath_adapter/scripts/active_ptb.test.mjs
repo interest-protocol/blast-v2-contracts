@@ -7,8 +7,8 @@ const input = (operation) => ({
     operation, adapterPackage: address(1), sender: address(2), network: 'mainnet',
     productType: `${address(1)}::product::Product<${address(1)}::tags::Long2x>`,
     collateralType: `${address(3)}::usdc::USDC`,
-    objects: Object.fromEntries(['vault', 'protocol', 'account', 'registry', 'clearingHouse',
-        'baseOracle', 'collateralOracle', 'clock', 'inputCoin', ...(['mint', 'mint_buy'].includes(operation) ? ['packageVersion'] : [])]
+    objects: Object.fromEntries(['vault', 'packageVersion', 'account', 'registry', 'clearingHouse',
+        'baseOracle', 'collateralOracle', 'clock', 'inputCoin']
         .map((role, i) => [role, address(10 + i)])),
     minimumOutput: '1', deadlineMs: '100000',
 });
@@ -20,10 +20,10 @@ const terminal = (operation) => {
     value.reason = 'observed_venue_change';
     value.objects.acl = address(41);
     value.objects.adminCap = address(42);
-    const keys = operation === 'begin_shutdown' ? ['vault', 'protocol', 'acl', 'adminCap', 'clock']
-        : operation === 'redeem_shutdown' ? ['vault', 'protocol', 'inputCoin', 'clock']
-        : operation === 'finalize_shutdown' ? ['vault', 'protocol', 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle', 'clock']
-        : ['vault', 'protocol', 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle', 'clock'];
+    const keys = operation === 'begin_shutdown' ? ['vault', 'packageVersion', 'acl', 'adminCap', 'clock']
+        : operation === 'redeem_shutdown' ? ['vault', 'packageVersion', 'inputCoin', 'clock']
+        : operation === 'finalize_shutdown' ? ['vault', 'packageVersion', 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle', 'clock']
+        : ['vault', 'packageVersion', 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle', 'clock'];
     value.objects = Object.fromEntries(keys.map((key) => [key, value.objects[key]]));
     return value;
 };
@@ -37,13 +37,13 @@ test('shutdown requires the shutdown-admin witness and a declared reason, withou
     assert.deepEqual(plan.commands[0].typeArguments, [`${address(40)}::blast_boosts_core::ShutdownAdmin`]);
     assert.deepEqual(plan.commands[0].arguments, [`@${value.objects.acl}`, `@${value.objects.adminCap}`]);
     assert.deepEqual(plan.commands[2].typeArguments, [value.productType, value.collateralType]);
-    assert.deepEqual(plan.commands[2].arguments, [`@${value.objects.vault}`, `@${value.objects.protocol}`, 'witness', 'reason', `@${value.objects.clock}`]);
+    assert.deepEqual(plan.commands[2].arguments, [`@${value.objects.vault}`, `@${value.objects.packageVersion}`, 'witness', 'reason', `@${value.objects.clock}`]);
     assert.throws(() => buildTerminalPlan({...value, adminPackage: undefined}), /address/);
     assert.throws(() => buildTerminalPlan({...value, reason: 'liquidation'}), /declared reason/);
 });
 
 test('permissionless terminal plans exclude caller direction, size, dust write-off and claim fees', () => {
-    for (const operation of ['begin_protected_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown']) {
+    for (const operation of ['begin_protected_shutdown', 'begin_drift_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown']) {
         const value = terminal(operation);
         const plan = buildTerminalPlan(value);
         assert.equal(plan.commands.length, 1);
@@ -66,27 +66,29 @@ test('permissionless terminal plans exclude caller direction, size, dust write-o
 });
 
 test('protected entry supplies the bound graph without administrator authority or a caller trade size', () => {
-    const value = terminal('begin_protected_shutdown');
-    delete value.corePackage;
-    delete value.adminPackage;
-    delete value.reason;
-    delete value.minimumOutput;
-    delete value.deadlineMs;
-    const plan = buildTerminalPlan(value);
-    assert.equal(plan.commands.length, 1);
-    const command = plan.commands[0];
-    assert.equal(command.target, `${address(1)}::operations::begin_protected_shutdown`);
-    assert.deepEqual(command.typeArguments, [value.productType, value.collateralType]);
-    assert.deepEqual(command.arguments, ['vault', 'protocol', 'account', 'registry', 'clearingHouse',
-        'baseOracle', 'collateralOracle', 'clock'].map((key) => `@${value.objects[key]}`));
-    assert.equal(command.assign, null);
-    assert.deepEqual(plan.transfers, []);
-    assert.throws(() => buildTerminalPlan({...value, baseToClose: '1'}), /unexpected field/);
-    assert.throws(() => buildTerminalPlan({...value, objects: {...value.objects, adminCap: address(42)}}), /unexpected object/);
-    const args = renderUnsignedPtbArgs(value);
-    assert(args.includes(command.target));
-    assert(!args.includes('--assign'));
-    assert(!args.includes('--transfer-objects'));
+    for (const operation of ['begin_protected_shutdown', 'begin_drift_shutdown']) {
+        const value = terminal(operation);
+        delete value.corePackage;
+        delete value.adminPackage;
+        delete value.reason;
+        delete value.minimumOutput;
+        delete value.deadlineMs;
+        const plan = buildTerminalPlan(value);
+        assert.equal(plan.commands.length, 1);
+        const command = plan.commands[0];
+        assert.equal(command.target, `${address(1)}::operations::${operation}`);
+        assert.deepEqual(command.typeArguments, [value.productType, value.collateralType]);
+        assert.deepEqual(command.arguments, ['vault', 'packageVersion', 'account', 'registry', 'clearingHouse',
+            'baseOracle', 'collateralOracle', 'clock'].map((key) => `@${value.objects[key]}`));
+        assert.equal(command.assign, null);
+        assert.deepEqual(plan.transfers, []);
+        assert.throws(() => buildTerminalPlan({...value, baseToClose: '1'}), /unexpected field/);
+        assert.throws(() => buildTerminalPlan({...value, objects: {...value.objects, adminCap: address(42)}}), /unexpected object/);
+        const args = renderUnsignedPtbArgs(value);
+        assert(args.includes(command.target));
+        assert(!args.includes('--assign'));
+        assert(!args.includes('--transfer-objects'));
+    }
 });
 
 test('full liquidation, partial liquidation and ADL observations require human witness review, never automatic shutdown', () => {
@@ -103,7 +105,7 @@ test('mint and redemption bind public argument order and transfer only the retur
         const plan = buildActivePlan(value);
         assert.equal(plan.commands[0].target, `${address(1)}::operations::${operation}`);
         assert.deepEqual(plan.commands[0].arguments, [
-            ...['vault', 'protocol', ...(operation === 'mint' ? ['packageVersion'] : []), 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle']
+            ...['vault', 'packageVersion', 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle']
                 .map((key) => `@${value.objects[key]}`),
             `@${value.objects.inputCoin}`, '1', '100000', `@${value.objects.clock}`,
         ]);
@@ -121,10 +123,11 @@ test('naming a partner switches mint and redemption to the partner entry points,
     for (const operation of ['mint', 'redeem']) {
         const value = input(operation);
         value.objects.partner = address(40);
+        value.objects.protocol = address(41);
         const plan = buildActivePlan(value);
         assert.equal(plan.commands[0].target, `${address(1)}::operations::${operation}_with_partner`);
         assert.deepEqual(plan.commands[0].arguments, [
-            ...['vault', 'protocol', ...(operation === 'mint' ? ['packageVersion'] : []), 'partner', 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle']
+            ...['vault', 'protocol', 'packageVersion', 'partner', 'account', 'registry', 'clearingHouse', 'baseOracle', 'collateralOracle']
                 .map((key) => `@${value.objects[key]}`),
             `@${value.objects.inputCoin}`, '1', '100000', `@${value.objects.clock}`,
         ]);

@@ -428,7 +428,7 @@ fun terminal_claim_quote_conserves_zero_dust_and_maximum_cash_for_both_sides() {
     vector[policy::long(), policy::short()].do!(|side| {
         let mut state = initialized_state(side);
         state.begin_shutdown(REFERENCE_AT_MS);
-        let (eligible, reserve_cash, seed_cash) = state.finalize_shutdown(7, 2, 13);
+        let (eligible, reserve_cash, seed_cash) = state.finalize_shutdown(7, 2, SEED_RESERVE + 13);
         assert_eq!(vector[eligible, reserve_cash, seed_cash], vector[5, 0, 0]);
         assert_eq!(state.shutdown_claim_quote(13, 7, 2, 2, 5), 5);
         assert_eq!(state.shutdown_claim_quote(8, 5, 2, 3, 8), 8);
@@ -785,7 +785,7 @@ fun active_mint_and_redemption_are_generic_for_long_and_short_2x_4x_6x() {
             let plan = state.prepare_mint(
                 rebalance_observation(1_100_000, notional, side),
                 1_000_000,
-                1_000_000,
+                1_100_000,
                 1_000_000,
                 10,
                 REFERENCE_AT_MS
@@ -802,8 +802,8 @@ fun active_mint_and_redemption_are_generic_for_long_and_short_2x_4x_6x() {
             );
             let plan = state.prepare_redemption(
                 rebalance_observation(2_100_000, notional * 2, side),
-                500_000,
-                2_000_000,
+                525_000,
+                2_100_000,
                 500_000,
                 REFERENCE_AT_MS
             );
@@ -1183,7 +1183,7 @@ fun mint_credits_at_most_the_deposit_net_of_fee_when_the_fill_is_favorable() {
         standard_observation(policy::long()).into_position_observation(),
         1_000_000,
         1_000_000,
-        999_000,
+        908_181,
         10,
         REFERENCE_AT_MS,
     );
@@ -1198,10 +1198,10 @@ fun mint_credits_at_most_the_deposit_net_of_fee_when_the_fill_is_favorable() {
     );
     assert_eq!(
         vector[shares, contribution, fee, admin, buffer],
-        vector[999_000, 999_000, 1_000, 0, 1_000]
+        vector[908_181, 999_000, 1_000, 0, 1_000]
     );
     assert_eq!(state.maintenance_reserve(), 101_000);
-    // Remaining NAV per share rose: 2_001_000 / 1_999_000 > 1_000_000 / 1_000_000.
+    // Remaining NAV per share rose: 2_001_000 / 1_908_181 > 1_000_000 / 1_000_000.
     let nav_after = 2_102_000 - state.maintenance_reserve();
     assert!(
         (nav_after as u128) * (HEALTH_SHARE_SUPPLY as u128) > (SEED_NAV as u128) * ((HEALTH_SHARE_SUPPLY + shares) as u128)
@@ -1246,7 +1246,7 @@ fun mint_prices_actual_contribution_after_the_attributable_cost() {
         standard_observation(policy::long()).into_position_observation(),
         1_000_000,
         1_000_000,
-        997_000,
+        906_363,
         10,
         REFERENCE_AT_MS,
     );
@@ -1259,7 +1259,7 @@ fun mint_prices_actual_contribution_after_the_attributable_cost() {
             .into_position_observation(),
         REFERENCE_AT_MS,
     );
-    assert_eq!(shares, 997_000);
+    assert_eq!(shares, 906_363);
     assert_eq!(contribution, 997_000);
     assert_eq!(state.maintenance_reserve(), 101_000);
     assert!((1_997_000u128) * 1_000_000 >= 1_000_000u128 * (1_000_000 + shares as u128));
@@ -1770,7 +1770,7 @@ fun initialization_guard_order_checks_leverage_before_minimum_exposure() {
 fun an_order_at_the_live_maximum_is_allowed() {
     let state = initialized_state(policy::long());
 
-    state.assert_order_notional_allowed(MAX_ORDER_NOTIONAL, LOT_SIZE, LOT_SIZE, false);
+    state.assert_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL), false);
 
     state.destroy_for_testing();
 }
@@ -1782,7 +1782,7 @@ fun an_order_at_the_live_maximum_is_allowed() {
 fun an_order_one_unit_above_the_live_maximum_is_rejected() {
     let state = initialized_state(policy::long());
 
-    state.assert_order_notional_allowed(MAX_ORDER_NOTIONAL + 1, LOT_SIZE, LOT_SIZE, false);
+    state.assert_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL + 1), false);
 
     state.destroy_for_testing();
 }
@@ -1960,8 +1960,8 @@ fun a_mint_prices_shares_after_releasing_reserve_above_the_ceiling() {
             .into_position_observation(),
         REFERENCE_AT_MS,
     );
-    // 1_000_000 * 999_000 / 1_050_000, not the 999_000 a pre-release price would mint.
-    assert_eq!(vector[shares, contribution], vector[951_428, 999_000]);
+    // 1_000_000 * 999_000 / 1_150_000 including the reserve.
+    assert_eq!(vector[shares, contribution], vector[868_695, 999_000]);
     // The fee rebuilds the reserve from the ceiling, not from the stale 150_000.
     assert_eq!(state.maintenance_reserve(), 101_000);
     state.destroy_for_testing();
@@ -2083,8 +2083,28 @@ fun flat_seed_preflight_floors_the_order_cap_to_whole_lots() {
 fun a_seed_order_at_the_maximum_is_allowed() {
     let issuance = issued(policy::long());
 
-    issuance.assert_seed_order_notional_allowed(MAX_ORDER_NOTIONAL);
+    issuance.assert_seed_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL));
 
+    destroy(issuance);
+}
+
+/// A short opens with asks: a fill at twice the oracle is charged at the price
+/// the cap reserved, exactly as a later close is.
+#[test]
+fun a_short_seed_sold_above_the_bound_stays_under_the_cap() {
+    let issuance = issued(policy::short());
+    let sized = 247_000;
+    issuance.assert_seed_order_notional_allowed(
+        observation::new_order_fill(
+            494,
+            sized,
+            true,
+            LOT_SIZE,
+            1_000_000_000,
+            1_000_000_000,
+            issuance.seed_execution_bound(),
+        )
+    );
     destroy(issuance);
 }
 
@@ -2092,7 +2112,7 @@ fun a_seed_order_at_the_maximum_is_allowed() {
 #[expected_failure(abort_code = errors::EOrderNotionalExceedsMaximum, location = blast_boosts_core::state)]
 fun a_seed_order_one_unit_above_the_maximum_is_rejected() {
     let issuance = issued(policy::long());
-    issuance.assert_seed_order_notional_allowed(MAX_ORDER_NOTIONAL + 1);
+    issuance.assert_seed_order_notional_allowed(one_lot_bid(MAX_ORDER_NOTIONAL + 1));
     abort
 }
 
@@ -2268,7 +2288,7 @@ fun completed_mints_preserve_both_exact_band_edges_for_both_sides() {
                     .into_position_observation(),
                 REFERENCE_AT_MS,
             );
-            assert_eq!(vector[shares, contribution, fee], vector[100, 100, 1]);
+            assert_eq!(vector[shares, contribution, fee], vector[90, 100, 1]);
             // Using the old reserve instead would wrongly refuse the lower edge.
             assert_eq!(state.maintenance_reserve(), SEED_RESERVE + 1);
             state.destroy_for_testing();
@@ -2379,7 +2399,7 @@ fun a_mint_landing_exactly_on_the_nav_cap_is_accepted() {
         REFERENCE_AT_MS
     );
 
-    assert_eq!(shares, 997_000);
+    assert_eq!(shares, 906_363);
     assert_eq!(state.maintenance_reserve(), 101_000);
     state.destroy_for_testing();
 }
@@ -2454,10 +2474,10 @@ fun a_mint_fee_above_the_ceiling_is_released_to_holders() {
 
     // 1 bps of the 3_816_693 post-mint notional, not 200 + 1_000.
     assert_eq!(state.maintenance_reserve(), 381);
-    // 1_000_000 * 999_000 / 1_099_800: the newcomer pays the pre-release NAV per share.
+    // 1_000_000 * 999_000 / 1_100_000 including the reserve.
     assert_eq!(
         vector[shares, contribution, fee, admin, reserve_fee],
-        vector[908_346, 999_000, 1_000, 0, 1_000]
+        vector[908_181, 999_000, 1_000, 0, 1_000]
     );
     let nav_after = 2_100_000 - state.maintenance_reserve();
     assert!(
@@ -3182,6 +3202,19 @@ fun invalid_cap_is_rejected_before_stale_prices() {
 
 // === Test Helpers ===
 
+/// A one-lot bid at a one-to-one pair, charged exactly the quote it moved.
+fun one_lot_bid(notional: u64): OrderFill {
+    observation::new_order_fill(
+        notional,
+        LOT_SIZE,
+        false,
+        LOT_SIZE,
+        1_000_000_000,
+        1_000_000_000,
+        standard_vault_policy().rebalance_policy().execution_bound(false),
+    )
+}
+
 fun mint_at_band_edge(side: PositionSide, notional: u64, deposit: u64, equity_increase: u64) {
     let mut state = initialized_state(side);
     let before = standard_observation(side).with_notional(notional);
@@ -3553,7 +3586,7 @@ use blast_admin::blast_acl::{Self, AdminWitness};
 
 use blast_boosts_core::{
     errors,
-    observation::{Self, FundingSettlement, PositionObservation, PriceObservation},
+    observation::{Self, FundingSettlement, OrderFill, PositionObservation, PriceObservation},
     policy::{Self, PositionSide, VaultPolicy},
     blast_boosts_core::VaultIssuer,
     state::{Self, Issuance, MintPlan, RedemptionPlan, State},

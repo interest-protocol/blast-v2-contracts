@@ -138,6 +138,12 @@ records below it decide what 0137 does not restate.
 | [0144](0144-robinhood-evm.md) | Robinhood Chain token authority and position custody | accepted |
 | [0149](0149-upgrades-activate-from-new-bytecode.md) | Upgrades activate from the new bytecode | proposed |
 
+### Proposed Boosts changes
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0148](0148-boosts-closure-and-venue-recovery.md) | Boosts closure, recovery and release identity | proposed |
+
 ## Open premises
 
 These ADRs depend on facts that require a live external-integration check. Each is named in the ADR

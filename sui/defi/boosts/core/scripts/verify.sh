@@ -21,10 +21,14 @@ case "${1:-all}" in
     ;;
   boundaries)
     bash "$package_dir/scripts/check_source_boundaries.sh"
+    bash "$package_dir/scripts/test_check_published_source.sh"
+    bash "$package_dir/scripts/check_published_source.sh"
     ;;
   all)
     bash "$package_dir/scripts/verify.sh" simulation
     bash "$package_dir/scripts/check_source_boundaries.sh"
+    bash "$package_dir/scripts/test_check_published_source.sh"
+    bash "$package_dir/scripts/check_published_source.sh"
     sui move build --path "$package_dir" --build-env mainnet
     sui move lint --path "$package_dir" --build-env mainnet --warnings-are-errors
     sui move test --path "$package_dir" --build-env mainnet --lint --warnings-are-errors

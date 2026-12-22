@@ -2,9 +2,9 @@ name: Move style
 
 on:
   push:
-    paths: ['sui/**', 'scripts/**', 'AGENTS.md', '.github/workflows/move-style.yml']
+    paths: ['sui/**', 'scripts/**', 'deployments/**', 'AGENTS.md', '.github/workflows/move-style.yml']
   pull_request:
-    paths: ['sui/**', 'scripts/**', 'AGENTS.md', '.github/workflows/move-style.yml']
+    paths: ['sui/**', 'scripts/**', 'deployments/**', 'AGENTS.md', '.github/workflows/move-style.yml']
 
 jobs:
   check:
@@ -21,3 +21,7 @@ jobs:
         run: python3 sui/defi/boosts/aftermath_adapter/scripts/test_oracle_routing.py
       - name: Check A5 required fill proof routing
         run: python3 sui/defi/boosts/aftermath_adapter/scripts/test_a5_routing.py
+      - name: Check immutable publications against their recorded source digests
+        run: |
+          bash sui/defi/boosts/core/scripts/verify.sh boundaries
+          bash sui/defi/boosts/products/scripts/verify.sh boundaries

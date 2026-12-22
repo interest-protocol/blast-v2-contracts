@@ -205,8 +205,15 @@ class WrapTests(unittest.TestCase):
 class RepositoryTests(unittest.TestCase):
     def test_every_published_package_has_recorded_shared_objects(self):
         for path in PACKAGES.values():
-            if (ROOT / path / "Published.toml").exists():
-                self.assertEqual(len(set(recorded_ids(origin(path)))), 2)
+            try:
+                original_id = origin(path)
+            except ValueError:
+                continue
+            self.assertEqual(len(set(recorded_ids(original_id))), 2)
+
+    def test_the_replaced_boosts_lineage_is_not_an_upgrade_target(self):
+        with self.assertRaisesRegex(ValueError, "no mainnet publication"):
+            origin(PACKAGES["boosts"])
 
     def test_an_unpublished_package_cannot_be_upgraded(self):
         with patch.object(release, "ROOT", ROOT / "missing"):

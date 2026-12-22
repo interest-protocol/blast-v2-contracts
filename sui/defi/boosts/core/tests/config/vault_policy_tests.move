@@ -37,15 +37,15 @@ fun policy_construction_rejects_redeem_cap_at_full_principal() {
 
 #[test]
 #[expected_failure(abort_code = errors::EFeeCapExceeded, location = blast_boosts_core::policy)]
-fun policy_construction_rejects_allocation_cap_above_full_fee() {
-    new_policy_with_fee_caps(10, 20, 10, 20, 10_001);
+fun policy_construction_rejects_an_admin_share_cap_above_half_the_fee() {
+    new_policy_with_fee_caps(10, 20, 10, 20, 5_001);
 }
 
 #[test]
 fun fee_limits_accept_zero_exact_and_largest_legal_caps() {
     new_policy_with_fee_caps(0, 0, 0, 0, 0).assert_fee_limits(0, 0, 0);
     new_policy_with_fee_caps(10, 20, 10, 20, 2_000).assert_fee_limits(10, 20, 2_000);
-    new_policy_with_fee_caps(9_999, 9_999, 9_999, 9_999, 10_000).assert_fee_limits(9_999, 9_999, 10_000);
+    new_policy_with_fee_caps(9_999, 9_999, 9_999, 9_999, 5_000).assert_fee_limits(9_999, 9_999, 5_000);
 }
 
 #[test]
@@ -99,7 +99,7 @@ fun the_largest_locally_valid_short_policy_is_preserved() {
         9_999,
         9_999,
         9_999,
-        10_000,
+        5_000,
         1_000_000,
         10_000,
     );
@@ -331,7 +331,7 @@ fun new_policy_with_reserve_ceiling(max_reserve_bps: u64): VaultPolicy {
 }
 
 fun standard_price_policy(): PricePolicy {
-    policy::new_price_policy(1, 0, 0, 0)
+    policy::new_price_policy(1, 0, 0, 1)
 }
 
 // === Imports ===

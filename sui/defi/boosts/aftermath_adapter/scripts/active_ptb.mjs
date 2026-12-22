@@ -2,7 +2,7 @@
 // Plans and CLI arguments are not serialized TransactionData or live execution evidence.
 import { AFTERMATH_PACKAGE } from './aftermath.mjs';
 
-const BOUND_OBJECTS = ['vault', 'protocol', 'account', 'registry', 'clearingHouse',
+const BOUND_OBJECTS = ['vault', 'packageVersion', 'account', 'registry', 'clearingHouse',
     'baseOracle', 'collateralOracle'];
 const INPUT_FIELDS = new Set(['operation', 'adapterPackage', 'sender', 'network',
     'productType', 'collateralType', 'objects', 'minimumOutput', 'deadlineMs', 'launch']);
@@ -42,10 +42,9 @@ export function buildActivePlan(input) {
     const objects = input.objects;
     if (!objects || typeof objects !== 'object' || Array.isArray(objects)) throw Error('bound objects required');
     // A mint or redeem may name a Blast partner, which switches it to the `_with_partner` entry
-    // point. A mint also requires the adapter pause state.
+    // point. That entry also takes the Protocol, which lists the accepted partners.
     const maintenance = operation === 'rebalance' || operation === 'realize_profit';
-    const mints = operation === 'mint' || operation === 'mint_buy';
-    const allowed = [...BOUND_OBJECTS, ...(mints ? ['packageVersion'] : []), 'clock', 'inputCoin', ...(maintenance ? [] : ['partner'])];
+    const allowed = [...BOUND_OBJECTS, 'clock', 'inputCoin', ...(maintenance ? [] : ['partner', 'protocol'])];
     for (const key of Object.keys(objects)) {
         if (!allowed.includes(key)) throw Error(`unexpected object field ${key}`);
     }
@@ -57,8 +56,10 @@ export function buildActivePlan(input) {
         ], transfers: []};
     }
     const partnered = objects.partner !== undefined;
-    const traded = [...bound.slice(0, 2), ...(mints ? [`@${address(objects.packageVersion)}`] : []),
-        ...(partnered ? [`@${address(objects.partner)}`] : []), ...bound.slice(2)];
+    if (!partnered && objects.protocol !== undefined) throw Error('protocol is only an input of a partner trade');
+    const traded = partnered
+        ? [bound[0], `@${address(objects.protocol)}`, bound[1], `@${address(objects.partner)}`, ...bound.slice(2)]
+        : bound;
     const entry = (name) => `${adapter}::operations::${name}${partnered ? '_with_partner' : ''}`;
     const coin = `@${address(objects.inputCoin)}`;
     const limits = [u64(input.minimumOutput), u64(input.deadlineMs), clock];
@@ -95,7 +96,7 @@ export function buildActivePlan(input) {
 }
 
 export function renderUnsignedPtbArgs(input) {
-    const plan = ['begin_shutdown', 'begin_protected_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(input.operation)
+    const plan = ['begin_shutdown', 'begin_protected_shutdown', 'begin_drift_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(input.operation)
         ? buildTerminalPlan(input) : buildActivePlan(input);
     const args = ['client', '--client.env', input.network, 'ptb'];
     for (const command of plan.commands) {
@@ -113,12 +114,12 @@ export function buildTerminalPlan(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('input object required');
     for (const key of Object.keys(input)) if (!allowed.has(key)) throw Error(`unexpected field ${key}`);
     const operation = input.operation;
-    if (!['begin_shutdown', 'begin_protected_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(operation)) throw Error('unsupported terminal operation');
+    if (!['begin_shutdown', 'begin_protected_shutdown', 'begin_drift_shutdown', 'unwind', 'finalize_shutdown', 'redeem_shutdown'].includes(operation)) throw Error('unsupported terminal operation');
     const adapter = address(input.adapterPackage), product = type(input.productType);
     address(input.sender);
     if (input.network !== 'mainnet') throw Error('network must be mainnet');
-    const roles = operation === 'begin_shutdown' ? ['vault', 'protocol', 'acl', 'adminCap', 'clock']
-        : operation === 'redeem_shutdown' ? ['vault', 'protocol', 'inputCoin', 'clock']
+    const roles = operation === 'begin_shutdown' ? ['vault', 'packageVersion', 'acl', 'adminCap', 'clock']
+        : operation === 'redeem_shutdown' ? ['vault', 'packageVersion', 'inputCoin', 'clock']
         : operation === 'finalize_shutdown' ? [...BOUND_OBJECTS.slice(0, 7), 'clock']
         : [...BOUND_OBJECTS, 'clock'];
     const objects = input.objects;

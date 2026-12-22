@@ -6,6 +6,11 @@ module blast_boosts_aftermath::constants;
 
 // === Package Constants ===
 
+/// The package version this bytecode serves. Every upgrade raises it by exactly one.
+macro public(package) fun version(): u64 {
+    1
+}
+
 /// Fixed decimals for every Boost currency issued by this adapter.
 macro public(package) fun share_decimals(): u8 {
     9
@@ -53,7 +58,7 @@ macro public(package) fun max_initialization_orders(): u64 {
 
 /// Hard ceiling on venue market calls in one active atomic operation.
 macro public(package) fun max_active_orders(): u64 {
-    16
+    blast_boosts_core::state::max_active_orders()
 }
 
 /// Aftermath's immediate-or-cancel order type for `clearing_house::place_limit_order`.

@@ -36,6 +36,30 @@ macro public(package) fun max_asset_decimals(): u8 {
     18
 }
 
+/// Highest price a venue accepts on a limit order. Venue order keys reserve the
+/// top bit of a `u64`, so an order priced at 2^63 or above is never placeable.
+macro public(package) fun max_limit_price(): u64 {
+    9_223_372_036_854_775_807
+}
+
+/// Maximum orders per atomic mint or redemption.
+macro public(package) fun max_active_orders(): u64 {
+    16
+}
+
+/// Close-and-reopen rounds one redemption may run to turn unrealized profit into
+/// cash the venue releases. Two orders each, so at most another active budget.
+macro public(package) fun max_redemption_realizations(): u64 {
+    8
+}
+
+/// Minimum-size operations whose base must always fit the active order budget,
+/// whatever the live cap. Two, because any holding of at least one minimum can
+/// then leave in full: exiting only the minimum would strand the remainder.
+macro public(package) fun guaranteed_minimum_operations(): u64 {
+    2
+}
+
 /// One rebalance's bounded execution and capacity projection share this budget.
 macro public(package) fun max_rebalance_orders(): u64 {
     16
@@ -49,4 +73,19 @@ macro public(package) fun max_rebalance_orders(): u64 {
 /// admitted execution widens with time instead of opening at the wide bound.
 macro public(package) fun unwind_bound_widening_duration_ms(): u64 {
     86_400_000
+}
+
+/// How long after shutdown begins a close still open counts as overdue: one hour.
+///
+/// The venue adds a flat fee to fills that buy faster inclusion, and holders
+/// pay it. Most closes finish inside the hour without it; a close that
+/// congestion holds up longer may then buy its way in.
+macro public(package) fun unwind_overdue_delay_ms(): u64 {
+    3_600_000
+}
+
+/// The most any policy may let the admin keep of each fee: half, in basis
+/// points. The rest always funds the maintenance reserve.
+macro public(package) fun max_admin_share_cap_bps(): u64 {
+    5_000
 }

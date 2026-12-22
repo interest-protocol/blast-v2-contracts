@@ -38,6 +38,7 @@ fun a_full_batch_keeps_its_progress_when_the_live_vault_outgrows_the_nav_cap() {
         let mut base = 290_000_000;
         let mut plan = state.prepare_rebalance(position(side, equity, base), 10, NOW);
         16u64.do!(|_| {
+            assert!(!state.can_complete_rebalance(&plan));
             let order = state.next_rebalance_order(&plan);
             let filled = order.order_base();
             assert_eq!(filled, 990);
@@ -53,6 +54,7 @@ fun a_full_batch_keeps_its_progress_when_the_live_vault_outgrows_the_nav_cap() {
         });
         assert_eq!(base, 289_984_160);
         assert_eq!(equity, 99_999_824);
+        assert!(state.can_complete_rebalance(&plan));
         state.complete_rebalance(plan);
         state.destroy_for_testing();
     });
@@ -371,7 +373,7 @@ fun complete_ordinary_batches_cover_shrinking_tail_orders_with_cheaper_fills() {
             0,
             100,
             100,
-            10_000,
+            5_000,
             2,
             1_000,
         );
@@ -623,7 +625,7 @@ fun new_state(side: PositionSide): State<Product> {
 fun vault_policy(side: PositionSide, improvement: u64): VaultPolicy {
     policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 500, improvement),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, 2, 1_000,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, 2, 1_000,
     )
 }
 

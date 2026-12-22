@@ -364,10 +364,9 @@ Upgradeability is a product/security decision, not a default convenience.
 - `blast_vault` publishes upgradeable and is made immutable after its audit and
   a quiet period (ADR 0137, #195).
 
-- Boosts Aftermath separates native receipt commit from successor activation
-  ([ADR 0123](decisions/0123-successor-activated-boosts-upgrades.md)). The successor
-  proves its own compiled version is exactly next before changing the shared
-  `Protocol`; failed activation leaves existing operations usable. Authorization
+- Boosts Aftermath uses the same shared `PackageVersion` and activation as every
+  other package ([ADR 0149](decisions/0149-upgrades-activate-from-new-bytecode.md));
+  failed activation leaves existing operations usable. Authorization
   and receipt commit remain version-independent for repair. Compatible policy
   cannot be narrowed; `make_immutable` still requires the current version.
   These historical authorization paths remain callable with the live ACL's

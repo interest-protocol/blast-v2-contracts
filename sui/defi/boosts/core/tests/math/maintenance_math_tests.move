@@ -342,7 +342,7 @@ fun mint_reserve_accounting_does_not_subtract_the_fee_twice() {
     assert_eq!(nav_after, 10_885_000);
     assert_eq!(fee, 10_000);
     assert_eq!(contribution, deposit - fee - 5_000);
-    assert_eq!(shares_out, contribution);
+    assert_eq!(shares_out, 975_150);
 }
 
 /// Pins the only positive contribution possible from a 10,000-unit deposit at 9,999 bps.
@@ -383,7 +383,7 @@ fun canonical_mints_match_independent_accounting_across_the_small_domain() {
                                 let contribution = deposit - cost;
                                 let expected_shares = (
                                     (shares_before as u128) * (contribution as u128)
-                                        / (nav_before as u128),
+                                        / ((nav_before + reserve_before) as u128),
                                 ) as u64;
 
                                 if (expected_shares > 0) {
@@ -422,7 +422,7 @@ fun canonical_mint_supports_the_highest_fee_near_the_u64_boundary() {
         max - 10_000,
         max,
         max - 20_000,
-        10_000,
+        max - 10_000,
         9_999,
         0,
     );
@@ -433,7 +433,7 @@ fun canonical_mint_supports_the_highest_fee_near_the_u64_boundary() {
     assert_eq!(fee, 9_999);
     assert_eq!(contribution, 1);
     assert_eq!(shares_out, 1);
-    assert_eq!(shares_after, 10_001);
+    assert_eq!(shares_after, max - 9_999);
     assert_eq!(nav_after + reserve_after, max);
 }
 
@@ -654,8 +654,8 @@ fun splitting_a_canonical_mint_does_not_create_extra_shares() {
         0,
     );
 
-    assert_eq!(combined_shares, 65);
-    assert_eq!(first_shares + second_shares, 64);
+    assert_eq!(combined_shares, 59);
+    assert_eq!(first_shares + second_shares, 58);
     assert!(first_shares + second_shares <= combined_shares);
 }
 
@@ -889,7 +889,7 @@ fun a_multi_operation_sequence_preserves_venue_equity_as_nav_plus_reserve() {
     assert_eq!(quoted_nav_0, nav_0);
     assert_eq!(quoted_nav_1, nav_1);
     assert_eq!(contribution, deposit - 1_000 - 500);
-    assert_eq!(minted, contribution);
+    assert_eq!(minted, contribution * nav_0 / venue_equity_0);
     assert_eq!(venue_equity_1, nav_1 + reserve_1);
 
     let funding_cost = 7_000;
@@ -946,7 +946,7 @@ fun a_sequence_after_reserve_exhaustion_charges_only_uncovered_funding_to_nav() 
     assert_eq!(fee, 1_000);
     assert_eq!(reserve_1, 11_000);
     assert_eq!(contribution, 99_000);
-    assert_eq!(minted, 99_000);
+    assert_eq!(minted, 98_010);
 
     let funding_cost = reserve_1 + 50_000;
     let (reserve_2, absorbed, uncovered) =
@@ -1038,10 +1038,33 @@ fun canonical_mint_credits_at_most_the_deposit_net_of_the_fee() {
     assert_eq!(nav_after, 10_895_000);
     assert_eq!(fee, 10_000);
     assert_eq!(contribution, 990_000);
-    assert_eq!(shares_out, 990_000);
-    assert_eq!(shares_after, 10_890_000);
+    assert_eq!(shares_out, 980_100);
+    assert_eq!(shares_after, 10_880_100);
     // The 5,000-unit excess raises NAV per share for every holder.
     assert!((nav_after as u128) * 9_900_000 > (nav_before as u128) * (shares_after as u128));
+}
+
+#[test]
+fun a_newcomer_pays_for_the_reserve_share_at_shutdown() {
+    let (_, contribution, shares) =
+        accounting_math::allocated_mint_quote(1_100, 1_200, 100, 100, 100, 1_000, 90);
+    assert_eq!(contribution, 100);
+    assert_eq!(shares, 90);
+    assert!(1_200 * shares / (1_000 + shares) <= contribution);
+}
+
+#[test]
+fun a_released_reserve_cannot_disguise_a_costly_fill() {
+    let (_, contribution, shares) =
+        accounting_math::allocated_mint_quote(1_100, 1_155, 100, 0, 100, 1_000, 50);
+    assert_eq!(contribution, 55);
+    assert_eq!(shares, 50);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENonpositiveContribution, location = blast_boosts_core::accounting_math)]
+fun a_released_reserve_alone_cannot_buy_shares() {
+    accounting_math::allocated_mint_quote(1_100, 1_100, 100, 0, 100, 1_000, 0);
 }
 
 /// The allocated quote credits `min(rise, expected)`, favorable or costly, and
@@ -1050,15 +1073,15 @@ fun canonical_mint_credits_at_most_the_deposit_net_of_the_fee() {
 fun allocated_mint_quote_credits_the_capped_contribution() {
     let (nav_after, contribution, shares) =
         accounting_math::allocated_mint_quote(1_100_000, 2_102_000, 100_000, 101_000, 999_000, 1_000_000, 1);
-    assert_eq!(vector[nav_after, contribution, shares], vector[2_001_000, 999_000, 999_000]);
+    assert_eq!(vector[nav_after, contribution, shares], vector[2_001_000, 999_000, 908_181]);
 
     let (nav_after, contribution, shares) =
         accounting_math::allocated_mint_quote(1_100_000, 2_098_000, 100_000, 101_000, 999_000, 1_000_000, 1);
-    assert_eq!(vector[nav_after, contribution, shares], vector[1_997_000, 997_000, 997_000]);
+    assert_eq!(vector[nav_after, contribution, shares], vector[1_997_000, 997_000, 906_363]);
 
     let (nav_after, contribution, shares) =
         accounting_math::allocated_mint_quote(1_100_000, 2_100_000, 100_000, 101_000, 999_000, 1_000_000, 1);
-    assert_eq!(vector[nav_after, contribution, shares], vector[1_999_000, 999_000, 999_000]);
+    assert_eq!(vector[nav_after, contribution, shares], vector[1_999_000, 999_000, 908_181]);
 }
 
 #[test]
@@ -1365,7 +1388,7 @@ fun random_accounting_sequences_conserve(seed: u32) {
     assert_eq!(contribution, deposit - fee);
     assert_eq!(quoted_nav_before, nav_before);
     assert_eq!(quoted_nav_after, nav_after);
-    assert_eq!(shares_out, contribution);
+    assert_eq!(shares_out, contribution * nav_before / venue_equity_before);
     assert_eq!(venue_equity_after, nav_after + reserve_after);
 
     let funding_cost = seed * 53 % (venue_equity_after + 1);
@@ -1381,7 +1404,7 @@ fun random_accounting_sequences_conserve(seed: u32) {
     assert_eq!(absorbed + uncovered, funding_cost);
     assert_eq!(nav_funded + uncovered, nav_after);
     assert_eq!(venue_equity_funded, nav_funded + reserve_funded);
-    assert_eq!(shares_after, nav_after);
+    assert_eq!(shares_after, nav_before + shares_out);
 }
 
 /// Independent ceiling-fee formula used only by this test module.
@@ -1406,7 +1429,7 @@ fun assert_canonical_mint_matches_reference(
     let expected_contribution = expected_nav_after - nav_before;
     let expected_shares = (
         (shares_before as u128) * (expected_contribution as u128)
-            / (nav_before as u128),
+            / (venue_equity_before as u128),
     ) as u64;
     let (
         reserve_after,

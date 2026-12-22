@@ -53,8 +53,8 @@ maintenance is eligible. Direction and bounded whole-lot size derive on chain;
 each actual fill updates the next plan. Increase sizing reserves adverse-fill
 and taker-cost headroom from the market's ordinary taker fee, range-checked and
 rounded up to basis points. Aftermath's priority taker surcharge is not priced
-in: `rebalance` and `unwind`, whose fills holders pay, abort above the reference
-gas price. `mint` and `redeem` have no gas-price check. Wider
+in: `rebalance`, except above the hard cap, and `unwind`, for the first hour of
+shutdown, abort above the reference gas price because holders pay their fills. `mint` and `redeem` have no gas-price check. Wider
 tolerance is available only for reduction strictly above the hard threshold;
 equality and every increase use strict tolerance. Costs reduce holder NAV and
 no protocol balance pays a bounty or caller gas.

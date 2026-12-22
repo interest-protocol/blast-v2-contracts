@@ -315,6 +315,8 @@ still pays in full.
 
 ### Ticket 3 · M-3 · Restricting the upgrade policy makes the next upgrade freeze the adapter forever
 
+**Update, 2026-12-17:** the adapter now uses the shared `PackageVersion` and its activation; see [ADR 0149](../decisions/0149-upgrades-activate-from-new-bytecode.md).
+
 **Status:** resolved in source in [PR #117](https://github.com/interest-protocol/blast-v2-contracts/pull/117); see accepted [ADR 0123](../decisions/0123-successor-activated-boosts-upgrades.md). Commit and successor activation are separate, repair authorization is version-independent, and the adapter no longer exposes policy narrowing. Deliberate difference: `make_immutable` retains the current-generation check. Verification includes 459 adapter tests, 3 composition tests and 33 localnet transactions; fresh Fable review confirmed the source remediation with no production defect. This is a fresh-lineage fix: it cannot remove unsafe historical bytecode, activation only proves version agreement, and live venue/holder-exit verification remains a deployment gate. The historical finding and recommendation below are preserved; this is not original-auditor sign-off or a deployment claim.
 
 **The problem.** Every upgrade ends with `commit_upgrade_and_advance`, which
@@ -942,6 +944,12 @@ deployment. This records the required mitigation, not a completed transfer or
 verified signer setup. The auditor's recommendations on upgrade delays,
 deployment records and source verification remain outstanding. Products-package
 custody is also acknowledged under A-6. This finding is not marked resolved.
+Update 2026-12-17: the repository part is done. The products package publishes
+immutable, the immutable core and products carry a `sourceDigest` gate that CI
+runs, the 2026-10-14 adapter upgrade is recorded, and the
+[Boosts runbook](../../deployments/README.md#boosts-publication) requires multisig
+custody, the upgrade notice and bytecode verification. Moving the keys remains
+with the owner.
 
 **The problem (audit-time findings).** The mainnet deployer address holds the `SuperAdminCap`, the
 only `AdminCap` (roles `VAULT_ISSUER` and `PACKAGE_ADMIN`) and the products

@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-10-24
 - Amends: [0074](0074-aftermath-vault-activation-and-health.md), [0118](0118-limit-priced-vault-orders-and-a-widening-unwind-bound.md)
+- Amended by: [0148](0148-boosts-closure-and-venue-recovery.md): a market close may pay priority gas only
+  from one hour after shutdown began
 - Source: [Asymptotic M-9](../reviews/boosts-asymptotic-2026-10.md), founder decision
 
 ## Context

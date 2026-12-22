@@ -62,7 +62,8 @@ fun the_same_fee_admin_and_partner_work_with_independent_product_lists() {
     let version = package_version::version_for_testing(scenario.ctx());
     let mut protocol = boosts::new_for_testing(scenario.ctx());
     launch.add_partner(&version, &fee_admin, &partner);
-    operations::add_partner(&mut protocol, &fee_admin, &partner);
+    let boosts_version = boosts::active_version_for_testing(scenario.ctx());
+    operations::add_partner(&mut protocol, &boosts_version, &fee_admin, &partner);
 
     let mut clock = clock::create_for_testing(scenario.ctx());
     launch.remove_partner(&version, &fee_admin, &partner, &clock);
@@ -75,6 +76,7 @@ fun the_same_fee_admin_and_partner_work_with_independent_product_lists() {
     destroy(version);
     destroy(launch);
     destroy(protocol);
+    destroy(boosts_version);
     test_scenario::return_shared(partner);
     scenario.return_to_sender(cap);
     destroy(acl);
@@ -168,20 +170,19 @@ public fun sell_and_redeem_shutdown<Product, Collateral, Meme>(
     meme: Coin<Meme>,
     minimum_shares: u64,
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    boosts_version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     minimum_cash: u64,
     deadline_at_ms: u64,
     clock: &Clock,
     ctx: &mut TxContext,
 ): Coin<Collateral> {
     let shares = market.sell(version, runtime, meme, minimum_shares, ctx);
-    vault.redeem_shutdown(protocol, shares, minimum_cash, deadline_at_ms, clock, ctx)
+    vault.redeem_shutdown(boosts_version, shares, minimum_cash, deadline_at_ms, clock, ctx)
 }
 
 /// Typechecks issuance under a published product tag, which carries no
 /// abilities; requires the issuer's live objects to run.
 public fun issue_published_product<Collateral>(
-    protocol: &Protocol,
     boosts_version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     admin_witness: &AdminWitness<VaultIssuer>,
     registry: &mut CoinRegistry,
@@ -191,7 +192,7 @@ public fun issue_published_product<Collateral>(
     ctx: &mut TxContext,
 ): VaultIssuance<BTC_BULL_2X, Collateral> {
     vault::issue<BTC_BULL_2X, Collateral>(
-        protocol, boosts_version, admin_witness, registry, vault_policy, max_order_notional, nav_cap,
+        boosts_version, admin_witness, registry, vault_policy, max_order_notional, nav_cap,
         b"BTC2X".to_string(), b"BTC 2x Bull".to_string(), b"Two times BTC".to_string(), b"".to_string(), ctx,
     )
 }
@@ -199,7 +200,6 @@ public fun issue_published_product<Collateral>(
 /// Typechecks the atomic mint -> launch buy handoff; requires authorized live objects to run.
 public fun mint_and_buy<Product, Collateral, Meme>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
     boosts_version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
@@ -217,7 +217,7 @@ public fun mint_and_buy<Product, Collateral, Meme>(
     ctx: &mut TxContext,
 ): (Coin<Meme>, Coin<BlastBoost<Product>>) {
     let (shares, clearing_house) = vault.mint(
-        protocol, boosts_version, account, registry, clearing_house,
+        boosts_version, account, registry, clearing_house,
         base_oracle, collateral_oracle, cash,
         minimum_shares, deadline_at_ms, clock, ctx);
     let (meme, refund) = market.buy(version, runtime, shares, minimum_meme, ctx);
@@ -233,7 +233,7 @@ public fun sell_and_redeem<Product, Collateral, Meme>(
     meme: Coin<Meme>,
     minimum_shares: u64,
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
+    boosts_version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
     clearing_house: ClearingHouse<Collateral>,
@@ -246,7 +246,7 @@ public fun sell_and_redeem<Product, Collateral, Meme>(
 ): Coin<Collateral> {
     let shares = market.sell(version, runtime, meme, minimum_shares, ctx);
     let (cash, clearing_house) = vault.redeem(
-        protocol, account, registry, clearing_house,
+        boosts_version, account, registry, clearing_house,
         base_oracle, collateral_oracle, shares,
         minimum_cash, deadline_at_ms, clock, ctx);
     clearing_house.share();
@@ -256,7 +256,6 @@ public fun sell_and_redeem<Product, Collateral, Meme>(
 /// Typechecks reuse of the returned market across two completed venue sessions.
 public fun mint_and_redeem<Product, Collateral>(
     vault: &mut Vault<Product, Collateral>,
-    protocol: &Protocol,
     boosts_version: &PackageVersion<BLAST_BOOSTS_AFTERMATH>,
     account: &mut Account<Collateral>,
     registry: &Registry,
@@ -271,11 +270,11 @@ public fun mint_and_redeem<Product, Collateral>(
     ctx: &mut TxContext,
 ): Coin<Collateral> {
     let (shares, clearing_house) = vault.mint(
-        protocol, boosts_version, account, registry, clearing_house, base_oracle, collateral_oracle,
+        boosts_version, account, registry, clearing_house, base_oracle, collateral_oracle,
         cash, minimum_shares, deadline_at_ms, clock, ctx,
     );
     let (cash, clearing_house) = vault.redeem(
-        protocol, account, registry, clearing_house, base_oracle, collateral_oracle,
+        boosts_version, account, registry, clearing_house, base_oracle, collateral_oracle,
         shares, minimum_cash, deadline_at_ms, clock, ctx,
     );
     clearing_house.share();
@@ -299,7 +298,7 @@ use blast_fun::{
     runtime_config::{Self, RuntimeConfig},
 };
 
-use blast_boosts_aftermath::{blast_boost::BlastBoost, operations, blast_boosts_aftermath::{Self as boosts, Protocol, BLAST_BOOSTS_AFTERMATH}, vault::{Self, Vault, VaultIssuance}};
+use blast_boosts_aftermath::{blast_boost::BlastBoost, operations, blast_boosts_aftermath::{Self as boosts, BLAST_BOOSTS_AFTERMATH}, vault::{Self, Vault, VaultIssuance}};
 
 use blast_boosts_core::{blast_boosts_core::VaultIssuer, policy::VaultPolicy};
 

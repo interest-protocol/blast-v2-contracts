@@ -8,6 +8,16 @@ module blast_boosts_aftermath::terminal_checkpoint_tests;
 // === Tests ===
 
 #[test]
+fun a_flat_unallocated_paused_account_can_release_free_cash_with_stale_snapshots() {
+    let before = checkpoint::checkpoint_for_testing(7, 0, 0, 0, 8, 9, 9, 10, 1_000,
+        0, 0, 0, 1, false, 0, 0, 0);
+    let after = checkpoint::checkpoint_for_testing(0, 0, 0, 0, 8, 9, 9, 10, 1_000,
+        0, 0, 0, 1, false, 0, 0, 0);
+    assert_eq!(before.recoverable_terminal_cash(), 7);
+    before.assert_terminal_withdrawal_checkpoint(&after, 7);
+}
+
+#[test]
 #[expected_failure(abort_code = errors::ETerminalVenueUnsettled, location = blast_boosts_aftermath::checkpoint)]
 fun terminal_cash_sum_overflow_is_not_a_partial_withdrawal() {
     checkpoint(0, 0, 1_000_000_000_000, 0, 9, std::u64::max_value!())
@@ -38,8 +48,8 @@ fun pending_ask_base_blocks_finality_even_when_order_count_is_zero() {
 
 #[test]
 #[expected_failure(abort_code = errors::ETerminalVenueUnsettled, location = blast_boosts_aftermath::checkpoint)]
-fun short_funding_snapshot_must_be_exact_even_when_flat() {
-    checkpoint::checkpoint_for_testing(0, 0, 0, 0, 9, 9, 9, 10, 1_000,
+fun allocated_cash_still_requires_exact_funding_snapshots() {
+    checkpoint::checkpoint_for_testing(0, 1, 0, 0, 9, 9, 9, 10, 1_000,
         0, 0, 0, 0, false, 0, 0, 0).recoverable_terminal_cash();
 }
 
@@ -200,7 +210,7 @@ fun pending_order_prevents_terminal_finality() {
 #[test]
 #[expected_failure(abort_code = errors::ETerminalVenueUnsettled, location = blast_boosts_aftermath::checkpoint)]
 fun unsettled_funding_prevents_terminal_finality_even_when_flat() {
-    checkpoint(0, 0, 0, 0, 8, 0).recoverable_terminal_cash();
+    checkpoint(0, 0, 1, 0, 8, 0).recoverable_terminal_cash();
 }
 
 #[test]

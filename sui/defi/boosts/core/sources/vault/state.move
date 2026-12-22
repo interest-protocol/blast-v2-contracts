@@ -304,12 +304,16 @@ public fun seed_side<Product>(self: &Issuance<Product>): PositionSide {
     self.vault_policy.side()
 }
 
-/// Rejects one seed order above the per-order notional cap.
+/// Rejects one seed fill above the per-order notional cap. A short opens with
+/// asks, so an ask is charged no higher than the price the cap reserved.
 public fun assert_seed_order_notional_allowed<Product>(
     self: &Issuance<Product>,
-    order_notional: u64
+    fill: OrderFill
 ) {
-    assert_order_notional_within(self.max_order_notional, order_notional);
+    assert!(
+        fill.charged_notional(self.base_unit, self.collateral_unit) <= self.max_order_notional,
+        blast_boosts_core::errors::order_notional_exceeds_maximum!(),
+    );
 }
 
 /// The bound every seed order is priced and proved under: the ordinary one,
@@ -322,6 +326,9 @@ public fun seed_execution_bound<Product>(self: &Issuance<Product>): ExecutionBou
 public fun side<Product>(self: &State<Product>): PositionSide {
     self.vault_policy.side()
 }
+
+/// Orders one atomic mint or redemption may place; the adapter's loop uses it.
+public fun max_active_orders(): u64 { constants::max_active_orders!() }
 
 /// Whole-lot capacity under the ordinary execution bound. Closing orders may
 /// use exactly one venue lot when the configured cap cannot cover one lot.
@@ -340,20 +347,34 @@ public fun max_order_base<Product>(
     )
 }
 
-/// Checks the actual filled quote against the cap. The adapter must prove
-/// the fill is reduce-only and exactly one live venue lot for the sole
+/// Whole-lot base one mint or redemption order may carry: the live cap, but
+/// never less than `minimum_operation_slice`.
+///
+/// The cap is checked against the immutable minimum only when it is set. Price
+/// and venue lot then move, so without this floor a cap that fell far enough
+/// would refuse every mint and redemption at any size. The floor binds only
+/// once the cap covers less than one eighth of the minimum operation.
+public fun max_holder_order_base<Product>(self: &State<Product>, position: &ActivePosition): u64 {
+    self
+        .capped_order_base(position)
+        .max(self.minimum_operation_slice(position.lot_size))
+}
+
+/// Checks one maintenance or close-only fill against the cap. The adapter must
+/// prove the fill is reduce-only and exactly one live venue lot for the sole
 /// exception; the same execution-price bound still applies to that fill.
 public fun assert_order_notional_allowed<Product>(
     self: &State<Product>,
-    order_notional: u64,
-    filled_base: u64,
-    lot_size: u64,
+    fill: OrderFill,
     reduce_only: bool,
 ) {
-    assert!(
-        order_notional <= self.max_order_notional || (reduce_only && lot_size > 0 && filled_base == lot_size),
-        blast_boosts_core::errors::order_notional_exceeds_maximum!(),
-    );
+    self.assert_fill_within_cap(&fill, if (reduce_only) { fill.fill_lot_size() } else { 0 });
+}
+
+/// Checks one mint or redemption fill against the cap, with the same floor
+/// `max_holder_order_base` sizes the order at.
+public fun assert_holder_order_notional_allowed<Product>(self: &State<Product>, fill: OrderFill) {
+    self.assert_fill_within_cap(&fill, self.minimum_operation_slice(fill.fill_lot_size()));
 }
 
 /// The bound every mint, redemption and ordinary rebalance order is priced and
@@ -395,11 +416,12 @@ public fun prepare_mint<Product>(
             self.vault_policy.rebalance_policy().is_leverage_below_band(before.notional, nav),
             blast_boosts_core::errors::mint_outside_rebalance_band!(),
         );
-        let (standalone_base, _) = self.increase_order(
-            &before,
-            self.maintenance_reserve,
-            venue_fee_bps
-        );
+        // A cap below one lot refuses every standalone increase, so it cannot
+        // stand in for this deposit; `increase_order` would abort on it.
+        let standalone_base = if (self.capped_order_base(&before) == 0) { 0 } else {
+            let (base, _) = self.increase_order(&before, self.maintenance_reserve, venue_fee_bps);
+            base
+        };
         assert!(standalone_base == 0, blast_boosts_core::errors::mint_outside_rebalance_band!());
     };
 
@@ -586,6 +608,46 @@ public fun redemption_position<Product>(self: &RedemptionPlan<Product>): ActiveP
 /// Shares the redeemer must burn.
 public fun redemption_shares<Product>(self: &RedemptionPlan<Product>): u64 { self.shares_to_redeem }
 
+/// Rounds of profit realization one redemption may run before it is settled.
+public fun max_redemption_realizations(): u64 { constants::max_redemption_realizations!() }
+
+/// Sizes one exact close and reopen that turns enough unrealized profit into
+/// cash for the venue to release this redemption's payout. The venue counts
+/// positive PnL in the claim but not in the cash it pays out, so a profitable
+/// vault can owe more than it may withdraw.
+///
+/// `observation` follows the proportional sell. `releasable` is what the venue
+/// would pay now and `cash_shortfall` what must first refill its margin floor.
+/// Returns zero when the payout already fits or no profit is left to realize.
+/// The reopen restores the kept exposure, and its cost lowers only this payout:
+/// the remaining holders keep their full pre-sell claim.
+public fun redemption_realization_base<Product>(
+    self: &State<Product>,
+    plan: &RedemptionPlan<Product>,
+    observation: PositionObservation,
+    releasable: u64,
+    cash_shortfall: u64,
+    unrealized_profit: u64,
+    now_at_ms: u64,
+): u64 {
+    self.lifecycle.assert_active();
+
+    let after = self.validated_active_position(observation, now_at_ms);
+    let (_, _, fee, net) = self.redemption_after_sell(plan, &after);
+    let payout = net + accounting_math::admin_share_down(fee, plan.admin_share_bps);
+    if (payout <= releasable || unrealized_profit == 0) return 0;
+
+    // Trading costs leave the payout with the cash, so the deficit needs no cost
+    // margin. Three atoms cover normalization and land above the venue's floor.
+    let needed = ((payout - releasable) as u256) + (cash_shortfall as u256) + 3;
+    let lot_size = after.lot_size as u256;
+    let base = (needed * (after.base as u256))
+        .div_ceil(unrealized_profit as u256)
+        .div_ceil(lot_size) * lot_size;
+
+    (base.min(after.base as u256) as u64).min(self.max_holder_order_base(&after))
+}
+
 /// Computes the payout after the sell and credits the fee once, excluding admin cash.
 /// The gross is capped at the proportional claim, so a favorable sell accrues
 /// to the remaining holders (ADR 0084 D3).
@@ -598,43 +660,17 @@ public fun complete_redemption<Product>(
     now_at_ms: u64,
 ): (u64, u64, u64, u64) {
     self.lifecycle.assert_active();
+
+    let after = self.validated_active_position(observation, now_at_ms);
+    let (reserve_with_fee, nav_kept, fee, net) = self.redemption_after_sell(&plan, &after);
     let RedemptionPlan {
         before,
         shares_to_redeem,
         total_share_supply,
         minimum_collateral_out,
-        fee_bps,
         admin_share_bps,
-        base_to_sell,
+        ..
     } = plan;
-
-    let after = self.validated_active_position(observation, now_at_ms);
-    assert!(
-        before.is_same_checkpoint(&after),
-        blast_boosts_core::errors::active_checkpoint_changed!()
-    );
-    assert!(
-        before.base >= after.base && before.base - after.base == base_to_sell,
-        blast_boosts_core::errors::active_fill_incomplete!(),
-    );
-    accounting_math::assert_redemption_base_within_bounds(
-        after.base,
-        shares_to_redeem,
-        before.base,
-        total_share_supply,
-        before.lot_size,
-        self.vault_policy.min_order_lots(),
-    );
-
-    let reserve_priced = self.admitted_reserve(&before);
-    let (reserve_with_fee, nav_kept, fee, net) = accounting_math::redemption_accounting_quote(
-        shares_to_redeem,
-        before.equity,
-        after.equity,
-        reserve_priced,
-        total_share_supply,
-        fee_bps,
-    );
     assert!(
         net >= minimum_collateral_out,
         blast_boosts_core::errors::redemption_output_below_minimum!()
@@ -647,9 +683,13 @@ public fun complete_redemption<Product>(
         blast_boosts_core::errors::arithmetic_overflow!(),
     );
 
+    let nav_before = accounting_math::shareholder_nav(
+        before.equity,
+        self.admitted_reserve(&before)
+    );
     self.maintenance_reserve = self.reserve_within_cap(reserve_retained, &after);
     assert_holders_not_diluted(
-        accounting_math::shareholder_nav(before.equity, reserve_priced),
+        nav_before,
         total_share_supply,
         nav_kept,
         total_share_supply - shares_to_redeem,
@@ -916,27 +956,16 @@ public fun accept_rebalance_fill<Product>(
     plan.steps = plan.steps + 1;
 }
 
-/// Completes holder-funded maintenance without changing reserve, supply or admin cash.
-/// Returns authenticated before/after equity and base for one completed event.
-public fun complete_rebalance<Product>(
+/// Stops the adapter before another IOC can undo a qualifying fill.
+/// Completion repeats this check on the consumed plan.
+public fun can_complete_rebalance<Product>(
     self: &State<Product>,
-    plan: RebalancePlan<Product>,
-): (u64, u64, u64, u64, bool) {
-    self.lifecycle.assert_active();
-    let RebalancePlan {
-        before,
-        current,
-        reserve_priced,
-        increase,
-        emergency,
-        venue_fee_bps,
-        steps,
-        full_fills,
-        band_landing
-    } = plan;
-    assert!(steps > 0, blast_boosts_core::errors::rebalance_no_progress!());
-
-    let before_nav = accounting_math::shareholder_nav(before.equity, reserve_priced);
+    plan: &RebalancePlan<Product>,
+): bool {
+    if (plan.steps == 0) return false;
+    let before = plan.before;
+    let current = plan.current;
+    let before_nav = accounting_math::shareholder_nav(before.equity, plan.reserve_priced);
     let reserve_after = self.admitted_reserve(&current);
     assert!(
         accounting_math::is_shareholder_nav_positive(current.equity, reserve_after),
@@ -944,12 +973,12 @@ public fun complete_rebalance<Product>(
     );
 
     let after_nav = accounting_math::shareholder_nav(current.equity, reserve_after);
-    if (increase) self.assert_increase_leverage(&current, band_landing);
+    if (plan.increase) self.assert_increase_leverage(&current, plan.band_landing);
     let rebalance = self.vault_policy.rebalance_policy();
-    let improved = if (increase) {
+    if (plan.increase) {
         current.base > before.base
             && rebalance_math::leverage_rose(before.notional, before_nav, current.notional, after_nav)
-    } else if (emergency) {
+    } else if (plan.emergency) {
         // A costly but real emergency reduction may worsen the ratio. Require
         // less exposure, not the ordinary minimum or a fully filled batch.
         current.base < before.base && current.notional < before.notional
@@ -962,10 +991,20 @@ public fun complete_rebalance<Product>(
                     current.lot_size, current.base_price, current.collateral_price,
                     self.base_unit, self.collateral_unit,
                 ),
-            ) || (steps == max_rebalance_orders() && full_fills
-                && self.reduction_matches_capacity(&before, &current, venue_fee_bps)))
-    };
-    assert!(improved, blast_boosts_core::errors::rebalance_no_progress!());
+            ) || (plan.steps == max_rebalance_orders() && plan.full_fills
+                && self.reduction_matches_capacity(&before, &current, plan.venue_fee_bps)))
+    }
+}
+
+/// Completes holder-funded maintenance without changing reserve, supply or admin cash.
+/// Returns authenticated before/after equity and base for one completed event.
+public fun complete_rebalance<Product>(
+    self: &State<Product>,
+    plan: RebalancePlan<Product>,
+): (u64, u64, u64, u64, bool) {
+    self.lifecycle.assert_active();
+    assert!(self.can_complete_rebalance(&plan), blast_boosts_core::errors::rebalance_no_progress!());
+    let RebalancePlan { before, current, increase, .. } = plan;
 
     (before.equity, current.equity, before.base, current.base, increase)
 }
@@ -1169,6 +1208,23 @@ public fun begin_shutdown<Product>(self: &mut State<Product>, now_at_ms: u64) {
     self.lifecycle.begin_shutdown(now_at_ms);
 }
 
+/// Uses the same size test for post-trade admission and both closure observations.
+public fun is_redemption_size_locked<Product>(
+    self: &State<Product>,
+    base: u64,
+    lot_size: u64,
+    total_share_supply: u64,
+    locked_shares: u64,
+): bool {
+    accounting_math::is_redemption_size_locked(
+        base,
+        total_share_supply,
+        locked_shares,
+        lot_size,
+        self.vault_policy.min_order_lots(),
+    )
+}
+
 /// Starts protected closure only when even all circulating shares cannot
 /// meet the ordinary redemption minimum. The adapter authenticates raw base,
 /// lot size and native supply; no price, equity or caller-sized burn is needed.
@@ -1182,17 +1238,47 @@ public fun begin_protected_shutdown<Product>(
 ) {
     self.lifecycle.assert_active();
     assert!(
-        accounting_math::is_redemption_size_locked(
-            base,
-            total_share_supply,
-            locked_shares,
-            lot_size,
-            self.vault_policy.min_order_lots(),
-        ),
+        self.is_redemption_size_locked(base, lot_size, total_share_supply, locked_shares),
         blast_boosts_core::errors::protected_shutdown_not_allowed!(),
     );
 
     self.lifecycle.begin_protected_shutdown(now_at_ms);
+}
+
+/// Starts protected closure after the venue changed the account in a way no
+/// synchronization explains, which refuses every ordinary exit. The adapter
+/// proves the change, serves its notice and authenticates native supply.
+public fun begin_drift_shutdown<Product>(
+    self: &mut State<Product>,
+    total_share_supply: u64,
+    locked_shares: u64,
+    now_at_ms: u64,
+) {
+    self.assert_can_begin_drift_shutdown(total_share_supply, locked_shares);
+
+    self.lifecycle.begin_protected_shutdown(now_at_ms);
+}
+
+/// A drift closure needs a redeemable share, because finalization splits the
+/// recovery between circulating and locked shares. An adapter that serves
+/// notice checks this first, so it never announces a closure that cannot open.
+public fun assert_can_begin_drift_shutdown<Product>(
+    self: &State<Product>,
+    total_share_supply: u64,
+    locked_shares: u64,
+) {
+    self.lifecycle.assert_active();
+    assert!(
+        locked_shares > 0 && total_share_supply > locked_shares,
+        blast_boosts_core::errors::protected_shutdown_not_allowed!(),
+    );
+}
+
+/// Returns whether a close still open at `now_at_ms` has run for at least
+/// `unwind_overdue_delay_ms`. Only then may the adapter let a caller buy faster
+/// inclusion at the holders' expense.
+public fun is_unwind_overdue<Product>(self: &State<Product>, now_at_ms: u64): bool {
+    self.lifecycle.unwinding_duration_ms(now_at_ms) >= constants::unwind_overdue_delay_ms!()
 }
 
 /// Authorizes only close-only venue progress before finalization.
@@ -1218,11 +1304,10 @@ public fun unwind_constraints<Product>(
     price_policy.assert_oracle_admitted(&collateral_oracle, now_at_ms);
 
     let (base_price, collateral_price) = (base_oracle.price(), collateral_oracle.price());
-    let shutdown_began_at_ms = self.lifecycle.shutdown_began_at_ms();
-    let elapsed_duration_ms = if (now_at_ms > shutdown_began_at_ms) {
-        now_at_ms - shutdown_began_at_ms
-    } else { 0 };
-    let bound = self.vault_policy.rebalance_policy().unwind_execution_bound(elapsed_duration_ms);
+    let bound = self
+        .vault_policy
+        .rebalance_policy()
+        .unwind_execution_bound(self.lifecycle.unwinding_duration_ms(now_at_ms));
     let max_order_base = rebalance_math::base_for_execution_notional_down(
         self.max_order_notional,
         base_price,
@@ -1238,11 +1323,9 @@ public fun unwind_constraints<Product>(
 
 /// Consumes the reserve book entry only after complete local cash recovery.
 /// Returns eligible supply, protected reserve cash and protected seed cash.
-/// Protected closure first retains the full recorded reserve up to recovered
-/// cash, then floors the circulating holders' fraction of the remainder using
-/// total supply including the locked seed. The adapter must segregate both
-/// protected amounts with no holder/admin withdrawal path. Admin shutdown retains its
-/// original distribution. Venue losses can reduce every allocation.
+/// The priced reserve joins terminal equity. Protected closure retains the
+/// locked seed's fraction of that equity, including the rounding remainder.
+/// The protected reserve field is zero in both modes.
 public fun finalize_shutdown<Product>(
     self: &mut State<Product>,
     total_share_supply: u64,
@@ -1262,11 +1345,9 @@ public fun finalize_shutdown<Product>(
             locked_shares > 0 && eligible > 0,
             blast_boosts_core::errors::invalid_share_supply!()
         );
-        let reserve_cash = self.maintenance_reserve.min(recovered_cash);
-        let share_cash = recovered_cash - reserve_cash;
-        let holder_cash = share_cash.mul_div(eligible, total_share_supply);
+        let holder_cash = recovered_cash.mul_div(eligible, total_share_supply);
 
-        (reserve_cash, share_cash - holder_cash)
+        (0, recovered_cash - holder_cash)
     } else {
         (0, 0)
     };
@@ -1505,13 +1586,6 @@ fun flat_position(observation: PositionObservation): ActivePosition {
     }
 }
 
-fun assert_order_notional_within(max_order_notional: u64, order_notional: u64) {
-    assert!(
-        order_notional <= max_order_notional,
-        blast_boosts_core::errors::order_notional_exceeds_maximum!()
-    );
-}
-
 /// Returns whether two positions share one oracle pair and one venue lot, so their
 /// base and equity deltas can be attributed to the fills between them.
 fun is_same_checkpoint(self: &ActivePosition, other: &ActivePosition): bool {
@@ -1564,6 +1638,43 @@ fun assert_realization_leverage<Product>(
         !self.vault_policy.rebalance_policy().is_leverage_above_max(position.notional, nav),
         blast_boosts_core::errors::active_leverage_above_cap!(),
     );
+}
+
+/// Prices a redemption on the position its sell left, after proving the sell
+/// closed exactly the planned base at the sealed prices.
+/// Returns the reserve including the fee, the NAV kept for the remaining
+/// holders, the fee and the redeemer's net.
+fun redemption_after_sell<Product>(
+    self: &State<Product>,
+    plan: &RedemptionPlan<Product>,
+    after: &ActivePosition,
+): (u64, u64, u64, u64) {
+    let before = &plan.before;
+    assert!(
+        before.is_same_checkpoint(after),
+        blast_boosts_core::errors::active_checkpoint_changed!()
+    );
+    assert!(
+        before.base >= after.base && before.base - after.base == plan.base_to_sell,
+        blast_boosts_core::errors::active_fill_incomplete!(),
+    );
+    accounting_math::assert_redemption_base_within_bounds(
+        after.base,
+        plan.shares_to_redeem,
+        before.base,
+        plan.total_share_supply,
+        before.lot_size,
+        self.vault_policy.min_order_lots(),
+    );
+
+    accounting_math::redemption_accounting_quote(
+        plan.shares_to_redeem,
+        before.equity,
+        after.equity,
+        self.admitted_reserve(before),
+        plan.total_share_supply,
+        plan.fee_bps,
+    )
 }
 
 /// Returns the stored reserve as the ceiling admits it against `position`.
@@ -1632,8 +1743,42 @@ fun execution_order_base(
     base
 }
 
+/// Whole-lot base the live cap covers at the position's pair; zero when it
+/// covers less than one lot.
+fun capped_order_base<Product>(self: &State<Product>, position: &ActivePosition): u64 {
+    rebalance_math::base_for_execution_notional_down(
+        self.max_order_notional,
+        position.base_price,
+        position.collateral_price,
+        position.lot_size,
+        self.execution_bound().slippage_bps(),
+        self.base_unit,
+        self.collateral_unit,
+    )
+}
+
+/// The smallest whole-lot order that still completes
+/// `guaranteed_minimum_operations` minimum operations within the order budget.
+fun minimum_operation_slice<Product>(self: &State<Product>, lot_size: u64): u64 {
+    let lots = (self.vault_policy.min_order_lots() * constants::guaranteed_minimum_operations!())
+        .div_ceil(constants::max_active_orders!());
+
+    lots.min(std::u64::max_value!() / lot_size) * lot_size
+}
+
+/// A fill is admitted when its charged notional fits the live cap, or when it
+/// carries no more base than the operation is allowed at any cap.
+fun assert_fill_within_cap<Product>(self: &State<Product>, fill: &OrderFill, exempt_base: u64) {
+    assert!(
+        fill.charged_notional(self.base_unit, self.collateral_unit) <= self.max_order_notional
+            || fill.fill_base() <= exempt_base,
+        blast_boosts_core::errors::order_notional_exceeds_maximum!(),
+    );
+}
+
 /// Configuration must cover a minimum proportional operation in one order.
-/// Prices and venue lot sizes can change later; closes retain the one-lot path.
+/// Prices and venue lot sizes can change later: holder orders then keep
+/// `minimum_operation_slice` and other closes keep the one-lot path.
 fun assert_minimum_order_capacity(max_order_base: u64, lot_size: u64, min_order_lots: u64) {
     assert!(
         max_order_base / lot_size >= min_order_lots,
@@ -1755,7 +1900,9 @@ fun assert_increase_leverage<Product>(
     };
 }
 
-/// Deposit-funded catch-up is at most one ordinary capped order. All execution
+/// Deposit-funded catch-up is at most one ordinary capped order, or
+/// `guaranteed_minimum_operations` minimum operations when the live cap covers
+/// less than that. All execution
 /// costs reduce the credited contribution, never existing holders' share value.
 /// Actual completion independently requires both band edges and the NAV cap.
 fun recovery_mint_base<Product>(
@@ -1798,6 +1945,18 @@ fun funded_mint_increase_order<Product>(
     venue_fee_bps: u64
 ): u64 {
     let rebalance = self.vault_policy.rebalance_policy();
+    let guaranteed_lots =
+        self.vault_policy.min_order_lots() * constants::guaranteed_minimum_operations!();
+    let guaranteed_base =
+        guaranteed_lots.min(std::u64::max_value!() / position.lot_size) * position.lot_size;
+    let guaranteed_notional = rebalance_math::execution_notional_up(
+        guaranteed_base,
+        position.base_price,
+        position.collateral_price,
+        rebalance.max_slippage_bps(),
+        self.base_unit,
+        self.collateral_unit,
+    );
 
     rebalance_math::increase_base_down(
         nav,
@@ -1806,7 +1965,9 @@ fun funded_mint_increase_order<Product>(
         position.base_price,
         position.collateral_price,
         position.lot_size,
-        self.max_order_notional,
+        guaranteed_notional
+            .max(self.max_order_notional as u256)
+            .min(std::u64::max_value!() as u256) as u64,
         venue_fee_bps,
         rebalance.max_slippage_bps(),
         self.base_unit,
@@ -2143,7 +2304,9 @@ fun priced_position<Product>(
     }
 }
 
-/// Rejects an observation whose oracle pair is stale, uncertain, or diverges from the venue mark.
+/// Rejects an observation whose oracle pair is stale, reports too wide a
+/// confidence interval, or diverges from the venue mark. An adapter whose feeds
+/// publish no interval reports zero, so only a zero price fails that bound.
 fun assert_observation_priced(
     vault_policy: &VaultPolicy,
     observation: &PositionObservation,
@@ -2158,7 +2321,7 @@ fun assert_observation_priced(
     );
 }
 
-/// Both valuation sources remain fresh and sufficiently certain, including in emergencies.
+/// Both valuation sources remain fresh and within any interval they report, including in emergencies.
 fun assert_observation_oracles(
     price_policy: &PricePolicy,
     observation: &PositionObservation,
@@ -2168,7 +2331,7 @@ fun assert_observation_oracles(
     price_policy.assert_oracle_admitted(observation.collateral_oracle(), now_at_ms);
 }
 
-/// Rejects one oracle price that is stale or carries too wide a confidence interval.
+/// Rejects one oracle price that is stale, zero, or reports too wide a confidence interval.
 fun assert_oracle_admitted(price_policy: &PricePolicy, oracle: &PriceObservation, now_at_ms: u64) {
     price_policy.assert_price_fresh(oracle.publish_time_ms(), now_at_ms);
     price_policy.assert_confidence_within_bound(oracle.confidence(), oracle.price());
@@ -2267,7 +2430,7 @@ use blast_boosts_core::{
     accounting_math,
     constants,
     lifecycle::{Self, Lifecycle},
-    observation::{FundingSettlement, PositionObservation, PriceObservation},
+    observation::{FundingSettlement, OrderFill, PositionObservation, PriceObservation},
     policy::{ExecutionBound, PositionSide, PricePolicy, VaultPolicy},
     rebalance_math,
     blast_boosts_core::VaultIssuer,

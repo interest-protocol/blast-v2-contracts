@@ -131,9 +131,21 @@ fun a_price_move_that_makes_the_cap_too_small_is_not_reported_as_lot_dust() {
     state.destroy_for_testing();
 }
 
+/// One lot costs forty times the cap here, so no standalone order exists. A
+/// deposit can still bring the Vault back inside its band in one-lot slices.
 #[test]
-#[expected_failure(abort_code = errors::EOrderCapBelowMinimum, location = blast_boosts_core::state)]
-fun recovery_deposits_do_not_bypass_a_cap_smaller_than_one_lot() {
+fun a_recovery_deposit_stays_available_when_the_cap_covers_less_than_one_lot() {
+    let state = small_cap_state();
+    let plan = state.prepare_mint(expensive_position(), 160_000, 600, 1, 10, NOW);
+    assert_eq!(plan.base_to_buy(), 3 * LOT);
+    assert_eq!(state.max_holder_order_base(&plan.mint_position()), LOT);
+    destroy(plan);
+    state.destroy_for_testing();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EMintOutsideRebalanceBand, location = blast_boosts_core::state)]
+fun a_recovery_deposit_above_the_guaranteed_size_still_needs_a_larger_cap() {
     let state = small_cap_state();
     destroy(state.prepare_mint(expensive_position(), 540_000, 600, 1, 10, NOW));
     state.destroy_for_testing();
@@ -402,7 +414,7 @@ fun new_state_with_minimum(side: PositionSide, minimum_lots: u64): State<Product
     let witness = blast_acl::witness_for_testing();
     let policy = policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 500, 10),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, minimum_lots, 1_000,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, minimum_lots, 1_000,
     );
     let (state, _, _) = state::issue<Product>(&witness, policy, 1_000_000, 1_000_000, 0, 0)
         .activate(position(side, (minimum_lots + 8) * LOT / 2, (minimum_lots + 8) * LOT), 0, NOW);

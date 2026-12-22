@@ -145,12 +145,12 @@ fun reserve_above_the_ceiling_is_released_to_holders_before_a_newcomer_is_priced
     vault.credit_funding(2_000 * USDC);
     assert!(vault.reserve() > cap);
     let stored_reserve = vault.reserve();
-    let priced_nav = vault.venue().equity() - cap;
+    let priced_equity = vault.venue().equity();
 
     let shares = vault.mint(1_000 * USDC, 1);
-    // Shares are priced on the released NAV: at most the deposit's share of it, and short of
+    // Shares are priced on full equity: at most the deposit's share of it, and short of
     // that only by the execution cost of the proportional buy.
-    let ceiling = ((vault.supply() - shares) as u128) * ((999 * USDC) as u128) / (priced_nav as u128);
+    let ceiling = ((vault.supply() - shares) as u128) * ((999 * USDC) as u128) / (priced_equity as u128);
     assert!((shares as u128) <= ceiling && (shares as u128) >= ceiling * 9_930 / 10_000);
     // The stored reserve is the pre-mint ceiling plus this mint's 1 USDC fee slice.
     assert!(vault.reserve() < stored_reserve);
@@ -255,9 +255,9 @@ fun an_ordinary_fill_outside_max_slippage_is_refused() {
 }
 
 /// A crash that consumes the reserve leaves zero shareholder NAV: every priced
-/// operation fails closed, and only shutdown can return what remains, pro rata.
+/// operation fails closed. Admin shutdown still distributes recovered equity.
 #[test]
-fun a_crash_through_the_reserve_fails_closed_until_shutdown_pays_pro_rata() {
+fun shutdown_returns_remaining_equity_after_a_crash() {
     let mut vault = test_adapter::calm_venue().issue().activate(SEED, SEED_RESERVE);
     let shares = vault.mint(1_000 * USDC, 1);
     let price = vault.venue().base_price();
@@ -267,10 +267,8 @@ fun a_crash_through_the_reserve_fails_closed_until_shutdown_pays_pro_rata() {
     assert!(vault.venue().equity() <= vault.reserve());
 
     let cash = vault.shutdown();
-    assert!(cash > 0 && cash < SEED_RESERVE);
-    let expected = (cash as u128) * (shares as u128) / ((vault.supply() - vault.locked()) as u128);
-    let output = vault.claim(shares, 1);
-    assert_eq!(output as u128, expected);
+    assert!(cash > 0 && cash <= SEED_RESERVE);
+    assert_eq!(vault.claim(shares, 0), cash);
     assert_eq!(vault.supply(), vault.locked());
     vault.destroy();
 }
@@ -384,8 +382,8 @@ fun the_minimum_order_mint_is_accepted() {
     // Proportional base is 7.6e12 * contribution / NAV; the minimum order is 1e8.
     let deposit = 130_000;
     let shares = vault.mint(deposit, 1);
-    // Shares are the deposit net of fee and one lot's execution cost, at NAV per share.
-    let ceiling = (vault.locked() as u128) * ((deposit - deposit / 1_000) as u128) / (SEED_NAV as u128);
+    // Shares are the deposit net of fee and one lot's execution cost, at full equity per share.
+    let ceiling = (vault.locked() as u128) * ((deposit - deposit / 1_000) as u128) / ((SEED_NAV + SEED_RESERVE) as u128);
     assert!((shares as u128) <= ceiling && (shares as u128) >= ceiling * 9_900 / 10_000);
     vault.assert_reconciled();
     vault.destroy();
@@ -409,7 +407,7 @@ fun every_ordinary_share_can_leave_while_the_seed_stays() {
     let shares = vault.mint(3_000 * USDC, 1);
 
     let payout = vault.redeem(shares, 1);
-    assert!(payout > 2_900 * USDC && payout < 3_000 * USDC);
+    assert!(payout > 2_800 * USDC && payout < 2_900 * USDC);
     assert_eq!(vault.supply(), vault.locked());
     assert!(vault.venue().base() > 0);
     vault.assert_reconciled();
@@ -444,7 +442,7 @@ fun the_nav_cap_blocks_mints_but_not_profit_or_redemptions() {
     vault.state_mut().set_nav_cap(nav_cap);
 
     let price = vault.venue().base_price();
-    vault.venue_mut().set_base_price(price * 102 / 100);
+    vault.venue_mut().set_base_price(price * 105 / 100);
     assert!(vault.nav() > vault.state().nav_cap_for_testing());
 
     let payout = vault.redeem(shares, 1);

@@ -532,7 +532,7 @@ fun reject_exhausted_projection(reserve: u64) {
         0,
         100,
         100,
-        10_000,
+        5_000,
         2,
         1_000,
     );
@@ -579,7 +579,7 @@ fun dust_position(base: u64): PositionObservation {
 fun seeded(side: PositionSide, reserve: u64, reserve_bps: u64, order_cap: u64): State<Product> {
     let vault_policy = policy::new_vault_policy(
         side, policy::new_rebalance_policy(18_000, 20_000, 22_000, 30_000, 100, 200, 100),
-        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 10_000, 2, reserve_bps,
+        policy::new_price_policy(30_000, 2_000, 100, 500), 0, 0, 100, 100, 5_000, 2, reserve_bps,
     );
     let (mut state, _, _) = state::issue<Product>(
         &blast_acl::witness_for_testing(), vault_policy, order_cap, 10_000_000, 0, 0,

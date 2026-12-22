@@ -25,6 +25,7 @@ const REQUEST_ATTEMPTS = 3;
 const PACKAGES = [
     {
         label: 'Aftermath perpetuals',
+        dependency: 'perpetuals',
         originalId: '0x3ec740df8428aa9c93aaef7f8cc1542ac3194fd014826b51bfe245346d64efc7',
         currentId: AFTERMATH_PACKAGE,
         version: 2,
@@ -38,6 +39,7 @@ const PACKAGES = [
     },
     {
         label: 'Aftermath position',
+        dependency: 'position',
         originalId: '0x9196fffe0341b2f0ca7424926b22d9e9e35b4807a1f625fc20eeea1382d08dec',
         currentId: '0x9196fffe0341b2f0ca7424926b22d9e9e35b4807a1f625fc20eeea1382d08dec',
         version: 1,
@@ -47,15 +49,17 @@ const PACKAGES = [
     },
     {
         label: 'Aftermath authority-cap',
+        dependency: 'authority_cap',
         originalId: '0x4e2df80a5e2fd0392878298c51ce15164222111ccea05504b9291b158f552677',
-        currentId: '0x4e2df80a5e2fd0392878298c51ce15164222111ccea05504b9291b158f552677',
-        version: 1,
-        digest: 'G2NQi5hicFx8HQxRzYWoeCvuwqFxkQr5KJ1pApJsbhB3',
-        previousTransaction: 'Ar1jFFDNZpnSsLJSntvvSUBE6RJABDRvHENXRqoyeW45',
-        modules: [{ name: 'authority', sha256: 'a8240fd649f5bb1adadc06644795934ac2c4d24a0384872b2aeefc8a84a278f7', functions: ['for'] }],
+        currentId: '0x35ab79cb7bc043ade7e4e0c29cb0530bff9e74bb7e120c62b36412e4a46772cc',
+        version: 2,
+        digest: '6y3ffJWgbkaFL51Gqd3PVtMygwnpjazTuKqdhEonA2Mr',
+        previousTransaction: 'FfwFaectLANPCi3eHghPg6E5HH7cGmy4Z3tKsdE67Lcb',
+        modules: [{ name: 'authority', sha256: '209a63c6880f40e48327da690c3a528537e7ce4d51f7057a5d6812700a3fd32d', functions: ['for'] }],
     },
     {
         label: 'Aftermath oracle-aggregator',
+        dependency: 'oracle_aggregator',
         originalId: '0x9237337d846fc90b0a7acbdee4ab91809298691873d28e1d64d91e6303ff6ba4',
         currentId: '0x9237337d846fc90b0a7acbdee4ab91809298691873d28e1d64d91e6303ff6ba4',
         version: 1,
@@ -68,6 +72,7 @@ const PACKAGES = [
     },
     {
         label: 'Aftermath IFixed',
+        dependency: 'ifixed',
         originalId: '0x4b4703a7581781d74a4c7b0fb0836b2a67f34f1a377fb81aab6f5cad29d78760',
         currentId: '0x4b4703a7581781d74a4c7b0fb0836b2a67f34f1a377fb81aab6f5cad29d78760',
         version: 1,
@@ -443,21 +448,21 @@ function validateManifestSource(source) {
     equal(recordString(tables.get('addresses')), expectedRecordString({ blast_boosts_aftermath: '0x0' }), `${label}: named address drift`);
 }
 
-// Check the Move compiler's publication bindings as well as the PTB call target.
-function validatePerpetualsPin(manifestSource, publicationSource) {
-    const expected = PACKAGES[0];
-    const manifest = parseToml(manifestSource, 'perpetuals/Move.toml');
-    const published = parseToml(publicationSource, 'perpetuals/Published.toml').get('published.mainnet');
-    equal(manifest.get('package')?.get('published-at'), expected.currentId, 'perpetuals manifest call target');
-    equal(manifest.get('addresses')?.get('perpetuals'), expected.originalId, 'perpetuals named address');
-    equal(published?.get('chain-id'), '35834a8a', 'perpetuals publication chain');
-    equal(published?.get('published-at'), expected.currentId, 'perpetuals published call target');
-    equal(published?.get('original-id'), expected.originalId, 'perpetuals published type origin');
-    equal(published?.get('version'), expected.version, 'perpetuals publication version');
+// Calls use the reviewed release while Move types retain their original address.
+function validateInterfacePin(expected, manifestSource, publicationSource) {
+    const name = expected.dependency;
+    const manifest = parseToml(manifestSource, `${name}/Move.toml`);
+    const published = parseToml(publicationSource, `${name}/Published.toml`).get('published.mainnet');
+    equal(manifest.get('package')?.get('published-at'), expected.currentId, `${name} manifest call target`);
+    equal(manifest.get('addresses')?.get(name), expected.originalId, `${name} named address`);
+    equal(published?.get('chain-id'), '35834a8a', `${name} publication chain`);
+    equal(published?.get('published-at'), expected.currentId, `${name} published call target`);
+    equal(published?.get('original-id'), expected.originalId, `${name} published type origin`);
+    equal(published?.get('version'), expected.version, `${name} publication version`);
 }
 
-function readPerpetualsFile(name) {
-    return readFileSync(join(PACKAGE_DIR, DIRECT_DEPENDENCIES.perpetuals.local, name), 'utf8');
+function readInterfaceFile(expected, name) {
+    return readFileSync(join(PACKAGE_DIR, DIRECT_DEPENDENCIES[expected.dependency].local, name), 'utf8');
 }
 
 function validateLockSource(source) {
@@ -609,12 +614,19 @@ function selfTest() {
     const reject = (name, message, run) => tests.push({ name, run, message });
     accept('checked-in Move.toml', () => validateManifestSource(manifestSource));
     accept('checked-in Move.lock', () => validateLockSource(lockSource));
-    const perpsManifest = readPerpetualsFile('Move.toml');
-    const perpsPublication = readPerpetualsFile('Published.toml');
-    accept('checked-in perpetuals pin', () => validatePerpetualsPin(perpsManifest, perpsPublication));
-    const stalePublication = perpsPublication.replace(expected.currentId, expected.originalId);
-    reject('stale perpetuals publication', `perpetuals published call target\n    expected: ${expected.currentId}\n    actual:   ${expected.originalId}`,
-        () => validatePerpetualsPin(perpsManifest, stalePublication));
+    for (const pin of PACKAGES) {
+        const name = pin.dependency;
+        const manifest = readInterfaceFile(pin, 'Move.toml');
+        const publication = readInterfaceFile(pin, 'Published.toml');
+        accept(`checked-in ${name} pin`, () => validateInterfacePin(pin, manifest, publication));
+        if (pin.currentId === pin.originalId) continue;
+        const stale = publication.replace(pin.currentId, pin.originalId);
+        reject(`stale ${name} publication`, `${name} published call target\n    expected: ${pin.currentId}\n    actual:   ${pin.originalId}`,
+            () => validateInterfacePin(pin, manifest, stale));
+        const wrongOrigin = manifest.replace(pin.originalId, pin.currentId);
+        reject(`changed ${name} type origin`, `${name} named address\n    expected: ${pin.originalId}\n    actual:   ${pin.currentId}`,
+            () => validateInterfacePin(pin, wrongOrigin, publication));
+    }
     accept('correct chain identifier', () => validateChainData({ chainIdentifier: CHAIN_IDENTIFIER }));
     reject('wrong original package id', `${expected.label}: original package id does not resolve`, () => validatePackageData(expected, { latest: null, pinned: null }));
     const wrongCurrent = goodPackageData(expected); wrongCurrent.latest.address = `0x${'a'.repeat(64)}`;
@@ -684,7 +696,9 @@ async function main() {
     if (args[0] === '--self-test') selfTest();
     validateManifestSource(readFileSync(join(PACKAGE_DIR, 'Move.toml'), 'utf8'));
     validateLockSource(readFileSync(join(PACKAGE_DIR, 'Move.lock'), 'utf8'));
-    validatePerpetualsPin(readPerpetualsFile('Move.toml'), readPerpetualsFile('Published.toml'));
+    for (const pin of PACKAGES) {
+        validateInterfacePin(pin, readInterfaceFile(pin, 'Move.toml'), readInterfaceFile(pin, 'Published.toml'));
+    }
     validateChainData(await graphql('query { chainIdentifier }', {}));
     const observations = [];
     for (const expected of PACKAGES) {

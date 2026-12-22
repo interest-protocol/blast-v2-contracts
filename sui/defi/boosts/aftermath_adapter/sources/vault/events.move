@@ -90,6 +90,8 @@ public struct Redeemed<phantom Product> has copy, drop {
     reserve_after: u64,
     admin_cash_after: u64,
     supply_after: u64,
+    /// Kept base closed and reopened to free the payout; zero when cash already covered it.
+    base_realized: u64,
     checkpoint: Checkpoint,
 }
 
@@ -173,21 +175,29 @@ public struct FundingSettled<phantom Product> has copy, drop {
 /// checkpoint stands and priced operations are refused until a later sync
 /// finds the venue explainable again or RiskAdmin rebaselines a reviewed forced
 /// reduction; every such sync emits this event. An
-/// unwind step that finds such a venue emits it too, then adopts the live
-/// state and closes what the venue holds.
+/// unwind step or a drift shutdown that finds such a venue emits it too, then
+/// adopts the live state so the close can start from what the venue holds.
 public struct CheckpointDrifted<phantom Product> has copy, drop {
     vault_id: ID,
     checkpoint: Checkpoint,
 }
 
 /// RiskAdmin accepted a reviewed reduction. This records the historical edge
-/// up to the pre-funding capture; a following FundingSettled records any local
-/// settlement. Together they expose the final checkpoint and reserve. Native
-/// metadata identifies the administrator; supply and admin cash do not move.
+/// up to the pre-funding capture. `historical_delta` is the whole raw change in
+/// allocated collateral; `historical_funding` is the part booked as funding, and
+/// the rest is realized PnL and fees left in shareholder NAV. A following
+/// FundingSettled carries that funding netted with any local settlement and
+/// records the final checkpoint and reserve. Native metadata identifies the
+/// administrator; supply and admin cash do not move.
 public struct CheckpointRebaselined<phantom Product> has copy, drop {
     vault_id: ID,
     previous_checkpoint: Checkpoint,
     checkpoint: Checkpoint,
+    historical_loss: bool,
+    historical_delta: u256,
+    max_historical_delta: u256,
+    historical_funding_is_cost: bool,
+    historical_funding: u256,
 }
 
 /// Completed venue cash deposit allocated entirely to the funding buffer.
@@ -206,7 +216,49 @@ public struct ShutdownBegun<phantom Product> has copy, drop {
     reason: ShutdownReason,
 }
 
-/// Permissionless protected shutdown authorized by an exact size-locked position.
+/// The 48-hour protected-shutdown clock started for this exact base and lot
+/// size; `begin_protected_shutdown` closes the Vault from `ready_at_ms`. A
+/// changed position replaces the notice: `ClosureNoticeCleared` for the old
+/// one comes first. Repeated observations of one position emit nothing.
+public struct ClosureNoticeStarted<phantom Product> has copy, drop {
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64,
+}
+
+/// The stored notice was removed: a mint, redemption, rebalance or rebaseline
+/// changed the position, a new notice replaces it, or protected shutdown
+/// consumed it (`ProtectedShutdownBegun` follows). Administrator shutdown
+/// leaves a stored notice in place without effect.
+public struct ClosureNoticeCleared<phantom Product> has copy, drop {
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64,
+}
+
+/// The 48-hour drift clock started: the venue changed the account to
+/// `checkpoint` in a way no synchronization explains, so ordinary exits are
+/// refused. `begin_drift_shutdown` closes the Vault from `ready_at_ms` unless
+/// it is reconciled first. Later venue changes neither restart nor extend it.
+public struct DriftNoticeStarted<phantom Product> has copy, drop {
+    vault_id: ID,
+    checkpoint: Checkpoint,
+    ready_at_ms: u64,
+}
+
+/// The drift clock was removed: a synchronization explained the account again,
+/// RiskAdmin rebaselined it, or drift shutdown consumed the notice
+/// (`ProtectedShutdownBegun` follows).
+public struct DriftNoticeCleared<phantom Product> has copy, drop {
+    vault_id: ID,
+    ready_at_ms: u64,
+}
+
+/// Permissionless protected shutdown, authorized by an exact size-locked
+/// position or, when a `CheckpointDrifted` comes just before it, by drift that
+/// outlasted its notice. `checkpoint` becomes the accepted one.
 public struct ProtectedShutdownBegun<phantom Product> has copy, drop {
     vault_id: ID,
     checkpoint: Checkpoint,
@@ -411,6 +463,7 @@ public(package) fun redeemed<Product>(
     reserve_after: u64,
     admin_cash_after: u64,
     supply_after: u64,
+    base_realized: u64,
     checkpoint: Checkpoint,
 ) {
     emit_event(Redeemed<Product> {
@@ -423,6 +476,7 @@ public(package) fun redeemed<Product>(
         reserve_after,
         admin_cash_after,
         supply_after,
+        base_realized,
         checkpoint,
     });
 }
@@ -535,8 +589,22 @@ public(package) fun checkpoint_rebaselined<Product>(
     vault_id: ID,
     previous_checkpoint: Checkpoint,
     checkpoint: Checkpoint,
+    historical_loss: bool,
+    historical_delta: u256,
+    max_historical_delta: u256,
+    historical_funding_is_cost: bool,
+    historical_funding: u256,
 ) {
-    emit_event(CheckpointRebaselined<Product> { vault_id, previous_checkpoint, checkpoint });
+    emit_event(CheckpointRebaselined<Product> {
+        vault_id,
+        previous_checkpoint,
+        checkpoint,
+        historical_loss,
+        historical_delta,
+        max_historical_delta,
+        historical_funding_is_cost,
+        historical_funding,
+    });
 }
 
 public(package) fun donated<Product>(
@@ -559,6 +627,36 @@ public(package) fun shutdown_begun<Product>(vault_id: ID, reason: ShutdownReason
     emit_event(
         ShutdownBegun<Product> { vault_id, reason },
     );
+}
+
+public(package) fun closure_notice_started<Product>(
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64
+) {
+    emit_event(ClosureNoticeStarted<Product> { vault_id, base, lot_size, ready_at_ms });
+}
+
+public(package) fun closure_notice_cleared<Product>(
+    vault_id: ID,
+    base: u64,
+    lot_size: u64,
+    ready_at_ms: u64
+) {
+    emit_event(ClosureNoticeCleared<Product> { vault_id, base, lot_size, ready_at_ms });
+}
+
+public(package) fun drift_notice_started<Product>(
+    vault_id: ID,
+    checkpoint: Checkpoint,
+    ready_at_ms: u64
+) {
+    emit_event(DriftNoticeStarted<Product> { vault_id, checkpoint, ready_at_ms });
+}
+
+public(package) fun drift_notice_cleared<Product>(vault_id: ID, ready_at_ms: u64) {
+    emit_event(DriftNoticeCleared<Product> { vault_id, ready_at_ms });
 }
 
 public(package) fun protected_shutdown_begun<Product>(
@@ -831,6 +929,9 @@ public fun redeemed_amounts<Product>(self: &Redeemed<Product>): vector<u64> {
     ]
 }
 
+#[test_only]
+public fun redeemed_base_realized<Product>(self: &Redeemed<Product>): u64 { self.base_realized }
+
 // --- Rebalance ---
 
 #[test_only]
@@ -871,6 +972,16 @@ public fun checkpoint_drifted_fields<Product>(self: &CheckpointDrifted<Product>)
 }
 
 #[test_only]
+public fun historical_delta_fields<Product>(self: &CheckpointRebaselined<Product>): (bool, u256, u256) {
+    (self.historical_loss, self.historical_delta, self.max_historical_delta)
+}
+
+#[test_only]
+public fun historical_funding_fields<Product>(self: &CheckpointRebaselined<Product>): (bool, u256) {
+    (self.historical_funding_is_cost, self.historical_funding)
+}
+
+#[test_only]
 public fun checkpoint_rebaselined_fields<Product>(
     self: &CheckpointRebaselined<Product>
 ): (ID, Checkpoint, Checkpoint) {
@@ -887,6 +998,32 @@ public fun donated_fields<Product>(self: &Donated<Product>): (ID, u64, u64, Chec
 #[test_only]
 public fun shutdown_reason<Product>(self: &ShutdownBegun<Product>): ShutdownReason {
     self.reason
+}
+
+#[test_only]
+public fun closure_notice_started_fields<Product>(
+    self: &ClosureNoticeStarted<Product>
+): (ID, u64, u64, u64) {
+    (self.vault_id, self.base, self.lot_size, self.ready_at_ms)
+}
+
+#[test_only]
+public fun closure_notice_cleared_fields<Product>(
+    self: &ClosureNoticeCleared<Product>
+): (ID, u64, u64, u64) {
+    (self.vault_id, self.base, self.lot_size, self.ready_at_ms)
+}
+
+#[test_only]
+public fun drift_notice_started_fields<Product>(
+    self: &DriftNoticeStarted<Product>
+): (ID, Checkpoint, u64) {
+    (self.vault_id, self.checkpoint, self.ready_at_ms)
+}
+
+#[test_only]
+public fun drift_notice_cleared_fields<Product>(self: &DriftNoticeCleared<Product>): (ID, u64) {
+    (self.vault_id, self.ready_at_ms)
 }
 
 #[test_only]

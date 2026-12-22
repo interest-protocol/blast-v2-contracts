@@ -62,6 +62,10 @@ fun redemption_exceeds_releasable_code_is_pinned() {
 #[test]
 fun profit_realization_no_progress_code_is_pinned() {
     assert_eq!(errors::profit_realization_no_progress!(), 37);
+    assert_eq!(errors::capacity_change_pending!(), 38);
+    assert_eq!(errors::would_lock_redemptions!(), 39);
+    assert_eq!(errors::redemptions_not_size_locked!(), 40);
+    assert_eq!(errors::checkpoint_not_drifted!(), 41);
 }
 
 // === Imports ===
