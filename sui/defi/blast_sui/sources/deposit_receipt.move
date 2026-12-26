@@ -154,7 +154,7 @@ fun default_display_values(): vector<String> {
     vector[
         b"blastSUI Deposit Receipt".to_string(),
         b"SUI delegated to a Blast validator. Claim blastSUI after activation, or cancel for SUI at any time.".to_string(),
-        b"https://www.blast.fun/art/generated/blast-sui-mark-gpt-v4.png".to_string(),
+        constants::blast_sui_icon!().to_string(),
         b"https://www.blast.fun".to_string(),
     ]
 }
@@ -179,7 +179,7 @@ public fun fields_for_testing(self: &BlastSuiDepositReceipt): (ID, ID, ID, u64, 
 
 // === Imports ===
 
-use blast_sui::{events, metadata};
+use blast_sui::{constants, events, metadata};
 
 use std::string::String;
 

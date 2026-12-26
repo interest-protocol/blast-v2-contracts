@@ -58,6 +58,7 @@ Check every field before writing it. Names and descriptions must be non-empty.
 The receipt link must use `https://` or `http://`. Coin icons and the receipt
 image also accept `data:image/<subtype>;base64,<payload>` so artwork can live
 on chain. Check the subtype and Base64 syntax without decoding the image.
+Both coins and the receipt start with inline SVG logos, so no default image depends on a web host.
 All URLs must contain only printable ASCII without spaces. Wallets read a coin's icon through a conversion to the ASCII `Url`
 type, which aborts on other bytes [sui@06734f6]. Creation writes its Display defaults through
 the same checks, and a test applies them to both coins' initial fields.

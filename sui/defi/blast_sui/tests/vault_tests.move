@@ -253,8 +253,8 @@ fun stale_package_version_rejects_receipt_display_updates() {
 fun creation_defaults_meet_the_wallet_field_rules() {
     let mut fixture = start_vault();
     fixture.next_tx!(OWNER, |f| {
-        f.assert_currency_rules<FUN_SUI>();
-        f.assert_currency_rules<BLAST_SUI>();
+        f.assert_currency_rules<FUN_SUI>(constants::fun_sui_icon!());
+        f.assert_currency_rules<BLAST_SUI>(constants::blast_sui_icon!());
         let display = f.runner.scenario_mut().take_shared<Display<BlastSuiDepositReceipt>>();
         let fields = display.fields();
         assert_eq!(fields.length(), 4);
@@ -4329,12 +4329,13 @@ fun fee_scheduled(): DelayedScheduled<RedeemFeeKey, u64> {
 }
 
 /// Checks one currency's stored fields, then proves the framework's legacy reader accepts them.
-fun assert_currency_rules<CoinType>(self: &mut VaultFixture) {
+fun assert_currency_rules<CoinType>(self: &mut VaultFixture, icon: vector<u8>) {
     let scenario = self.runner.scenario_mut();
     let mut currency = scenario.take_from_address<Currency<CoinType>>(COIN_REGISTRY);
     metadata::assert_text(&currency.name());
     metadata::assert_text(&currency.description());
     metadata::assert_image_url(&currency.icon_url());
+    assert_eq!(currency.icon_url(), icon.to_string());
     let (legacy, borrow) = currency.borrow_legacy_metadata(scenario.ctx());
     currency.return_borrowed_legacy_metadata(legacy, borrow, scenario.ctx());
     test_scenario::return_to_address(COIN_REGISTRY, currency);

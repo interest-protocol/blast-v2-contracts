@@ -48,8 +48,9 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    `ReceiptDisplayUpdated` for immediate changes to wallet fields. Corrections
    require non-empty texts and printable ASCII web URLs (HTTP or HTTPS).
    Coin icons and receipt images also accept `data:image/<subtype>;base64,<payload>`.
-   Check the actual image in target wallets before writing it. Keep the receipt
-   link on HTTP or HTTPS.
+   Creation stores the logos in `constants.move` as inline SVGs. Check that target
+   wallets render them before publishing, and check any replacement before writing it.
+   Keep the receipt link on HTTP or HTTPS.
 6. List the remaining validators while the validator delay is still zero:
    `vault::schedule_validator`, then `vault::apply_validator`, once each. Each pool
    must be active with a current exchange-rate entry.
