@@ -44,18 +44,14 @@ did not anticipate are:
   `deposit_receipt::keep` places it in the sender's account when desired. The
   receipt can always cancel directly into SUI without the vault or
   package-version object.
-- A permissionless donation path adds positive SUI only to blast custody and
-  mints nothing. It can fund rewards from other mechanisms, raises assets per
-  existing share, and remains available as a liquid deposit after validator
-  unwind. Locked bootstrap shares retain their pro-rata part of each donation.
-  Large predictable donation cliffs remain timing-sensitive: a parked activated
-  receipt can claim before the injection and become an existing holder. Reward
-  sources should donate atomically or use an approved streamed design.
+- [ADR 0151](../decisions/0151-blast-sui-conversion-budget-and-metadata.md)
+  removes direct reward gifts. Public reserve contributions stay outside
+  both ledgers until a rounding or backing shortfall needs them.
 - Native conversion and delegation require a current exchange-rate entry for
   the immutable pool, and every returned `StakedSui` is checked against that
   pool. This prevents a validator that reuses its address with a fresh pool from
   mixing pool objects or bricking the vault; stale old-pool mode keeps exits and
-  liquid donations live.
+  reserve funding live.
 
 ### Native rounding bound behind the reserve
 

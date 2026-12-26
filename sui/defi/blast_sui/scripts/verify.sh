@@ -28,6 +28,7 @@ case "${1:-all}" in
     sui move build --path "$package_dir" --build-env mainnet
     sui move lint --path "$package_dir" --build-env mainnet --warnings-are-errors
     sui move test --path "$package_dir" --build-env mainnet --lint --warnings-are-errors
+    python3 "$package_dir/scripts/check_instant_quotes.py"
     ;;
   *)
     printf 'usage: %s [build|lint|test [filter]|boundaries|coverage|all]\n' "$0" >&2

@@ -1,3 +1,4 @@
+from argparse import Namespace
 import base64
 import unittest
 from unittest.mock import patch
@@ -93,6 +94,34 @@ class CounterTests(unittest.TestCase):
         check_fresh(1)
         with self.assertRaisesRegex(ValueError, "compiles version 2, but wrap starts"):
             check_fresh(2)
+
+
+class BlastSuiUpgradeTests(unittest.TestCase):
+    def preflight(self, compiled, scheduled, digest=bytes(32)):
+        args = Namespace(package="blast_sui", relink=None, scheduled=scheduled)
+        admin = package_admin(upgrade_action(bytes(32)) if scheduled else None)
+        activation = listing(compiled).replace("package_version::assert_current", "package_admin::activate_upgrade")
+        with (
+            patch.object(release, "origin", return_value="0x1"),
+            patch.object(release, "recorded_ids", return_value=("0x2", "0x3")),
+            patch.object(release, "read_objects", return_value=[{"version": "2"}, admin]),
+            patch.object(release, "build", return_value=([], [], digest)),
+            patch.object(release, "disassemble", return_value=[listing(compiled), activation]),
+            patch("builtins.print"),
+        ):
+            release.upgrade(args)
+
+    def test_requires_a_bump_before_scheduling_and_before_commit(self):
+        for scheduled in (False, True):
+            with self.subTest(scheduled=scheduled):
+                self.preflight(3, scheduled)
+                for compiled in (1, 2):
+                    with self.assertRaisesRegex(ValueError, "live counter is 2"):
+                        self.preflight(compiled, scheduled)
+
+    def test_a_bump_does_not_replace_the_scheduled_digest_check(self):
+        with self.assertRaisesRegex(ValueError, "digest"):
+            self.preflight(3, True, digest=bytes(range(32)))
 
 
 class ScheduledDigestTests(unittest.TestCase):

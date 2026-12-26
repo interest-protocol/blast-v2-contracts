@@ -136,7 +136,10 @@ records below it decide what 0137 does not restate.
 | [0142](0142-boosts-shared-governance.md) | Boosts uses launchpad governance | accepted |
 | [0143](0143-launch-recovery-and-payouts.md) | Launch recovery, recipient consent and Quote payouts | proposed |
 | [0144](0144-robinhood-evm.md) | Robinhood Chain token authority and position custody | accepted |
+| [0147](0147-blast-sui-instant-mint.md) | Optional instant blastSUI minting | proposed |
 | [0149](0149-upgrades-activate-from-new-bytecode.md) | Upgrades activate from the new bytecode | proposed |
+| [0150](0150-blast-sui-isolated-retirement.md) | Isolated retirement of departed staking pools | proposed |
+| [0151](0151-blast-sui-conversion-budget-and-metadata.md) | Blast SUI conversion budget and wallet metadata | proposed |
 
 ## Open premises
 

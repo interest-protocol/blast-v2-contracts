@@ -35,8 +35,8 @@ fun init(otw: BLAST_SUI_PACKAGE, ctx: &mut TxContext) {
 
 // === Public Functions ===
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Asks the linked admin to activate this package's compiled version after commit.
+/// The version must pass the admin's upgrade rule. Vault calls require exact equality.
 public fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>,
@@ -81,6 +81,13 @@ public fun package_admin_for_testing(
         sui::package::test_publish(@blast_sui.to_id(), ctx),
         ctx,
     )
+}
+
+#[test_only]
+public fun narrowed_admin_for_testing(ctx: &mut TxContext): PackageAdmin<BLAST_SUI_PACKAGE> {
+    let mut cap = sui::package::test_publish(@blast_sui.to_id(), ctx);
+    cap.only_additive_upgrades();
+    package_admin::new_for_testing(sui::package::test_claim(BLAST_SUI_PACKAGE(), ctx), cap, ctx)
 }
 
 // === Imports ===
