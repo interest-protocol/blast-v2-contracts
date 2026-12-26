@@ -48,8 +48,11 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    `ReceiptDisplayUpdated` for immediate changes to wallet fields. Corrections
    require non-empty texts and printable ASCII web URLs (HTTP or HTTPS).
    Coin icons and receipt images also accept `data:image/<subtype>;base64,<payload>`.
-   Creation stores the logos in `constants.move` as inline SVGs. Check that target
-   wallets render them before publishing, and check any replacement before writing it.
+   Creation stores the logos in `constants.move` as inline SVGs. The receipt image is
+   `https://www.blast.fun/api/v1/lst/receipts/{id}/image`, drawn by blast-fun. Before
+   publishing, deploy that endpoint and check that target wallets render the logos.
+   The endpoint answers 404 until the SDK manifest it uses records this package, so
+   release that update before opening deposits, then check a real receipt's image.
    Keep the receipt link on HTTP or HTTPS.
 6. List the remaining validators while the validator delay is still zero:
    `vault::schedule_validator`, then `vault::apply_validator`, once each. Each pool

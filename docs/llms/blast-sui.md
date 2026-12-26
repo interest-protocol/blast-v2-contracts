@@ -517,7 +517,9 @@ the matching sealed cap and keeps it after each call.
 - `blast_sui::vault::update_receipt_display` takes the mutable shared
   `Display<BlastSuiDepositReceipt>` and writes `name`, `description`,
   `image_url` and `link` for all receipts. Individual receipt objects stay
-  unchanged.
+  unchanged. The image starts as
+  `https://www.blast.fun/api/v1/lst/receipts/{id}/image`, where Display fills in
+  the receipt's ID: a live SVG of the time left to claim.
 
 Every field is replaced, so pass the current value of the ones you keep. A name
 or description must be non-empty (`EEmptyMetadataField`). Web URLs must start

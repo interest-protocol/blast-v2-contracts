@@ -16,12 +16,15 @@ fun receipt_display_v2_has_complete_nonempty_wallet_metadata() {
     assert_eq!(fields[1], b"description".to_string());
     assert_eq!(fields[2], b"image_url".to_string());
     assert_eq!(fields[3], b"link".to_string());
-    assert_eq!(values[2], constants::blast_sui_icon!().to_string());
+    assert_eq!(
+        values[2],
+        b"https://www.blast.fun/api/v1/lst/receipts/{id}/image".to_string(),
+    );
     values.do_ref!(|value| assert!(!value.as_bytes().is_empty()));
 }
 
 // === Imports ===
 
-use blast_sui::{constants, deposit_receipt};
+use blast_sui::deposit_receipt;
 
 use std::unit_test::assert_eq;
