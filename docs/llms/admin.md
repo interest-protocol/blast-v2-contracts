@@ -116,8 +116,8 @@ thresholds separately. An `AdminCap` moves in one step with no acceptance
 by the recipient, and `sign_in` checks the cap, not the sender: whoever can pass
 the cap uses its roles, so a frozen cap would serve everyone. Root can revoke
 any cap at once. An embedder of `delayed_map` must bound distinct
-pending keys. Index events by the trusted parent object ID and package as
-well as key type. A generic key type alone cannot authenticate its emitter.
+pending keys. For delayed events, verify the package and expected `parent`
+object ID before interpreting the key.
 
 Use a constructible private package witness distinct from every one-time
 witness in the package. Verify each successor's compiled version before
@@ -186,11 +186,13 @@ what each transaction leaves on chain.
 1. Root calls `blast_acl::begin_super_admin_transfer` with the recipient and
    `Clock` at `0x6`. Emits `delayed_action::ActionScheduled<blast_acl::SuperAdminTransfer, address>`
    with the nominee and `ready_at_ms` (and `delayed_action::ActionCancelled` first
-   for a replaced nominee).
+   for a replaced nominee). For both events, require the Admin package
+   and the shared ACL's object ID in `parent` before acting on the nomination.
 2. At or after `ready_at_ms`, the nominee's address calls
    `blast_acl::accept_super_admin_transfer` with the `ACL` and `Clock`. Emits
-   `delayed_action::ActionApplied` and `SuperAdminTransferred` with the old and new
-   cap IDs.
+   `delayed_action::ActionApplied`. Confirm the handover with the Admin package's
+   `blast_admin_events::SuperAdminTransferred`, which records the old and new
+   cap IDs and the recipient.
 3. The old holder may call `blast_acl::destroy_retired_super_admin_cap`. Emits
    `SuperAdminCapDestroyed`.
 
@@ -364,11 +366,10 @@ one type; consumers store four:
 
 Every value carries a `parent` (the ID of the object that stores it) and a `key`
 of type `K`. `delayed::new`, `delayed_action::new`, `delayed_set::new` and
-`delayed_map::new` take the parent object's `&UID`, which only the code creating
-or holding that object has, so no package can attribute a value or its events to
-another package's object. Blast keys are structs without public constructors, so
-only their module can produce events under them. Partition delayed events by
-`parent`, then by `K`.
+`delayed_map::new` derive `parent` from the supplied object's `&UID`.
+Different objects can use the same key. For example, a delayed action on
+another object can carry the `blast_acl::SuperAdminTransfer` key. Its events
+describe that object's action, independent of the ACL.
 
 Rules shared by all four:
 
@@ -528,6 +529,13 @@ there is one ACL. Delayed lifecycle events come from the module that owns the
 type (`delayed`, `delayed_action`, `delayed_set` or `delayed_map`), are generic in
 the embedding module's key `K` and the value, action, member or entry types, and carry
 `parent` and `key`. Each map event's `change` names its entry.
+
+For delayed events, verify the package and module, then compare `parent`
+with the expected object ID from the trusted deployment. Ignore a mismatch
+even if the key matches. For root transfers and recovery, use the shared
+ACL's ID. Only then interpret the key and update the pending action.
+The separate `blast_admin_events::SuperAdminTransferred` event has no
+`parent` field.
 
 | Event | Emitted by | Use |
 | --- | --- | --- |
