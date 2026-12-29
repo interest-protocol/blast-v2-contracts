@@ -247,22 +247,25 @@ public fun make_immutable<OTW: drop, PackageWitness: drop>(
     );
 }
 
-/// Proposes only a new upgrade delay, ready after the applied one; replaces any pending
-/// upgrade or immutability action.
+/// While the package is upgradeable, proposes a new delay that takes effect after the
+/// current delay. Replaces any pending upgrade or immutability action.
 public fun schedule_upgrade_delay<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
     delay_ms: u64,
     clock: &Clock,
 ) {
+    assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
     self.upgrade.schedule_delay(delay_ms, clock);
 }
 
-/// Applies a ready delay-only proposal; anyone may call it, and it cannot consume an action.
+/// Anyone can apply a ready delay-only proposal while the package is upgradeable.
+/// An immutable package rejects even a proposal left by an earlier Admin version.
 public fun apply_upgrade_delay<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     clock: &Clock,
 ) {
+    assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
     self.upgrade.apply_delay(clock);
 }
 
@@ -277,8 +280,8 @@ public fun pause<OTW: drop>(
 
 /// Clears the requested pause bits for the package's own unpause, which first checks its own
 /// configuration delays and then passes a value of its package witness, the type pinned at
-/// publication. Aborts while any upgrade delay still to come could be zero. Only the package's
-/// own code constructs that type, so a role alone cannot skip its checks.
+/// publication. While the package is upgradeable, both the applied and proposed upgrade
+/// delays must be positive. Only the package's own code constructs the witness.
 public fun clear_pause_bits<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &AdminWitness<UnpauseAdmin<OTW>>,
@@ -287,7 +290,7 @@ public fun clear_pause_bits<OTW: drop, PackageWitness: drop>(
     bits: u8,
 ) {
     package_version.assert_unpause_witness<_, PackageWitness>();
-    assert!(self.upgrade.is_guarded(), blast_admin::errors::unguarded_upgrade_delay!());
+    assert!(self.is_upgrade_delay_guarded(), blast_admin::errors::unguarded_upgrade_delay!());
 
     package_version.clear_pause_bits(bits);
 }
@@ -335,11 +338,11 @@ public fun pending_upgrade<OTW: drop>(
     self.upgrade.pending()
 }
 
-/// True when every upgrade action still to come waits a nonzero delay.
+/// True once immutable or when every future upgrade must wait a nonzero delay.
 public fun is_upgrade_delay_guarded<OTW: drop>(
     self: &PackageAdmin<OTW>,
 ): bool {
-    self.upgrade.is_guarded()
+    self.upgrade_cap.is_none() || self.upgrade.is_guarded()
 }
 
 /// Whether native upgrade authority remains; false once the package is immutable.
@@ -459,6 +462,15 @@ public fun make_immutable_for_testing<OTW: drop, PackageWitness: drop>(
     clock.set_for_testing(INITIAL_UPGRADE_DELAY_MS);
     self.make_immutable(admin, package_witness, package_version, &clock);
     clock.destroy_for_testing();
+}
+
+#[test_only]
+/// Reproduces a pending zero notice written by an older Admin after cap destruction.
+public(package) fun schedule_legacy_zero_delay_for_testing<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    clock: &Clock,
+) {
+    self.upgrade.schedule_delay(0, clock);
 }
 
 #[test_only]

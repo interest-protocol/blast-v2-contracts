@@ -229,6 +229,7 @@ for name in ('schedule_upgrade', 'schedule_make_immutable', 'authorize_upgrade',
     require(generic[name][0], '&AdminWitness<UpgradeAdmin<OTW>>', 'clock: &Clock')
 for name in ('schedule_upgrade', 'schedule_make_immutable'):
     assert 'delay_ms: u64' not in generic[name][0], name
+for name in ('schedule_upgrade', 'schedule_make_immutable', 'schedule_upgrade_delay', 'apply_upgrade_delay'):
     assert generic[name][1].startswith('assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());'), name
 require(generic['schedule_upgrade'][1], 'digest.length() == PACKAGE_DIGEST_LENGTH', 'self.upgrade.schedule(UpgradeAction::Upgrade(digest), clock)')
 require(generic['schedule_make_immutable'][1], 'self.upgrade.schedule(UpgradeAction::MakeImmutable, clock)')
@@ -338,7 +339,8 @@ require(generic['publisher_mut'][0], 'self: &mut PackageAdmin<OTW>', '_: Package
 for name in ('publisher', 'publisher_mut'):
     assert generic[name][1].startswith('package_version.assert_package_witness<_, PackageWitness>();'), name
 clear = generic['clear_pause_bits'][1]
-assert clear.index('assert_unpause_witness') < clear.index('self.upgrade.is_guarded()') < clear.index('package_version.clear_pause_bits(bits)')
+assert generic['is_upgrade_delay_guarded'][1].strip() == 'self.upgrade_cap.is_none() || self.upgrade.is_guarded()'
+assert clear.index('assert_unpause_witness') < clear.index('assert!(self.is_upgrade_delay_guarded()') < clear.index('package_version.clear_pause_bits(bits)')
 require(generic['wrap'][0], 'publication: Publication<OTW>', 'upgrade_cap: UpgradeCap')
 require(generic['new'][1], 'delayed_action::new(UpgradeKey<OTW>(), &id, INITIAL_UPGRADE_DELAY_MS)')
 assert {name for name, (_, body) in generic.items() if 'PackageAdmin {' in body} == {'new'}

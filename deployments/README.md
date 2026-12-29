@@ -423,12 +423,17 @@ Admin versions remain callable and accept restricted caps.
    calls against the original binding before upgrading an existing deployment.
 3. Wrap in the transaction right after publication. Do not upgrade the raw cap first.
 
-## After making a package immutable
+## Making a package immutable
 
-Never schedule or apply an upgrade-delay change for that package again. The scheduler still accepts one
-after its cap is destroyed, and while a zero delay is applied every `unpause` aborts, so a paused package
-would stay paused. Before destroying the cap, confirm the applied notice is nonzero and no delay change is
-pending. Destroy it, then revoke `UpgradeAdmin` for that package from every cap.
+Before destroying the cap, confirm a positive upgrade notice and no pending delay change.
+Verify that the active consumer links to this Admin version. Rehearse pause and unpause
+after cap destruction on a disposable network. A consumer still linked to older Admin code
+can remain paused if the upgrade notice reaches zero.
+
+Revoke `UpgradeAdmin` for that package from every cap at destruction. Older Admin versions
+can still write a delay. This version rejects scheduling and applying delay changes after
+destruction and ignores only the upgrade notice during unpause. A `CancelAdmin` can still
+discard a legacy proposal.
 
 ## Boosts adapter upgrades
 
@@ -505,9 +510,8 @@ upgrade, or replace an on-chain package.
   reduction before releasing deposits or retiring authority.
 - Run the [release version check](#release-version-check) on the exact release
   source. Disclose the controlling multisigs and upgrade notice before issuance.
-- When destroying a managed cap, revoke the corresponding upgrade grant and
-  test pause release. Keep the delay guarded even after destruction. The shared
-  scheduler can still accept delay changes for a capless slot.
+- Before destroying a managed cap, follow the [immutability checks](#making-a-package-immutable).
+  Revoke the corresponding upgrade grant at destruction.
 - Agree the cap ID, the address that holds it and the payout destination with
   the partner company over a trusted channel before nominating. Its
   `confirm_cap` then proves the cap. Check the applied cap, the recipient and
