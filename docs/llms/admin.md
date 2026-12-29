@@ -473,13 +473,13 @@ revocations are immediate. ACL administrator and role grants remain immediate.
 
 ### Reading state
 
-Anyone can read `blast_acl::recovery_authority` and
-`blast_acl::pending_super_admin_recovery` on the ACL. Both return `none` if
-the current root has no enrollment. The pending proposal gives the nominee
-through its action and the first acceptance time through `ready_at_ms`.
-
-`blast_admin` keeps a complete read-only API for every type it defines; off-chain readers
-can also read object content over RPC, or replay events.
+Off-chain readers can read object content over RPC or replay events.
+For recovery, read the canonical ACL's dynamic field named by
+`blast_acl::RecoverySlot`. Treat a missing field or a `key.root_id` different
+from the current `super_admin_cap_id` as disabled. Otherwise `key.authority`
+is the enrolled signer. The pending action gives the nominee and
+`ready_at_ms` gives the earliest acceptance time. A signer can be enrolled
+without a pending nomination.
 
 - ACL: `blast_acl::super_admin_cap_id` (the active root; any other
   `SuperAdminCap` is inert), `blast_acl::is_admin`, `blast_acl::has_role`,
@@ -654,8 +654,8 @@ key of `admins` is a live administrator cap ID and each value lists its roles. R
 transfer, 30 days through recovery, and 48 hours through an upgrade of `blast_admin`, so count on 48 hours.
 Watch the UpgradeCap manager's `UpgradeRequested` event and both kinds of
 `delayed_action::ActionScheduled` on the ACL. Read ordinary nominations with
-`blast_acl::super_admin_transfer` and recovery nominations with
-`blast_acl::pending_super_admin_recovery`. Root can cancel either before acceptance.
+`blast_acl::super_admin_transfer` and recovery nominations from the current
+root's recovery field. Root can cancel either before acceptance.
 
 **Can a role from one package authorize actions in another?** No. A consumer
 function names its role type in its signature, and a role type from another

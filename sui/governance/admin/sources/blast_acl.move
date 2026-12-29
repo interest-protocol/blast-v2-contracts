@@ -212,7 +212,7 @@ public fun set_recovery_authority(
     authority.do!(|signer| {
         let key = SuperAdminRecovery { root_id: self.super_admin_cap_id, authority: signer };
         let recovery = delayed_action::new<SuperAdminRecovery, address>(key, &self.id, RECOVERY_DELAY_MS);
-        dynamic_field::add(&mut self.id, RecoverySlot(), recovery);
+        self.id.add_dynamic_field(RecoverySlot(), recovery);
     });
 }
 
@@ -262,26 +262,6 @@ public fun accept_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut 
     recovery.take_action(clock);
     if (self.super_admin_transfer.pending().is_some()) self.super_admin_transfer.cancel();
     self.replace_super_admin(ctx);
-}
-
-/// The recovery signer enrolled by this root, or none when recovery is disabled.
-public fun recovery_authority(self: &ACL): Option<address> {
-    if (!dynamic_field::exists(&self.id, RecoverySlot())) return option::none();
-
-    let recovery: &DelayedAction<SuperAdminRecovery, address> =
-        dynamic_field::borrow(&self.id, RecoverySlot());
-    let key = recovery.key();
-    if (key.root_id == self.super_admin_cap_id) option::some(key.authority)
-    else option::none()
-}
-
-/// The live recovery nominee and deadline. Ignores state left by earlier package versions.
-public fun pending_super_admin_recovery(self: &ACL): Option<Proposal<Change<address>>> {
-    if (self.recovery_authority().is_none()) return option::none();
-
-    let recovery: &DelayedAction<SuperAdminRecovery, address> =
-        dynamic_field::borrow(&self.id, RecoverySlot());
-    recovery.pending()
 }
 
 /// Deletes a root capability only after an accepted replacement made it inert.
@@ -429,18 +409,27 @@ public fun super_admin_transfer_delay_ms(): u64 {
 
 // === Private Functions ===
 
+/// The recovery signer enrolled by this root, or none when recovery is disabled.
+fun recovery_authority(self: &ACL): Option<address> {
+    if (!self.id.has_dynamic_field(RecoverySlot())) return option::none();
+
+    let recovery: &DelayedAction<SuperAdminRecovery, address> =
+        self.id.dynamic_field(RecoverySlot());
+    let key = recovery.key();
+    if (key.root_id == self.super_admin_cap_id) option::some(key.authority)
+    else option::none()
+}
+
 // Earlier package versions can rotate the root without removing this field.
 // Always check the granting cap ID, even when the new root has the same owner.
 fun recovery_mut(self: &mut ACL): &mut DelayedAction<SuperAdminRecovery, address> {
     assert!(self.recovery_authority().is_some(), blast_admin::errors::recovery_disabled!());
-    dynamic_field::borrow_mut(&mut self.id, RecoverySlot())
+    self.id.dynamic_field_mut(RecoverySlot())
 }
 
 fun clear_recovery(self: &mut ACL) {
-    let slot = dynamic_field::remove_opt<RecoverySlot, DelayedAction<SuperAdminRecovery, address>>(
-        &mut self.id,
-        RecoverySlot(),
-    );
+    let slot: Option<DelayedAction<SuperAdminRecovery, address>> =
+        self.id.remove_dynamic_field_opt(RecoverySlot());
     slot.do!(|value| {
         let mut recovery = value;
         if (recovery.pending().is_some()) recovery.cancel();
@@ -544,6 +533,20 @@ fun assert_super_admin(self: &ACL, root: &SuperAdminCap) {
 // === Test-Only Functions ===
 
 #[test_only]
+public fun recovery_authority_for_testing(self: &ACL): Option<address> {
+    self.recovery_authority()
+}
+
+#[test_only]
+public fun pending_recovery_for_testing(self: &ACL): Option<Proposal<Change<address>>> {
+    if (self.recovery_authority().is_none()) return option::none();
+
+    let recovery: &DelayedAction<SuperAdminRecovery, address> =
+        self.id.dynamic_field(RecoverySlot());
+    recovery.pending()
+}
+
+#[test_only]
 /// Models the original package changing the live root ID without knowing about recovery.
 public fun legacy_rotation_for_testing(self: &mut ACL, ctx: &mut TxContext): SuperAdminCap {
     let root = SuperAdminCap { id: object::new(ctx) };
@@ -591,10 +594,22 @@ public fun admin_cap_id_for_testing(self: &AdminCap): ID {
 
 use blast_admin::{
     blast_admin_events,
-    delayed::Proposal,
-    delayed_action::{Self, Change, DelayedAction},
+    delayed_action::{Self, DelayedAction},
 };
+
+#[test_only]
+use blast_admin::{delayed::Proposal, delayed_action::Change};
 
 use std::type_name::{Self, TypeName};
 
 use sui::{clock::Clock, dynamic_field, table::{Self, Table}, transfer::Receiving, vec_set::{Self, VecSet}};
+
+use fun dynamic_field::add as UID.add_dynamic_field;
+
+use fun dynamic_field::borrow as UID.dynamic_field;
+
+use fun dynamic_field::borrow_mut as UID.dynamic_field_mut;
+
+use fun dynamic_field::exists as UID.has_dynamic_field;
+
+use fun dynamic_field::remove_opt as UID.remove_dynamic_field_opt;

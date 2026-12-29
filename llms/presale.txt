@@ -6831,14 +6831,6 @@ public fun withdraw_super_admin_recovery(self: &mut ACL, ctx: &mut TxContext)
 /// The new root starts with recovery disabled and the previous cap becomes inert.
 public fun accept_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
 
-/// The recovery signer enrolled by this root, or none when recovery is disabled.
-public fun recovery_authority(self: &ACL): Option<address>
-
-/// The live recovery nominee and deadline. Ignores state left by earlier package versions.
-public fun pending_super_admin_recovery(
-    self: &ACL,
-): Option<delayed::Proposal<delayed_action::Change<address>>>
-
 /// Deletes a root capability only after an accepted replacement made it inert.
 public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap)
 

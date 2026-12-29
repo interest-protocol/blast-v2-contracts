@@ -29,11 +29,11 @@ public struct Fixture {
 #[test]
 fun recovery_is_absent_until_the_root_opts_in() {
     let mut f = start();
-    assert_eq!(f.acl.recovery_authority(), option::none());
-    assert!(f.acl.pending_super_admin_recovery().is_none());
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::none());
+    assert!(f.acl.pending_recovery_for_testing().is_none());
     f.set(option::some(RECOVERY));
-    assert_eq!(f.acl.recovery_authority(), option::some(RECOVERY));
-    assert!(f.acl.pending_super_admin_recovery().is_none());
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(RECOVERY));
+    assert!(f.acl.pending_recovery_for_testing().is_none());
     let created = events::collect_one<ActionCreated<SuperAdminRecovery, address>>(0);
     let (parent, key, delay) = created.action_created_fields();
     assert_eq!(parent, object::id(&f.acl));
@@ -42,7 +42,7 @@ fun recovery_is_absent_until_the_root_opts_in() {
     assert_eq!(authority, RECOVERY);
     assert_eq!(delay, DELAY_MS);
     f.set(option::none());
-    assert_eq!(f.acl.recovery_authority(), option::none());
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::none());
     f.end();
 }
 
@@ -60,15 +60,15 @@ fun nominee_accepts_at_deadline_without_root_and_clears_both_paths() {
     assert_eq!(change.action(), option::some(NOMINEE));
     assert_eq!(delay, DELAY_MS);
     assert_eq!(ready, READY_AT_MS);
-    let pending = f.acl.pending_super_admin_recovery().destroy_some();
+    let pending = f.acl.pending_recovery_for_testing().destroy_some();
     assert_eq!(pending.ready_at_ms(), ready);
     assert_eq!(pending.value().action(), change.action());
     assert_eq!(f.acl.super_admin_cap_id(), object::id(&f.root));
 
     f.accept(NOMINEE, READY_AT_MS);
     assert!(f.acl.super_admin_transfer().pending().is_none());
-    assert!(f.acl.pending_super_admin_recovery().is_none());
-    assert!(f.acl.recovery_authority().is_none());
+    assert!(f.acl.pending_recovery_for_testing().is_none());
+    assert!(f.acl.recovery_authority_for_testing().is_none());
     let applied = events::collect_one<ActionApplied<SuperAdminRecovery, address>>(0);
     let (applied_parent, applied_key, applied_change, applied_delay) = applied.action_applied_fields();
     assert_eq!(applied_parent, parent);
@@ -88,7 +88,7 @@ fun nominee_accepts_at_deadline_without_root_and_clears_both_paths() {
     let root = f.take_root(NOMINEE);
     assert_eq!(object::id(&root), new_id);
     f.enroll_new_root(&root, OTHER);
-    assert_eq!(f.acl.recovery_authority(), option::some(OTHER));
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(OTHER));
     destroy(root);
     f.end();
 }
@@ -97,8 +97,29 @@ fun nominee_accepts_at_deadline_without_root_and_clears_both_paths() {
 fun normal_rotation_retires_authority_and_pending_recovery() {
     let mut f = pending();
     f.rotate();
-    assert!(f.acl.recovery_authority().is_none());
-    assert!(f.acl.pending_super_admin_recovery().is_none());
+    assert!(f.acl.recovery_authority_for_testing().is_none());
+    assert!(f.acl.pending_recovery_for_testing().is_none());
+    f.end();
+}
+
+#[test]
+fun nominating_a_new_root_keeps_recovery_live_until_acceptance() {
+    let mut f = pending();
+    f.nominate_other();
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(RECOVERY));
+    assert!(f.acl.pending_recovery_for_testing().is_some());
+    f.withdraw(RECOVERY);
+    assert_eq!(f.acl.super_admin_transfer().pending_action(), option::some(OTHER));
+    assert!(f.acl.pending_recovery_for_testing().is_none());
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(RECOVERY));
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
+fun recovery_nominee_cannot_withdraw_the_signers_proposal() {
+    let mut f = pending();
+    f.withdraw(NOMINEE);
     f.end();
 }
 
@@ -116,12 +137,12 @@ fun both_parties_can_cancel_even_after_the_deadline() {
     assert_eq!(change.action(), option::some(NOMINEE));
     assert_eq!(delay, DELAY_MS);
     assert_eq!(ready, READY_AT_MS);
-    assert!(f.acl.pending_super_admin_recovery().is_none());
+    assert!(f.acl.pending_recovery_for_testing().is_none());
     f.propose(RECOVERY, OTHER);
     f.clock.set_for_testing(READY_AT_MS + DELAY_MS + 1);
     f.withdraw(RECOVERY);
-    assert!(f.acl.pending_super_admin_recovery().is_none());
-    assert_eq!(f.acl.recovery_authority(), option::some(RECOVERY));
+    assert!(f.acl.pending_recovery_for_testing().is_none());
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(RECOVERY));
     f.end();
 }
 
@@ -308,11 +329,11 @@ fun ordinary_handover_invalidates_recovery() {
 fun legacy_rotation_hides_stale_state_and_the_successor_can_reenroll() {
     let mut f = pending();
     let root = f.legacy_rotation();
-    assert!(f.acl.recovery_authority().is_none());
-    assert!(f.acl.pending_super_admin_recovery().is_none());
+    assert!(f.acl.recovery_authority_for_testing().is_none());
+    assert!(f.acl.pending_recovery_for_testing().is_none());
     f.enroll_new_root(&root, RECOVERY);
-    assert_eq!(f.acl.recovery_authority(), option::some(RECOVERY));
-    assert!(f.acl.pending_super_admin_recovery().is_none());
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(RECOVERY));
+    assert!(f.acl.pending_recovery_for_testing().is_none());
     destroy(root);
     f.end();
 }
@@ -332,7 +353,7 @@ fun recovery_after_the_deadline_works_without_an_ordinary_nomination() {
     let mut f = pending();
     f.accept(NOMINEE, READY_AT_MS + 1);
     assert!(f.acl.super_admin_cap_id() != object::id(&f.root));
-    assert!(f.acl.recovery_authority().is_none());
+    assert!(f.acl.recovery_authority_for_testing().is_none());
     f.end();
 }
 
