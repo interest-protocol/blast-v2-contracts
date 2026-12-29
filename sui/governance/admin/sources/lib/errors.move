@@ -89,7 +89,7 @@ const EWrongUnpauseWitness: u64 = 25;
 const EWrongPackageWitness: u64 = 26;
 
 #[test_only]
-const ENotNextVersion: u64 = 27;
+const EVersionNotHigher: u64 = 27;
 
 #[test_only]
 const EDeprecatedFunction: u64 = 28;
@@ -166,7 +166,7 @@ macro public(package) fun wrong_unpause_witness(): u64 { 25 }
 
 macro public(package) fun wrong_package_witness(): u64 { 26 }
 
-macro public(package) fun not_next_version(): u64 { 27 }
+macro public(package) fun version_not_higher(): u64 { 27 }
 
 macro public(package) fun deprecated_function(): u64 { 28 }
 

@@ -9,7 +9,9 @@
 
 > Historical decision. ADR 0073 keeps one global Series1 authority and role
 > bitmap, removes `ADAPTER_ADMIN`, and moves operational versioning into each
-> adapter package.
+> adapter package. The one-step rule below applied to the original Series1 design.
+> The [current Admin activation rule](../llms/admin.md) accepts any strictly higher
+> compiled version, so a repair can skip an unactivated build.
 
 Series1 will own long-lived shared Vault state. The old-bytecode posture already
 accepted in ADR 0045 requires each future

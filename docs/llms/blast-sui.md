@@ -293,7 +293,10 @@ Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
 in one PTB. The old version keeps serving until `blast_sui::blast_sui_package::activate_upgrade`
-runs in the new package, which aborts unless it compiles the next version. See the administration guide.
+runs in the new package. Activation aborts with `EVersionNotHigher` (27) if the
+compiled version is equal to or lower than the stored version. A repair can
+skip an unactivated build, for example by going from version 1 directly to 3.
+See the administration guide.
 
 ### Economics
 

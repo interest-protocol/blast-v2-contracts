@@ -334,7 +334,7 @@ constant is corrected by scheduling the next upgrade under the same notice. A se
 would be a second way to install code, with its own notice to audit.
 
 **No upgrade-policy narrowing.** The additive and dependency-only restrictions are removed. Under
-either policy a release cannot change existing modules, so it cannot compile the next version
+either policy a release cannot change existing modules, so it cannot compile a higher version
 and could never activate.
 `make_immutable` is the one terminal action, behind the upgrade notice.
 

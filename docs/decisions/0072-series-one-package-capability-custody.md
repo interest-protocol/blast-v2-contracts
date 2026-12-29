@@ -10,7 +10,9 @@
 
 > Historical decision. ADR 0073 moves versioning, Publisher custody, and
 > UpgradeCap custody into each adapter package. Series1 is the stable core and
-> Series2 will be a new package.
+> Series2 will be a new package. The one-step rule below applied to the original
+> Series1 design. The [current Admin activation rule](../llms/admin.md) accepts
+> any strictly higher compiled version, including a jump from 1 to 3.
 
 | Short ref | Full commit | Repository |
 | --- | --- | --- |
