@@ -62,8 +62,8 @@ public struct CancelAdmin<phantom OTW>()
 
 // === Public Functions ===
 
-/// Consumes the unique publication proof, seals the never-upgraded native cap of the OTW's
-/// package beside its Publisher, and shares both the administration and the package version.
+/// Requires the OTW's original, never-upgraded cap with the compatible policy. Consumes the
+/// publication proof, seals the cap beside its Publisher and shares the administration and version.
 /// The version starts with every defined bit paused; an `UnpauseAdmin` releases it through the
 /// package's own unpause.
 public fun wrap<OTW: drop>(
@@ -72,8 +72,9 @@ public fun wrap<OTW: drop>(
     ctx: &mut TxContext,
 ) {
     assert!(
-        upgrade_cap.package().to_address() == type_name::original_id<OTW>()
-            && upgrade_cap.version() == INITIAL_UPGRADE_CAP_VERSION,
+        upgrade_cap.version() == INITIAL_UPGRADE_CAP_VERSION
+            && upgrade_cap.package().to_address() == type_name::original_id<OTW>()
+            && upgrade_cap.policy() == package::compatible_policy(),
         blast_admin::errors::invalid_upgrade_cap!(),
     );
 

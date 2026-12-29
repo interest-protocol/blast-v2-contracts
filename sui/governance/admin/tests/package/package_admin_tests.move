@@ -257,6 +257,32 @@ fun wrap_rejects_an_upgrade_cap_for_another_package() {
 
 #[test]
 #[expected_failure(abort_code = errors::EInvalidUpgradeCap, location = blast_admin::package_admin)]
+fun wrap_rejects_an_additive_only_cap() {
+    let mut fixture = start_published();
+    let publication = fixture.take_publication();
+    let mut upgrade_cap = package::test_publish(PACKAGE_ID.to_id(), fixture.scenario.ctx());
+    upgrade_cap.only_additive_upgrades();
+
+    package_admin::wrap(publication, upgrade_cap, fixture.scenario.ctx());
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidUpgradeCap, location = blast_admin::package_admin)]
+fun wrap_rejects_a_dependency_only_cap() {
+    let mut fixture = start_published();
+    let publication = fixture.take_publication();
+    let mut upgrade_cap = package::test_publish(PACKAGE_ID.to_id(), fixture.scenario.ctx());
+    upgrade_cap.only_dep_upgrades();
+
+    package_admin::wrap(publication, upgrade_cap, fixture.scenario.ctx());
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidUpgradeCap, location = blast_admin::package_admin)]
 fun wrap_rejects_an_already_upgraded_cap() {
     let mut fixture = start_published();
     let publication = fixture.take_publication();
