@@ -36,15 +36,16 @@ can be withdrawn, so a large bid cannot fake demand and leave.
 **Nothing trades.** `buy` and `sell` need `Live`, so no one can trade before
 or ahead of the pot, including the creator before share.
 
-**Settlement.** From the round's end, anyone may `settle_opening_round`: it
-moves the launch to `Live` and buys from the curve once with the whole pot,
-through the same path, fees, and graduation cap as `buy`. The Meme bought and
-any Quote refunded past the target are held for delivery. A pot that would buy
-less than one Meme atom (an empty or dust pot, or an extreme virtual reserve)
-buys nothing and is held whole for refund unless its net Quote fills the target.
-Following ADR 0043's terminal exception, a target-reaching pot is charged even
-when net Meme is zero, emits `Bought`, and makes the launch `MigrationReady`.
-Only its excess Quote is then held for delivery.
+**Settlement.** Once the round ends, anyone may call `settle_opening_round`.
+The launch quotes the whole pot once with the usual fees and graduation cap.
+If net Meme is zero, the launch holds the entire pot for refund, charges no
+fees, emits no `Bought` and opens for trading in `Live`. This applies even
+when the pot could fill the target. Bidders cannot choose a minimum output,
+so only a public buyer may accept zero Meme to complete graduation.
+
+With positive net Meme, the launch holds the tokens and any excess Quote for
+delivery. It becomes `MigrationReady` if the reserve reaches the target and
+`Live` otherwise.
 
 **Delivery.** Anyone may `deliver_opening_round(bidder)` after settlement, in
 any later lifecycle, including after migration. It retires the bid record and
