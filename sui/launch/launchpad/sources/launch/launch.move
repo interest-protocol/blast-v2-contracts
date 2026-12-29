@@ -1023,17 +1023,36 @@ public fun cancel_venue_recovery<Meme, Quote>(
     slot.destroy();
 }
 
-/// Recheck admission and migrate atomically. The alternate must redeem the sealed hand-off
-/// in this transaction or the original route and pending notice remain intact.
+/// Retired because a venue nomination alone cannot authorize a change of destination.
+#[deprecated(note = b"Use migrate_to_replacement_v2 with the launch's live CurveFeeCap.")]
 public fun migrate_to_replacement<Meme, Quote>(
+    _: &mut Launch<Meme, Quote>,
+    package_version: &PackageVersion<BLAST_FUN>,
+    _: &LaunchConfig,
+    _: &mut Currency<Meme>,
+    _: &Clock,
+    _: &mut TxContext,
+): Migration<Meme, Quote> {
+    package_version.assert_current(constants::version!());
+
+    abort blast_fun::errors::creator_consent_required!()
+}
+
+/// The current curve-fee cap holder consents by executing the replacement after notice.
+/// Only the nominated venue can redeem the hand-off in this transaction. A failed migration
+/// leaves the original route and the pending notice intact.
+public fun migrate_to_replacement_v2<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
+    curve_fee_cap: &CurveFeeCap<Meme>,
     config: &LaunchConfig,
     currency: &mut Currency<Meme>,
     clock: &Clock,
     ctx: &mut TxContext,
 ): Migration<Meme, Quote> {
     package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::migration_pause_bit!());
+    self.assert_curve_fee_cap(curve_fee_cap);
 
     let mut slot = self.id.remove_dynamic_field<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
     let venue = slot.take_action(clock);

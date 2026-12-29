@@ -18,10 +18,13 @@ mask without a history of pauses.
   Keep the original authenticated claim for an unissued sibling. A partial claim
   can never overwrite the new live ID.
 - Allow VenueAdmin to nominate a different admitted venue on a graduated launch.
-  A fixed 48-hour notice restarts on replacement. CancelAdmin can veto. Recheck
-  admission at execution and require redemption in the same transaction. The usual
-  route remains available. The notice and its application use the existing generic
-  delayed action events. An unprepared Bluefin recovery uses spacing 60 and rate
+  A fixed 48-hour notice restarts on replacement. CancelAdmin can veto. Require the
+  launch's live curve-fee cap at execution so a nomination alone cannot redirect
+  liquidity. If the creator is absent, the accepted successor gets this authority
+  with the unclaimed fees. A pending reassignment leaves the current cap in force.
+  Recheck admission and require redemption by the nominated venue in the same
+  transaction. Anyone can still migrate through the original venue. The notice and its
+  application use the existing generic delayed action events. An unprepared Bluefin recovery uses spacing 60 and rate
   3,000. Cetus still needs a reservation, which only the creation transaction can make,
   so a nomination takes the venue's own statement that it is ready for the coin. A venue
   that can never take the launch is refused before the notice instead of after it.
