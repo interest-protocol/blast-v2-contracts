@@ -10,7 +10,7 @@ module blast_admin::delayed_map;
 
 /// Applied values by entry, one applied delay, at most one pending change per entry, and at
 /// most one proposed delay. Values live in a Table, so reads cost one entry and the map
-/// grows without bound; pending changes are few and live inline.
+/// grows without bound. Up to 32 distinct entry changes can wait inline at once.
 public struct DelayedMap<
     K: copy + drop + store,
     E: copy + drop + store,
@@ -94,7 +94,7 @@ public fun pending_delay<K: copy + drop + store, E: copy + drop + store, V: copy
 
 /// Proposes setting `entry` to `value` (none clears it) after the applied delay, and
 /// returns when. A replaced change is cancelled and the full delay restarts. Aborts when
-/// `value` is already the applied value.
+/// `value` is already the applied value or a new entry would exceed 32 pending changes.
 public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: &mut DelayedMap<K, E, V>,
     entry: E,
@@ -103,6 +103,10 @@ public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + dr
 ): u64 {
     assert!(value != self.value(&entry), blast_admin::errors::unchanged!());
     let ready_at_ms = delayed::ready_at_ms_after(self.delay_ms, 0, clock);
+    assert!(
+        self.pending.length() < MAX_PENDING_ENTRIES || self.pending.contains(&entry),
+        blast_admin::errors::pending_entry_capacity_reached!(),
+    );
     let deadline = delayed::new_deadline(self.delay_ms, ready_at_ms);
 
     self.cancel_entry_if_pending(entry);
@@ -454,6 +458,10 @@ public struct MapDestroyed<
     parent: ID,
     key: K,
 }
+
+// === Constants ===
+
+const MAX_PENDING_ENTRIES: u64 = 32;
 
 // === Imports ===
 

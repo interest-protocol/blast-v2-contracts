@@ -7,6 +7,7 @@ module blast_admin::delayed_map_tests;
 // === Constants ===
 
 const DELAY_MS: u64 = 172_800_000;
+const MAX_PENDING_ENTRIES: u64 = 32;
 
 // === Test-Only Types ===
 
@@ -106,6 +107,79 @@ fun pending_entries_keep_their_deadlines_across_delay_changes() {
     clear(&mut map, @0xA, &mut clock);
     destroy(map);
     clock.destroy_for_testing();
+}
+
+#[test]
+fun a_full_map_allows_replacement_and_reuses_cancelled_and_applied_slots() {
+    let mut clock = clock_at(0);
+    let mut map = full_map(&clock);
+    map.schedule_delay(0, &clock);
+    clock.set_for_testing(1);
+
+    assert_eq!(map.schedule(@0xA, option::some(99), &clock), DELAY_MS + 1);
+    assert_eq!(map.pending_count(), MAX_PENDING_ENTRIES);
+    assert_eq!(map.pending(&@0xA).destroy_some().value(), option::some(99));
+
+    map.cancel(@0xB);
+    assert_eq!(map.pending_count(), MAX_PENDING_ENTRIES - 1);
+    map.schedule(@0xFF, option::some(7), &clock);
+    assert_eq!(map.pending_count(), MAX_PENDING_ENTRIES);
+
+    clock.set_for_testing(DELAY_MS + 1);
+    map.apply(@0xA, &clock);
+    assert_eq!(map.value(&@0xA), option::some(99));
+    assert_eq!(map.pending_count(), MAX_PENDING_ENTRIES - 1);
+    map.schedule(@0xA, option::none(), &clock);
+    assert_eq!(map.pending_count(), MAX_PENDING_ENTRIES);
+    assert!(map.pending_delay().is_some());
+
+    destroy(map);
+    clock.destroy_for_testing();
+}
+
+#[test, expected_failure(abort_code = errors::EPendingEntryCapacityReached, location = blast_admin::delayed_map)]
+fun a_full_map_rejects_a_new_entry() {
+    let clock = clock_at(0);
+    let mut map = full_map(&clock);
+
+    map.schedule(@0xFF, option::some(7), &clock);
+
+    abort
+}
+
+#[test, expected_failure(abort_code = errors::EUnchanged, location = blast_admin::delayed_map)]
+fun a_full_map_rejects_an_unchanged_value_before_checking_capacity() {
+    let clock = clock_at(0);
+    let mut map = full_map(&clock);
+
+    map.schedule(@0xFF, option::none(), &clock);
+
+    abort
+}
+
+#[test]
+fun a_cancelled_entry_can_be_scheduled_again_at_the_last_slot() {
+    let clock = clock_at(0);
+    let mut map = full_map(&clock);
+    map.cancel(@0xA);
+
+    map.schedule(@0xA, option::some(42), &clock);
+
+    assert_eq!(map.pending_count(), MAX_PENDING_ENTRIES);
+    assert_eq!(map.pending(&@0xA).destroy_some().value(), option::some(42));
+    destroy(map);
+    clock.destroy_for_testing();
+}
+
+#[test, expected_failure(abort_code = errors::EInvalidDelay, location = blast_admin::delayed)]
+fun a_full_map_checks_deadline_overflow_before_capacity() {
+    let mut clock = clock_at(0);
+    let mut map = full_map(&clock);
+    clock.set_for_testing(std::u64::max_value!());
+
+    map.schedule(@0xFF, option::some(7), &clock);
+
+    abort
 }
 
 #[test]
@@ -472,6 +546,15 @@ fun new_map(delay_ms: u64): DelayedMap<Overrides, address, u64> {
     let uid = object::new(&mut ctx);
     let map = delayed_map::new(Overrides(), &uid, delay_ms, &mut ctx);
     uid.delete();
+    map
+}
+
+fun full_map(clock: &Clock): DelayedMap<Overrides, address, u64> {
+    let mut map = new_map(DELAY_MS);
+    MAX_PENDING_ENTRIES.do!(|i| {
+        map.schedule(sui::address::from_u256(i as u256), option::some(i), clock);
+    });
+    assert_eq!(map.pending_count(), MAX_PENDING_ENTRIES);
     map
 }
 

@@ -2832,6 +2832,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 31 | `EAdminCapStillActive` |  |
 | 32 | `ERecoveryDisabled` |  |
 | 33 | `EInvalidRecoveryAuthority` |  |
+| 34 | `EPendingEntryCapacityReached` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -3534,7 +3535,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/go
 ```move
 /// Applied values by entry, one applied delay, at most one pending change per entry, and at
 /// most one proposed delay. Values live in a Table, so reads cost one entry and the map
-/// grows without bound; pending changes are few and live inline.
+/// grows without bound. Up to 32 distinct entry changes can wait inline at once.
 public struct DelayedMap<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store> has store {
     parent: ID,
     key: K,
@@ -3597,7 +3598,7 @@ public fun pending_delay<K: copy + drop + store, E: copy + drop + store, V: copy
 
 /// Proposes setting `entry` to `value` (none clears it) after the applied delay, and
 /// returns when. A replaced change is cancelled and the full delay restarts. Aborts when
-/// `value` is already the applied value.
+/// `value` is already the applied value or a new entry would exceed 32 pending changes.
 public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: &mut DelayedMap<K, E, V>,
     entry: E,
@@ -3765,6 +3766,10 @@ public struct MapDestroyed<K: copy + drop + store, phantom E: copy + drop + stor
     key: K,
 }
 ```
+
+#### Constants
+
+- `MAX_PENDING_ENTRIES: u64 = 32`
 
 ### `blast_admin::delayed_set`
 
