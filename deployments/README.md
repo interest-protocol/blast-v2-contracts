@@ -394,7 +394,9 @@ the receiving input.
 5. **Never freeze, share or wrap an AdminCap.** It has `store`, and `sign_in` checks the cap, not the sender.
    Anyone could pass a frozen cap and use every role it holds. If it happens, root revokes the cap at once.
 6. **Keep the root cap in a multisig**, separate from the signers who hold day-to-day roles. Root grants any
-   role immediately. Root recovery cannot replace a lost ManagerCap. Prefer separate multisigs.
+   role immediately. At mainnet checkpoint 361242283, root and ManagerCap shared one owner
+   address. Losing that address could disable both. Root recovery cannot replace a lost
+   ManagerCap. Verify current custody and prefer separate multisigs.
 7. **Recovery starts disabled.** Publishing or upgrading never enrolls a signer. Before any
    enrollment, verify independent signers, keys and custody at least as strong as root. Verify
    the address by threshold signature and monitor the ACL's recovery events. The live root
@@ -490,8 +492,9 @@ upgrade, or replace an on-chain package.
 
 - Before granting roles, verify control of the live ACL root with a signed
   challenge from the intended multisig. Verify the recipient before transfer.
-  Loss of the live root has no independent replacement path. Record separately
-  controlled upgrade and veto grants.
+  Verify that the current root enrolled an independent recovery signer before relying
+  on recovery. Without enrollment, losing the root leaves no independent replacement
+  path. Record separately controlled upgrade and veto grants.
 - Verify that the package witness can be constructed by the consumer after
   initialization. Check the native cap's package, initial version and compatible
   policy before wrapping. Keep a nonzero upgrade notice and confirm no pending

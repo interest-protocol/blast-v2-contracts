@@ -11,6 +11,7 @@ const ROOT: address = @0xA;
 const RECOVERY: address = @0xB;
 const NOMINEE: address = @0xC;
 const OTHER: address = @0xD;
+const HOLDER: address = @0xE;
 const START_AT_MS: u64 = 123;
 const DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const READY_AT_MS: u64 = START_AT_MS + DELAY_MS;
@@ -90,6 +91,36 @@ fun nominee_accepts_at_deadline_without_root_and_clears_both_paths() {
     f.enroll_new_root(&root, OTHER);
     assert_eq!(f.acl.recovery_authority_for_testing(), option::some(OTHER));
     destroy(root);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotPendingSuperAdminRecipient, location = blast_admin::blast_acl)]
+fun ordinary_nominee_cannot_accept_after_recovery() {
+    let mut f = pending();
+    f.nominate_other();
+    f.accept(NOMINEE, READY_AT_MS);
+    f.accept_ordinary(OTHER);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidSuperAdminCap, location = blast_admin::blast_acl)]
+fun recovered_root_cannot_be_replaced_by_the_old_cap() {
+    let mut f = pending();
+    f.accept(NOMINEE, READY_AT_MS);
+    f.nominate_other();
+    f.end();
+}
+
+#[test]
+fun restricted_handover_keeps_the_same_cap_across_recovery() {
+    let mut f = pending();
+    let id = f.start_restricted_handover();
+    f.accept(NOMINEE, READY_AT_MS);
+    let cap = f.claim_restricted(id, OTHER);
+    assert_eq!(object::id(&cap), id);
+    f.acl.destroy_restricted_admin_cap(cap);
     f.end();
 }
 
@@ -435,15 +466,36 @@ fun nominate_other(self: &mut Fixture) {
 fun rotate(self: &mut Fixture) {
     self.nominate_other();
     self.clock.set_for_testing(START_AT_MS + blast_acl::super_admin_transfer_delay_ms());
-    self.scenario.next_tx(OTHER);
+    self.accept_ordinary(OTHER);
+}
+
+fun accept_ordinary(self: &mut Fixture, recipient: address) {
+    self.scenario.next_tx(recipient);
     self.acl.accept_super_admin_transfer(&self.clock, self.scenario.ctx());
+}
+
+fun start_restricted_handover(self: &mut Fixture): ID {
+    self.scenario.next_tx(ROOT);
+    self.acl.grant_restricted_admin(&self.root, HOLDER, self.scenario.ctx());
+    let (id, _) = events::collect_one<AdminGranted>(0).admin_granted_fields();
+    let cap = self.claim_restricted(id, HOLDER);
+    self.acl.begin_restricted_admin_transfer(cap, OTHER, self.scenario.ctx());
+    id
+}
+
+fun claim_restricted(self: &mut Fixture, id: ID, recipient: address): RestrictedAdminCap {
+    self.scenario.next_tx(recipient);
+    let ticket = test_scenario::receiving_ticket_by_id<RestrictedAdminCap>(id);
+    self.acl.accept_restricted_admin_transfer(ticket, self.scenario.ctx());
+    self.scenario.next_tx(recipient);
+    self.scenario.take_from_sender<RestrictedAdminCap>()
 }
 
 // === Imports ===
 
 use blast_admin::{
-    blast_acl::{Self, ACL, SuperAdminCap, SuperAdminRecovery},
-    blast_admin_events::{Self as events, SuperAdminTransferred},
+    blast_acl::{Self, ACL, RestrictedAdminCap, SuperAdminCap, SuperAdminRecovery},
+    blast_admin_events::{Self as events, AdminGranted, SuperAdminTransferred},
     delayed_action::{ActionApplied, ActionCancelled, ActionCreated, ActionDestroyed, ActionScheduled},
     errors,
 };
