@@ -48,14 +48,15 @@ public struct PackageVersion<phantom OTW: drop> has key {
 
 // === Public Functions ===
 
-/// Pins the witness type without checking that the package can construct it again.
+/// Deprecated: always aborts. The published signature requires both type parameters.
+#[allow(unused_type_parameter)]
 #[deprecated(note = b"Use new_publication_with_witness and supply a reusable package witness.")]
 public fun new_publication<OTW: drop, PackageWitness: drop>(
-    otw: OTW,
-    valid_pause_bits: u8,
-    ctx: &mut TxContext,
+    _: OTW,
+    _: u8,
+    _: &mut TxContext,
 ): Publication<OTW> {
-    claim_publication<OTW, PackageWitness>(otw, valid_pause_bits, ctx)
+    abort blast_admin::errors::deprecated_function!()
 }
 
 /// Claims the Publisher with the initializer's one-time witness. The package also supplies
@@ -67,8 +68,17 @@ public fun new_publication_with_witness<OTW: drop, PackageWitness: drop>(
     valid_pause_bits: u8,
     ctx: &mut TxContext,
 ): Publication<OTW> {
-    assert!(!types::is_one_time_witness(&witness), blast_admin::errors::invalid_package_witness!());
-    claim_publication<OTW, PackageWitness>(otw, valid_pause_bits, ctx)
+    let package_witness = type_name::with_defining_ids<PackageWitness>();
+    assert!(
+        !package_witness.is_primitive()
+            && type_name::original_id<PackageWitness>() == type_name::original_id<OTW>()
+            && !types::is_one_time_witness(&witness),
+        blast_admin::errors::invalid_package_witness!(),
+    );
+
+    let publisher = sui::package::claim(otw, ctx);
+
+    Publication { id: object::new(ctx), publisher, valid_pause_bits, package_witness }
 }
 
 /// Transfers the publication to the transaction sender, who later wraps it with the
@@ -247,24 +257,6 @@ public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_
 }
 
 // === Private Functions ===
-
-fun claim_publication<OTW: drop, PackageWitness: drop>(
-    otw: OTW,
-    valid_pause_bits: u8,
-    ctx: &mut TxContext,
-): Publication<OTW> {
-    let package_witness = type_name::with_defining_ids<PackageWitness>();
-    assert!(
-        !package_witness.is_primitive()
-            && type_name::original_id<PackageWitness>() == type_name::original_id<OTW>()
-            && package_witness != type_name::with_defining_ids<OTW>(),
-        blast_admin::errors::invalid_package_witness!(),
-    );
-
-    let publisher = sui::package::claim(otw, ctx);
-
-    Publication { id: object::new(ctx), publisher, valid_pause_bits, package_witness }
-}
 
 fun assert_valid_pause_bits<OTW: drop>(self: &PackageVersion<OTW>, bits: u8) {
     assert!(

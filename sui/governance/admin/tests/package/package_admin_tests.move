@@ -130,22 +130,20 @@ fun another_sender_cannot_take_the_publication() {
 
 #[test]
 #[allow(deprecated_usage)]
-fun legacy_publication_keeps_the_original_witness_and_pause_bits() {
+#[expected_failure(abort_code = errors::EDeprecatedFunction, location = blast_admin::package_version)]
+fun deprecated_publication_aborts_even_with_a_reusable_witness_type() {
     let mut ctx = tx_context::dummy();
-    let publication = package_version::new_publication<PACKAGE_MARKER, PackageWitness>(
+    destroy(package_version::new_publication<PACKAGE_MARKER, PackageWitness>(
         package_marker::otw(),
         VALID_PAUSE_BITS,
         &mut ctx,
-    );
-    assert_eq!(publication.package_witness(), type_name::with_defining_ids<PackageWitness>());
-    assert_eq!(publication.valid_pause_bits(), VALID_PAUSE_BITS);
-    destroy(publication);
+    ));
 }
 
 #[test]
 #[allow(deprecated_usage)]
-#[expected_failure(abort_code = errors::EInvalidPackageWitness, location = blast_admin::package_version)]
-fun legacy_publication_rejects_its_own_one_time_witness() {
+#[expected_failure(abort_code = errors::EDeprecatedFunction, location = blast_admin::package_version)]
+fun deprecated_publication_aborts_before_witness_validation() {
     let mut ctx = tx_context::dummy();
     destroy(package_version::new_publication<PACKAGE_MARKER, PACKAGE_MARKER>(
         package_marker::otw(),
@@ -167,12 +165,12 @@ fun a_publication_rejects_another_modules_one_time_witness() {
 }
 
 #[test]
-#[allow(deprecated_usage)]
 #[expected_failure(abort_code = sui::package::ENotOneTimeWitness, location = sui::package)]
 fun a_publication_requires_the_packages_one_time_witness() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PackageWitness, OTHER_PACKAGE_MARKER>(
+    let publication = package_version::new_publication_with_witness(
+        package_marker::invalid_otw(),
         package_marker::package_witness(),
         VALID_PAUSE_BITS,
         &mut ctx,

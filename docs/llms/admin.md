@@ -227,8 +227,8 @@ what each transaction leaves on chain.
    that type to activate upgrades, clear pause bits, borrow its `Publisher`
    or end upgrades. Call `package_version::keep` to send the resulting
    `Publication<OTW>` to the publisher. The deprecated
-   `package_version::new_publication` accepts a type alone and cannot
-   rule out a different module's one-time witness.
+   `package_version::new_publication` always aborts with code 28 in this
+   version of Admin. Update the initializer before publishing.
 2. In the publication PTB the publisher calls
    `blast_admin::package_admin::wrap` with that `Publication` and the fresh
    `UpgradeCap`. Wrap aborts with code 10 unless the cap belongs to the OTW's
@@ -609,7 +609,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
 | 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
 | 27 | `ENotNextVersion` | `package_version` | the compiled version must exceed the stored version |
-| 28 | `EDeprecatedFunction` | `package_admin` | `blast_admin::package_admin::commit_upgrade_and_advance` always aborts; call `blast_admin::package_admin::commit_upgrade`, then the new package's `activate_upgrade` |
+| 28 | `EDeprecatedFunction` | `package_version`, `package_admin` | Replace `package_version::new_publication` with `package_version::new_publication_with_witness`. Replace `blast_admin::package_admin::commit_upgrade_and_advance` with `blast_admin::package_admin::commit_upgrade`, then the new package's `activate_upgrade`. |
 | 29 | `ENotPendingRestrictedAdminRecipient` | `blast_acl` | the caller is not the nominated recipient |
 | 30 | `ENotPendingRestrictedAdminSender` | `blast_acl` | only the depositor can cancel a handover |
 | 31 | `EAdminCapStillActive` | `blast_acl` | a cap in ACL custody must be revoked before cleanup |

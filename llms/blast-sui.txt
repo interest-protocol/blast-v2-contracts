@@ -2798,11 +2798,11 @@ public struct PackageVersion<phantom OTW: drop> has key {
 #### Functions
 
 ```move
-/// Pins the witness type without checking that the package can construct it again.
+/// Deprecated: always aborts. The published signature requires both type parameters.
 public fun new_publication<OTW: drop, PackageWitness: drop>(
-    otw: OTW,
-    valid_pause_bits: u8,
-    ctx: &mut TxContext,
+    _: OTW,
+    _: u8,
+    _: &mut TxContext,
 ): Publication<OTW>
 
 /// Claims the Publisher with the initializer's one-time witness. The package also supplies
