@@ -1088,7 +1088,7 @@ if [[ "$(move_production_function_contract prove_owner <<<"$launch_facts")" \
   || [[ "$(rg -l '\bPackageWitness\b' sources --glob '*.move' | tr '\n' ' ')" != 'sources/blast_fun.move ' ]] \
   || [[ "$(rg -l '\bpackage_witness\(\)' sources --glob '*.move' | LC_ALL=C sort | tr '\n' ' ')" != 'sources/blast_fun.move sources/config/launch_config.move sources/launch/launch.move sources/launch/launch_ticket.move ' ]] \
   || [[ "$(rg -l '\bowner_proof::' sources --glob '*.move' | tr '\n' ' ')" != 'sources/launch/launch.move ' ]]; then
-  launch_authority_violations+='  the owner proof must check the version and the live curve-fee cap, and the package witness must be obtained only by new, finalize, migrate, prove_owner, the ticket constructor, unpause, and venue_admission'$'\n'
+  launch_authority_violations+='  the owner proof must check the version and the live curve-fee cap, and the package witness must be obtained only by init, activate_upgrade, new, finalize, migrate, prove_owner, the ticket constructor, unpause, and venue_admission'$'\n'
 fi
 # Each creator-cap reassignment stores the primitive's one-shot action slot, whose action is the
 # recipient; only the ready action reaches the reassignment that records new authority.

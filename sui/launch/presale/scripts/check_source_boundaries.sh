@@ -102,7 +102,7 @@ settle_body="$(sed -n '/^public fun settle</,/^}/p' <<<"$presale_production")"
   || fail "Only settle, closing a sale early, may shorten its window."
 
 # 5. The hand-off (ADR 0137): the package witness, pinned at publication, is constructed only by
-#    `blast_presale_package::package_witness`, which only `new` (opening the sale token's sealed
+#    `blast_presale_package::package_witness`, which only `init`, `new` (opening the sale token's sealed
 #    cap, ADR 0138), `finalize` (the fee ledger), `migrate`, `prove_owner`, `sale_token::new` (sealing
 #    the cap), `creation_policy::release`, `blast_presale_package::activate_upgrade`, and
 #    `creation_policy::venue_admission` call, sealing the
@@ -122,7 +122,7 @@ rg -q '^public struct PackageWitness\(\) has drop;$' <<<"$otw_production" \
   && [ "$(rg -c 'package_witness\(\)' <<<"$migrate_body")" == 2 ] \
   && [ "$(rg -c 'package_witness\(\)' <<<"$prove_owner_body")" == 1 ] \
   && [ "$(rg -c 'package_witness\(\)' <<<"$finalize_body")" == 1 ] \
-  || fail "Only new, finalize, migrate, prove_owner, sale_token::new, release, activate_upgrade and venue_admission may take the presale's package witness."
+  || fail "Only init, new, finalize, migrate, prove_owner, sale_token::new, release, activate_upgrade and venue_admission may take the presale's package witness."
 for term in '&self.id,' 'self.fee_split,' 'self.protocol_fees.lp_fee_meme_bps(),' \
   'self.protocol_fees.lp_fee_quote_bps(),' 'self.partner_id,' 'migration::residuals_to_owner(),'; do
   rg -Fq "$term" <<<"$migrate_body" || fail "migrate must seal ${term%,} into its vault terms."
