@@ -345,7 +345,8 @@ every policy notice is guarded (see Emergency pause).
 Finalization checks that the apportioned LP Meme and Quote imply a price in the common seedable
 venue range. A nonzero LP Quote share alone is insufficient. An extreme target or allocation
 aborts with `blast_fun::errors::EInvalidGraduationTarget` before consuming the ticket and fixing
-the supply; choose a seedable target, allocation and admitted coin precision.
+the supply. With an opening round enabled, the same error also rejects a target that buys
+less than one net Meme atom on the initial curve. This minimum applies to the whole round.
 
 ### Flows
 
@@ -487,7 +488,8 @@ the whole PTB, including the venue's preparation.
 1. Join: `launch::join_opening_round` with the shared launch, `PackageVersion`, a `Coin<Quote>`
    (non-zero), and `Clock`. It adds the coin to one pot and to the sender's bid, kept as a dynamic
    field `launch::OpeningRoundBidKey(sender)` on the launch. Repeated joins add up. Emits
-   `blast_fun::events::OpeningRoundJoined`. Allowed until `public_start_ms + opening_round_ms`.
+   `blast_fun::events::OpeningRoundJoined`. Bids can exceed the target. The timer closes bidding
+   at `public_start_ms + opening_round_ms` and settlement caps the combined purchase.
 2. Settle: from that time on, anyone calls `launch::settle_opening_round` with the launch,
    `PackageVersion`, `RuntimeConfig`, and `Clock`. The launch quotes the whole pot once with the
    usual fees and graduation cap. If net Meme is zero, the launch keeps every bid in full for
@@ -1082,7 +1084,7 @@ fee-payout aborts from `blast_core`, and partner-list aborts from `blast_partner
 | prepare, start | 10 `blast_core::errors::EWrongPackageWitness`, 14 `blast_core::errors::EVenueNotAdmitted` (`blast_core::sealed_treasury_cap`) | borrow the sealed cap only with the launchpad's admission of the preparing venue; open it only through `launch::new` |
 | building values | 0 `blast_core::errors::EInvalidBps` (`blast_core::bps`); 3 `blast_core::errors::EInvalidRoute`, 4 `blast_core::errors::EInvalidFeeSplit` (`blast_core::fee_split`); 12 `blast_core::errors::EInvalidRecipient` (`blast_core::payout`); 2 `blast_core::errors::EInvalidVestingTerms` (`blast_core::payout`); 5 `blast_fun::errors::EInvalidShares` (`allocation`) | rates at most 10,000; positive route shares and non-zero addresses; at most 20 distinct routes summing to 10,000; positive vesting periods; curve Meme and pool Meme/Quote positive |
 | finalize | `std::option` `EOPTION_NOT_SET` | set the virtual Quote, target, plan, and LP-fee split |
-| finalize | 30 `blast_fun::errors::EInvalidCreationFee`, 28 `blast_fun::errors::EInvalidVirtualQuote`, 10 `blast_fun::errors::EInvalidOpeningRound`, 11 `blast_fun::errors::EInvalidGraduationTarget` (`launch`) | exact fee coin; virtual Quote above 0; round 0 or 60,000 to 300,000; positive LP Quote share and a seedable LP allocation price |
+| finalize | 30 `blast_fun::errors::EInvalidCreationFee`, 28 `blast_fun::errors::EInvalidVirtualQuote`, 10 `blast_fun::errors::EInvalidOpeningRound`, 11 `blast_fun::errors::EInvalidGraduationTarget` (`launch`) | exact fee coin, virtual Quote above 0, round 0 or 60,000 to 300,000, positive LP Quote share, seedable LP allocation price and at least one net Meme atom at the target for an enabled round |
 | finalize | 37 `blast_fun::errors::EMemeSymbolTooLong` (`launch`) | publish the coin with a symbol of at most 32 bytes |
 | finalize | 5 `blast_fun::errors::EInvalidShares`, 6 `blast_fun::errors::ERecipientCapacityReached` (`allocation`) | plan plus Blast's allocation must sum to 10,000 per asset; at most 16 recipients |
 | finalize | 8 `blast_fun::errors::EInvalidInitialMemeSupply`, 7 (`launch_ticket`) | an untouched supply (an admitted venue minted or burned nothing through the sealed `TreasuryCap`); sell-burn at most 5,000 |

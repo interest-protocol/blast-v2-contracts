@@ -172,6 +172,58 @@ fun opening_round_below_the_minimum_is_rejected() {
     fixture.end();
 }
 
+#[test, expected_failure(abort_code = blast_fun::errors::EInvalidGraduationTarget, location = blast_fun::launch)]
+fun opening_round_rejects_a_target_that_buys_less_than_one_atom() {
+    let mut fixture = start();
+    let launch = fixture.launch_with_unit_target(MIN_ROUND_DURATION_MS, CURVE_MEME);
+
+    destroy(launch);
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_fun::errors::EInvalidGraduationTarget, location = blast_fun::launch)]
+fun opening_round_rejects_a_target_that_only_pays_the_meme_fee() {
+    let mut fixture = start();
+    let launch = fixture.launch_with_unit_target(MIN_ROUND_DURATION_MS, CURVE_MEME / 2);
+
+    destroy(launch);
+    fixture.end();
+}
+
+#[test]
+fun a_target_buying_one_net_atom_can_graduate_at_settlement() {
+    let mut fixture = start();
+    // At this price one net Quote buys two Meme atoms. The fee takes one.
+    let launch = fixture.launch_with_unit_target(MIN_ROUND_DURATION_MS, CURVE_MEME / 2 - 1);
+    fixture.share(launch);
+    fixture.join(ALICE, 2);
+    fixture.set_time(ROUND_ENDS_AT_MS);
+    fixture.settle(KEEPER);
+
+    fixture.next_tx!(KEEPER, |f| {
+        let launch = f.take_launch();
+        assert!(launch.is_migration_ready_for_testing());
+        launch.assert_opening_round(2, 0, 1);
+        launch.put_back();
+    });
+    fixture.deliver(KEEPER, ALICE);
+    fixture.next_tx!(ALICE, |f| {
+        let meme = f.take_coin<LAUNCH_OPENING_ROUND_TESTS>(ALICE);
+        assert_eq!(meme.value(), 1);
+        destroy(meme);
+    });
+    fixture.end();
+}
+
+#[test]
+fun launches_without_a_round_keep_the_public_buy_target_rule() {
+    let mut fixture = start();
+    let launch = fixture.launch_with_unit_target(0, CURVE_MEME);
+    assert!(launch.is_live_for_testing());
+    destroy(launch);
+    fixture.end();
+}
+
 #[test, expected_failure(abort_code = blast_fun::errors::EInvalidOpeningRound, location = blast_fun::launch)]
 fun opening_round_above_the_maximum_is_rejected() {
     let mut fixture = start();
@@ -598,15 +650,8 @@ fun pot_past_the_target_graduates_and_refunds_the_excess_pro_rata() {
 #[test]
 fun zero_output_past_the_target_refunds_each_bid_in_full() {
     let mut fixture = start();
-    let (ticket, treasury_cap) = fixture.new_ticket();
-    let launch = fixture.intake(
-        ticket,
-        treasury_cap,
-        plan(),
-        MIN_ROUND_DURATION_MS,
-        1_000_000_000_000_000_000,
-        1,
-    );
+    let mut launch = fixture.launch_with_unit_target(MIN_ROUND_DURATION_MS, VIRTUAL_QUOTE);
+    launch.set_legacy_virtual_quote_for_testing(1_000_000_000_000_000_000);
     let launch_id = object::id(&launch);
     fixture.share(launch);
     fixture.join(ALICE, 40);
@@ -664,16 +709,9 @@ fun zero_output_past_the_target_refunds_each_bid_in_full() {
 #[test]
 fun exact_target_is_refunded_when_the_meme_fee_would_take_the_only_atom() {
     let mut fixture = start();
-    let (ticket, treasury_cap) = fixture.new_ticket();
+    let mut launch = fixture.launch_with_unit_target(MIN_ROUND_DURATION_MS, VIRTUAL_QUOTE);
     // Two Quote atoms leave one after fees. The curve returns one Meme atom before fees.
-    let launch = fixture.intake(
-        ticket,
-        treasury_cap,
-        plan(),
-        MIN_ROUND_DURATION_MS,
-        500_000_000_000_000_000,
-        1,
-    );
+    launch.set_legacy_virtual_quote_for_testing(500_000_000_000_000_000);
     let launch_id = object::id(&launch);
     fixture.share(launch);
     fixture.join(ALICE, 2);
@@ -978,6 +1016,16 @@ fun intake(
     test_scenario::return_to_address(COIN_REGISTRY, currency);
 
     launch
+}
+
+fun launch_with_unit_target(
+    self: &mut OpeningRoundFixture,
+    opening_round_duration_ms: u64,
+    virtual_quote: u64,
+): Launch<LAUNCH_OPENING_ROUND_TESTS, TEST_QUOTE> {
+    let (ticket, treasury_cap) = self.new_ticket();
+
+    self.intake(ticket, treasury_cap, plan(), opening_round_duration_ms, virtual_quote, 1)
 }
 
 fun new_launch(

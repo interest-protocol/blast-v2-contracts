@@ -36,6 +36,12 @@ can be withdrawn, so a large bid cannot fake demand and leave.
 **Nothing trades.** `buy` and `sell` need `Live`, so no one can trade before
 or ahead of the pot, including the creator before share.
 
+**Minimum output at the target.** For a new opening round, finalization
+checks that the target buys at least one Meme atom after fees on the initial
+curve. The target is already net of the Quote fee. This check applies to the
+whole round. Individual shares still round down. Launches without a round
+keep their existing rules.
+
 **Settlement.** Once the round ends, anyone may call `settle_opening_round`.
 The launch quotes the whole pot once with the usual fees and graduation cap.
 If net Meme is zero, the launch holds the entire pot for refund, charges no

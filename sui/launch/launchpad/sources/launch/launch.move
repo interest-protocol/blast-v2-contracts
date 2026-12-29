@@ -291,6 +291,17 @@ public fun finalize<Meme, Quote>(
         migration::is_seedable_price(migration::sqrt_price_x64(lp_meme, lp_quote, true)),
         blast_fun::errors::invalid_graduation_target!(),
     );
+    if (opening_round_duration_ms > 0) {
+        assert!(
+            curve::opening_round_output_at_target(
+                curve_meme,
+                virtual_quote,
+                graduation_target,
+                meme_fee_bps,
+            ) > 0,
+            blast_fun::errors::invalid_graduation_target!(),
+        );
+    };
 
     let creation_fee_amount = creation_fee.value();
     let (mut meme, metadata_cap, creator, sell_burn_bps) = ticket.destroy(treasury_cap, currency, atomic_supply);
@@ -1491,6 +1502,15 @@ public fun is_migration_ready_for_testing<Meme, Quote>(self: &Launch<Meme, Quote
 #[test_only]
 public fun is_migrated_for_testing<Meme, Quote>(self: &Launch<Meme, Quote>): bool {
     self.lifecycle == Lifecycle::Migrated
+}
+
+#[test_only]
+/// Recreates a round finalized before the minimum output check was introduced.
+public fun set_legacy_virtual_quote_for_testing<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    virtual_quote: u64,
+) {
+    self.virtual_quote = virtual_quote;
 }
 
 #[test_only]

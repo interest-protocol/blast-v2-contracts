@@ -638,7 +638,7 @@ fi
 if rg -n '\b(Coin|Balance|UID|TxContext|transfer::|event::|object::)\b' sources/math/curve.move \
   || rg -n '^(public|entry) fun ' sources/math/curve.move \
   || [[ "$(move_facts sources/math/curve.move | move_production_functions)" \
-    != 'amount_out:private:0 cap_buy_quote_input:package:0 quote_buy:package:0 quote_sell:package:0 ' ]]; then
+    != 'amount_out:private:0 cap_buy_quote_input:package:0 opening_round_output_at_target:package:0 quote_buy:package:0 quote_sell:package:0 ' ]]; then
   echo 'curve.move must remain a pure package-only numeric curve module.' >&2
   failures=$((failures + 1))
 fi
@@ -651,7 +651,7 @@ if [[ "$(rg -c '\bamount_out\(' sources/math/curve.move)" != 3 ]]; then
 fi
 
 if [[ "$(rg -c '^[[:space:]]+quote_fee_bps: Bps,' sources/math/curve.move)" != 3 ]] \
-  || [[ "$(rg -c '^[[:space:]]+meme_fee_bps: Bps,' sources/math/curve.move)" != 2 ]] \
+  || [[ "$(rg -c '^[[:space:]]+meme_fee_bps: Bps,' sources/math/curve.move)" != 3 ]] \
   || [[ "$(rg -c '^[[:space:]]+sell_burn_bps: Bps,' sources/math/curve.move)" != 1 ]] \
   || rg -n 'trade_fee_bps|fee_asset|fee_mode' sources/math/curve.move; then
   echo 'Each curve quote must use independent quote/meme rates; zero rates encode fee-asset choice.' >&2
@@ -992,6 +992,7 @@ if [[ ! -f sources/launch/launch.move ]] \
     'let atomic_supply = launch_ticket::atomic_supply(ticket.decimals());' \
     'allocation_plan.apportion_meme(atomic_supply)' \
     'assert!( migration::is_seedable_price(migration::sqrt_price_x64(lp_meme, lp_quote, true)), blast_fun::errors::invalid_graduation_target!(), );' \
+    'curve::opening_round_output_at_target(' \
     'ticket.destroy(treasury_cap, currency, atomic_supply);' \
     'Launch {' \
     'lp_fee_split: lp_fee_split.destroy_some(),' \
@@ -1150,6 +1151,7 @@ check_launch_needles T-004 \
   'creator_authority::new_creator_metadata_cap<|apply_creator_metadata_cap_reassignment claim_remaining_creator_metadata_cap ' \
   'clock.timestamp_ms()|has_opening_round_ended share ' \
   'curve::cap_buy_quote_input(|buy_from_curve ' \
+  'curve::opening_round_output_at_target(|finalize ' \
   'curve::quote_buy(|buy_from_curve ' \
   'transfer::share_object(self)|share ' \
   'events::launch_shared<Meme, Quote>(|share ' \
