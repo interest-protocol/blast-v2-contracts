@@ -217,16 +217,18 @@ what each transaction leaves on chain.
 
 #### Publish and wrap a package (publisher)
 
-1. The package's `init` calls `package_version::new_publication` with its
-   one-time witness by value, the bits it defines (`valid_pause_bits`; zero
-   defines none) and a second type argument, the package's package witness: a
-   struct of that package, other than its OTW, whose value only the package's
-   own code constructs and never returns or stores. It is the one type that
-   clears the package's pause bits and borrows its `Publisher`. The publication stores that exact type (with
-   defining IDs) and aborts with code 24 for a primitive, the OTW itself, or a
-   type from another package. It then claims the package's `Publisher`, which the
-   framework allows only with a genuine one-time witness, and
-   `package_version::keep` transfers the `Publication<OTW>` to the publisher.
+1. In `init`, call `package_version::new_publication_with_witness` with the
+   package's one-time witness, a reusable package witness value, the valid
+   pause bits and the transaction context. Zero defines no pause bits.
+   Only the package should construct that second witness. Use a private
+   constructor or a package-only helper that also works after publication.
+   The call claims the `Publisher` and records the exact type of the second
+   witness with its defining IDs. The package supplies a fresh value of
+   that type to activate upgrades, clear pause bits, borrow its `Publisher`
+   or end upgrades. Call `package_version::keep` to send the resulting
+   `Publication<OTW>` to the publisher. The deprecated
+   `package_version::new_publication` accepts a type alone and cannot
+   rule out a different module's one-time witness.
 2. In the publication PTB the publisher calls
    `blast_admin::package_admin::wrap` with that `Publication` and the fresh
    `UpgradeCap`. Wrap aborts with code 10 unless the cap belongs to the OTW's
@@ -603,7 +605,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 21 | `EPaused` | `package_version` | the operation's pause bit is set; wait for Blast to unpause it |
 | 22 | `EWrongUpgradeAction` | `blast_admin::package_admin` | the ready action is not the upgrade of this digest (authorize) or not immutability (make immutable) |
 | 23 | `EUnguardedUpgradeDelay` | `blast_admin::package_admin` | clearing pause bits while the upgrade notice is zero or a pending change would make it zero |
-| 24 | `EInvalidPackageWitness` | `package_version` | the package witness type given to `new_publication` is a primitive, the package's OTW, or from another package |
+| 24 | `EInvalidPackageWitness` | `package_version` | the reusable witness passed to `new_publication_with_witness` is a primitive, a one-time witness or from another package |
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
 | 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
 | 27 | `ENotNextVersion` | `package_version` | the compiled version must exceed the stored version |
@@ -615,7 +617,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 33 | `EInvalidRecoveryAuthority` | `blast_acl` | enrollment names zero or the root signer, or the caller is not the enrolled signer |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
-`sui::package::claim` inside `package_version::new_publication`.
+`sui::package::claim` inside `package_version::new_publication_with_witness`.
 
 The one an integrator most often meets is code 9 from `package_version`: a PTB
 built against an old package ID after an upgrade.

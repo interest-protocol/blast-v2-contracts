@@ -348,6 +348,7 @@ expected_package_version_public="$(printf '%s\n' \
   version \
   is_paused \
   keep \
+  new_publication_with_witness \
   new_publication \
   package_witness \
   paused \

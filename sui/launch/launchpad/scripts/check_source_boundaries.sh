@@ -319,7 +319,7 @@ if [[ ! -f sources/blast_fun.move ]] \
   || [[ "$(awk -F'\t' '$1 == "TYPE" && $5 == 0 { print $2 }' <<<"$blast_facts" | LC_ALL=C sort | tr '\n' ' ')" != 'BLAST_FUN PackageWitness ' ]] \
   || [[ "$(move_production_functions <<<"$blast_facts")" != 'activate_upgrade:public:0 init:private:0 package_witness:package:0 ' ]] \
   || [[ "$(move_production_body init <<<"$blast_facts")" \
-    != 'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
+    != 'package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
   || [[ "$(move_production_function_contract package_witness <<<"$blast_facts")" \
     != 'package:0:0:fun package_witness(): PackageWitness' ]] \
   || [[ "$(move_production_body package_witness <<<"$blast_facts")" != 'PackageWitness()' ]] \

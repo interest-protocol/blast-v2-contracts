@@ -414,9 +414,10 @@ version, not its policy, and it cannot check the witness.
 
 1. Run `check_release_version.py wrap`. It refuses a narrowed cap, a used cap, a foreign publication, or
    published bytecode that does not compile version 1.
-2. Confirm in the source that the package itself constructs the `PackageWitness` the Publication names. A
-   witness nobody can construct means the package can never be unpaused, use its Publisher, or be made
-   immutable.
+2. For a new launch package, use `package_version::new_publication_with_witness` in
+   `init`. Verify that the package can still construct the same witness after publication.
+   A stored type alone cannot prove this. Rehearse activation and any supported unpause
+   calls against the original binding before upgrading an existing deployment.
 3. Wrap in the transaction right after publication. Do not upgrade the raw cap first.
 
 ## After making a package immutable

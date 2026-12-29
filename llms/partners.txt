@@ -2515,14 +2515,19 @@ public struct PackageVersion<phantom OTW: drop> has key {
 #### Functions
 
 ```move
-/// Claims the Publisher from the package's one-time witness, so a publication can only come into
-/// existence inside that package's initializer; the framework rejects any other witness.
-/// `valid_pause_bits` fixes the bits the package defines, and zero defines none.
-/// `PackageWitness` pins the package witness, the one type that clears those bits and borrows the
-/// Publisher: a struct the package defines, other than its OTW, that only the package's own
-/// code constructs and that it never returns or stores.
+/// Pins the witness type without checking that the package can construct it again.
 public fun new_publication<OTW: drop, PackageWitness: drop>(
     otw: OTW,
+    valid_pause_bits: u8,
+    ctx: &mut TxContext,
+): Publication<OTW>
+
+/// Claims the Publisher with the initializer's one-time witness. The package also supplies
+/// a witness it can construct again for activation, unpausing and other administration.
+/// Only its exact type is stored. Zero valid pause bits means the package cannot be paused.
+public fun new_publication_with_witness<OTW: drop, PackageWitness: drop>(
+    otw: OTW,
+    witness: PackageWitness,
     valid_pause_bits: u8,
     ctx: &mut TxContext,
 ): Publication<OTW>

@@ -17,8 +17,7 @@ module blast_orders::blast_orders;
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_ORDERS() has drop;
 
-/// The package witness. Only this package constructs it and passes it straight into the generic
-/// administration's pause release.
+/// Only this package constructs the witness for publication, unpausing and activation.
 public struct PackageWitness() has drop;
 
 /// May take and settle fills of any order, never below the order's floor. An `AdminCap` holding
@@ -28,7 +27,7 @@ public struct OrderKeeper()
 // === Private Initialization ===
 
 fun init(otw: BLAST_ORDERS, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)
+    package_version::new_publication_with_witness(otw, PackageWitness(), constants::valid_pause_bits!(), ctx)
         .keep(ctx);
 }
 

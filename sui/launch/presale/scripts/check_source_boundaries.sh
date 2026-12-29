@@ -114,7 +114,7 @@ finalize_body="$(sed -n '/^public fun finalize</,/^}/p' <<<"$presale_production"
 otw_production="$(production "$sources/blast_presale_package.move")"
 rg -q '^public struct PackageWitness\(\) has drop;$' <<<"$otw_production" \
   && [ "$(rg -c 'PackageWitness\(\)' <<<"$otw_production")" == 2 ] \
-  && [ "$(for file in "${source_files[@]}"; do production "$file" | rg -c 'package_witness\(\)' || true; done | paste -sd+ | bc)" == 10 ] \
+  && [ "$(for file in "${source_files[@]}"; do production "$file" | rg -c 'package_witness\(\)' || true; done | paste -sd+ | bc)" == 11 ] \
   && [ "$(production "$sources/config/creation_policy.move" | rg -c 'package_witness\(\)')" == 2 ] \
   && [ "$(production "$sources/sale_token.move" | rg -c 'package_witness\(\)')" == 1 ] \
   && [ "$(rg -c 'blast_presale_package::package_witness\(\)' <<<"$presale_production")" == 5 ] \

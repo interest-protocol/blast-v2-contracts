@@ -312,7 +312,10 @@ terms witnesses and the venue witnesses as venues; a venue obtains terms only fr
 redeems. Adding standalone vaults later is a migrators upgrade plus a registry entry.
 
 **One package witness per package.** Each package declares one `PackageWitness`, pinned by its
-publication in `blast_admin::package_version`. It is the one type through which the package seals
+publication in `blast_admin::package_version`. New launch publications supply a value
+of that type alongside the one-time witness. The constructor rejects any one-time
+witness in the reusable position. Existing publications keep their original binding.
+It is the one type through which the package seals
 vault terms, creates its protocol-fee ledger, issues owner proofs, releases its pause bits, and
 borrows its own `Publisher` from `PackageAdmin`. One witness per purpose would be several ways to
 say the same thing, and each would need its own pin.

@@ -129,6 +129,33 @@ fun another_sender_cannot_take_the_publication() {
 }
 
 #[test]
+#[allow(deprecated_usage)]
+fun legacy_publication_keeps_the_original_witness_and_pause_bits() {
+    let mut ctx = tx_context::dummy();
+    let publication = package_version::new_publication<PACKAGE_MARKER, PackageWitness>(
+        package_marker::otw(),
+        VALID_PAUSE_BITS,
+        &mut ctx,
+    );
+    assert_eq!(publication.package_witness(), type_name::with_defining_ids<PackageWitness>());
+    assert_eq!(publication.valid_pause_bits(), VALID_PAUSE_BITS);
+    destroy(publication);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidPackageWitness, location = blast_admin::package_version)]
+fun a_publication_rejects_another_modules_one_time_witness() {
+    let mut ctx = tx_context::dummy();
+    destroy(package_version::new_publication_with_witness(
+        package_marker::otw(),
+        other_package_marker::otw(),
+        VALID_PAUSE_BITS,
+        &mut ctx,
+    ));
+}
+
+#[test]
+#[allow(deprecated_usage)]
 #[expected_failure(abort_code = sui::package::ENotOneTimeWitness, location = sui::package)]
 fun a_publication_requires_the_packages_one_time_witness() {
     let mut ctx = tx_context::dummy();
@@ -147,8 +174,9 @@ fun a_publication_requires_the_packages_one_time_witness() {
 fun a_publication_rejects_an_unpause_witness_from_another_package() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PACKAGE_MARKER, ForeignWitness>(
+    let publication = package_version::new_publication_with_witness(
         package_marker::otw(),
+        foreign_package_marker::witness(),
         VALID_PAUSE_BITS,
         &mut ctx,
     );
@@ -161,8 +189,9 @@ fun a_publication_rejects_an_unpause_witness_from_another_package() {
 fun a_publication_rejects_a_primitive_package_witness() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PACKAGE_MARKER, u8>(
+    let publication = package_version::new_publication_with_witness(
         package_marker::otw(),
+        1u8,
         VALID_PAUSE_BITS,
         &mut ctx,
     );
@@ -175,7 +204,8 @@ fun a_publication_rejects_a_primitive_package_witness() {
 fun a_publication_rejects_its_own_otw_as_the_package_witness() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PACKAGE_MARKER, PACKAGE_MARKER>(
+    let publication = package_version::new_publication_with_witness(
+        package_marker::otw(),
         package_marker::otw(),
         VALID_PAUSE_BITS,
         &mut ctx,
@@ -1298,8 +1328,9 @@ fun start_published(): WrapFixture {
 
 fun start_published_with(valid_pause_bits: u8): WrapFixture {
     let mut scenario = test_scenario::begin(PUBLISHER);
-    package_version::new_publication<PACKAGE_MARKER, PackageWitness>(
+    package_version::new_publication_with_witness(
         package_marker::otw(),
+        package_marker::package_witness(),
         valid_pause_bits,
         scenario.ctx(),
     )
@@ -1404,7 +1435,7 @@ use 0xa::{
     package_marker::{Self, PACKAGE_MARKER, PackageWitness, Receipt}
 };
 
-use 0xf::foreign_package_marker::{Self, ForeignWitness};
+use 0xf::foreign_package_marker;
 
 use blast_admin::{
     blast_acl::{Self, AdminCap, AdminWitness},

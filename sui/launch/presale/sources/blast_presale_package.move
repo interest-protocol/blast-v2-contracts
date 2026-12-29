@@ -31,7 +31,7 @@ public struct PackageWitness() has drop;
 // === Private Initialization ===
 
 fun init(otw: BLAST_PRESALE_PACKAGE, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)
+    package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)
         .keep(ctx);
 }
 

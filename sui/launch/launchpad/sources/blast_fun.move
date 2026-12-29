@@ -22,15 +22,14 @@ module blast_fun::blast_fun;
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_FUN() has drop;
 
-/// The launchpad's package witness. Only this package constructs it, through `package_witness`;
-/// every caller passes it straight into the sealing or release call, and no function stores it or
-/// returns it outside this package.
+/// The launchpad pins this witness at publication. Only this package constructs it,
+/// through `package_witness`. No function stores it or returns it outside this package.
 public struct PackageWitness() has drop;
 
 // === Private Initialization ===
 
 fun init(otw: BLAST_FUN, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)
+    package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)
         .keep(ctx);
 }
 

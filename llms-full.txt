@@ -6105,16 +6105,18 @@ what each transaction leaves on chain.
 
 #### Publish and wrap a package (publisher)
 
-1. The package's `init` calls `package_version::new_publication` with its
-   one-time witness by value, the bits it defines (`valid_pause_bits`; zero
-   defines none) and a second type argument, the package's package witness: a
-   struct of that package, other than its OTW, whose value only the package's
-   own code constructs and never returns or stores. It is the one type that
-   clears the package's pause bits and borrows its `Publisher`. The publication stores that exact type (with
-   defining IDs) and aborts with code 24 for a primitive, the OTW itself, or a
-   type from another package. It then claims the package's `Publisher`, which the
-   framework allows only with a genuine one-time witness, and
-   `package_version::keep` transfers the `Publication<OTW>` to the publisher.
+1. In `init`, call `package_version::new_publication_with_witness` with the
+   package's one-time witness, a reusable package witness value, the valid
+   pause bits and the transaction context. Zero defines no pause bits.
+   Only the package should construct that second witness. Use a private
+   constructor or a package-only helper that also works after publication.
+   The call claims the `Publisher` and records the exact type of the second
+   witness with its defining IDs. The package supplies a fresh value of
+   that type to activate upgrades, clear pause bits, borrow its `Publisher`
+   or end upgrades. Call `package_version::keep` to send the resulting
+   `Publication<OTW>` to the publisher. The deprecated
+   `package_version::new_publication` accepts a type alone and cannot
+   rule out a different module's one-time witness.
 2. In the publication PTB the publisher calls
    `blast_admin::package_admin::wrap` with that `Publication` and the fresh
    `UpgradeCap`. Wrap aborts with code 10 unless the cap belongs to the OTW's
@@ -6491,7 +6493,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 21 | `EPaused` | `package_version` | the operation's pause bit is set; wait for Blast to unpause it |
 | 22 | `EWrongUpgradeAction` | `blast_admin::package_admin` | the ready action is not the upgrade of this digest (authorize) or not immutability (make immutable) |
 | 23 | `EUnguardedUpgradeDelay` | `blast_admin::package_admin` | clearing pause bits while the upgrade notice is zero or a pending change would make it zero |
-| 24 | `EInvalidPackageWitness` | `package_version` | the package witness type given to `new_publication` is a primitive, the package's OTW, or from another package |
+| 24 | `EInvalidPackageWitness` | `package_version` | the reusable witness passed to `new_publication_with_witness` is a primitive, a one-time witness or from another package |
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
 | 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
 | 27 | `ENotNextVersion` | `package_version` | the compiled version must exceed the stored version |
@@ -6503,7 +6505,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 33 | `EInvalidRecoveryAuthority` | `blast_acl` | enrollment names zero or the root signer, or the caller is not the enrolled signer |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
-`sui::package::claim` inside `package_version::new_publication`.
+`sui::package::claim` inside `package_version::new_publication_with_witness`.
 
 The one an integrator most often meets is code 9 from `package_version`: a PTB
 built against an old package ID after an upgrade.
@@ -6916,8 +6918,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/ut
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_ORDERS() has drop;
 
-/// The package witness. Only this package constructs it and passes it straight into the generic
-/// administration's pause release.
+/// Only this package constructs the witness for publication, unpausing and activation.
 public struct PackageWitness() has drop;
 
 /// May take and settle fills of any order, never below the order's floor. An `AdminCap` holding
@@ -8437,9 +8438,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_FUN() has drop;
 
-/// The launchpad's package witness. Only this package constructs it, through `package_witness`;
-/// every caller passes it straight into the sealing or release call, and no function stores it or
-/// returns it outside this package.
+/// The launchpad pins this witness at publication. Only this package constructs it,
+/// through `package_witness`. No function stores it or returns it outside this package.
 public struct PackageWitness() has drop;
 ```
 
@@ -9673,8 +9673,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 public struct BLAST_MIGRATORS() has drop;
 
 /// The package witness `blast_admin` pins at publication, the one type that authorizes this
-/// package's own administration calls. Only this module constructs it, to activate an upgrade, and
-/// it is never stored or returned.
+/// package's own administration calls. Only this module constructs it, at publication and upgrade
+/// activation. It is never stored or returned.
 public struct PackageWitness() has drop;
 ```
 
@@ -12784,9 +12784,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_SUI_PACKAGE() has drop;
 
-/// The package witness. Only this package constructs it, through `package_witness`; each caller
-/// passes it straight into the release or activation call, and no function stores it or returns it
-/// outside this package.
+/// Only this package constructs the witness for publication, unpausing and activation.
+/// No function stores it or returns it outside this package.
 public struct PackageWitness() has drop;
 ```
 
@@ -16530,14 +16529,19 @@ public struct PackageVersion<phantom OTW: drop> has key {
 #### Functions
 
 ```move
-/// Claims the Publisher from the package's one-time witness, so a publication can only come into
-/// existence inside that package's initializer; the framework rejects any other witness.
-/// `valid_pause_bits` fixes the bits the package defines, and zero defines none.
-/// `PackageWitness` pins the package witness, the one type that clears those bits and borrows the
-/// Publisher: a struct the package defines, other than its OTW, that only the package's own
-/// code constructs and that it never returns or stores.
+/// Pins the witness type without checking that the package can construct it again.
 public fun new_publication<OTW: drop, PackageWitness: drop>(
     otw: OTW,
+    valid_pause_bits: u8,
+    ctx: &mut TxContext,
+): Publication<OTW>
+
+/// Claims the Publisher with the initializer's one-time witness. The package also supplies
+/// a witness it can construct again for activation, unpausing and other administration.
+/// Only its exact type is stored. Zero valid pause bits means the package cannot be paused.
+public fun new_publication_with_witness<OTW: drop, PackageWitness: drop>(
+    otw: OTW,
+    witness: PackageWitness,
     valid_pause_bits: u8,
     ctx: &mut TxContext,
 ): Publication<OTW>

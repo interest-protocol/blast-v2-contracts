@@ -48,28 +48,27 @@ public struct PackageVersion<phantom OTW: drop> has key {
 
 // === Public Functions ===
 
-/// Claims the Publisher from the package's one-time witness, so a publication can only come into
-/// existence inside that package's initializer; the framework rejects any other witness.
-/// `valid_pause_bits` fixes the bits the package defines, and zero defines none.
-/// `PackageWitness` pins the package witness, the one type that clears those bits and borrows the
-/// Publisher: a struct the package defines, other than its OTW, that only the package's own
-/// code constructs and that it never returns or stores.
+/// Pins the witness type without checking that the package can construct it again.
+#[deprecated(note = b"Use new_publication_with_witness and supply a reusable package witness.")]
 public fun new_publication<OTW: drop, PackageWitness: drop>(
     otw: OTW,
     valid_pause_bits: u8,
     ctx: &mut TxContext,
 ): Publication<OTW> {
-    let package_witness = type_name::with_defining_ids<PackageWitness>();
-    assert!(
-        !package_witness.is_primitive()
-            && type_name::original_id<PackageWitness>() == type_name::original_id<OTW>()
-            && package_witness != type_name::with_defining_ids<OTW>(),
-        blast_admin::errors::invalid_package_witness!(),
-    );
+    claim_publication<OTW, PackageWitness>(otw, valid_pause_bits, ctx)
+}
 
-    let publisher = sui::package::claim(otw, ctx);
-
-    Publication { id: object::new(ctx), publisher, valid_pause_bits, package_witness }
+/// Claims the Publisher with the initializer's one-time witness. The package also supplies
+/// a witness it can construct again for activation, unpausing and other administration.
+/// Only its exact type is stored. Zero valid pause bits means the package cannot be paused.
+public fun new_publication_with_witness<OTW: drop, PackageWitness: drop>(
+    otw: OTW,
+    witness: PackageWitness,
+    valid_pause_bits: u8,
+    ctx: &mut TxContext,
+): Publication<OTW> {
+    assert!(!types::is_one_time_witness(&witness), blast_admin::errors::invalid_package_witness!());
+    claim_publication<OTW, PackageWitness>(otw, valid_pause_bits, ctx)
 }
 
 /// Transfers the publication to the transaction sender, who later wraps it with the
@@ -249,6 +248,24 @@ public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_
 
 // === Private Functions ===
 
+fun claim_publication<OTW: drop, PackageWitness: drop>(
+    otw: OTW,
+    valid_pause_bits: u8,
+    ctx: &mut TxContext,
+): Publication<OTW> {
+    let package_witness = type_name::with_defining_ids<PackageWitness>();
+    assert!(
+        !package_witness.is_primitive()
+            && type_name::original_id<PackageWitness>() == type_name::original_id<OTW>()
+            && package_witness != type_name::with_defining_ids<OTW>(),
+        blast_admin::errors::invalid_package_witness!(),
+    );
+
+    let publisher = sui::package::claim(otw, ctx);
+
+    Publication { id: object::new(ctx), publisher, valid_pause_bits, package_witness }
+}
+
 fun assert_valid_pause_bits<OTW: drop>(self: &PackageVersion<OTW>, bits: u8) {
     assert!(
         bits != 0 && (bits & self.valid_pause_bits) == bits,
@@ -315,4 +332,4 @@ use blast_admin::blast_admin_events;
 
 use std::type_name::{Self, TypeName};
 
-use sui::package::Publisher;
+use sui::{package::Publisher, types};

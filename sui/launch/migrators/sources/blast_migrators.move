@@ -22,14 +22,14 @@ module blast_migrators::blast_migrators;
 public struct BLAST_MIGRATORS() has drop;
 
 /// The package witness `blast_admin` pins at publication, the one type that authorizes this
-/// package's own administration calls. Only this module constructs it, to activate an upgrade, and
-/// it is never stored or returned.
+/// package's own administration calls. Only this module constructs it, at publication and upgrade
+/// activation. It is never stored or returned.
 public struct PackageWitness() has drop;
 
 // === Private Initialization ===
 
 fun init(otw: BLAST_MIGRATORS, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, 0, ctx).keep(ctx);
+    package_version::new_publication_with_witness(otw, PackageWitness(), 0, ctx).keep(ctx);
 }
 
 // === Public Functions ===
