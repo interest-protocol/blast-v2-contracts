@@ -319,7 +319,7 @@ if [[ ! -f sources/blast_fun.move ]] \
   || [[ "$(awk -F'\t' '$1 == "TYPE" && $5 == 0 { print $2 }' <<<"$blast_facts" | LC_ALL=C sort | tr '\n' ' ')" != 'BLAST_FUN PackageWitness ' ]] \
   || [[ "$(move_production_functions <<<"$blast_facts")" != 'activate_upgrade:public:0 init:private:0 package_witness:package:0 ' ]] \
   || [[ "$(move_production_body init <<<"$blast_facts")" \
-    != 'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
+    != 'package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
   || [[ "$(move_production_function_contract package_witness <<<"$blast_facts")" \
     != 'package:0:0:fun package_witness(): PackageWitness' ]] \
   || [[ "$(move_production_body package_witness <<<"$blast_facts")" != 'PackageWitness()' ]] \
@@ -1088,7 +1088,7 @@ if [[ "$(move_production_function_contract prove_owner <<<"$launch_facts")" \
   || [[ "$(rg -l '\bPackageWitness\b' sources --glob '*.move' | tr '\n' ' ')" != 'sources/blast_fun.move ' ]] \
   || [[ "$(rg -l '\bpackage_witness\(\)' sources --glob '*.move' | LC_ALL=C sort | tr '\n' ' ')" != 'sources/blast_fun.move sources/config/launch_config.move sources/launch/launch.move sources/launch/launch_ticket.move ' ]] \
   || [[ "$(rg -l '\bowner_proof::' sources --glob '*.move' | tr '\n' ' ')" != 'sources/launch/launch.move ' ]]; then
-  launch_authority_violations+='  the owner proof must check the version and the live curve-fee cap, and the package witness must be obtained only by new, finalize, migrate, prove_owner, the ticket constructor, unpause, and venue_admission'$'\n'
+  launch_authority_violations+='  the owner proof must check the version and the live curve-fee cap, and the package witness must be obtained only by init, activate_upgrade, new, finalize, migrate, prove_owner, the ticket constructor, unpause, and venue_admission'$'\n'
 fi
 # Each creator-cap reassignment stores the primitive's one-shot action slot, whose action is the
 # recipient; only the ready action reaches the reassignment that records new authority.

@@ -48,14 +48,23 @@ public struct PackageVersion<phantom OTW: drop> has key {
 
 // === Public Functions ===
 
-/// Claims the Publisher from the package's one-time witness, so a publication can only come into
-/// existence inside that package's initializer; the framework rejects any other witness.
-/// `valid_pause_bits` fixes the bits the package defines, and zero defines none.
-/// `PackageWitness` pins the package witness, the one type that clears those bits and borrows the
-/// Publisher: a struct the package defines, other than its OTW, that only the package's own
-/// code constructs and that it never returns or stores.
+/// Deprecated: always aborts. The published signature requires both type parameters.
+#[allow(unused_type_parameter)]
+#[deprecated(note = b"Use new_publication_with_witness and supply a reusable package witness.")]
 public fun new_publication<OTW: drop, PackageWitness: drop>(
+    _: OTW,
+    _: u8,
+    _: &mut TxContext,
+): Publication<OTW> {
+    abort blast_admin::errors::deprecated_function!()
+}
+
+/// Claims the Publisher with the initializer's one-time witness. The package also supplies
+/// a witness it can construct again for activation, unpausing and other administration.
+/// Only its exact type is stored. Zero valid pause bits means the package cannot be paused.
+public fun new_publication_with_witness<OTW: drop, PackageWitness: drop>(
     otw: OTW,
+    witness: PackageWitness,
     valid_pause_bits: u8,
     ctx: &mut TxContext,
 ): Publication<OTW> {
@@ -63,7 +72,7 @@ public fun new_publication<OTW: drop, PackageWitness: drop>(
     assert!(
         !package_witness.is_primitive()
             && type_name::original_id<PackageWitness>() == type_name::original_id<OTW>()
-            && package_witness != type_name::with_defining_ids<OTW>(),
+            && !types::is_one_time_witness(&witness),
         blast_admin::errors::invalid_package_witness!(),
     );
 
@@ -315,4 +324,4 @@ use blast_admin::blast_admin_events;
 
 use std::type_name::{Self, TypeName};
 
-use sui::package::Publisher;
+use sui::{package::Publisher, types};

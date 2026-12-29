@@ -64,7 +64,7 @@ public struct VaultRegistry has key {
 // === Private Initialization ===
 
 fun init(otw: BLAST_VAULT_PACKAGE, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)
+    package_version::new_publication_with_witness(otw, PackageWitness(), constants::valid_pause_bits!(), ctx)
         .keep(ctx);
     transfer::share_object(new_registry(ctx));
 }

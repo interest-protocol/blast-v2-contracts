@@ -56,7 +56,7 @@ otw = (SOURCES / "blast_presale_package.move").read_text().split("// === Test-On
 assert "public struct BLAST_PRESALE_PACKAGE() has drop;" in otw
 assert "public struct PackageWitness() has drop;" in otw
 init = dict((name, body) for name, _, body in functions(otw))["init"]
-assert "package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)" in init
+assert "package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)" in init
 assert ".keep(ctx)" in init and "share_object" not in init
 assert set(name for name, _, _ in functions(otw)) == {"init", "activate_upgrade", "package_witness"}
 assert "public(package) fun package_witness(): PackageWitness {" in otw

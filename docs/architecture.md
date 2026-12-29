@@ -92,7 +92,7 @@ until the call that must consume each one has run.
 
 | Component | Responsibility | Must not own |
 | --- | --- | --- |
-| Package bootstrap | canonical OTW and the package witness, which `blast_admin::package_version::new_publication` pins in an owned `Publication` beside the claimed `Publisher` | protocol administration, feature state, or upgrade authority |
+| Package bootstrap | canonical OTW and the package witness, which `blast_admin::package_version::new_publication_with_witness` pins in an owned `Publication` beside the claimed `Publisher` | protocol administration, feature state, or upgrade authority |
 | Package administration (`blast_admin`) | the generic `PackageVersion<OTW>` and `PackageAdmin<OTW>`: sealed `Publisher` and `UpgradeCap` custody, pause bits, exact-digest upgrades under the compatible policy, which `commit_upgrade` installs and the new bytecode's `activate_upgrade` switches on by advancing the version, and deliberate `make_immutable` | ACL membership storage, feature configuration, or state migration |
 | Protocol ACL | root rotation and revocable routine-admin membership | feature configuration, backend keys, creator recipients, or fees |
 | Runtime config | the creator-claim backend keys and the live bonding-curve trade protocol fee share | admin delegation, creator recipient or issuance, cold launch policy, accrued balances, total trade-fee rates, the treasury (`blast_core`), or claim authority |
