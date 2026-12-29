@@ -1012,20 +1012,15 @@ if [[ ! -f sources/launch/launch.move ]] \
   failures=$((failures + 1))
 fi
 
-# Only the live cap holder may execute a delayed replacement.
-if [[ "$(move_production_body migrate_to_replacement <<<"$launch_facts")" \
-    != 'package_version.assert_current(constants::version!()); abort blast_fun::errors::creator_consent_required!()' ]]; then
-  echo 'The retired venue recovery function must abort without changing the launch.' >&2
-  failures=$((failures + 1))
-fi
-
+# Finalize stores split, partner and venue. Only delayed atomic recovery may change
+# the venue. No getter exposes these settings.
 if [[ "$(launch_functions_containing 'self.lp_fee_split = ')" != 'set_lp_fee_split ' ]] \
   || [[ "$(move_production_function_contract set_lp_fee_split <<<"$launch_facts")" != 'public:0:0:fun set_lp_fee_split<Meme, Quote>( self: &mut LaunchInitializer<Meme, Quote>, package_version: &PackageVersion<BLAST_FUN>, lp_fee_split: FeeSplit, )' ]] \
   || [[ "$(count_occurrences '\.lp_fee_split = ' <<<"$launch_source")" != 1 ]] \
   || [[ "$(count_occurrences '\.(venue|partner_id) = ' <<<"$launch_source")" != 2 ]] \
-  || [[ "$(launch_functions_containing 'self.venue = ')" != 'migrate_to_replacement_v2 ' ]] \
+  || [[ "$(launch_functions_containing 'self.venue = ')" != 'migrate_to_replacement ' ]] \
   || [[ "$(launch_functions_containing 'self.lp_fee_split')" != 'migrate set_lp_fee_split ' ]] \
-  || [[ "$(launch_functions_containing 'self.venue')" != 'migrate migrate_to_replacement_v2 schedule_venue_recovery ' ]] \
+  || [[ "$(launch_functions_containing 'self.venue')" != 'migrate migrate_to_replacement schedule_venue_recovery ' ]] \
   || [[ "$(launch_functions_containing 'self.partner_id')" != 'migrate set_partner ' ]] \
   || ! rg -Fq 'bps::Bps, fee_split::FeeSplit,' <<<"$launch_source" \
   || [[ -n "$(move_facts sources/launch/launch.move | awk -F'\t' '
@@ -1054,7 +1049,7 @@ for authority_spec in \
   'self.protocol_fees.pay(|claim_protocol_fees ' \
   'self.protocol_fees.pay_with_partner(|claim_protocol_fees_with_partner ' \
   'self.partner_id = |set_partner ' \
-  'self.assert_curve_fee_cap(|claim_creator_fees migrate_to_replacement_v2 prove_owner ' \
+  'self.assert_curve_fee_cap(|claim_creator_fees migrate_to_replacement prove_owner ' \
   'owner_proof::new(|prove_owner ' \
   'package_witness()|finalize migrate new prove_owner ' \
   'self.assert_metadata_update(|set_description set_icon_url set_name ' \
@@ -1178,7 +1173,7 @@ check_launch_needles 'ADR 0093' \
   'self.public_start_ms = |share ' \
   '.add_dynamic_field(|join_opening_round schedule_venue_recovery ' \
   '.dynamic_field_mut|join_opening_round schedule_venue_recovery ' \
-  '.remove_dynamic_field|cancel_venue_recovery deliver_opening_round migrate_to_replacement_v2 ' \
+  '.remove_dynamic_field|cancel_venue_recovery deliver_opening_round migrate_to_replacement ' \
   'self.buy_from_curve(|buy settle_opening_round ' \
   'dynamic_field::|'
 

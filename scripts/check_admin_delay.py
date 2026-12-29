@@ -197,7 +197,7 @@ for package, module, current, actions in [
         'settle_opening_round': 'constants::trading_pause_bit!()',
         'sell': 'constants::trading_pause_bit!()',
         'migrate': 'constants::migration_pause_bit!()',
-        'migrate_to_replacement_v2': 'constants::migration_pause_bit!()',
+        'migrate_to_replacement': 'constants::migration_pause_bit!()',
     }),
     ('presale', 'blast_presale', PRESALE_CURRENT, {
         'new': 'constants::create_pause_bit!()',

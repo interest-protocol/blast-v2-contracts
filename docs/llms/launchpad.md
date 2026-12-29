@@ -602,16 +602,14 @@ to a different signer set than VenueAdmin and the root. Watch the delayed action
 `launch::VenueRecovery`.
 
 Once the notice expires, the current curve-fee cap holder consents by calling
-`launch::migrate_to_replacement_v2<Meme, Quote>` with the mutable launch, `PackageVersion`,
+`launch::migrate_to_replacement<Meme, Quote>` with the mutable launch, `PackageVersion`,
 `&CurveFeeCap<Meme>`, `LaunchConfig`, mutable Meme currency and `Clock`. Pass the returned
 `Migration` to the nominated venue's `migrate` in the same PTB. The launch rechecks admission.
 A failed transaction preserves the original route and the proposal. Anyone can still migrate
 through the original venue until migration succeeds.
 
 An accepted fee cap reassignment gives the successor this choice even for a pending nomination.
-The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`. The retired
-`launch::migrate_to_replacement` aborts with 40 `blast_fun::errors::ECreatorConsentRequired`
-on the current version.
+The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`.
 
 Cetus needs the reservation made for this coin before its launch, and a coin its deny list accepts.
 Bluefin can seed an unprepared pair at spacing 60 and fee rate 3,000. A symbol over 32 bytes is

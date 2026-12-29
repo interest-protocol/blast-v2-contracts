@@ -85,7 +85,6 @@ const MIGRATED: u8 = 3;
 /// `blast_fun::errors` codes.
 const INVALID_LAUNCH_LIFECYCLE: u64 = 12;
 const CREATOR_CAP_NOT_LIVE: u64 = 18;
-const CREATOR_CONSENT_REQUIRED: u64 = 40;
 /// `blast_migrators::errors::venue_not_prepared`.
 const VENUE_NOT_PREPARED: u64 = 6;
 /// `blast_core::errors` code for a hand-off redeemed by another venue.
@@ -364,16 +363,16 @@ fn a_graduated_cetus_launch_recovers_on_bluefin() -> Result<()> {
         vec![launch_arg, version, admin, config, readiness, clock]);
     w.h.execute(b.finish())?.assert_success();
 
-    w.h.sim.advance_clock(std::time::Duration::from_millis(VAULT_FEE_DELAY_MS));
-    // The old call must leave the ready proposal available to the cap holder.
+    let cap = w.claim_curve_fee_cap(&launch)?;
+    // Even the live cap holder must wait. A failed attempt preserves the same proposal.
     let mut b = ProgrammableTransactionBuilder::new();
-    w.bluefin_migrate_command(&mut b, &launch, BluefinRoute::RetiredReplacement, w.pair(&launch), None)?;
-    let expected = Expected::Abort { package: w.blast, module: "launch", code: CREATOR_CONSENT_REQUIRED };
-    let watched = [launch.launch, launch.currency, w.venue("bluefin_global_config")];
+    w.bluefin_migrate_command(&mut b, &launch, BluefinRoute::Replacement(cap), w.pair(&launch), None)?;
+    let expected = Expected::Abort { package: w.admin, module: "delayed", code: 13 };
+    let watched = [launch.launch, launch.currency, cap, w.venue("bluefin_global_config")];
     let owners = [w.h.sender, DESTINATION.into(), LP_PROTOCOL.into()];
     w.h.assert_rolled_back(b.finish(), expected, &watched, &owners)?;
 
-    let cap = w.claim_curve_fee_cap(&launch)?;
+    w.h.sim.advance_clock(std::time::Duration::from_millis(VAULT_FEE_DELAY_MS));
     let mut b = ProgrammableTransactionBuilder::new();
     w.bluefin_migrate_command(&mut b, &launch, BluefinRoute::Replacement(cap), w.pair(&launch), None)?;
     let outcome = w.h.execute(b.finish())?;
@@ -694,7 +693,6 @@ fn migrators() -> &'static UnlinkedPackage {
 
 enum BluefinRoute {
     Original,
-    RetiredReplacement,
     Replacement(ObjectID),
 }
 
@@ -1499,13 +1497,9 @@ impl World {
         let clock = self.clock(b)?;
         let (function, args) = match route {
             BluefinRoute::Original => ("migrate", vec![launch_arg, version, config, currency, clock]),
-            BluefinRoute::RetiredReplacement => (
-                "migrate_to_replacement",
-                vec![launch_arg, version, config, currency, clock],
-            ),
             BluefinRoute::Replacement(cap) => {
                 let cap = b.obj(self.h.owned(cap))?;
-                ("migrate_to_replacement_v2", vec![launch_arg, version, cap, config, currency, clock])
+                ("migrate_to_replacement", vec![launch_arg, version, cap, config, currency, clock])
             }
         };
         let migration = call(b, self.blast, "launch", function, self.pair(launch), args);

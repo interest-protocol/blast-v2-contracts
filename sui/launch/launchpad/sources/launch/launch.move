@@ -1023,25 +1023,10 @@ public fun cancel_venue_recovery<Meme, Quote>(
     slot.destroy();
 }
 
-/// Retired because a venue nomination alone cannot authorize a change of destination.
-#[deprecated(note = b"Use migrate_to_replacement_v2 with the launch's live CurveFeeCap.")]
-public fun migrate_to_replacement<Meme, Quote>(
-    _: &mut Launch<Meme, Quote>,
-    package_version: &PackageVersion<BLAST_FUN>,
-    _: &LaunchConfig,
-    _: &mut Currency<Meme>,
-    _: &Clock,
-    _: &mut TxContext,
-): Migration<Meme, Quote> {
-    package_version.assert_current(constants::version!());
-
-    abort blast_fun::errors::creator_consent_required!()
-}
-
 /// The current curve-fee cap holder consents by executing the replacement after notice.
 /// Only the nominated venue can redeem the hand-off in this transaction. A failed migration
 /// leaves the original route and the pending notice intact.
-public fun migrate_to_replacement_v2<Meme, Quote>(
+public fun migrate_to_replacement<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
     curve_fee_cap: &CurveFeeCap<Meme>,

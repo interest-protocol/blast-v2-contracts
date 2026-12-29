@@ -126,7 +126,7 @@ fun replacement_rejects_the_original_venue() {
         f.clock.set_for_testing(172_800_000);
         let mut currency = f.take_currency();
         let (meme, quote, _) = launch
-            .migrate_to_replacement_v2(&f.package_version, &cap, &f.config, &mut currency, &f.clock, f.ctx!())
+            .migrate_to_replacement(&f.package_version, &cap, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(TestVenue());
 
         destroy(cap);
@@ -233,26 +233,29 @@ fun venue_recovery_cannot_execute_early() {
     fixture.end();
 }
 
-#[allow(deprecated_usage)]
-#[test, expected_failure(abort_code = blast_fun::errors::ECreatorConsentRequired, location = blast_fun::launch)]
-fun replacement_without_creator_consent_is_retired() {
+#[test]
+fun the_current_cap_can_migrate_until_the_successor_accepts() {
     let mut fixture = start();
 
     fixture.next_tx!(CREATOR, |f| {
         let launch = f.new_default_launch(CREATOR);
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
-
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
         f.propose_replacement(&mut launch);
-        f.clock.set_for_testing(172_800_000);
-        let mut currency = f.take_currency();
-        let (meme, quote, _) = launch
-            .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
-            .redeem(OtherVenue());
+        launch.schedule_curve_fee_cap_reassignment(
+            &f.package_version,
+            &creator_admin(),
+            NEW_CREATOR,
+            &f.clock,
+        );
 
-        destroy(meme);
-        destroy(quote);
-        f.return_currency(currency);
+        f.clock.set_for_testing(172_800_000);
+        f.execute_replacement(&mut launch, &cap);
+        assert!(launch.is_migrated_for_testing());
+
+        destroy(cap);
         launch.put_back();
     });
 
@@ -5798,7 +5801,7 @@ fun execute_replacement(
 ) {
     let mut currency = self.take_currency();
     let (meme, quote, _) = launch
-        .migrate_to_replacement_v2(&self.package_version, cap, &self.config, &mut currency, &self.clock, self.ctx!())
+        .migrate_to_replacement(&self.package_version, cap, &self.config, &mut currency, &self.clock, self.ctx!())
         .redeem(OtherVenue());
     destroy(meme);
     destroy(quote);

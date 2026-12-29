@@ -50,7 +50,6 @@ fun error_registry_is_stable() {
     assert_eq!(blast_fun::errors::meme_symbol_too_long!(), 37);
     assert_eq!(blast_fun::errors::quote_symbol_too_long!(), 38);
     assert_eq!(blast_fun::errors::quote_currency_required!(), 39);
-    assert_eq!(blast_fun::errors::creator_consent_required!(), 40);
 }
 
 // === Imports ===

@@ -167,10 +167,6 @@ const EQuoteSymbolTooLong: u64 = 38;
 /// A Quote is admitted through `allow_quote`, with its currency object.
 const EQuoteCurrencyRequired: u64 = 39;
 
-#[test_only]
-/// A replacement migration requires the launch's live curve-fee cap.
-const ECreatorConsentRequired: u64 = 40;
-
 macro public(package) fun invalid_trade_fee_bps(): u64 { 0 }
 
 macro public(package) fun decimals_not_allowed(): u64 { 1 }
@@ -250,5 +246,3 @@ macro public(package) fun meme_symbol_too_long(): u64 { 37 }
 macro public(package) fun quote_symbol_too_long(): u64 { 38 }
 
 macro public(package) fun quote_currency_required(): u64 { 39 }
-
-macro public(package) fun creator_consent_required(): u64 { 40 }
