@@ -94,6 +94,15 @@ const ENotNextVersion: u64 = 27;
 #[test_only]
 const EDeprecatedFunction: u64 = 28;
 
+#[test_only]
+const ENotPendingRestrictedAdminRecipient: u64 = 29;
+
+#[test_only]
+const ENotPendingRestrictedAdminSender: u64 = 30;
+
+#[test_only]
+const EAdminCapStillActive: u64 = 31;
+
 macro public(package) fun invalid_super_admin_cap(): u64 { 0 }
 
 macro public(package) fun invalid_admin_cap(): u64 { 1 }
@@ -151,3 +160,9 @@ macro public(package) fun wrong_package_witness(): u64 { 26 }
 macro public(package) fun not_next_version(): u64 { 27 }
 
 macro public(package) fun deprecated_function(): u64 { 28 }
+
+macro public(package) fun not_pending_restricted_admin_recipient(): u64 { 29 }
+
+macro public(package) fun not_pending_restricted_admin_sender(): u64 { 30 }
+
+macro public(package) fun admin_cap_still_active(): u64 { 31 }

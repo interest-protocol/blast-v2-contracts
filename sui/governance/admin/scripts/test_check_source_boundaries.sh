@@ -275,6 +275,11 @@ edit 's/^public struct ACL has key {$/public struct ACL<phantom Domain> has key 
   "$case_dir/sources/blast_acl.move"
 expect_rejected "$case_dir"
 
+case_dir="$(new_case storable_restricted_admin)"
+edit 's/^public struct RestrictedAdminCap has key {$/public struct RestrictedAdminCap has key, store {/' \
+  "$case_dir/sources/blast_acl.move"
+expect_rejected "$case_dir"
+
 case_dir="$(new_case storable_root)"
 edit 's/^public struct SuperAdminCap has key {$/public struct SuperAdminCap has key, store {/' \
   "$case_dir/sources/blast_acl.move"

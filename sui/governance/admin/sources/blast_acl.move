@@ -40,10 +40,22 @@ public struct AdminCap has key, store {
     id: UID,
 }
 
+/// Held by one operator or by the ACL while a handover is pending.
+public struct RestrictedAdminCap has key {
+    id: UID,
+    pending_transfer: Option<RestrictedAdminTransfer>,
+}
+
+/// Only the sender can cancel and only the recipient can accept.
+public struct RestrictedAdminTransfer has drop, store {
+    sender: address,
+    recipient: address,
+}
+
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
 
-/// Transaction-local proof that a live `AdminCap` holding `Role` signed in.
+/// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
 
 // === Private Initialization ===
@@ -125,18 +137,7 @@ public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id:
 /// Deletes an active or already-revoked administrator cap and reports what it still held.
 public fun destroy_admin_cap(self: &mut ACL, admin_cap: AdminCap) {
     let AdminCap { id } = admin_cap;
-    let admin_cap_id = id.to_inner();
-    let was_active = self.admins.contains(admin_cap_id);
-    let roles = if (was_active) {
-        let roles = self.admins.remove(admin_cap_id);
-        roles.into_keys()
-    } else {
-        vector[]
-    };
-
-    id.delete();
-
-    blast_admin_events::admin_destroyed(admin_cap_id, roles, was_active);
+    self.destroy_cap(id);
 }
 
 /// Nominates `recipient` as the next super admin; it may accept once the transfer delay
@@ -204,16 +205,88 @@ public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap) {
     blast_admin_events::super_admin_cap_destroyed(super_admin_cap_id);
 }
 
-/// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
-public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role> {
-    let admin_cap_id = admin_cap.id.to_inner();
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant.
+public fun grant_restricted_admin(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+) {
+    self.assert_super_admin(root);
+    self.assert_restricted_recipient(ctx.sender(), recipient);
+
+    let cap = RestrictedAdminCap { id: object::new(ctx), pending_transfer: option::none() };
+    let admin_cap_id = cap.id.to_inner();
+    self.admins.add(admin_cap_id, vec_set::empty());
+
+    blast_admin_events::admin_granted(admin_cap_id, self.id.to_address());
+    self.deposit_restricted_admin(cap, ctx.sender(), recipient);
+}
+
+/// Issues the same transaction-local role proof as sign_in, using a restricted cap.
+public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): AdminWitness<Role> {
+    self.witness_for_role<Role>(cap.id.to_inner())
+}
+
+/// Surrenders the cap to the ACL immediately. Neither wallet can sign in while it is held there.
+public fun begin_restricted_admin_transfer(
+    self: &ACL,
+    cap: RestrictedAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+) {
+    assert!(self.is_admin(cap.id.to_inner()), blast_admin::errors::invalid_admin_cap!());
+    self.assert_restricted_recipient(ctx.sender(), recipient);
+
+    self.deposit_restricted_admin(cap, ctx.sender(), recipient);
+}
+
+/// Returns the same cap to the depositor, including the root signer on initial cancellation.
+public fun cancel_restricted_admin_transfer(
+    self: &mut ACL,
+    ticket: Receiving<RestrictedAdminCap>,
+    ctx: &mut TxContext,
+) {
+    let (cap, pending) = self.receive_restricted_admin(ticket);
+    assert!(ctx.sender() == pending.sender, blast_admin::errors::not_pending_restricted_admin_sender!());
+
+    blast_admin_events::restricted_admin_transfer_cancelled(cap.id.to_inner());
+    transfer::transfer(cap, pending.sender);
+}
+
+/// Delivers the deposited cap without changing its ID or touching its registered roles.
+public fun accept_restricted_admin_transfer(
+    self: &mut ACL,
+    ticket: Receiving<RestrictedAdminCap>,
+    ctx: &mut TxContext,
+) {
+    let (cap, pending) = self.receive_restricted_admin(ticket);
     assert!(
-        self.admins[admin_cap_id].contains(&type_name::with_defining_ids<Role>()),
-        blast_admin::errors::admin_role_not_granted!(),
+        ctx.sender() == pending.recipient,
+        blast_admin::errors::not_pending_restricted_admin_recipient!(),
     );
 
-    AdminWitness()
+    blast_admin_events::restricted_admin_transferred(cap.id.to_inner(), pending.recipient);
+    transfer::transfer(cap, pending.recipient);
+}
+
+/// Deletes a wallet-held restricted cap and retires any remaining roles.
+public fun destroy_restricted_admin_cap(self: &mut ACL, cap: RestrictedAdminCap) {
+    let RestrictedAdminCap { id, pending_transfer: _ } = cap;
+    self.destroy_cap(id);
+}
+
+/// Anyone may clean up a revoked cap stranded in ACL custody. No delivery is possible.
+public fun destroy_revoked_restricted_admin_cap(self: &mut ACL, ticket: Receiving<RestrictedAdminCap>) {
+    assert!(!self.is_admin(transfer::receiving_object_id(&ticket)), blast_admin::errors::admin_cap_still_active!());
+
+    let cap = transfer::receive(&mut self.id, ticket);
+    self.destroy_restricted_admin_cap(cap);
+}
+
+/// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
+public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role> {
+    self.witness_for_role<Role>(admin_cap.id.to_inner())
 }
 
 // Readers
@@ -263,6 +336,57 @@ public fun super_admin_transfer_delay_ms(): u64 {
 
 // === Private Functions ===
 
+fun assert_restricted_recipient(self: &ACL, sender: address, recipient: address) {
+    assert!(
+        recipient != @0x0 && recipient != sender && recipient != self.id.to_address(),
+        blast_admin::errors::invalid_admin_recipient!(),
+    );
+}
+
+fun deposit_restricted_admin(self: &ACL, mut cap: RestrictedAdminCap, sender: address, recipient: address) {
+    cap.pending_transfer.fill(RestrictedAdminTransfer { sender, recipient });
+
+    blast_admin_events::restricted_admin_nominated(cap.id.to_inner(), sender, recipient);
+    transfer::transfer(cap, self.id.to_address());
+}
+
+fun receive_restricted_admin(
+    self: &mut ACL,
+    ticket: Receiving<RestrictedAdminCap>,
+): (RestrictedAdminCap, RestrictedAdminTransfer) {
+    assert!(self.is_admin(transfer::receiving_object_id(&ticket)), blast_admin::errors::invalid_admin_cap!());
+
+    let mut cap = transfer::receive(&mut self.id, ticket);
+    let pending = cap.pending_transfer.extract();
+
+    (cap, pending)
+}
+
+fun witness_for_role<Role>(self: &ACL, admin_cap_id: ID): AdminWitness<Role> {
+    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(
+        self.admins[admin_cap_id].contains(&type_name::with_defining_ids<Role>()),
+        blast_admin::errors::admin_role_not_granted!(),
+    );
+
+    AdminWitness()
+}
+
+fun destroy_cap(self: &mut ACL, id: UID) {
+    let admin_cap_id = id.to_inner();
+    let was_active = self.admins.contains(admin_cap_id);
+    let roles = if (was_active) {
+        let roles = self.admins.remove(admin_cap_id);
+        roles.into_keys()
+    } else {
+        vector[]
+    };
+
+    id.delete();
+
+    blast_admin_events::admin_destroyed(admin_cap_id, roles, was_active);
+}
+
 fun new(ctx: &mut TxContext): (SuperAdminCap, ACL) {
     let root = SuperAdminCap { id: object::new(ctx) };
     let id = object::new(ctx);
@@ -289,6 +413,11 @@ fun assert_super_admin(self: &ACL, root: &SuperAdminCap) {
 }
 
 // === Test-Only Functions ===
+
+#[test_only]
+public fun is_pending_for_testing(self: &RestrictedAdminCap): bool {
+    self.pending_transfer.is_some()
+}
 
 #[test_only]
 public fun init_for_testing(ctx: &mut TxContext) {
@@ -324,4 +453,4 @@ use blast_admin::delayed_action::{Self, DelayedAction};
 
 use std::type_name::{Self, TypeName};
 
-use sui::{clock::Clock, table::{Self, Table}, vec_set::{Self, VecSet}};
+use sui::{clock::Clock, table::{Self, Table}, transfer::Receiving, vec_set::{Self, VecSet}};

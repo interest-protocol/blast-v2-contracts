@@ -29,9 +29,10 @@ the final audit.
 
 | Object | Kind | Held by | Authorizes |
 | --- | --- | --- | --- |
-| `blast_acl::ACL` | shared singleton, created once in `init` | nobody | stores the root cap ID, every live `AdminCap` ID with its roles, and the pending root transfer |
+| `blast_acl::ACL` | shared singleton, created once in `init` | nobody | stores the root cap ID, every live administrator cap ID with its roles, and the pending root transfer |
 | `blast_acl::SuperAdminCap` | owned, `key` only (cannot be transferred or wrapped by anyone) | Blast's cold root: `init` delivers it to the `blast_acl_root` address in `Move.toml`, not the publisher | grant and revoke admins and roles; start and cancel a root transfer |
 | `blast_acl::AdminCap` | owned, `key, store` (transferable, wrappable) | a Blast operator | nothing by itself; `blast_acl::sign_in` turns it into a role witness |
+| `blast_acl::RestrictedAdminCap` | owned, `key` only | an operator, or the ACL during handover | use `sign_in_restricted` for the same role witness and nominate a successor for acceptance |
 | `blast_acl::AdminWitness<Role>` | transaction-local value, `drop` only | the PTB that signed in | the one role `Role` in every consumer call that takes `&AdminWitness<Role>` |
 | `package_version::Publication<OTW>` | owned, `key` only | the publisher, from the package's `init` until wrap | nothing but the one wrap of package `OTW` |
 | `package_version::PackageVersion<OTW>` | shared, `key` only, created at wrap | nobody | the version and pause bits package `OTW`'s operations check |
@@ -42,13 +43,13 @@ the final audit.
 `blast_vault::blast_vault_package::BLAST_VAULT_PACKAGE`.
 
 `ACL` fields: `super_admin_cap_id` (the one root cap that works), `admins` (a
-map from `AdminCap` ID to a set of role type names), and `super_admin_transfer`
+map from administrator cap ID to a set of role type names), and `super_admin_transfer`
 (a `delayed_action::DelayedAction<blast_acl::SuperAdminTransfer, address>` with a
 fixed seven-day notice; see "Delayed values, actions, sets and maps").
 
 Root powers are narrow: membership, roles, and its own delayed transfer. Root
 cannot sign in to any role and cannot call any consumer function. Every
-operational action needs an `AdminCap` holding the right role.
+operational action needs an `AdminCap` or `RestrictedAdminCap` holding the right role.
 
 ### Roles
 
@@ -79,6 +80,11 @@ its roles without needing the cap; the object remains but signs in to nothing.
 `blast_acl::destroy_admin_cap` lets the holder delete its cap, live or revoked.
 Transferring an `AdminCap` moves its roles with it, because the ACL tracks caps
 by ID.
+
+**Restricted administrator.** Use this option when the next holder must prove
+control of the destination. The cap has no `store` ability. The same ACL manages
+both cap types. Issuing a restricted cap leaves all existing grants in place.
+To migrate, verify the replacement's roles and revoke the old grant by ID.
 
 **Root transfer.** No nomination → nominated (waiting seven days) → ready →
 accepted. Root nominates with `blast_acl::begin_super_admin_transfer`; a new
@@ -125,10 +131,10 @@ what each transaction leaves on chain.
 
 #### Use a role in an admin PTB (Blast admin)
 
-1. `blast_acl::sign_in` with type argument `Role` (the role's full type), the
-   shared `ACL` by immutable reference, and the operator's owned `AdminCap` by
-   reference. It aborts unless the cap is live and holds `Role`. It returns an
-   `AdminWitness<Role>`.
+1. Call `blast_acl::sign_in<Role>` with an `AdminCap` or
+   `blast_acl::sign_in_restricted<Role>` with a `RestrictedAdminCap`. Both take
+   immutable references to the shared ACL and the owned cap. Both return
+   `AdminWitness<Role>` only if the cap is live and holds the role.
 2. Pass the witness by reference to each consumer call that names that role, in
    the same PTB, for example `blast_admin::package_admin::pause` with
    `AdminWitness<blast_admin::package_admin::PauseAdmin<OTW>>`. One witness serves
@@ -139,12 +145,38 @@ what each transaction leaves on chain.
 #### Grant or remove an administrator (root)
 
 1. `blast_acl::grant_admin` with the shared `ACL`, the owned `SuperAdminCap`,
-   and the recipient. Emits `AdminGranted`; the new cap's ID is in the event.
+   and the recipient. For a restricted grant, use `grant_restricted_admin` with
+   the ACL, root cap and intended recipient. It immediately deposits the new
+   roleless cap at the ACL address and nominates that recipient in one call.
+   Both grants emit `AdminGranted` with the cap ID and first custody address.
 2. `blast_acl::grant_role` with type argument `Role` and the cap ID. Emits
    `AdminRoleGranted`. Repeat per role.
 3. To remove: `blast_acl::revoke_role` (one role, emits `AdminRoleRevoked`) or
    `blast_acl::revoke_admin` (the whole cap, emits `AdminRevoked` with the roles
    it held).
+
+#### Hand over a restricted administrator
+
+1. The initial grant already starts a handover. For later transfers, the holder
+   calls `blast_acl::begin_restricted_admin_transfer` with the ACL, the owned
+   cap by value and the recipient. Verify the address before sending.
+2. Sui Transfer to Object (TTO) places that cap at the shared ACL's address.
+   Read the cap by its original ID to inspect `pending_transfer.sender` and
+   `pending_transfer.recipient`. The ID stays registered and root can still
+   change roles or revoke it. Neither wallet can sign in with that cap while
+   it is in custody.
+3. In a separate transaction, pass the mutable ACL and the current cap as
+   `sui::transfer::Receiving<RestrictedAdminCap>`. Only the nominee may call
+   `accept_restricted_admin_transfer`. Only the depositor may call
+   `cancel_restricted_admin_transfer`. There is no timer. Either call clears
+   the nomination and delivers the same cap to the caller, with the roles
+   currently registered under its ID. Cancelling an initial grant returns the
+   cap to the root signer, including any roles granted before cancellation.
+4. To withdraw access entirely, root calls `revoke_admin` by ID. This blocks
+   acceptance, cancellation and future sign-ins. Anyone can delete a revoked
+   cap in ACL custody with `destroy_revoked_restricted_admin_cap` and its
+   receiving input. For a wallet-held cap the holder can use
+   `destroy_restricted_admin_cap` before or after revocation.
 
 #### Transfer root (root, then nominee)
 
@@ -448,7 +480,7 @@ can also read object content over RPC, or replay events.
 
 `ACL`, `PackageVersion` and `PackageAdmin` are shared for the life of the
 protocol and have no destructor; a `Publication` has none either, because its
-one exit, wrap, keeps the Publisher in custody. `AdminCap` and a retired
+one exit, wrap, keeps the Publisher in custody. `AdminCap`, `RestrictedAdminCap` and a retired
 `SuperAdminCap` have their destroy calls above.
 
 ### Events
@@ -462,10 +494,13 @@ the embedding module's key `K` and the value, action, member or entry types, and
 
 | Event | Emitted by | Use |
 | --- | --- | --- |
-| `blast_admin_events::AdminGranted` | `grant_admin` | new cap ID and recipient |
+| `blast_admin_events::AdminGranted` | `grant_admin`, `grant_restricted_admin` | cap ID and initial custody address (the ACL for a restricted grant) |
 | `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role` / `revoke_role` | role added or removed (`role` is the type name) |
 | `blast_admin_events::AdminRevoked` | `revoke_admin` | cap removed with the roles it held |
-| `blast_admin_events::AdminDestroyed` | `destroy_admin_cap` | cap deleted; `was_active` and the roles it still held |
+| `blast_admin_events::AdminDestroyed` | `destroy_admin_cap`, `destroy_restricted_admin_cap`, `destroy_revoked_restricted_admin_cap` | cap deleted; `was_active` and the roles it still held |
+| `blast_admin_events::RestrictedAdminNominated` | `grant_restricted_admin`, `begin_restricted_admin_transfer` | cap ID, depositor and nominee while the ACL holds the cap |
+| `blast_admin_events::RestrictedAdminTransferCancelled` | `cancel_restricted_admin_transfer` | restore the recorded depositor and clear the nomination for this cap ID |
+| `blast_admin_events::RestrictedAdminTransferred` | `accept_restricted_admin_transfer` | same cap ID and accepting recipient, clear the nomination |
 | `blast_admin_events::SuperAdminTransferred` | `accept_super_admin_transfer` | old and new root cap IDs, recipient |
 | `blast_admin_events::SuperAdminCapDestroyed` | `destroy_retired_super_admin_cap` | retired root deleted |
 | `blast_admin_events::PackageAdminCreated` | `blast_admin::package_admin::wrap` | `PackageAdmin<OTW>` created: Publisher, cap, package, UpgradeCap version, policy |
@@ -512,11 +547,11 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | Code | Name | Module | Cause and fix |
 | --- | --- | --- | --- |
 | 0 | `EInvalidSuperAdminCap` | `blast_acl` | the root cap is not the active one |
-| 1 | `EInvalidAdminCap` | `blast_acl` | the `AdminCap` is revoked or unknown (in `sign_in`, `grant_role`, `revoke_role`, `revoke_admin`, `admin_roles`) |
-| 2 | `EInvalidAdminRecipient` | `blast_acl` | `grant_admin` to `0x0` |
+| 1 | `EInvalidAdminCap` | `blast_acl` | administrator cap ID revoked, retired or unknown |
+| 2 | `EInvalidAdminRecipient` | `blast_acl` | `grant_admin` to `0x0` or restricted nomination to zero, self or the ACL |
 | 3 | `EAdminRoleCapacityReached` | `blast_acl` | the cap already holds 32 roles |
 | 4 | `EAdminRoleAlreadyGranted` | `blast_acl` | the cap already holds the role |
-| 5 | `EAdminRoleNotGranted` | `blast_acl` | `sign_in` or `revoke_role` for a role the cap does not hold; grant it first or use the right role type |
+| 5 | `EAdminRoleNotGranted` | `blast_acl` | `sign_in`, `sign_in_restricted` or `revoke_role` for a role the cap does not hold; grant it first or use the right role type |
 | 6 | `EInvalidSuperAdminRecipient` | `blast_acl` | nominee is `0x0` or the sender; or publish with `blast_acl_root` left at `0x0` |
 | 7 | `ENotPendingSuperAdminRecipient` | `blast_acl` | accept from an address that is not the nominee, or with no nomination pending; checked before readiness |
 | 8 | `ESuperAdminCapStillActive` | `blast_acl` | destroying the active root |
@@ -540,6 +575,9 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
 | 27 | `ENotNextVersion` | `package_version` | the compiled version must exceed the stored version |
 | 28 | `EDeprecatedFunction` | `package_admin` | `blast_admin::package_admin::commit_upgrade_and_advance` always aborts; call `blast_admin::package_admin::commit_upgrade`, then the new package's `activate_upgrade` |
+| 29 | `ENotPendingRestrictedAdminRecipient` | `blast_acl` | the caller is not the nominated recipient |
+| 30 | `ENotPendingRestrictedAdminSender` | `blast_acl` | only the depositor can cancel a handover |
+| 31 | `EAdminCapStillActive` | `blast_acl` | a cap in ACL custody must be revoked before cleanup |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication`.
@@ -550,9 +588,11 @@ built against an old package ID after an upgrade.
 ### Pitfalls
 
 - An `AdminWitness` exists only inside one transaction. There is no reusable
-  admin token to hand to a bot; a bot needs its own `AdminCap`.
-- A revoked `AdminCap` still exists in its holder's wallet. Check `ACL.admins`,
-  not ownership, to know whether a cap works.
+  admin token to hand to a bot; a bot needs its own administrator cap.
+- Check both the role in `ACL.admins` and the cap's current owner. A restricted
+  cap held by the ACL cannot sign in even while its ID is registered. Revocation
+  removes the grant, but the object may remain in a wallet or in ACL custody
+  until someone deletes it.
 - Role names repeat across packages (`UpgradeAdmin`, `CancelAdmin`). Always
   compare the full type name, including the package address and type arguments.
 - After any upgrade of a package, PTBs pinned to its old package ID abort with
@@ -563,7 +603,7 @@ built against an old package ID after an upgrade.
 
 ### Q&A
 
-**Who can change Blast's fees or settings?** Only an `AdminCap` listed in
+**Who can change Blast's fees or settings?** Only an `AdminCap` or `RestrictedAdminCap` listed in
 `ACL.admins` with the specific role, signed in within the same transaction. The
 root cannot act on any package directly.
 
@@ -572,7 +612,7 @@ package can declare a new role type, and root can grant it. The canonical ACL pa
 multisig until final audit; immutability is deferred.
 
 **How do I see every Blast administrator?** Read the shared `ACL` object: each
-key of `admins` is a live `AdminCap` ID and each value lists its roles. Replay
+key of `admins` is a live administrator cap ID and each value lists its roles. Replay
 `blast_admin_events` for the full history.
 
 **How much notice is there before root changes hands?** Seven days through a root

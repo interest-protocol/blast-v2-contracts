@@ -32,6 +32,21 @@ public struct AdminDestroyed has copy, drop {
     was_active: bool,
 }
 
+public struct RestrictedAdminNominated has copy, drop {
+    admin_cap_id: ID,
+    sender: address,
+    recipient: address,
+}
+
+public struct RestrictedAdminTransferCancelled has copy, drop {
+    admin_cap_id: ID,
+}
+
+public struct RestrictedAdminTransferred has copy, drop {
+    admin_cap_id: ID,
+    recipient: address,
+}
+
 public struct SuperAdminTransferred has copy, drop {
     previous_super_admin_cap_id: ID,
     new_super_admin_cap_id: ID,
@@ -138,6 +153,18 @@ public(package) fun admin_role_revoked(admin_cap_id: ID, role: TypeName) {
 
 public(package) fun admin_destroyed(admin_cap_id: ID, roles: vector<TypeName>, was_active: bool) {
     sui::event::emit(AdminDestroyed { admin_cap_id, roles, was_active });
+}
+
+public(package) fun restricted_admin_nominated(admin_cap_id: ID, sender: address, recipient: address) {
+    sui::event::emit(RestrictedAdminNominated { admin_cap_id, sender, recipient });
+}
+
+public(package) fun restricted_admin_transfer_cancelled(admin_cap_id: ID) {
+    sui::event::emit(RestrictedAdminTransferCancelled { admin_cap_id });
+}
+
+public(package) fun restricted_admin_transferred(admin_cap_id: ID, recipient: address) {
+    sui::event::emit(RestrictedAdminTransferred { admin_cap_id, recipient });
 }
 
 public(package) fun super_admin_transferred(
@@ -290,6 +317,21 @@ public fun admin_role_revoked_fields(self: &AdminRoleRevoked): (ID, TypeName) {
 #[test_only]
 public fun admin_destroyed_fields(self: &AdminDestroyed): (ID, vector<TypeName>, bool) {
     (self.admin_cap_id, self.roles, self.was_active)
+}
+
+#[test_only]
+public fun restricted_admin_nominated_fields(self: &RestrictedAdminNominated): (ID, address, address) {
+    (self.admin_cap_id, self.sender, self.recipient)
+}
+
+#[test_only]
+public fun restricted_admin_transfer_cancelled_fields(self: &RestrictedAdminTransferCancelled): ID {
+    self.admin_cap_id
+}
+
+#[test_only]
+public fun restricted_admin_transferred_fields(self: &RestrictedAdminTransferred): (ID, address) {
+    (self.admin_cap_id, self.recipient)
 }
 
 #[test_only]
