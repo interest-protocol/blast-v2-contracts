@@ -34,6 +34,7 @@ public struct AdminDestroyed has copy, drop {
 
 public struct RestrictedAdminNominated has copy, drop {
     admin_cap_id: ID,
+    sender: address,
     recipient: address,
 }
 
@@ -42,8 +43,8 @@ public struct RestrictedAdminTransferCancelled has copy, drop {
 }
 
 public struct RestrictedAdminTransferred has copy, drop {
-    previous_admin_cap_id: ID,
-    new_admin_cap_id: ID,
+    admin_cap_id: ID,
+    recipient: address,
 }
 
 public struct SuperAdminTransferred has copy, drop {
@@ -154,16 +155,16 @@ public(package) fun admin_destroyed(admin_cap_id: ID, roles: vector<TypeName>, w
     sui::event::emit(AdminDestroyed { admin_cap_id, roles, was_active });
 }
 
-public(package) fun restricted_admin_nominated(admin_cap_id: ID, recipient: address) {
-    sui::event::emit(RestrictedAdminNominated { admin_cap_id, recipient });
+public(package) fun restricted_admin_nominated(admin_cap_id: ID, sender: address, recipient: address) {
+    sui::event::emit(RestrictedAdminNominated { admin_cap_id, sender, recipient });
 }
 
 public(package) fun restricted_admin_transfer_cancelled(admin_cap_id: ID) {
     sui::event::emit(RestrictedAdminTransferCancelled { admin_cap_id });
 }
 
-public(package) fun restricted_admin_transferred(previous_admin_cap_id: ID, new_admin_cap_id: ID) {
-    sui::event::emit(RestrictedAdminTransferred { previous_admin_cap_id, new_admin_cap_id });
+public(package) fun restricted_admin_transferred(admin_cap_id: ID, recipient: address) {
+    sui::event::emit(RestrictedAdminTransferred { admin_cap_id, recipient });
 }
 
 public(package) fun super_admin_transferred(
@@ -319,8 +320,8 @@ public fun admin_destroyed_fields(self: &AdminDestroyed): (ID, vector<TypeName>,
 }
 
 #[test_only]
-public fun restricted_admin_nominated_fields(self: &RestrictedAdminNominated): (ID, address) {
-    (self.admin_cap_id, self.recipient)
+public fun restricted_admin_nominated_fields(self: &RestrictedAdminNominated): (ID, address, address) {
+    (self.admin_cap_id, self.sender, self.recipient)
 }
 
 #[test_only]
@@ -329,8 +330,8 @@ public fun restricted_admin_transfer_cancelled_fields(self: &RestrictedAdminTran
 }
 
 #[test_only]
-public fun restricted_admin_transferred_fields(self: &RestrictedAdminTransferred): (ID, ID) {
-    (self.previous_admin_cap_id, self.new_admin_cap_id)
+public fun restricted_admin_transferred_fields(self: &RestrictedAdminTransferred): (ID, address) {
+    (self.admin_cap_id, self.recipient)
 }
 
 #[test_only]

@@ -40,14 +40,16 @@ public struct AdminCap has key, store {
     id: UID,
 }
 
-/// Owned and key-only. Only this module can hand over a restricted administrator's roles.
+/// Held by one operator or by the ACL while a handover is pending.
 public struct RestrictedAdminCap has key {
     id: UID,
+    pending_transfer: Option<RestrictedAdminTransfer>,
 }
 
-/// Dynamic field under the published ACL, one nominee per restricted cap ID.
-public struct RestrictedAdminTransfer has copy, drop, store {
-    admin_cap_id: ID,
+/// Only the sender can cancel and only the recipient can accept.
+public struct RestrictedAdminTransfer has drop, store {
+    sender: address,
+    recipient: address,
 }
 
 /// Keys the root transfer's delayed lifecycle events.
@@ -95,7 +97,6 @@ public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) 
     self.assert_super_admin(root);
     assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
 
-    dynamic_field::remove_opt<_, address>(&mut self.id, RestrictedAdminTransfer { admin_cap_id });
     let roles = self.admins.remove(admin_cap_id);
 
     blast_admin_events::admin_revoked(admin_cap_id, roles.into_keys());
@@ -204,16 +205,22 @@ public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap) {
     blast_admin_events::super_admin_cap_destroyed(super_admin_cap_id);
 }
 
-/// Issues a roleless cap to the root signer. Use nomination even for the first handover.
-public fun grant_restricted_admin(self: &mut ACL, root: &SuperAdminCap, ctx: &mut TxContext) {
+/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant.
+public fun grant_restricted_admin(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+) {
     self.assert_super_admin(root);
+    self.assert_restricted_recipient(ctx.sender(), recipient);
 
-    let cap = RestrictedAdminCap { id: object::new(ctx) };
+    let cap = RestrictedAdminCap { id: object::new(ctx), pending_transfer: option::none() };
     let admin_cap_id = cap.id.to_inner();
     self.admins.add(admin_cap_id, vec_set::empty());
-    transfer::transfer(cap, ctx.sender());
 
-    blast_admin_events::admin_granted(admin_cap_id, ctx.sender());
+    blast_admin_events::admin_granted(admin_cap_id, self.id.to_address());
+    self.deposit_restricted_admin(cap, ctx.sender(), recipient);
 }
 
 /// Issues the same transaction-local role proof as sign_in, using a restricted cap.
@@ -221,67 +228,60 @@ public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): Admin
     self.witness_for_role<Role>(cap.id.to_inner())
 }
 
-/// Nominates one recipient. The current holder keeps authority until acceptance or revocation.
+/// Surrenders the cap to the ACL immediately. Neither wallet can sign in while it is held there.
 public fun begin_restricted_admin_transfer(
-    self: &mut ACL,
-    cap: &RestrictedAdminCap,
+    self: &ACL,
+    cap: RestrictedAdminCap,
     recipient: address,
     ctx: &mut TxContext,
 ) {
-    let admin_cap_id = cap.id.to_inner();
-    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
-    assert!(recipient != @0x0 && recipient != ctx.sender(), blast_admin::errors::invalid_admin_recipient!());
-    let key = RestrictedAdminTransfer { admin_cap_id };
-    assert!(!dynamic_field::exists(&self.id, key), blast_admin::errors::proposal_pending!());
+    assert!(self.is_admin(cap.id.to_inner()), blast_admin::errors::invalid_admin_cap!());
+    self.assert_restricted_recipient(ctx.sender(), recipient);
 
-    dynamic_field::add(&mut self.id, key, recipient);
-
-    blast_admin_events::restricted_admin_nominated(admin_cap_id, recipient);
+    self.deposit_restricted_admin(cap, ctx.sender(), recipient);
 }
 
-/// Withdraws the outstanding nomination. Cancel before naming a different recipient.
-public fun cancel_restricted_admin_transfer(self: &mut ACL, cap: &RestrictedAdminCap) {
-    let admin_cap_id = cap.id.to_inner();
-    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
-    let key = RestrictedAdminTransfer { admin_cap_id };
-    assert!(dynamic_field::exists(&self.id, key), blast_admin::errors::no_pending!());
+/// Returns the same cap to the depositor, including the root signer on initial cancellation.
+public fun cancel_restricted_admin_transfer(
+    self: &mut ACL,
+    ticket: Receiving<RestrictedAdminCap>,
+    ctx: &mut TxContext,
+) {
+    let (cap, pending) = self.receive_restricted_admin(ticket);
+    assert!(ctx.sender() == pending.sender, blast_admin::errors::not_pending_restricted_admin_sender!());
 
-    dynamic_field::remove<_, address>(&mut self.id, key);
-
-    blast_admin_events::restricted_admin_transfer_cancelled(admin_cap_id);
+    blast_admin_events::restricted_admin_transfer_cancelled(cap.id.to_inner());
+    transfer::transfer(cap, pending.sender);
 }
 
-/// The named sender takes the current role set under a fresh ID. The old cap becomes inert.
-public fun accept_restricted_admin_transfer(self: &mut ACL, admin_cap_id: ID, ctx: &mut TxContext) {
-    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+/// Delivers the deposited cap without changing its ID or touching its registered roles.
+public fun accept_restricted_admin_transfer(
+    self: &mut ACL,
+    ticket: Receiving<RestrictedAdminCap>,
+    ctx: &mut TxContext,
+) {
+    let (cap, pending) = self.receive_restricted_admin(ticket);
     assert!(
-        self.pending_restricted_admin_transfer(admin_cap_id) == option::some(ctx.sender()),
+        ctx.sender() == pending.recipient,
         blast_admin::errors::not_pending_restricted_admin_recipient!(),
     );
 
-    let next = RestrictedAdminCap { id: object::new(ctx) };
-    let next_id = next.id.to_inner();
-    dynamic_field::remove<_, address>(&mut self.id, RestrictedAdminTransfer { admin_cap_id });
-    let roles = self.admins.remove(admin_cap_id);
-    self.admins.add(next_id, roles);
-    transfer::transfer(next, ctx.sender());
-
-    blast_admin_events::restricted_admin_transferred(admin_cap_id, next_id);
+    blast_admin_events::restricted_admin_transferred(cap.id.to_inner(), pending.recipient);
+    transfer::transfer(cap, pending.recipient);
 }
 
-/// Returns the live nominee. Revocation through older bytecode also invalidates a nomination.
-public fun pending_restricted_admin_transfer(self: &ACL, admin_cap_id: ID): Option<address> {
-    let key = RestrictedAdminTransfer { admin_cap_id };
-    if (!self.is_admin(admin_cap_id) || !dynamic_field::exists(&self.id, key)) return option::none();
-
-    option::some(*dynamic_field::borrow(&self.id, key))
-}
-
-/// Deletes a restricted cap. Destroying a live one also retires its roles and nomination.
+/// Deletes a wallet-held restricted cap and retires any remaining roles.
 public fun destroy_restricted_admin_cap(self: &mut ACL, cap: RestrictedAdminCap) {
-    let RestrictedAdminCap { id } = cap;
-    dynamic_field::remove_opt<_, address>(&mut self.id, RestrictedAdminTransfer { admin_cap_id: id.to_inner() });
+    let RestrictedAdminCap { id, pending_transfer: _ } = cap;
     self.destroy_cap(id);
+}
+
+/// Anyone may clean up a revoked cap stranded in ACL custody. No delivery is possible.
+public fun destroy_revoked_restricted_admin_cap(self: &mut ACL, ticket: Receiving<RestrictedAdminCap>) {
+    assert!(!self.is_admin(transfer::receiving_object_id(&ticket)), blast_admin::errors::admin_cap_still_active!());
+
+    let cap = transfer::receive(&mut self.id, ticket);
+    self.destroy_restricted_admin_cap(cap);
 }
 
 /// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
@@ -336,6 +336,32 @@ public fun super_admin_transfer_delay_ms(): u64 {
 
 // === Private Functions ===
 
+fun assert_restricted_recipient(self: &ACL, sender: address, recipient: address) {
+    assert!(
+        recipient != @0x0 && recipient != sender && recipient != self.id.to_address(),
+        blast_admin::errors::invalid_admin_recipient!(),
+    );
+}
+
+fun deposit_restricted_admin(self: &ACL, mut cap: RestrictedAdminCap, sender: address, recipient: address) {
+    cap.pending_transfer.fill(RestrictedAdminTransfer { sender, recipient });
+
+    blast_admin_events::restricted_admin_nominated(cap.id.to_inner(), sender, recipient);
+    transfer::transfer(cap, self.id.to_address());
+}
+
+fun receive_restricted_admin(
+    self: &mut ACL,
+    ticket: Receiving<RestrictedAdminCap>,
+): (RestrictedAdminCap, RestrictedAdminTransfer) {
+    assert!(self.is_admin(transfer::receiving_object_id(&ticket)), blast_admin::errors::invalid_admin_cap!());
+
+    let mut cap = transfer::receive(&mut self.id, ticket);
+    let pending = cap.pending_transfer.extract();
+
+    (cap, pending)
+}
+
 fun witness_for_role<Role>(self: &ACL, admin_cap_id: ID): AdminWitness<Role> {
     assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
     assert!(
@@ -389,8 +415,8 @@ fun assert_super_admin(self: &ACL, root: &SuperAdminCap) {
 // === Test-Only Functions ===
 
 #[test_only]
-public fun has_nomination_field_for_testing(self: &ACL, admin_cap_id: ID): bool {
-    dynamic_field::exists(&self.id, RestrictedAdminTransfer { admin_cap_id })
+public fun is_pending_for_testing(self: &RestrictedAdminCap): bool {
+    self.pending_transfer.is_some()
 }
 
 #[test_only]
@@ -427,4 +453,4 @@ use blast_admin::delayed_action::{Self, DelayedAction};
 
 use std::type_name::{Self, TypeName};
 
-use sui::{clock::Clock, dynamic_field, table::{Self, Table}, vec_set::{Self, VecSet}};
+use sui::{clock::Clock, table::{Self, Table}, transfer::Receiving, vec_set::{Self, VecSet}};

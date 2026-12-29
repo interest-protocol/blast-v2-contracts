@@ -375,8 +375,11 @@ Three transfers take effect in one step, with no acceptance by the recipient:
 `blast_acl::grant_admin`, which sends a new one. A ManagerCap sent to a wrong address is lost for good,
 and with it every upgrade, cancellation and immutability request for admin, partners, core and the
 vendor. Root and `RestrictedAdminCap` use two steps. Only root requires a seven-day
-delay. For restricted handovers, verify the nominee before nomination and record the new cap ID
-from `RestrictedAdminTransferred` after acceptance. Use that ID to change roles or revoke access.
+delay. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
+Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
+it while pending. Initial cancellation returns it to the root signer with any assigned roles.
+To retire a pending grant, revoke the ID and call `destroy_revoked_restricted_admin_cap` with
+the receiving input.
 
 1. **Prove the recipient first.** Agree the address over a second channel. Have the recipient sign a fresh
    challenge with it, or send a small transaction from it that you can read on chain. For a multisig,
