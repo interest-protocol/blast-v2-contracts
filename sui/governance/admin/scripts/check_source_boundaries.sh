@@ -271,12 +271,15 @@ actual_acl_public="$({
 } | sort)"
 expected_acl_public="$(printf '%s\n' \
   accept_restricted_admin_transfer \
+  accept_super_admin_recovery \
   accept_super_admin_transfer \
   admin_count \
   admin_roles \
   begin_restricted_admin_transfer \
+  begin_super_admin_recovery \
   begin_super_admin_transfer \
   cancel_restricted_admin_transfer \
+  cancel_super_admin_recovery \
   cancel_super_admin_transfer \
   destroy_admin_cap \
   destroy_restricted_admin_cap \
@@ -290,11 +293,13 @@ expected_acl_public="$(printf '%s\n' \
   max_roles_per_admin \
   revoke_admin \
   revoke_role \
+  set_recovery_authority \
   sign_in \
   sign_in_restricted \
   super_admin_cap_id \
   super_admin_transfer \
   super_admin_transfer_delay_ms \
+  withdraw_super_admin_recovery \
   | sort)"
 [[ "$actual_acl_public" == "$expected_acl_public" ]] \
   || fail "The production ACL surface changed without boundary review."

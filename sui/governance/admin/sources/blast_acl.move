@@ -18,6 +18,9 @@ const MAX_ROLES_PER_ADMIN: u64 = 32;
 /// The wait before a nominated super admin may accept the root.
 const SUPER_ADMIN_TRANSFER_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 
+/// Recovery has its own fixed delay, independent of the seven-day ordinary handover.
+const RECOVERY_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+
 // === Public Types ===
 
 /// The shared singleton that lists the active root and every live administrator's roles. It has
@@ -57,6 +60,15 @@ public struct SuperAdminTransfer() has copy, drop, store;
 
 /// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
+
+/// Names the single optional recovery field on the published ACL.
+public struct RecoverySlot() has copy, drop, store;
+
+/// The delayed action key binds the independent signer to the root that enrolled it.
+public struct SuperAdminRecovery has copy, drop, store {
+    root_id: ID,
+    authority: address,
+}
 
 // === Private Initialization ===
 
@@ -176,19 +188,80 @@ public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut 
     );
 
     self.super_admin_transfer.take_action(clock);
+    self.replace_super_admin(ctx);
+}
 
-    let previous_super_admin_cap_id = self.super_admin_cap_id;
-    let new_root = SuperAdminCap { id: object::new(ctx) };
-    let new_super_admin_cap_id = new_root.id.to_inner();
+/// Enroll or replace an independent recovery signer. Pass none to disable recovery.
+/// Every change cancels pending recovery. Only the current root may opt in.
+public fun set_recovery_authority(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    authority: Option<address>,
+    ctx: &mut TxContext,
+) {
+    self.assert_super_admin(root);
+    authority.do_ref!(|signer| {
+        assert!(
+            *signer != @0x0 && *signer != ctx.sender(),
+            blast_admin::errors::invalid_recovery_authority!(),
+        );
+    });
+    assert!(authority != self.recovery_authority(), blast_admin::errors::unchanged!());
 
-    self.super_admin_cap_id = new_super_admin_cap_id;
-    transfer::transfer(new_root, recipient);
+    self.clear_recovery();
+    authority.do!(|signer| {
+        let key = SuperAdminRecovery { root_id: self.super_admin_cap_id, authority: signer };
+        let recovery = delayed_action::new<SuperAdminRecovery, address>(key, &self.id, RECOVERY_DELAY_MS);
+        self.id.add_dynamic_field(RecoverySlot(), recovery);
+    });
+}
 
-    blast_admin_events::super_admin_transferred(
-        previous_super_admin_cap_id,
-        new_super_admin_cap_id,
-        recipient,
+/// The enrolled signer may nominate a successor. Every nomination starts a full 30 days.
+public fun begin_super_admin_recovery(
+    self: &mut ACL,
+    recipient: address,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    let recovery = self.recovery_mut();
+    assert!(
+        recovery.key().authority == ctx.sender(),
+        blast_admin::errors::invalid_recovery_authority!(),
     );
+    assert!(
+        recipient != @0x0 && recipient != ctx.sender(),
+        blast_admin::errors::invalid_super_admin_recipient!(),
+    );
+    recovery.schedule(recipient, clock);
+}
+
+/// The active root can veto a recovery until the nominee accepts, even after 30 days.
+public fun cancel_super_admin_recovery(self: &mut ACL, root: &SuperAdminCap) {
+    self.assert_super_admin(root);
+    self.recovery_mut().cancel();
+}
+
+/// The enrolled signer can withdraw its own nomination until acceptance.
+public fun withdraw_super_admin_recovery(self: &mut ACL, ctx: &mut TxContext) {
+    let recovery = self.recovery_mut();
+    assert!(
+        recovery.key().authority == ctx.sender(),
+        blast_admin::errors::invalid_recovery_authority!(),
+    );
+    recovery.cancel();
+}
+
+/// Only the nominee may accept a ready recovery. Supersedes any ordinary nomination.
+/// The new root starts with recovery disabled and the previous cap becomes inert.
+public fun accept_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut TxContext) {
+    let recovery = self.recovery_mut();
+    assert!(
+        recovery.pending_action() == option::some(ctx.sender()),
+        blast_admin::errors::not_pending_super_admin_recipient!(),
+    );
+    recovery.take_action(clock);
+    if (self.super_admin_transfer.pending().is_some()) self.super_admin_transfer.cancel();
+    self.replace_super_admin(ctx);
 }
 
 /// Deletes a root capability only after an accepted replacement made it inert.
@@ -336,6 +409,51 @@ public fun super_admin_transfer_delay_ms(): u64 {
 
 // === Private Functions ===
 
+/// The recovery signer enrolled by this root, or none when recovery is disabled.
+fun recovery_authority(self: &ACL): Option<address> {
+    if (!self.id.has_dynamic_field(RecoverySlot())) return option::none();
+
+    let recovery: &DelayedAction<SuperAdminRecovery, address> =
+        self.id.dynamic_field(RecoverySlot());
+    let key = recovery.key();
+    if (key.root_id == self.super_admin_cap_id) option::some(key.authority)
+    else option::none()
+}
+
+// Earlier package versions can rotate the root without removing this field.
+// Always check the granting cap ID, even when the new root has the same owner.
+fun recovery_mut(self: &mut ACL): &mut DelayedAction<SuperAdminRecovery, address> {
+    assert!(self.recovery_authority().is_some(), blast_admin::errors::recovery_disabled!());
+    self.id.dynamic_field_mut(RecoverySlot())
+}
+
+fun clear_recovery(self: &mut ACL) {
+    let slot: Option<DelayedAction<SuperAdminRecovery, address>> =
+        self.id.remove_dynamic_field_opt(RecoverySlot());
+    slot.do!(|value| {
+        let mut recovery = value;
+        if (recovery.pending().is_some()) recovery.cancel();
+        recovery.destroy();
+    });
+}
+
+fun replace_super_admin(self: &mut ACL, ctx: &mut TxContext) {
+    self.clear_recovery();
+    let recipient = ctx.sender();
+    let previous_super_admin_cap_id = self.super_admin_cap_id;
+    let new_root = SuperAdminCap { id: object::new(ctx) };
+    let new_super_admin_cap_id = new_root.id.to_inner();
+
+    self.super_admin_cap_id = new_super_admin_cap_id;
+    transfer::transfer(new_root, recipient);
+
+    blast_admin_events::super_admin_transferred(
+        previous_super_admin_cap_id,
+        new_super_admin_cap_id,
+        recipient,
+    );
+}
+
 fun assert_restricted_recipient(self: &ACL, sender: address, recipient: address) {
     assert!(
         recipient != @0x0 && recipient != sender && recipient != self.id.to_address(),
@@ -415,6 +533,33 @@ fun assert_super_admin(self: &ACL, root: &SuperAdminCap) {
 // === Test-Only Functions ===
 
 #[test_only]
+public fun recovery_authority_for_testing(self: &ACL): Option<address> {
+    self.recovery_authority()
+}
+
+#[test_only]
+public fun pending_recovery_for_testing(self: &ACL): Option<Proposal<Change<address>>> {
+    if (self.recovery_authority().is_none()) return option::none();
+
+    let recovery: &DelayedAction<SuperAdminRecovery, address> =
+        self.id.dynamic_field(RecoverySlot());
+    recovery.pending()
+}
+
+#[test_only]
+/// Models the original package changing the live root ID without knowing about recovery.
+public fun legacy_rotation_for_testing(self: &mut ACL, ctx: &mut TxContext): SuperAdminCap {
+    let root = SuperAdminCap { id: object::new(ctx) };
+    self.super_admin_cap_id = object::id(&root);
+    root
+}
+
+#[test_only]
+public fun recovery_fields(self: &SuperAdminRecovery): (ID, address) {
+    (self.root_id, self.authority)
+}
+
+#[test_only]
 public fun is_pending_for_testing(self: &RestrictedAdminCap): bool {
     self.pending_transfer.is_some()
 }
@@ -447,10 +592,24 @@ public fun admin_cap_id_for_testing(self: &AdminCap): ID {
 
 // === Imports ===
 
-use blast_admin::blast_admin_events;
+use blast_admin::{
+    blast_admin_events,
+    delayed_action::{Self, DelayedAction},
+};
 
-use blast_admin::delayed_action::{Self, DelayedAction};
+#[test_only]
+use blast_admin::{delayed::Proposal, delayed_action::Change};
 
 use std::type_name::{Self, TypeName};
 
-use sui::{clock::Clock, table::{Self, Table}, transfer::Receiving, vec_set::{Self, VecSet}};
+use sui::{clock::Clock, dynamic_field, table::{Self, Table}, transfer::Receiving, vec_set::{Self, VecSet}};
+
+use fun dynamic_field::add as UID.add_dynamic_field;
+
+use fun dynamic_field::borrow as UID.dynamic_field;
+
+use fun dynamic_field::borrow_mut as UID.dynamic_field_mut;
+
+use fun dynamic_field::exists as UID.has_dynamic_field;
+
+use fun dynamic_field::remove_opt as UID.remove_dynamic_field_opt;

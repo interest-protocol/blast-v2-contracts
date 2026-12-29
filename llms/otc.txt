@@ -477,6 +477,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 29 | `ENotPendingRestrictedAdminRecipient` |  |
 | 30 | `ENotPendingRestrictedAdminSender` |  |
 | 31 | `EAdminCapStillActive` |  |
+| 32 | `ERecoveryDisabled` |  |
+| 33 | `EInvalidRecoveryAuthority` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -524,6 +526,15 @@ public struct SuperAdminTransfer() has copy, drop, store;
 
 /// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
+
+/// Names the single optional recovery field on the published ACL.
+public struct RecoverySlot() has copy, drop, store;
+
+/// The delayed action key binds the independent signer to the root that enrolled it.
+public struct SuperAdminRecovery has copy, drop, store {
+    root_id: ID,
+    authority: address,
+}
 ```
 
 #### Functions
@@ -564,6 +575,33 @@ public fun cancel_super_admin_transfer(self: &mut ACL, root: &SuperAdminCap)
 
 /// Accepts a ready root transfer as its nominated recipient and invalidates the old cap.
 public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
+
+/// Enroll or replace an independent recovery signer. Pass none to disable recovery.
+/// Every change cancels pending recovery. Only the current root may opt in.
+public fun set_recovery_authority(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    authority: Option<address>,
+    ctx: &mut TxContext,
+)
+
+/// The enrolled signer may nominate a successor. Every nomination starts a full 30 days.
+public fun begin_super_admin_recovery(
+    self: &mut ACL,
+    recipient: address,
+    clock: &Clock,
+    ctx: &mut TxContext,
+)
+
+/// The active root can veto a recovery until the nominee accepts, even after 30 days.
+public fun cancel_super_admin_recovery(self: &mut ACL, root: &SuperAdminCap)
+
+/// The enrolled signer can withdraw its own nomination until acceptance.
+public fun withdraw_super_admin_recovery(self: &mut ACL, ctx: &mut TxContext)
+
+/// Only the nominee may accept a ready recovery. Supersedes any ordinary nomination.
+/// The new root starts with recovery disabled and the previous cap becomes inert.
+public fun accept_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
 
 /// Deletes a root capability only after an accepted replacement made it inert.
 public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap)
@@ -644,6 +682,7 @@ public fun super_admin_transfer_delay_ms(): u64
 
 - `MAX_ROLES_PER_ADMIN: u64 = 32`
 - `SUPER_ADMIN_TRANSFER_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1_000`: The wait before a nominated super admin may accept the root.
+- `RECOVERY_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1_000`: Recovery has its own fixed delay, independent of the seven-day ordinary handover.
 
 ### `blast_admin::blast_admin_events`
 

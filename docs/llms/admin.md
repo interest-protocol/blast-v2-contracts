@@ -30,7 +30,7 @@ the final audit.
 | Object | Kind | Held by | Authorizes |
 | --- | --- | --- | --- |
 | `blast_acl::ACL` | shared singleton, created once in `init` | nobody | stores the root cap ID, every live administrator cap ID with its roles, and the pending root transfer |
-| `blast_acl::SuperAdminCap` | owned, `key` only (cannot be transferred or wrapped by anyone) | Blast's cold root: `init` delivers it to the `blast_acl_root` address in `Move.toml`, not the publisher | grant and revoke admins and roles; start and cancel a root transfer |
+| `blast_acl::SuperAdminCap` | owned, `key` only (cannot be transferred or wrapped by anyone) | Blast's cold root: `init` delivers it to the `blast_acl_root` address in `Move.toml`, not the publisher | grant and revoke admins and roles; start and cancel a root transfer, configure recovery and veto a nomination |
 | `blast_acl::AdminCap` | owned, `key, store` (transferable, wrappable) | a Blast operator | nothing by itself; `blast_acl::sign_in` turns it into a role witness |
 | `blast_acl::RestrictedAdminCap` | owned, `key` only | an operator, or the ACL during handover | use `sign_in_restricted` for the same role witness and nominate a successor for acceptance |
 | `blast_acl::AdminWitness<Role>` | transaction-local value, `drop` only | the PTB that signed in | the one role `Role` in every consumer call that takes `&AdminWitness<Role>` |
@@ -47,7 +47,7 @@ map from administrator cap ID to a set of role type names), and `super_admin_tra
 (a `delayed_action::DelayedAction<blast_acl::SuperAdminTransfer, address>` with a
 fixed seven-day notice; see "Delayed values, actions, sets and maps").
 
-Root powers are narrow: membership, roles, and its own delayed transfer. Root
+Root manages membership, roles, its delayed transfer and optional recovery. Root
 cannot sign in to any role and cannot call any consumer function. Every
 operational action needs an `AdminCap` or `RestrictedAdminCap` holding the right role.
 
@@ -107,9 +107,12 @@ modules, so it could not compile a higher version and could never activate.
 
 ### Operational constraints
 
-The root recipient must prove control before publication. Loss of the live
-root has no independent recovery path. Use separately controlled multisigs
-for administration and veto. An `AdminCap` moves in one step with no acceptance
+The root recipient must prove control before publication. Recovery starts off. If root access
+is lost without an enrolled signer or an existing transfer nomination, the
+ACL can no longer add or revoke administrators or roles. Existing grants
+continue to work. Use independently controlled multisigs for administration
+and recovery. The contract checks addresses, so verify their signers and
+thresholds separately. An `AdminCap` moves in one step with no acceptance
 by the recipient, and `sign_in` checks the cap, not the sender: whoever can pass
 the cap uses its roles, so a frozen cap would serve everyone. Root can revoke
 any cap at once. An embedder of `delayed_map` must bound distinct
@@ -190,6 +193,27 @@ what each transaction leaves on chain.
    cap IDs.
 3. The old holder may call `blast_acl::destroy_retired_super_admin_cap`. Emits
    `SuperAdminCapDestroyed`.
+
+#### Recover a lost root (optional)
+
+1. While the current root can sign, the cap holder calls
+   `blast_acl::set_recovery_authority` with the shared ACL, the active
+   `SuperAdminCap` and `some(address)` for a separate signer. Pass `none` to
+   disable. Replacing or removing the signer cancels its pending proposal.
+   Enrollment gives the signer no roles or direct administrative powers.
+2. Only that signer can call `blast_acl::begin_super_admin_recovery` with the
+   ACL, successor address and `Clock` at `0x6`. Every nomination starts a fresh
+   30 days. Monitor `delayed_action::ActionScheduled<blast_acl::SuperAdminRecovery, address>`
+   for the trusted ACL ID. Its key records the enrolling root cap ID and signer.
+3. Until acceptance, even after the deadline, the active cap holder can call
+   `blast_acl::cancel_super_admin_recovery` with the ACL and cap. The enrolled
+   signer can call `blast_acl::withdraw_super_admin_recovery` with the ACL.
+   Neither operation cancels an ordinary seven-day nomination.
+4. Only the nominee may call `blast_acl::accept_super_admin_recovery` with the
+   ACL and `Clock` at or after the deadline. This cancels any ordinary nomination,
+   issues a fresh root cap and retires the old cap. No signature from the lost
+   root is needed. Either kind of root change ends recovery enrollment.
+   The new root must opt in again.
 
 #### Publish and wrap a package (publisher)
 
@@ -438,6 +462,7 @@ revocations are immediate. ACL administrator and role grants remain immediate.
   after the UpgradeCap manager's 48-hour notice (its `UpgradeRequested` event). The
   nominee may accept from the first transaction whose `Clock` reads
   `ready_at_ms` or later.
+- Recovery waits a fixed 2,592,000,000 ms (30 days). It never executes automatically.
 - The root transfer is a `DelayedAction` with no notice-change path. Accepting
   consumes the nomination; cancelling or replacing it discards the old nominee,
   so a replaced, cancelled, or already accepted nominee can never accept.
@@ -448,8 +473,13 @@ revocations are immediate. ACL administrator and role grants remain immediate.
 
 ### Reading state
 
-`blast_admin` keeps a complete read-only API for every type it defines; off-chain readers
-can also read object content over RPC, or replay events.
+Off-chain readers can read object content over RPC or replay events.
+For recovery, read the canonical ACL's dynamic field named by
+`blast_acl::RecoverySlot`. Treat a missing field or a `key.root_id` different
+from the current `super_admin_cap_id` as disabled. Otherwise `key.authority`
+is the enrolled signer. The pending action gives the nominee and
+`ready_at_ms` gives the earliest acceptance time. A signer can be enrolled
+without a pending nomination.
 
 - ACL: `blast_acl::super_admin_cap_id` (the active root; any other
   `SuperAdminCap` is inert), `blast_acl::is_admin`, `blast_acl::has_role`,
@@ -501,7 +531,7 @@ the embedding module's key `K` and the value, action, member or entry types, and
 | `blast_admin_events::RestrictedAdminNominated` | `grant_restricted_admin`, `begin_restricted_admin_transfer` | cap ID, depositor and nominee while the ACL holds the cap |
 | `blast_admin_events::RestrictedAdminTransferCancelled` | `cancel_restricted_admin_transfer` | restore the recorded depositor and clear the nomination for this cap ID |
 | `blast_admin_events::RestrictedAdminTransferred` | `accept_restricted_admin_transfer` | same cap ID and accepting recipient, clear the nomination |
-| `blast_admin_events::SuperAdminTransferred` | `accept_super_admin_transfer` | old and new root cap IDs, recipient |
+| `blast_admin_events::SuperAdminTransferred` | `accept_super_admin_transfer`, `accept_super_admin_recovery` | old and new root cap IDs, recipient |
 | `blast_admin_events::SuperAdminCapDestroyed` | `destroy_retired_super_admin_cap` | retired root deleted |
 | `blast_admin_events::PackageAdminCreated` | `blast_admin::package_admin::wrap` | `PackageAdmin<OTW>` created: Publisher, cap, package, UpgradeCap version, policy |
 | `blast_admin_events::PackageVersionCreated` | `blast_admin::package_admin::wrap` | `PackageVersion<OTW>` created beside its `PackageAdmin<OTW>` (`package_admin_id`): defined and paused bits, package witness, version 1 |
@@ -535,8 +565,11 @@ from. Replaying the ACL events in order reconstructs `ACL.admins` and every root
 transfer exactly. `ACL` creation emits only the root transfer's
 `delayed_action::ActionCreated`, so the first root cap's ID comes from the publish
 transaction's created objects (or the first `SuperAdminTransferred`, as
-`previous_super_admin_cap_id`). A proposal ends in exactly one `Applied` or
-`Cancelled` event.
+`previous_super_admin_cap_id`). For recovery, track the `SuperAdminRecovery` key on
+`ActionCreated`, `ActionScheduled`, `ActionCancelled`, `ActionApplied` and
+`ActionDestroyed`. Discard enrollment and pending recovery whenever the
+active root ID changes. Older package versions can rotate root without
+emitting a recovery cancellation or deleting the old field.
 
 ### Aborts
 
@@ -559,7 +592,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 10 | `EInvalidUpgradeCap` | `blast_admin::package_admin` | wrap received a cap for another package, an already upgraded cap, or one with an outstanding ticket |
 | 11 | `EInvalidPackageDigest` | `blast_admin::package_admin` | scheduling a digest that is not 32 bytes |
 | 12 | `EUpgradeCapUnavailable` | `blast_admin::package_admin` | the package was made immutable |
-| 13 | `ENotReady` | `delayed`; `delayed_set` for `delayed_set::apply_add`, `delayed_map` for `delayed_map::apply` | applying a proposal, or accepting a root transfer, before its `ready_at_ms` |
+| 13 | `ENotReady` | `delayed`; `delayed_set` for `delayed_set::apply_add`, `delayed_map` for `delayed_map::apply` | applying a proposal, or accepting a root transfer, before its `ready_at_ms` (including recovery) |
 | 14 | `ENoPending` | the type's module | applying or cancelling when nothing is pending |
 | 15 | `EInvalidDelay` | `delayed` | a notice above `delayed::max_delay_ms` (30 days), or a deadline or next notice that would overflow a Unix millisecond timestamp; choose a notice of at most 30 days |
 | 16 | `EUnchanged` | the type's module | the proposal changes nothing, the member is already admitted, `remove` names an unknown member, or a map change repeats the entry's applied value (clearing an absent entry included) |
@@ -578,6 +611,8 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 29 | `ENotPendingRestrictedAdminRecipient` | `blast_acl` | the caller is not the nominated recipient |
 | 30 | `ENotPendingRestrictedAdminSender` | `blast_acl` | only the depositor can cancel a handover |
 | 31 | `EAdminCapStillActive` | `blast_acl` | a cap in ACL custody must be revoked before cleanup |
+| 32 | `ERecoveryDisabled` | `blast_acl` | no recovery signer enrolled for this root |
+| 33 | `EInvalidRecoveryAuthority` | `blast_acl` | enrollment names zero or the root signer, or the caller is not the enrolled signer |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication`.
@@ -615,11 +650,12 @@ multisig until final audit; immutability is deferred.
 key of `admins` is a live administrator cap ID and each value lists its roles. Replay
 `blast_admin_events` for the full history.
 
-**How much notice is there before root changes hands?** Seven days through a root
-transfer, and 48 hours through an upgrade of `blast_admin`, so count on 48 hours.
-Watch both the nomination and the UpgradeCap manager's `UpgradeRequested` event. The
-nomination emits `delayed_action::ActionScheduled` and is visible in
-`super_admin_transfer`, and root can cancel it at any time before acceptance.
+**How much notice is there before root changes hands?** Seven days through an ordinary
+transfer, 30 days through recovery, and 48 hours through an upgrade of `blast_admin`, so count on 48 hours.
+Watch the UpgradeCap manager's `UpgradeRequested` event and both kinds of
+`delayed_action::ActionScheduled` on the ACL. Read ordinary nominations with
+`blast_acl::super_admin_transfer` and recovery nominations from the current
+root's recovery field. Root can cancel either before acceptance.
 
 **Can a role from one package authorize actions in another?** No. A consumer
 function names its role type in its signature, and a role type from another
