@@ -143,6 +143,18 @@ fun legacy_publication_keeps_the_original_witness_and_pause_bits() {
 }
 
 #[test]
+#[allow(deprecated_usage)]
+#[expected_failure(abort_code = errors::EInvalidPackageWitness, location = blast_admin::package_version)]
+fun legacy_publication_rejects_its_own_one_time_witness() {
+    let mut ctx = tx_context::dummy();
+    destroy(package_version::new_publication<PACKAGE_MARKER, PACKAGE_MARKER>(
+        package_marker::otw(),
+        VALID_PAUSE_BITS,
+        &mut ctx,
+    ));
+}
+
+#[test]
 #[expected_failure(abort_code = errors::EInvalidPackageWitness, location = blast_admin::package_version)]
 fun a_publication_rejects_another_modules_one_time_witness() {
     let mut ctx = tx_context::dummy();

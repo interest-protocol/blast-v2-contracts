@@ -569,9 +569,9 @@ require(signer['cancel_creator_claim_signer_delay'][1], 'self.creator_claim_sign
 for name in ('apply_creator_claim_signer', 'apply_creator_claim_signer_delay'):
     assert 'AdminWitness' not in signer[name][0], name
 assert 'set_creator_claim_signer' not in signer
-# The migrators adopt blast_admin's generic administration: the publication defines no pause bits
-# and pins a package witness only the activation constructs, no local custody or version copy exists, and
-# every public venue route checks this package's compiled version before anything else.
+# Migrators defines no pause bits. Only init and activate_upgrade construct the package witness.
+# Shared administration owns custody and versioning. Each public venue route checks the compiled
+# version before doing anything else.
 migrators_sources = ROOT / 'sui/launch/migrators/sources'
 assert not (migrators_sources / 'package_admin.move').exists()
 otw_fs = functions('migrators', 'blast_migrators')
