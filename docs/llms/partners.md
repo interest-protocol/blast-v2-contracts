@@ -159,9 +159,11 @@ change it.
   time and aborts in `sui::dynamic_field` without one;
   `blast_partners::partner_list::length` counts entries, removed ones included;
   `blast_partners::partner_list::parent` returns the embedding object's ID.
-- `blast_partners::partner_list::destroy` deletes the list with every entry and
-  emits `PartnerListDestroyed`. It ends every acceptance at once, without the
-  notice, so a product destroys it only with the object that embeds it.
+- `blast_partners::partner_list::destroy` drops the table handle and emits
+  `PartnerListDestroyed`. All acceptances end immediately, so destroy the list
+  only with the object that embeds it. The entries remain on-chain and become
+  unreachable, forfeiting their storage rebates. This includes removed partners
+  because `blast_partners::partner_list::remove` only sets an expiry time.
 
 ### Flows
 

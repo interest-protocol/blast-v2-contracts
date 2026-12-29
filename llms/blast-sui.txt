@@ -2195,8 +2195,8 @@ public fun cancel_delay<K: copy + drop + store, E: copy + drop + store, V: copy 
     self: &mut DelayedMap<K, E, V>,
 )
 
-/// Deletes a map with no pending entry or delay change and records its end, which also
-/// ends every remaining entry.
+/// Deletes an empty map. Resolve pending proposals first, then clear each applied
+/// entry by scheduling `none` and applying it after the delay.
 public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: DelayedMap<K, E, V>,
 )
@@ -2317,7 +2317,7 @@ public struct MapApplied<K: copy + drop + store, E: copy + drop + store, V: copy
     delay_ms: u64,
 }
 
-/// A map was deleted with nothing pending, ending every remaining entry.
+/// An empty map was deleted with no pending changes.
 public struct MapDestroyed<K: copy + drop + store, phantom E: copy + drop + store, phantom V: copy + drop + store> has copy, drop {
     parent: ID,
     key: K,

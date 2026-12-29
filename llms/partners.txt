@@ -334,9 +334,11 @@ change it.
   time and aborts in `sui::dynamic_field` without one;
   `blast_partners::partner_list::length` counts entries, removed ones included;
   `blast_partners::partner_list::parent` returns the embedding object's ID.
-- `blast_partners::partner_list::destroy` deletes the list with every entry and
-  emits `PartnerListDestroyed`. It ends every acceptance at once, without the
-  notice, so a product destroys it only with the object that embeds it.
+- `blast_partners::partner_list::destroy` drops the table handle and emits
+  `PartnerListDestroyed`. All acceptances end immediately, so destroy the list
+  only with the object that embeds it. The entries remain on-chain and become
+  unreachable, forfeiting their storage rebates. This includes removed partners
+  because `blast_partners::partner_list::remove` only sets an expiry time.
 
 ### Flows
 
@@ -1912,8 +1914,8 @@ public fun cancel_delay<K: copy + drop + store, E: copy + drop + store, V: copy 
     self: &mut DelayedMap<K, E, V>,
 )
 
-/// Deletes a map with no pending entry or delay change and records its end, which also
-/// ends every remaining entry.
+/// Deletes an empty map. Resolve pending proposals first, then clear each applied
+/// entry by scheduling `none` and applying it after the delay.
 public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: DelayedMap<K, E, V>,
 )
@@ -2034,7 +2036,7 @@ public struct MapApplied<K: copy + drop + store, E: copy + drop + store, V: copy
     delay_ms: u64,
 }
 
-/// A map was deleted with nothing pending, ending every remaining entry.
+/// An empty map was deleted with no pending changes.
 public struct MapDestroyed<K: copy + drop + store, phantom E: copy + drop + store, phantom V: copy + drop + store> has copy, drop {
     parent: ID,
     key: K,

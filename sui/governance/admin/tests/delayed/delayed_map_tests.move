@@ -237,6 +237,16 @@ fun cancelling_an_unscheduled_entry_rejects() {
 }
 
 #[test, expected_failure(abort_code = errors::ENoPending, location = blast_admin::delayed_map)]
+fun applying_a_missing_delay_change_rejects() {
+    let clock = clock_at(0);
+    let mut map = new_map(10);
+
+    map.apply_delay(&clock);
+
+    abort
+}
+
+#[test, expected_failure(abort_code = errors::ENoPending, location = blast_admin::delayed_map)]
 fun cancelling_a_missing_delay_change_rejects() {
     let mut map = new_map(10);
 
@@ -282,13 +292,47 @@ fun a_map_accepts_the_ceiling_delay() {
     destroy(map);
 }
 
-#[test]
-fun destroying_a_map_ends_its_remaining_entries_and_records_the_end() {
+#[test, expected_failure(abort_code = sui::table::ETableNotEmpty, location = sui::table)]
+fun destroying_a_map_with_an_applied_entry_rejects() {
     let clock = clock_at(0);
     let mut map = new_map(0);
     map.schedule(@0xA, option::some(7), &clock);
     map.apply(@0xA, &clock);
 
+    map.destroy();
+
+    clock.destroy_for_testing();
+}
+
+#[test, expected_failure(abort_code = errors::EProposalPending, location = blast_admin::delayed_map)]
+fun destroying_a_map_with_a_pending_clear_checks_the_proposal_first() {
+    let clock = clock_at(0);
+    let mut map = new_map(0);
+    map.schedule(@0xA, option::some(7), &clock);
+    map.apply(@0xA, &clock);
+    map.schedule(@0xA, option::none(), &clock);
+
+    map.destroy();
+
+    clock.destroy_for_testing();
+}
+
+#[test]
+fun destroying_a_map_after_clearing_every_entry_records_its_end() {
+    let mut clock = clock_at(0);
+    let mut map = new_map(DELAY_MS);
+    map.schedule(@0xA, option::some(7), &clock);
+    map.schedule(@0xB, option::some(8), &clock);
+    clock.set_for_testing(DELAY_MS);
+    map.apply(@0xA, &clock);
+    map.apply(@0xB, &clock);
+    assert_eq!(map.length(), 2);
+
+    clear(&mut map, @0xA, &mut clock);
+    assert_eq!(map.length(), 1);
+    assert_eq!(map.value(&@0xB), option::some(8));
+    clear(&mut map, @0xB, &mut clock);
+    assert_eq!(map.length(), 0);
     map.destroy();
 
     let (destroyed_parent, destroyed_key) = collect<MapDestroyed<Overrides, address, u64>>()
@@ -317,6 +361,28 @@ fun a_map_with_a_pending_delay_change_cannot_be_destroyed() {
 
     map.destroy();
 
+    clock.destroy_for_testing();
+}
+
+#[test]
+fun cancelling_a_zero_delay_proposal_restores_the_guard_and_allows_destruction() {
+    let clock = clock_at(0);
+    let mut map = new_map(DELAY_MS);
+    map.schedule_delay(0, &clock);
+    assert_eq!(map.pending_delay().destroy_some().delay_ms(), 0);
+    assert!(!map.is_guarded());
+
+    map.cancel_delay();
+
+    let (_, _, change, delay_ms, ready_at_ms) = collect<MapCancelled<Overrides, address, u64>>()
+        .map_cancelled_fields();
+    assert!(change.changed_entry().is_none());
+    assert_eq!(delay_ms, 0);
+    assert_eq!(ready_at_ms, DELAY_MS);
+    assert!(map.pending_delay().is_none());
+    assert_eq!(map.delay_ms(), DELAY_MS);
+    assert!(map.is_guarded());
+    map.destroy();
     clock.destroy_for_testing();
 }
 
@@ -371,6 +437,8 @@ fun readers_report_pending_and_ready_entry_changes_and_delay_changes() {
     map.apply(@0xA, &clock);
     map.apply_delay(&clock);
     assert!(!map.is_pending(&@0xA));
+    assert!(!map.is_ready(&@0xA, &clock));
+    assert!(!map.is_delay_ready(&clock));
     assert_eq!(map.value(&@0xA), option::some(3));
     assert_eq!(map.delay_ms(), 25);
 

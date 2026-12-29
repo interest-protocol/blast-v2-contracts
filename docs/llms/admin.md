@@ -404,7 +404,7 @@ Rules shared by all four:
   `delayed_set::destroy` and `delayed_map::destroy` delete a value whose parent is
   being deleted. Each aborts with code 17 while anything is pending, so every
   proposal ends in an event, and emits its module's `Destroyed` event.
-  Destroying a set or map also ends its remaining members or entries.
+  Destroying a set ends its remaining memberships. A map must be empty.
 
 `Delayed`: `delayed::schedule` proposes a value and the next notice together;
 `delayed::schedule_value` keeps the notice; `delayed::schedule_delay` keeps the
@@ -428,6 +428,14 @@ clearing it with none, and snapshots its deadline from the applied notice; a
 later notice change never moves it. Clearing is a delayed change like any other.
 `delayed_map::apply` sets or clears a ready entry. `delayed_map::MapChange` is
 `Entry { entry, value }` or `Delay`.
+
+Before calling `delayed_map::destroy`, resolve pending entry and notice changes
+(code 17). For each remaining key, call `delayed_map::schedule` with
+`none`, wait for its deadline, then call `delayed_map::apply`. Check that
+`delayed_map::length` is zero. If any entries remain, `sui::table` aborts with
+`ETableNotEmpty` (code 0). Follow the same cleanup steps on older Admin versions
+that allow deleting a nonempty map, or the entries and their storage rebates
+become unreachable.
 
 #### Delayed readers
 
@@ -572,7 +580,7 @@ The separate `blast_admin_events::SuperAdminTransferred` event has no
 | `delayed_map::MapCreated` | `delayed_map::new` | initial notice |
 | `delayed_map::MapScheduled` / `delayed_map::MapCancelled` | entry or notice proposals | `change` (entry and value, none to clear), the notice an entry change waits or the proposed notice, `ready_at_ms` |
 | `delayed_map::MapApplied` | `delayed_map::apply`, `delayed_map::apply_delay` | `change` and the notice it waited or now applied |
-| `delayed_map::MapDestroyed` | `delayed_map::destroy` | the map and its entries end |
+| `delayed_map::MapDestroyed` | `delayed_map::destroy` | the empty map was deleted |
 
 Every upgrade event names the package's `original_package_id`, except
 `UpgradeAuthorized`, which names the `current_package_id` the digest upgrades
