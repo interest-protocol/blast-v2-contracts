@@ -409,8 +409,9 @@ the receiving input.
 
 ## Before wrapping a package
 
-`wrap` is one-way: it seals the UpgradeCap and the Publisher for good. It checks the cap's package and its
-version, not its policy, and it cannot check the witness.
+`wrap` permanently seals the UpgradeCap and the Publisher. This Admin version checks the cap's
+package, initial version and compatible policy (0). Keep the release check below because older
+Admin versions remain callable and accept restricted caps.
 
 1. Run `check_release_version.py wrap`. It refuses a narrowed cap, a used cap, a foreign publication, or
    published bytecode that does not compile version 1.

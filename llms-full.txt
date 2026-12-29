@@ -5986,9 +5986,9 @@ holder may then delete it with `blast_acl::destroy_retired_super_admin_cap`.
 `PackageAdmin<OTW>` and `PackageVersion<OTW>`, version 1, every defined bit
 paused) → unpaused by the package's own `unpause` → upgraded any number of
 times (the new bytecode activates itself, which sets a strictly higher version) → optionally
-immutable. At wrap, operators must verify compatible policy (0).
-The deployed wrapper checks package and version but accepts a cap narrowed
-before custody. A correctly enrolled cap stays compatible until `blast_admin::package_admin::make_immutable`
+immutable. This Admin version requires the compatible policy (0) at wrap.
+Operators must still check the policy because older versions accept restricted
+caps. A correctly enrolled cap stays compatible until `blast_admin::package_admin::make_immutable`
 destroys it, the one terminal upgrade action. Narrowing is deliberately absent:
 under an additive or dependency-only policy a release cannot change existing
 modules, so it could not compile a higher version and could never activate.
@@ -6120,9 +6120,10 @@ what each transaction leaves on chain.
 2. In the publication PTB the publisher calls
    `blast_admin::package_admin::wrap` with that `Publication` and the fresh
    `UpgradeCap`. Wrap aborts with code 10 unless the cap belongs to the OTW's
-   package and was never upgraded (UpgradeCap version 1, no outstanding ticket). It
-   seals both capabilities in the new `PackageAdmin<OTW>` with a 48-hour upgrade
-   notice (emits `PackageAdminCreated`) and shares it beside the
+   package, is still at version 1 with no outstanding ticket and has the
+   compatible policy (0). It seals both capabilities in the new
+   `PackageAdmin<OTW>` with a 48-hour upgrade notice (emits `PackageAdminCreated`)
+   and shares it beside the
    `PackageVersion<OTW>` with every defined bit paused.
 
 #### Upgrade a package (Blast admin)
@@ -6479,7 +6480,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 7 | `ENotPendingSuperAdminRecipient` | `blast_acl` | accept from an address that is not the nominee, or with no nomination pending; checked before readiness |
 | 8 | `ESuperAdminCapStillActive` | `blast_acl` | destroying the active root |
 | 9 | `EVersionMismatch` | `package_version` | use the approved active package ID. A committed successor may still await activation |
-| 10 | `EInvalidUpgradeCap` | `blast_admin::package_admin` | wrap received a cap for another package, an already upgraded cap, or one with an outstanding ticket |
+| 10 | `EInvalidUpgradeCap` | `blast_admin::package_admin` | wrap received a cap for another package, an already upgraded cap, a cap with an outstanding ticket or a cap with a restricted policy |
 | 11 | `EInvalidPackageDigest` | `blast_admin::package_admin` | scheduling a digest that is not 32 bytes |
 | 12 | `EUpgradeCapUnavailable` | `blast_admin::package_admin` | the package was made immutable |
 | 13 | `ENotReady` | `delayed`; `delayed_set` for `delayed_set::apply_add`, `delayed_map` for `delayed_map::apply` | applying a proposal, or accepting a root transfer, before its `ready_at_ms` (including recovery) |
@@ -16312,8 +16313,8 @@ public struct CancelAdmin<phantom OTW> {}
 #### Functions
 
 ```move
-/// Consumes the unique publication proof, seals the never-upgraded native cap of the OTW's
-/// package beside its Publisher, and shares both the administration and the package version.
+/// Requires the OTW's original, never-upgraded cap with the compatible policy. Consumes the
+/// publication proof, seals the cap beside its Publisher and shares the administration and version.
 /// The version starts with every defined bit paused; an `UnpauseAdmin` releases it through the
 /// package's own unpause.
 public fun wrap<OTW: drop>(
