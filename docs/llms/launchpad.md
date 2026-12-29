@@ -157,8 +157,8 @@ Separately, `public_start_ms` is set once by `launch::share`. In every state:
 creator cap claims (after share), `launch::claim_creator_fees`, `launch::prove_owner`,
 metadata updates, `launch::claim_protocol_fees` and `launch::claim_protocol_fees_with_partner`, and
 admin reassignments. `launch::deliver_opening_round` works in every state after `OpeningRound`,
-including `Migrated`. A launch that never reaches its target stays `Live` forever: there is no
-cancel, expiry, or refund path.
+including `Migrated`. A launch that never reaches its target stays `Live` indefinitely.
+Completed trades cannot be cancelled or refunded.
 
 The package is published with every pause bit set. `launch_config::unpause` clears bits only once
 every policy notice is guarded (see Emergency pause).
@@ -166,7 +166,8 @@ every policy notice is guarded (see Emergency pause).
 Finalization checks that the apportioned LP Meme and Quote imply a price in the common seedable
 venue range. A nonzero LP Quote share alone is insufficient. An extreme target or allocation
 aborts with `blast_fun::errors::EInvalidGraduationTarget` before consuming the ticket and fixing
-the supply; choose a seedable target, allocation and admitted coin precision.
+the supply. With an opening round enabled, the same error also rejects a target that buys
+less than one net Meme atom on the initial curve. This minimum applies to the whole round.
 
 ### Flows
 
@@ -308,15 +309,15 @@ the whole PTB, including the venue's preparation.
 1. Join: `launch::join_opening_round` with the shared launch, `PackageVersion`, a `Coin<Quote>`
    (non-zero), and `Clock`. It adds the coin to one pot and to the sender's bid, kept as a dynamic
    field `launch::OpeningRoundBidKey(sender)` on the launch. Repeated joins add up. Emits
-   `blast_fun::events::OpeningRoundJoined`. Allowed until `public_start_ms + opening_round_ms`.
+   `blast_fun::events::OpeningRoundJoined`. Bids can exceed the target. The timer closes bidding
+   at `public_start_ms + opening_round_ms` and settlement caps the combined purchase.
 2. Settle: from that time on, anyone calls `launch::settle_opening_round` with the launch,
-   `PackageVersion`, `RuntimeConfig`, and `Clock`. The lifecycle becomes `Live`, and the whole pot
-   buys from the curve once, with the usual fees, the graduation cap, and no minimum output. The Meme
-   bought and any Quote refunded stay in the launch for delivery. A pot too small to buy one Meme
-   atom is held whole for refund unless its net Quote reaches the target. Emits
-   `blast_fun::events::Bought` (when Quote enters the reserve) and
-   `blast_fun::events::OpeningRoundSettled`. If the pot reached the target, the launch is
-   `MigrationReady` at once.
+   `PackageVersion`, `RuntimeConfig`, and `Clock`. The launch quotes the whole pot once with the
+   usual fees and graduation cap. If net Meme is zero, the launch keeps every bid in full for
+   delivery, charges no fee and becomes `Live`, even if the pot could fill the target.
+   Otherwise it holds the Meme and any excess Quote for delivery and emits
+   `blast_fun::events::Bought`. The launch becomes `MigrationReady` if the purchase fills the
+   target and `Live` otherwise. Every settlement emits `blast_fun::events::OpeningRoundSettled`.
 3. Deliver: anyone calls `launch::deliver_opening_round` with the launch, `PackageVersion`, and the
    bidder's address. The bidder (not the caller) receives Meme as a coin and any Quote as a payout credit, and
    its bid record is removed. Emits `blast_fun::events::OpeningRoundDelivered`. One call per bidder;
@@ -705,9 +706,10 @@ Buy with `q` Quote supplied:
 2. `quote_fee = ceil(g * fq / 10,000)`; `net = g - quote_fee`.
 3. `meme_out_gross = floor(M * net / (V + Q + net))`.
 4. `meme_fee = ceil(meme_out_gross * fm / 10,000)`; `meme_out_net = meme_out_gross - meme_fee`.
-5. If `meme_out_net` is 0 and `net` does not reach the target, nothing is bought: `launch::buy`
-   aborts with `blast_fun::errors::EZeroTradeOutput` (settlement instead keeps the pot for refund).
-   If it is below `min_meme_out`, abort `blast_fun::errors::ESlippageExceeded`.
+5. If `meme_out_net` is zero, opening-round settlement stops here and refunds the full pot
+   through delivery. A public `launch::buy` with zero output aborts with
+   `blast_fun::errors::EZeroTradeOutput` unless `net` fills the target. Any public buy below
+   `min_meme_out` then aborts with `blast_fun::errors::ESlippageExceeded`.
 6. `Q += net`, `M -= meme_out_gross`. If `Q >= T`, the launch becomes `MigrationReady`.
 
 Sell with `m` Meme:
@@ -903,7 +905,7 @@ fee-payout aborts from `blast_core`, and partner-list aborts from `blast_partner
 | prepare, start | 10 `blast_core::errors::EWrongPackageWitness`, 14 `blast_core::errors::EVenueNotAdmitted` (`blast_core::sealed_treasury_cap`) | borrow the sealed cap only with the launchpad's admission of the preparing venue; open it only through `launch::new` |
 | building values | 0 `blast_core::errors::EInvalidBps` (`blast_core::bps`); 3 `blast_core::errors::EInvalidRoute`, 4 `blast_core::errors::EInvalidFeeSplit` (`blast_core::fee_split`); 12 `blast_core::errors::EInvalidRecipient` (`blast_core::payout`); 2 `blast_core::errors::EInvalidVestingTerms` (`blast_core::payout`); 5 `blast_fun::errors::EInvalidShares` (`allocation`) | rates at most 10,000; positive route shares and non-zero addresses; at most 20 distinct routes summing to 10,000; positive vesting periods; curve Meme and pool Meme/Quote positive |
 | finalize | `std::option` `EOPTION_NOT_SET` | set the virtual Quote, target, plan, and LP-fee split |
-| finalize | 30 `blast_fun::errors::EInvalidCreationFee`, 28 `blast_fun::errors::EInvalidVirtualQuote`, 10 `blast_fun::errors::EInvalidOpeningRound`, 11 `blast_fun::errors::EInvalidGraduationTarget` (`launch`) | exact fee coin; virtual Quote above 0; round 0 or 60,000 to 300,000; positive LP Quote share and a seedable LP allocation price |
+| finalize | 30 `blast_fun::errors::EInvalidCreationFee`, 28 `blast_fun::errors::EInvalidVirtualQuote`, 10 `blast_fun::errors::EInvalidOpeningRound`, 11 `blast_fun::errors::EInvalidGraduationTarget` (`launch`) | exact fee coin, virtual Quote above 0, round 0 or 60,000 to 300,000, positive LP Quote share, seedable LP allocation price and at least one net Meme atom at the target for an enabled round |
 | finalize | 37 `blast_fun::errors::EMemeSymbolTooLong` (`launch`) | publish the coin with a symbol of at most 32 bytes |
 | finalize | 5 `blast_fun::errors::EInvalidShares`, 6 `blast_fun::errors::ERecipientCapacityReached` (`allocation`) | plan plus Blast's allocation must sum to 10,000 per asset; at most 16 recipients |
 | finalize | 8 `blast_fun::errors::EInvalidInitialMemeSupply`, 7 (`launch_ticket`) | an untouched supply (an admitted venue minted or burned nothing through the sealed `TreasuryCap`); sell-burn at most 5,000 |
@@ -1025,5 +1027,7 @@ joins one pot that buys once at settlement, so all bidders pay the same average 
 receives Meme and refunded Quote in proportion to its bid, rounded down, with the last delivery
 taking the remainder.
 
-**Can a launch fail or be refunded?** No. There is no cancellation, expiry, or refund: a launch that
-never reaches its target stays `Live`, and holders exit by selling to the curve.
+**When do bidders get a refund?** If the whole opening round buys zero net Meme, each bidder
+receives their full bid as a Quote credit on delivery. A successful round refunds only excess
+Quote above the cap. A launch that never reaches its target stays `Live` and holders can sell
+to the curve.

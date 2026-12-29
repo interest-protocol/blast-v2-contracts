@@ -291,6 +291,17 @@ public fun finalize<Meme, Quote>(
         migration::is_seedable_price(migration::sqrt_price_x64(lp_meme, lp_quote, true)),
         blast_fun::errors::invalid_graduation_target!(),
     );
+    if (opening_round_duration_ms > 0) {
+        assert!(
+            curve::opening_round_output_at_target(
+                curve_meme,
+                virtual_quote,
+                graduation_target,
+                meme_fee_bps,
+            ) > 0,
+            blast_fun::errors::invalid_graduation_target!(),
+        );
+    };
 
     let creation_fee_amount = creation_fee.value();
     let (mut meme, metadata_cap, creator, sell_burn_bps) = ticket.destroy(treasury_cap, currency, atomic_supply);
@@ -731,9 +742,8 @@ public fun join_opening_round<Meme, Quote>(
     events::opening_round_joined<Meme, Quote>(self.id.to_inner(), quote, self.opening_round_bids);
 }
 
-/// Closes the ended opening round: buys from the curve once with the whole pot, at the usual fees
-/// and graduation cap, and holds the Meme bought and any Quote refunded for delivery. A pot too
-/// small to buy one Meme atom is held whole for refund unless it reaches graduation. Anyone may settle.
+/// Anyone can settle an ended round. The pot buys once at the usual fees and graduation cap.
+/// If net Meme is zero, the entire pot stays available for refund and the launch opens for trading.
 public fun settle_opening_round<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -750,10 +760,12 @@ public fun settle_opening_round<Meme, Quote>(
     );
     assert!(self.has_opening_round_ended(clock), blast_fun::errors::opening_round_not_ended!());
 
-    self.lifecycle = Lifecycle::Live;
-
     let pot = self.opening_round_quote.withdraw_all();
     let (meme, quote_refund) = self.buy_from_curve(runtime_config, pot, 0);
+
+    if (self.lifecycle == Lifecycle::OpeningRound) {
+        self.lifecycle = Lifecycle::Live;
+    };
 
     self.opening_round_meme.join(meme);
     self.opening_round_quote.join(quote_refund);
@@ -1200,7 +1212,7 @@ fun emit_metadata_updated<Meme, Quote>(self: &Launch<Meme, Quote>, currency: &Cu
 }
 
 /// Buys from the curve with `quote_in` and returns the net Meme and the Quote refunded past the
-/// graduation target. Zero-output input is returned whole unless its net Quote reaches the target.
+/// graduation target. Only a public buy can accept zero output to fill the target.
 fun buy_from_curve<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     runtime_config: &RuntimeConfig,
@@ -1226,7 +1238,9 @@ fun buy_from_curve<Meme, Quote>(
     let reaches_target =
         quote_in_gross - quote_fee == self.graduation_target - self.real_quote_reserve.value();
 
-    if (meme_out_net == 0 && !reaches_target) return (balance::zero(), quote_in);
+    if (meme_out_net == 0 && (self.lifecycle == Lifecycle::OpeningRound || !reaches_target)) {
+        return (balance::zero(), quote_in)
+    };
     assert!(meme_out_net >= min_meme_out, blast_fun::errors::slippage_exceeded!());
 
     let quote_refund = quote_in.split(quote_refund);
@@ -1488,6 +1502,15 @@ public fun is_migration_ready_for_testing<Meme, Quote>(self: &Launch<Meme, Quote
 #[test_only]
 public fun is_migrated_for_testing<Meme, Quote>(self: &Launch<Meme, Quote>): bool {
     self.lifecycle == Lifecycle::Migrated
+}
+
+#[test_only]
+/// Recreates a round finalized before the minimum output check was introduced.
+public fun set_legacy_virtual_quote_for_testing<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    virtual_quote: u64,
+) {
+    self.virtual_quote = virtual_quote;
 }
 
 #[test_only]
