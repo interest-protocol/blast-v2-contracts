@@ -109,6 +109,9 @@ const ERecoveryDisabled: u64 = 32;
 #[test_only]
 const EInvalidRecoveryAuthority: u64 = 33;
 
+#[test_only]
+const EPendingEntryCapacityReached: u64 = 34;
+
 macro public(package) fun invalid_super_admin_cap(): u64 { 0 }
 
 macro public(package) fun invalid_admin_cap(): u64 { 1 }
@@ -176,3 +179,5 @@ macro public(package) fun admin_cap_still_active(): u64 { 31 }
 macro public(package) fun recovery_disabled(): u64 { 32 }
 
 macro public(package) fun invalid_recovery_authority(): u64 { 33 }
+
+macro public(package) fun pending_entry_capacity_reached(): u64 { 34 }

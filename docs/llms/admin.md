@@ -429,6 +429,14 @@ later notice change never moves it. Clearing is a delayed change like any other.
 `delayed_map::apply` sets or clears a ready entry. `delayed_map::MapChange` is
 `Entry { entry, value }` or `Delay`.
 
+Each map can have changes pending for up to 32 distinct keys, including clears.
+Replacing a proposal reuses its slot and restarts the delay. At capacity, call
+`delayed_map::cancel` or apply a ready change before scheduling another key.
+Applied entries and the separate delay proposal do not count toward the limit.
+Older Admin versions allow more than 32 pending keys. After upgrading, bring
+the count below 32 before adding a new key. Keep keys and values small because
+pending proposals share the parent object's storage.
+
 Before calling `delayed_map::destroy`, resolve pending entry and notice changes
 (code 17). For each remaining key, call `delayed_map::schedule` with
 `none`, wait for its deadline, then call `delayed_map::apply`. Check that
@@ -636,6 +644,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 31 | `EAdminCapStillActive` | `blast_acl` | a cap in ACL custody must be revoked before cleanup |
 | 32 | `ERecoveryDisabled` | `blast_acl` | no recovery signer enrolled for this root |
 | 33 | `EInvalidRecoveryAuthority` | `blast_acl` | enrollment names zero or the root signer, or the caller is not the enrolled signer |
+| 34 | `EPendingEntryCapacityReached` | `delayed_map` | scheduling a new key with 32 or more pending entries. Cancel or apply pending changes to free a slot |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication_with_witness`.
