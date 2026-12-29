@@ -103,6 +103,12 @@ const ENotPendingRestrictedAdminSender: u64 = 30;
 #[test_only]
 const EAdminCapStillActive: u64 = 31;
 
+#[test_only]
+const ERecoveryDisabled: u64 = 32;
+
+#[test_only]
+const EInvalidRecoveryAuthority: u64 = 33;
+
 macro public(package) fun invalid_super_admin_cap(): u64 { 0 }
 
 macro public(package) fun invalid_admin_cap(): u64 { 1 }
@@ -166,3 +172,7 @@ macro public(package) fun not_pending_restricted_admin_recipient(): u64 { 29 }
 macro public(package) fun not_pending_restricted_admin_sender(): u64 { 30 }
 
 macro public(package) fun admin_cap_still_active(): u64 { 31 }
+
+macro public(package) fun recovery_disabled(): u64 { 32 }
+
+macro public(package) fun invalid_recovery_authority(): u64 { 33 }

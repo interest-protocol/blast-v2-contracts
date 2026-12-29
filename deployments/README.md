@@ -374,8 +374,8 @@ Three transfers take effect in one step, with no acceptance by the recipient:
 `blast_upgrade_cap_manager::transfer_cap` for the ManagerCap, a transfer of an `AdminCap`, and
 `blast_acl::grant_admin`, which sends a new one. A ManagerCap sent to a wrong address is lost for good,
 and with it every upgrade, cancellation and immutability request for admin, partners, core and the
-vendor. Root and `RestrictedAdminCap` use two steps. Only root requires a seven-day
-delay. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
+vendor. Root and `RestrictedAdminCap` use two steps. Ordinary root transfer takes seven days. Optional recovery
+takes 30 days. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
 Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
 it while pending. Initial cancellation returns it to the root signer with any assigned roles.
 To retire a pending grant, revoke the ID and call `destroy_revoked_restricted_admin_cap` with
@@ -394,8 +394,16 @@ the receiving input.
 5. **Never freeze, share or wrap an AdminCap.** It has `store`, and `sign_in` checks the cap, not the sender.
    Anyone could pass a frozen cap and use every role it holds. If it happens, root revokes the cap at once.
 6. **Keep the root cap in a multisig**, separate from the signers who hold day-to-day roles. Root grants any
-   role immediately, and nothing recovers a lost root. Where the ManagerCap and root sit at one address, as
-   on mainnet today, that address is one point of failure for both; prefer separate multisigs.
+   role immediately. Root recovery cannot replace a lost ManagerCap. Prefer separate multisigs.
+7. **Recovery starts disabled.** Publishing or upgrading never enrolls a signer. Before any
+   enrollment, verify independent signers, keys and custody at least as strong as root. Verify
+   the address by threshold signature and monitor the ACL's recovery events. The live root
+   opts in with `set_recovery_authority`. Confirm the signer on chain. Rehearse cancellation
+   and acceptance on a disposable network before making Admin immutable. If left off, record
+   the signing threshold, succession plan and risk of losing governance permanently.
+8. **After either root rotation**, confirm the new root ID, check that recovery is off and
+   decide whether to enroll again. Review pending restricted grants because the original
+   depositor retains cancellation rights.
 
 ## Before wrapping a package
 

@@ -41,6 +41,8 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::not_pending_restricted_admin_recipient!(), 29);
     assert_eq!(errors::not_pending_restricted_admin_sender!(), 30);
     assert_eq!(errors::admin_cap_still_active!(), 31);
+    assert_eq!(errors::recovery_disabled!(), 32);
+    assert_eq!(errors::invalid_recovery_authority!(), 33);
 }
 
 // === Imports ===
