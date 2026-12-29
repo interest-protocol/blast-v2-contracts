@@ -123,9 +123,9 @@ Use a constructible private package witness distinct from every one-time
 witness in the package. Verify each successor's compiled version before
 scheduling and again before commit. Reject a reused number, even if its first
 build never activated. A repair waits the whole notice.
-Keep the upgrade delay guarded before destroying authority and revoke the
-upgrade role at destruction. The generic scheduler can still change a
-capless delay and an unguarded delay can prevent unpause.
+Keep the upgrade delay guarded before destroying authority. Verify the
+consumer links to this Admin version and revoke the upgrade role at
+destruction. Older Admin versions can still change the stored delay.
 
 ### Flows
 
@@ -294,6 +294,8 @@ scheduling an upgrade or a new notice replaces it.
 which anyone applies with `blast_admin::package_admin::apply_upgrade_delay` once
 ready; `blast_admin::package_admin::cancel_upgrade_action` (`CancelAdmin<OTW>`)
 discards whatever is pending, even when ready.
+Once the cap is destroyed, scheduling or applying a delay change aborts
+with code 12. Cancellation remains available for a legacy proposal.
 
 #### Pause and unpause a package (Blast admin)
 
@@ -307,8 +309,9 @@ discards whatever is pending, even when ready.
    publication, the `PackageVersion<OTW>`, and the bits. Any other type aborts with
    code 25, including every other droppable type the package defines or returns,
    so an `UnpauseAdmin<OTW>` cannot skip the package's own checks by calling
-   `blast_admin` directly. It then aborts with code 23 while any upgrade notice
-   still to come could be zero, and emits `blast_admin_events::Unpaused`.
+   `blast_admin` directly. While the cap exists, a zero applied or proposed
+   upgrade notice aborts with code 23. Once immutable, the package skips
+   only this upgrade notice check. Success emits `blast_admin_events::Unpaused`.
 
 Pause and unpause requests must name nonzero bits the package defines (code 19)
 and must change at least one bit (code 20); the witness and notice checks come
@@ -502,7 +505,8 @@ without a pending nomination.
   `blast_admin::package_admin::pending_upgrade` (read its action with
   `delayed_action::action` and the digest with
   `blast_admin::package_admin::upgrade_digest`, none for immutability),
-  `blast_admin::package_admin::is_upgrade_delay_guarded`,
+  `blast_admin::package_admin::is_upgrade_delay_guarded` (always true once
+  immutable, even if the stored delay or a legacy proposal reads zero),
   `blast_admin::package_admin::has_upgrade_cap`,
   `blast_admin::package_admin::upgrade_cap_id`,
   `blast_admin::package_admin::current_package_id`,
@@ -605,7 +609,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 20 | `EPauseUnchanged` | `package_version` | pausing only bits already set, or clearing only bits already clear |
 | 21 | `EPaused` | `package_version` | the operation's pause bit is set; wait for Blast to unpause it |
 | 22 | `EWrongUpgradeAction` | `blast_admin::package_admin` | the ready action is not the upgrade of this digest (authorize) or not immutability (make immutable) |
-| 23 | `EUnguardedUpgradeDelay` | `blast_admin::package_admin` | clearing pause bits while the upgrade notice is zero or a pending change would make it zero |
+| 23 | `EUnguardedUpgradeDelay` | `blast_admin::package_admin` | clearing pause bits on an upgradeable package with a zero applied or proposed upgrade notice |
 | 24 | `EInvalidPackageWitness` | `package_version` | the reusable witness passed to `new_publication_with_witness` is a primitive, a one-time witness or from another package |
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
 | 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
@@ -668,7 +672,8 @@ type, so the transaction does not type-check.
 **How much notice is there before an upgrade?** The shared UpgradeCap manager
 enforces a fixed 48-hour wait for each request. A wrapped package uses its
 applied notice, initially 48 hours. A notice change itself waits the applied
-notice, and unpause requires a nonzero applied notice.
+notice. Until the cap is destroyed, unpause requires a nonzero applied
+upgrade notice and no pending change to zero.
 
 **Which launch packages can still be upgraded?** Vault, launchpad, presale and
 migrators each have a shared `PackageAdmin`. The shared UpgradeCap manager

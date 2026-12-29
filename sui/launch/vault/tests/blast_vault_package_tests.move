@@ -382,6 +382,57 @@ fun unpause_clears_the_bits_while_every_delay_is_guarded() {
 }
 
 #[test]
+fun the_immutable_vault_can_unpause_with_a_zero_upgrade_delay() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let registry = guarded_registry(&f, scenario.ctx());
+    let treasury = guarded_treasury(scenario.ctx());
+    let package_admin = immutable_vault_with_zero_upgrade_delay(&mut f, scenario.ctx());
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
+    registry.unpause(
+        &unpause_admin(),
+        &package_admin,
+        f.version_mut(),
+        &treasury,
+        constants::admin_pause_bit!(),
+    );
+
+    assert_eq!(f.version().paused_for_testing(), 0);
+    destroy(treasury);
+    destroy(package_admin);
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_vault::errors::EUnguardedDelay,
+    location = blast_vault::blast_vault_package,
+)]
+fun the_immutable_vault_still_checks_the_treasury_delay() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let registry = guarded_registry(&f, scenario.ctx());
+    let mut treasury = guarded_treasury(scenario.ctx());
+    let package_admin = immutable_vault_with_zero_upgrade_delay(&mut f, scenario.ctx());
+    let treasury_admin: AdminWitness<TreasuryAdmin> = blast_acl::witness_for_testing();
+    treasury.schedule_destination(&treasury_admin, vault_fixture::treasury_address(), 0, f.clock());
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
+    registry.unpause(
+        &unpause_admin(),
+        &package_admin,
+        f.version_mut(),
+        &treasury,
+        constants::admin_pause_bit!(),
+    );
+
+    abort
+}
+
+#[test]
 fun an_admission_delay_change_applies_after_the_current_delay() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
@@ -967,6 +1018,21 @@ fun new_package_admin(ctx: &mut TxContext): PackageAdmin<BLAST_VAULT_PACKAGE> {
         package::test_publish(@blast_vault.to_id(), ctx),
         ctx,
     )
+}
+
+fun immutable_vault_with_zero_upgrade_delay(
+    f: &mut VaultFixture,
+    ctx: &mut TxContext,
+): PackageAdmin<BLAST_VAULT_PACKAGE> {
+    let mut admin = new_package_admin(ctx);
+    admin.schedule_upgrade_delay(&upgrade_admin(), 0, f.clock());
+    f.clock_mut().increment_for_testing(admin.upgrade_delay_ms());
+    admin.apply_upgrade_delay(f.clock());
+    admin.schedule_make_immutable(&upgrade_admin(), f.clock());
+    blast_vault_package::make_immutable(&mut admin, &upgrade_admin(), f.version(), f.clock());
+    assert!(!admin.has_upgrade_cap());
+    assert_eq!(admin.upgrade_delay_ms(), 0);
+    admin
 }
 
 fun venue_admin(): AdminWitness<VenueAdmin> { blast_acl::witness_for_testing() }

@@ -6568,8 +6568,8 @@ public fun make_immutable<OTW: drop, PackageWitness: drop>(
     clock: &Clock,
 )
 
-/// Proposes only a new upgrade delay, ready after the applied one; replaces any pending
-/// upgrade or immutability action.
+/// While the package is upgradeable, proposes a new delay that takes effect after the
+/// current delay. Replaces any pending upgrade or immutability action.
 public fun schedule_upgrade_delay<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
@@ -6577,7 +6577,8 @@ public fun schedule_upgrade_delay<OTW: drop>(
     clock: &Clock,
 )
 
-/// Applies a ready delay-only proposal; anyone may call it, and it cannot consume an action.
+/// Anyone can apply a ready delay-only proposal while the package is upgradeable.
+/// An immutable package rejects even a proposal left by an earlier Admin version.
 public fun apply_upgrade_delay<OTW: drop>(self: &mut PackageAdmin<OTW>, clock: &Clock)
 
 /// Sets the requested pause bits immediately.
@@ -6589,8 +6590,8 @@ public fun pause<OTW: drop>(
 
 /// Clears the requested pause bits for the package's own unpause, which first checks its own
 /// configuration delays and then passes a value of its package witness, the type pinned at
-/// publication. Aborts while any upgrade delay still to come could be zero. Only the package's
-/// own code constructs that type, so a role alone cannot skip its checks.
+/// publication. While the package is upgradeable, both the applied and proposed upgrade
+/// delays must be positive. Only the package's own code constructs the witness.
 public fun clear_pause_bits<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UnpauseAdmin<OTW>>,
@@ -6628,7 +6629,7 @@ public fun pending_upgrade<OTW: drop>(
     self: &PackageAdmin<OTW>,
 ): Option<delayed::Proposal<delayed_action::Change<UpgradeAction>>>
 
-/// True when every upgrade action still to come waits a nonzero delay.
+/// True once immutable or when every future upgrade must wait a nonzero delay.
 public fun is_upgrade_delay_guarded<OTW: drop>(self: &PackageAdmin<OTW>): bool
 
 /// Whether native upgrade authority remains; false once the package is immutable.

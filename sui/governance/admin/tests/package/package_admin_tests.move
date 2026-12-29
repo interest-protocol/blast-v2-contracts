@@ -783,6 +783,101 @@ fun cancelling_with_nothing_scheduled_aborts() {
 }
 
 #[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun scheduling_a_zero_delay_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+
+    fixture.package_admin.schedule_upgrade_delay(&upgrade_admin(), 0, &fixture.clock);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun scheduling_a_positive_delay_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+
+    fixture.package_admin.schedule_upgrade_delay(&upgrade_admin(), 1, &fixture.clock);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun applying_a_ready_legacy_delay_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    fixture.package_admin.schedule_legacy_zero_delay_for_testing(&fixture.clock);
+    fixture.clock.increment_for_testing(DELAY_MS);
+
+    fixture.package_admin.apply_upgrade_delay(&fixture.clock);
+
+    owned.end();
+}
+
+#[test]
+fun unpause_ignores_a_pending_legacy_zero_delay_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    fixture.package_admin.schedule_legacy_zero_delay_for_testing(&fixture.clock);
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 3);
+
+    fixture.clear(package_marker::package_witness(), 1);
+
+    assert_eq!(fixture.package_version.paused_for_testing(), 2);
+    assert!(fixture.package_admin.is_upgrade_delay_guarded());
+    assert!(fixture.package_admin.pending_upgrade().is_some());
+    fixture.package_admin.cancel_upgrade_action(&cancel_admin());
+    assert!(fixture.package_admin.pending_upgrade().is_none());
+    owned.end();
+}
+
+#[test]
+fun unpause_ignores_an_applied_zero_delay_after_immutability() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.package_admin.schedule_upgrade_delay(&upgrade_admin(), 0, &fixture.clock);
+    fixture.clock.increment_for_testing(DELAY_MS);
+    fixture.package_admin.apply_upgrade_delay(&fixture.clock);
+    assert!(!fixture.package_admin.is_upgrade_delay_guarded());
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 1);
+    fixture.make_immutable();
+
+    fixture.clear(package_marker::package_witness(), 1);
+
+    assert_eq!(fixture.package_version.paused_for_testing(), 0);
+    assert_eq!(fixture.package_admin.upgrade_delay_ms(), 0);
+    assert!(fixture.package_admin.is_upgrade_delay_guarded());
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EWrongUnpauseWitness, location = blast_admin::package_version)]
+fun unpause_still_requires_the_package_witness_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 1);
+
+    fixture.clear(foreign_package_marker::witness(), 1);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidPauseBits, location = blast_admin::package_version)]
+fun unpause_still_rejects_unknown_bits_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 1);
+
+    fixture.clear(package_marker::package_witness(), 8);
+
+    owned.end();
+}
+
+#[test]
 fun a_delay_change_waits_the_applied_delay_and_cancellation_keeps_it() {
     let mut owned = start();
     let fixture = &mut owned;
@@ -1394,6 +1489,24 @@ fun start(): AdminFixture {
     let clock = clock::create_for_testing(&mut ctx);
 
     AdminFixture { package_admin, package_version, clock, ctx }
+}
+
+fun start_immutable(): AdminFixture {
+    let mut fixture = start();
+    fixture.make_immutable();
+    fixture
+}
+
+fun make_immutable(self: &mut AdminFixture) {
+    self.package_admin.schedule_make_immutable(&upgrade_admin(), &self.clock);
+    self.clock.increment_for_testing(self.package_admin.upgrade_delay_ms());
+    self.package_admin.make_immutable(
+        &upgrade_admin(),
+        package_marker::package_witness(),
+        &self.package_version,
+        &self.clock,
+    );
+    assert!(!self.package_admin.has_upgrade_cap());
 }
 
 fun authorize(self: &mut AdminFixture, digest: vector<u8>): UpgradeTicket {
