@@ -468,7 +468,10 @@ Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
 in one PTB. The old version keeps serving until `blast_sui::blast_sui_package::activate_upgrade`
-runs in the new package, which aborts unless it compiles the next version. See the administration guide.
+runs in the new package. Activation aborts with `EVersionNotHigher` (27) if the
+compiled version is equal to or lower than the stored version. A repair can
+skip an unactivated build, for example by going from version 1 directly to 3.
+See the administration guide.
 
 ### Economics
 
@@ -779,8 +782,8 @@ public struct PackageWitness() has drop;
 #### Functions
 
 ```move
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must be strictly higher
+/// than the stored version. A repair can skip an unactivated build.
 public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_SUI_PACKAGE>>,
@@ -1383,7 +1386,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 24 | `EInvalidPackageWitness` |  |
 | 25 | `EWrongUnpauseWitness` |  |
 | 26 | `EWrongPackageWitness` |  |
-| 27 | `ENotNextVersion` |  |
+| 27 | `EVersionNotHigher` |  |
 | 28 | `EDeprecatedFunction` |  |
 | 29 | `ENotPendingRestrictedAdminRecipient` |  |
 | 30 | `ENotPendingRestrictedAdminSender` |  |

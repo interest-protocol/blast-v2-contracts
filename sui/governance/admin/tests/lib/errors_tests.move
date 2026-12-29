@@ -36,7 +36,7 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::invalid_package_witness!(), 24);
     assert_eq!(errors::wrong_unpause_witness!(), 25);
     assert_eq!(errors::wrong_package_witness!(), 26);
-    assert_eq!(errors::not_next_version!(), 27);
+    assert_eq!(errors::version_not_higher!(), 27);
     assert_eq!(errors::deprecated_function!(), 28);
     assert_eq!(errors::not_pending_restricted_admin_recipient!(), 29);
     assert_eq!(errors::not_pending_restricted_admin_sender!(), 30);

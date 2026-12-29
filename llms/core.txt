@@ -1611,7 +1611,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 24 | `EInvalidPackageWitness` |  |
 | 25 | `EWrongUnpauseWitness` |  |
 | 26 | `EWrongPackageWitness` |  |
-| 27 | `ENotNextVersion` |  |
+| 27 | `EVersionNotHigher` |  |
 | 28 | `EDeprecatedFunction` |  |
 | 29 | `ENotPendingRestrictedAdminRecipient` |  |
 | 30 | `ENotPendingRestrictedAdminSender` |  |

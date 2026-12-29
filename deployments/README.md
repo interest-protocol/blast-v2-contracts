@@ -262,8 +262,9 @@ on.
    sign in as each `UpgradeAdmin<OTW>` and call `activate_upgrade` in each new package:
    `blast_fun::blast_fun`, `blast_presale::blast_presale_package`, `blast_vault::blast_vault_package` and
    `blast_migrators::blast_migrators`. All four switch together or none does, so no migration or fee
-   collection meets a half-upgraded stack. If one aborts with `ENotNextVersion` (27), the old versions keep
-   serving; schedule a repair for that package and activate all four afterwards. Switch the clients at once.
+   collection meets a half-upgraded stack. If one aborts with `EVersionNotHigher` (27), its compiled version
+   is equal to or lower than the stored version. The old versions keep serving. Schedule a repair with
+   a fresh, higher version and activate all four afterwards. Switch the clients at once.
 7. **Settings the new code needs.** None of them blocks a migration while it waits.
    - The vault's terms-witness list is switched on when Blast chooses. Until then the first release's
      single list answers for both roles and nothing changes. To switch it on, `VenueAdmin` calls

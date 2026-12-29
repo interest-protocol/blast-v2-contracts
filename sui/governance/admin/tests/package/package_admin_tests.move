@@ -421,7 +421,7 @@ fun an_activated_upgrade_disables_the_old_bytecode() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
 /// A release that forgot its version bump cannot take over; the old bytecode keeps serving.
 fun activation_rejects_bytecode_that_kept_the_live_version() {
     let mut owned = start();
@@ -434,7 +434,7 @@ fun activation_rejects_bytecode_that_kept_the_live_version() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
 fun activation_rejects_a_lower_version() {
     let mut owned = start();
     let fixture = &mut owned;
@@ -447,7 +447,7 @@ fun activation_rejects_a_lower_version() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
 fun activation_cannot_repeat_a_version_jump() {
     let mut owned = start();
     let fixture = &mut owned;
@@ -551,7 +551,7 @@ fun the_deprecated_commit_always_aborts() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
 /// No compiled version can exceed the maximum stored value.
 fun activation_aborts_at_the_end_of_the_version_range() {
     let mut owned = start();

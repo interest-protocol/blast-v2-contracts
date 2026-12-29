@@ -637,7 +637,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 24 | `EInvalidPackageWitness` | `package_version` | the reusable witness passed to `new_publication_with_witness` is a primitive, a one-time witness or from another package |
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
 | 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
-| 27 | `ENotNextVersion` | `package_version` | the compiled version must exceed the stored version |
+| 27 | `EVersionNotHigher` | `package_version` | the compiled version must exceed the stored version |
 | 28 | `EDeprecatedFunction` | `package_version`, `package_admin` | Replace `package_version::new_publication` with `package_version::new_publication_with_witness`. Replace `blast_admin::package_admin::commit_upgrade_and_advance` with `blast_admin::package_admin::commit_upgrade`, then the new package's `activate_upgrade`. |
 | 29 | `ENotPendingRestrictedAdminRecipient` | `blast_acl` | the caller is not the nominated recipient |
 | 30 | `ENotPendingRestrictedAdminSender` | `blast_acl` | only the depositor can cancel a handover |

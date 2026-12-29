@@ -243,7 +243,7 @@ public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_
     let previous_version = self.version;
     assert!(
         compiled_version > previous_version,
-        blast_admin::errors::not_next_version!(),
+        blast_admin::errors::version_not_higher!(),
     );
 
     self.version = compiled_version;

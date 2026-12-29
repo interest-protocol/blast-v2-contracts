@@ -5150,7 +5150,10 @@ Upgrades use the generic `blast_admin::package_admin` calls typed by
 `BLAST_SUI_PACKAGE`: `UpgradeAdmin<BLAST_SUI_PACKAGE>` schedules the exact digest,
 waits the applied delay (48 hours at wrap), then authorizes, upgrades, and commits
 in one PTB. The old version keeps serving until `blast_sui::blast_sui_package::activate_upgrade`
-runs in the new package, which aborts unless it compiles the next version. See the administration guide.
+runs in the new package. Activation aborts with `EVersionNotHigher` (27) if the
+compiled version is equal to or lower than the stored version. A repair can
+skip an unactivated build, for example by going from version 1 directly to 3.
+See the administration guide.
 
 ### Economics
 
@@ -6529,7 +6532,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 24 | `EInvalidPackageWitness` | `package_version` | the reusable witness passed to `new_publication_with_witness` is a primitive, a one-time witness or from another package |
 | 25 | `EWrongUnpauseWitness` | `package_version` | `clear_pause_bits` received a value of a type other than the package witness pinned at publication |
 | 26 | `EWrongPackageWitness` | `package_version` | `blast_admin::package_admin::publisher`, `blast_admin::package_admin::publisher_mut`, `blast_admin::package_admin::activate_upgrade` or `blast_admin::package_admin::make_immutable` received a value of a type other than the package witness pinned at publication |
-| 27 | `ENotNextVersion` | `package_version` | the compiled version must exceed the stored version |
+| 27 | `EVersionNotHigher` | `package_version` | the compiled version must exceed the stored version |
 | 28 | `EDeprecatedFunction` | `package_version`, `package_admin` | Replace `package_version::new_publication` with `package_version::new_publication_with_witness`. Replace `blast_admin::package_admin::commit_upgrade_and_advance` with `blast_admin::package_admin::commit_upgrade`, then the new package's `activate_upgrade`. |
 | 29 | `ENotPendingRestrictedAdminRecipient` | `blast_acl` | the caller is not the nominated recipient |
 | 30 | `ENotPendingRestrictedAdminSender` | `blast_acl` | only the depositor can cancel a handover |
@@ -12827,8 +12830,8 @@ public struct PackageWitness() has drop;
 #### Functions
 
 ```move
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must be strictly higher
+/// than the stored version. A repair can skip an unactivated build.
 public fun activate_upgrade(
     package_admin: &blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &blast_admin::blast_acl::AdminWitness<blast_admin::package_admin::UpgradeAdmin<BLAST_SUI_PACKAGE>>,
@@ -15149,7 +15152,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 24 | `EInvalidPackageWitness` |  |
 | 25 | `EWrongUnpauseWitness` |  |
 | 26 | `EWrongPackageWitness` |  |
-| 27 | `ENotNextVersion` |  |
+| 27 | `EVersionNotHigher` |  |
 | 28 | `EDeprecatedFunction` |  |
 | 29 | `ENotPendingRestrictedAdminRecipient` |  |
 | 30 | `ENotPendingRestrictedAdminSender` |  |
