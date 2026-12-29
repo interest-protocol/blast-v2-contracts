@@ -249,6 +249,8 @@ grep -Fqx 'public struct SuperAdminCap has key {' "$acl_file" \
   || fail "SuperAdminCap must be untyped and must not have store."
 grep -Fqx 'public struct AdminCap has key, store {' "$acl_file" \
   || fail "AdminCap must remain transferable and untyped; roles live in the ACL."
+grep -Fqx 'public struct RestrictedAdminCap has key {' "$acl_file" \
+  || fail "RestrictedAdminCap must have key only."
 grep -Fqx 'public struct AdminWitness<phantom Role>() has drop;' "$acl_file" \
   || fail "AdminWitness must be a drop-only, role-typed proof."
 grep -Fqx '    admins: Table<ID, VecSet<TypeName>>,' "$acl_file" \
@@ -268,21 +270,28 @@ actual_acl_public="$({
   externally_callable_function_names "$acl_file"
 } | sort)"
 expected_acl_public="$(printf '%s\n' \
+  accept_restricted_admin_transfer \
   accept_super_admin_transfer \
   admin_count \
   admin_roles \
+  begin_restricted_admin_transfer \
   begin_super_admin_transfer \
+  cancel_restricted_admin_transfer \
   cancel_super_admin_transfer \
   destroy_admin_cap \
+  destroy_restricted_admin_cap \
   destroy_retired_super_admin_cap \
   grant_admin \
+  grant_restricted_admin \
   grant_role \
   has_role \
   is_admin \
   max_roles_per_admin \
+  pending_restricted_admin_transfer \
   revoke_admin \
   revoke_role \
   sign_in \
+  sign_in_restricted \
   super_admin_cap_id \
   super_admin_transfer \
   super_admin_transfer_delay_ms \

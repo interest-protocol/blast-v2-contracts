@@ -474,6 +474,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 26 | `EWrongPackageWitness` |  |
 | 27 | `ENotNextVersion` |  |
 | 28 | `EDeprecatedFunction` |  |
+| 29 | `ENotPendingRestrictedAdminRecipient` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -504,10 +505,20 @@ public struct AdminCap has key, store {
     id: UID,
 }
 
+/// Owned and key-only. Only this module can hand over a restricted administrator's roles.
+public struct RestrictedAdminCap has key {
+    id: UID,
+}
+
+/// Dynamic field under the published ACL, one nominee per restricted cap ID.
+public struct RestrictedAdminTransfer has copy, drop, store {
+    admin_cap_id: ID,
+}
+
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
 
-/// Transaction-local proof that a live `AdminCap` holding `Role` signed in.
+/// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
 ```
 
@@ -552,6 +563,32 @@ public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut 
 
 /// Deletes a root capability only after an accepted replacement made it inert.
 public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap)
+
+/// Issues a roleless cap to the root signer. Use nomination even for the first handover.
+public fun grant_restricted_admin(self: &mut ACL, root: &SuperAdminCap, ctx: &mut TxContext)
+
+/// Issues the same transaction-local role proof as sign_in, using a restricted cap.
+public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): AdminWitness<Role>
+
+/// Nominates one recipient. The current holder keeps authority until acceptance or revocation.
+public fun begin_restricted_admin_transfer(
+    self: &mut ACL,
+    cap: &RestrictedAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+)
+
+/// Withdraws the outstanding nomination. Cancel before naming a different recipient.
+public fun cancel_restricted_admin_transfer(self: &mut ACL, cap: &RestrictedAdminCap)
+
+/// The named sender takes the current role set under a fresh ID. The old cap becomes inert.
+public fun accept_restricted_admin_transfer(self: &mut ACL, admin_cap_id: ID, ctx: &mut TxContext)
+
+/// Returns the live nominee. Revocation through older bytecode also invalidates a nomination.
+public fun pending_restricted_admin_transfer(self: &ACL, admin_cap_id: ID): Option<address>
+
+/// Deletes a restricted cap. Destroying a live one also retires its roles and nomination.
+public fun destroy_restricted_admin_cap(self: &mut ACL, cap: RestrictedAdminCap)
 
 /// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
 public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role>
@@ -621,6 +658,20 @@ public struct AdminDestroyed has copy, drop {
     admin_cap_id: ID,
     roles: vector<TypeName>,
     was_active: bool,
+}
+
+public struct RestrictedAdminNominated has copy, drop {
+    admin_cap_id: ID,
+    recipient: address,
+}
+
+public struct RestrictedAdminTransferCancelled has copy, drop {
+    admin_cap_id: ID,
+}
+
+public struct RestrictedAdminTransferred has copy, drop {
+    previous_admin_cap_id: ID,
+    new_admin_cap_id: ID,
 }
 
 public struct SuperAdminTransferred has copy, drop {

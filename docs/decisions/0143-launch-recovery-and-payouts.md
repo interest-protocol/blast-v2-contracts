@@ -62,8 +62,10 @@ mask without a history of pauses.
   record through its published signature, so it keeps only the unconditional exit.
 - Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
   for already funded rounds.
-- Keep the existing ACL and upgrade manager. Verify recipients before sending
-  either cap. The root can revoke a misplaced `AdminCap` by ID and grant a new
+- Keep the existing ACL and upgrade manager. Add an optional key-only
+  `RestrictedAdminCap` whose holder nominates a successor. Acceptance moves
+  the current roles to a fresh ID without a delay and retires the old ID.
+  Keep `AdminCap` transferable. Verify recipients before sending either cap. The root can revoke a misplaced `AdminCap` by ID and grant a new
   one. The immutable manager has no replacement path for a lost `ManagerCap`.
   Keep it in multisig custody.
 

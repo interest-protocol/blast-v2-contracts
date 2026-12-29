@@ -40,10 +40,20 @@ public struct AdminCap has key, store {
     id: UID,
 }
 
+/// Owned and key-only. Only this module can hand over a restricted administrator's roles.
+public struct RestrictedAdminCap has key {
+    id: UID,
+}
+
+/// Dynamic field under the published ACL, one nominee per restricted cap ID.
+public struct RestrictedAdminTransfer has copy, drop, store {
+    admin_cap_id: ID,
+}
+
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
 
-/// Transaction-local proof that a live `AdminCap` holding `Role` signed in.
+/// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
 
 // === Private Initialization ===
@@ -85,6 +95,7 @@ public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) 
     self.assert_super_admin(root);
     assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
 
+    dynamic_field::remove_opt<_, address>(&mut self.id, RestrictedAdminTransfer { admin_cap_id });
     let roles = self.admins.remove(admin_cap_id);
 
     blast_admin_events::admin_revoked(admin_cap_id, roles.into_keys());
@@ -125,18 +136,7 @@ public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id:
 /// Deletes an active or already-revoked administrator cap and reports what it still held.
 public fun destroy_admin_cap(self: &mut ACL, admin_cap: AdminCap) {
     let AdminCap { id } = admin_cap;
-    let admin_cap_id = id.to_inner();
-    let was_active = self.admins.contains(admin_cap_id);
-    let roles = if (was_active) {
-        let roles = self.admins.remove(admin_cap_id);
-        roles.into_keys()
-    } else {
-        vector[]
-    };
-
-    id.delete();
-
-    blast_admin_events::admin_destroyed(admin_cap_id, roles, was_active);
+    self.destroy_cap(id);
 }
 
 /// Nominates `recipient` as the next super admin; it may accept once the transfer delay
@@ -204,16 +204,89 @@ public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap) {
     blast_admin_events::super_admin_cap_destroyed(super_admin_cap_id);
 }
 
-/// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
-public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role> {
-    let admin_cap_id = admin_cap.id.to_inner();
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+/// Issues a roleless cap to the root signer. Use nomination even for the first handover.
+public fun grant_restricted_admin(self: &mut ACL, root: &SuperAdminCap, ctx: &mut TxContext) {
+    self.assert_super_admin(root);
+
+    let cap = RestrictedAdminCap { id: object::new(ctx) };
+    let admin_cap_id = cap.id.to_inner();
+    self.admins.add(admin_cap_id, vec_set::empty());
+    transfer::transfer(cap, ctx.sender());
+
+    blast_admin_events::admin_granted(admin_cap_id, ctx.sender());
+}
+
+/// Issues the same transaction-local role proof as sign_in, using a restricted cap.
+public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): AdminWitness<Role> {
+    self.witness_for_role<Role>(cap.id.to_inner())
+}
+
+/// Nominates one recipient. The current holder keeps authority until acceptance or revocation.
+public fun begin_restricted_admin_transfer(
+    self: &mut ACL,
+    cap: &RestrictedAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+) {
+    let admin_cap_id = cap.id.to_inner();
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(recipient != @0x0 && recipient != ctx.sender(), blast_admin::errors::invalid_admin_recipient!());
+    let key = RestrictedAdminTransfer { admin_cap_id };
+    assert!(!dynamic_field::exists(&self.id, key), blast_admin::errors::proposal_pending!());
+
+    dynamic_field::add(&mut self.id, key, recipient);
+
+    blast_admin_events::restricted_admin_nominated(admin_cap_id, recipient);
+}
+
+/// Withdraws the outstanding nomination. Cancel before naming a different recipient.
+public fun cancel_restricted_admin_transfer(self: &mut ACL, cap: &RestrictedAdminCap) {
+    let admin_cap_id = cap.id.to_inner();
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    let key = RestrictedAdminTransfer { admin_cap_id };
+    assert!(dynamic_field::exists(&self.id, key), blast_admin::errors::no_pending!());
+
+    dynamic_field::remove<_, address>(&mut self.id, key);
+
+    blast_admin_events::restricted_admin_transfer_cancelled(admin_cap_id);
+}
+
+/// The named sender takes the current role set under a fresh ID. The old cap becomes inert.
+public fun accept_restricted_admin_transfer(self: &mut ACL, admin_cap_id: ID, ctx: &mut TxContext) {
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
     assert!(
-        self.admins[admin_cap_id].contains(&type_name::with_defining_ids<Role>()),
-        blast_admin::errors::admin_role_not_granted!(),
+        self.pending_restricted_admin_transfer(admin_cap_id) == option::some(ctx.sender()),
+        blast_admin::errors::not_pending_restricted_admin_recipient!(),
     );
 
-    AdminWitness()
+    let next = RestrictedAdminCap { id: object::new(ctx) };
+    let next_id = next.id.to_inner();
+    dynamic_field::remove<_, address>(&mut self.id, RestrictedAdminTransfer { admin_cap_id });
+    let roles = self.admins.remove(admin_cap_id);
+    self.admins.add(next_id, roles);
+    transfer::transfer(next, ctx.sender());
+
+    blast_admin_events::restricted_admin_transferred(admin_cap_id, next_id);
+}
+
+/// Returns the live nominee. Revocation through older bytecode also invalidates a nomination.
+public fun pending_restricted_admin_transfer(self: &ACL, admin_cap_id: ID): Option<address> {
+    let key = RestrictedAdminTransfer { admin_cap_id };
+    if (!self.is_admin(admin_cap_id) || !dynamic_field::exists(&self.id, key)) return option::none();
+
+    option::some(*dynamic_field::borrow(&self.id, key))
+}
+
+/// Deletes a restricted cap. Destroying a live one also retires its roles and nomination.
+public fun destroy_restricted_admin_cap(self: &mut ACL, cap: RestrictedAdminCap) {
+    let RestrictedAdminCap { id } = cap;
+    dynamic_field::remove_opt<_, address>(&mut self.id, RestrictedAdminTransfer { admin_cap_id: id.to_inner() });
+    self.destroy_cap(id);
+}
+
+/// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
+public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role> {
+    self.witness_for_role<Role>(admin_cap.id.to_inner())
 }
 
 // Readers
@@ -263,6 +336,31 @@ public fun super_admin_transfer_delay_ms(): u64 {
 
 // === Private Functions ===
 
+fun witness_for_role<Role>(self: &ACL, admin_cap_id: ID): AdminWitness<Role> {
+    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(
+        self.admins[admin_cap_id].contains(&type_name::with_defining_ids<Role>()),
+        blast_admin::errors::admin_role_not_granted!(),
+    );
+
+    AdminWitness()
+}
+
+fun destroy_cap(self: &mut ACL, id: UID) {
+    let admin_cap_id = id.to_inner();
+    let was_active = self.admins.contains(admin_cap_id);
+    let roles = if (was_active) {
+        let roles = self.admins.remove(admin_cap_id);
+        roles.into_keys()
+    } else {
+        vector[]
+    };
+
+    id.delete();
+
+    blast_admin_events::admin_destroyed(admin_cap_id, roles, was_active);
+}
+
 fun new(ctx: &mut TxContext): (SuperAdminCap, ACL) {
     let root = SuperAdminCap { id: object::new(ctx) };
     let id = object::new(ctx);
@@ -289,6 +387,11 @@ fun assert_super_admin(self: &ACL, root: &SuperAdminCap) {
 }
 
 // === Test-Only Functions ===
+
+#[test_only]
+public fun has_nomination_field_for_testing(self: &ACL, admin_cap_id: ID): bool {
+    dynamic_field::exists(&self.id, RestrictedAdminTransfer { admin_cap_id })
+}
 
 #[test_only]
 public fun init_for_testing(ctx: &mut TxContext) {
@@ -324,4 +427,4 @@ use blast_admin::delayed_action::{Self, DelayedAction};
 
 use std::type_name::{Self, TypeName};
 
-use sui::{clock::Clock, table::{Self, Table}, vec_set::{Self, VecSet}};
+use sui::{clock::Clock, dynamic_field, table::{Self, Table}, vec_set::{Self, VecSet}};

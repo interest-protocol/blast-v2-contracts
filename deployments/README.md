@@ -12,7 +12,7 @@ Every record must contain at least:
 - deployer, transaction digest, status, and the created shared/admin objects,
   including the `Publisher`, `UpgradeCap`/`PackageAdmin`, and
   `PackageVersion` object IDs, and, for `blast_admin`, the singleton `ACL`
-  and its `SuperAdminCap`; each `AdminCap` granted with its holder and roles;
+  and its `SuperAdminCap`; each `AdminCap` or `RestrictedAdminCap` granted with its holder and roles;
 - constructor/init parameters and post-deploy verification results;
 - for `blast_admin`, the `sourceDigest` printed by
   `scripts/source_digest.sh` in the admin package at the published commit, and the
@@ -374,7 +374,9 @@ Three transfers take effect in one step, with no acceptance by the recipient:
 `blast_upgrade_cap_manager::transfer_cap` for the ManagerCap, a transfer of an `AdminCap`, and
 `blast_acl::grant_admin`, which sends a new one. A ManagerCap sent to a wrong address is lost for good,
 and with it every upgrade, cancellation and immutability request for admin, partners, core and the
-vendor. Only root is handed over in two steps.
+vendor. Root and `RestrictedAdminCap` use two steps. Only root requires a seven-day
+delay. For restricted handovers, verify the nominee before nomination and record the new cap ID
+from `RestrictedAdminTransferred` after acceptance. Use that ID to change roles or revoke access.
 
 1. **Prove the recipient first.** Agree the address over a second channel. Have the recipient sign a fresh
    challenge with it, or send a small transaction from it that you can read on chain. For a multisig,
