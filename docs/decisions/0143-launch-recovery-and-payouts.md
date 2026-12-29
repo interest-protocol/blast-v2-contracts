@@ -20,7 +20,8 @@ mask without a history of pauses.
 - Allow VenueAdmin to nominate a different admitted venue on a graduated launch.
   A fixed 48-hour notice restarts on replacement. CancelAdmin can veto. Require the
   launch's live curve-fee cap at execution so a nomination alone cannot redirect
-  liquidity. If the creator is absent, the accepted successor gets this authority
+  liquidity. This amends the `CurveFeeCap` row in [ADR 0088](0088-reusable-launch-accounting-and-atomic-migration.md)
+  only for a venue change. If the creator is absent, the accepted successor gets this authority
   with the unclaimed fees. A pending reassignment leaves the current cap in force.
   Recheck admission and require redemption by the nominated venue in the same
   transaction. Anyone can still migrate through the original venue. The notice and its
