@@ -247,8 +247,8 @@ signature, body = functions('vault', 'blast_vault_package')['make_immutable']
 require(signature, '&AdminWitness<UpgradeAdmin<BLAST_VAULT_PACKAGE>>', 'package_version: &PackageVersion<BLAST_VAULT_PACKAGE>')
 assert body.startswith('package_version.assert_current(constants::version!());'), body
 require(body, 'package_admin.make_immutable(upgrade_admin, PackageWitness(), package_version, clock)')
-# The vault's unpause runs on its live version only and, like the products', refuses while its
-# own admission delay or the core treasury's delay is unguarded.
+# The vault's unpause runs on its live version only and, like the products', refuses while
+# either admission list's delay or the core treasury's delay is unguarded.
 vault_callers = [(path.stem, name) for path in (ROOT / 'sui/launch/vault/sources').rglob('*.move')
                  for name, (_, body) in functions('vault', path.stem).items() if 'clear_pause_bits(' in body]
 assert vault_callers == [('blast_vault_package', 'unpause')], vault_callers

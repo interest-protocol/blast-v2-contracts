@@ -364,8 +364,8 @@ claims deliver Quote as owned payout credits. Owner claims return coins for use 
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
 nonzero admission notice on both lists and a nonzero core `blast_core::blast_treasury::Treasury` notice,
 with no pending admission or change to zero; it takes the `Treasury` beside the registry. A
-terms-witness list not created yet has no notice to check. Otherwise it aborts with
-`unguarded_delay`.
+terms-witness list not created yet has no notice to check. If any of these checks
+fails, it aborts with `unguarded_delay`.
 
 ### Upgrades and immutability
 
