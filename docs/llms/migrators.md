@@ -87,10 +87,9 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
   coin's `PoolCreationCap`. If it does so first, Cetus migration aborts, and a launch can use delayed
   venue recovery. A funded presale retains its bounded refund exit. If Cetus stops registering the sale's tick spacing, migration
   aborts and the sale stays ready to migrate.
-- **Auto-LP price-move skim.** Auto-LP adds at the pool's current price. A caller can move the price
-  in the same transaction, compound, and move it back, skimming part of that call's auto-LP amount.
-  Frequent compounding keeps each slice small. Buybacks are admin-only with a minimum output for
-  the same reason.
+- **Auto-LP price risk.** The keeper chooses when to add and supplies the price bounds. Overly
+  broad bounds can allow an unfavorable price. The on-chain cap and cooldown limit how much
+  liquidity can be added while a price is distorted. They cannot guarantee price recovery.
 - **Buyback timing.** The burn route's Quote waits until a `BuybackAdmin` acts; nothing forces a
   buyback.
 
@@ -305,23 +304,21 @@ Sui supplies `TxContext` for both entries; PTB callers omit it.
   `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`, the `ACL`, `AdminCap`, Bluefin
   `GlobalConfig`, the vault's `Pool<Meme, Quote>` (by value), sqrt-price bounds, and `Clock`.
 
-It rejects malformed bounds or an out-of-range spot price with
-`blast_migrators::errors::EInvalidAutoLpPrice` before taking vault balances. It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMismatch`), takes every
-waiting auto-LP Meme and Quote (every collection's part plus anything left from earlier calls), adds
-what the pool takes at its current price, and keeps the rest in the vault
-(`blast_vault_events::AutoLiquidityAdded`).
+Malformed bounds or a spot price outside them abort with `blast_migrators::errors::EInvalidAutoLpPrice`.
+A foreign pool aborts with `blast_migrators::errors::EPositionPoolMismatch`.
 
-Auto-LP per venue:
+Each vault can add liquidity at most once per hour, starting with an immediate first add.
+The vault caps each add at the original migration liquidity multiplied by the pool's current
+swap fee rate, rounded down. At a 0.30% fee, a seed of 1,000,000 liquidity units permits 3,000
+units per add. Fees left over stay in the vault. Only a successful positive addition starts
+the cooldown and emits `blast_vault_events::AutoLiquidityAdded`. Empty or insufficient balances,
+a running cooldown, or a missing seed leave the balances pending.
 
-- Cetus burned the migration position, so it cannot take liquidity. The first time both auto-LP
-  balances are nonzero, the vault opens a second full-range position in the same pool (emitting
-  `blast_vault_events::AutoLpPositionOpened`) and keeps it with no removal path. Each add fixes all
-  of coin A if Cetus's liquidity math says the coin B balance covers it, else all of coin B if the
-  coin A balance covers that, else adds nothing.
-- Bluefin adds to the migration position. The venue picks the fixed side from the pool price and the
-  position's bound prices, keeping a 2-atom margin on the other side (see Economics).
-- Both add nothing while either side is empty, so a one-sided auto-LP balance waits until the other
-  asset arrives.
+- Cetus burns the migration position. When both balances are available, the vault opens a
+  second full-range position in the same pool (`blast_vault_events::AutoLpPositionOpened`)
+  and keeps it with no removal path. The smaller of the two coin quotes limits the addition.
+- Bluefin adds to the migration position. Its quote keeps a two-atom rounding margin on
+  the opposite side (see Economics).
 
 #### Settle and apply a new fee split (anyone)
 
@@ -393,8 +390,9 @@ including partner payouts.
 
 #### Auto-LP math
 
-Auto-LP never swaps. It fixes all of one side and pays what the venue asks of the other at the
-current price; the rest of the other side waits. Bluefin's side choice, with `P`, `L`, `U` the
+Auto-LP never swaps. Both venues add the exact smaller value of the affordable liquidity and
+`floor(seed_liquidity × fee_rate_ppm / 1,000,000)`. They pay only the coins required at the
+current price. Bluefin quotes the limiting side, with `P`, `L`, `U` the
 current, lower, and upper sqrt prices (Q64.64), `a` the Meme balance, `b` the Quote balance, and a
 2-atom margin: fix Meme when `liquidity = a × (P × U / 2^64) / (U − P)` is positive and below 2^128
 and `ceil(liquidity × (P − L) / 2^64) + 2 ≤ b`; otherwise fix Quote when

@@ -251,6 +251,13 @@ role, package witness, admission, treasury and pause bit checks still apply.
 - `blast_vault_events::VaultCreated`: vault, pool, position, liquidity, terms, and residuals.
 - `blast_vault_events::FeesCollected`: gross amounts, Blast's cut, and each route's amounts, in
   route order.
+- `share_with_position` records the original migration liquidity and an initially empty
+  last-add timestamp under `AutoLpLimitsKey`. The bound venue calls
+  `reserve_auto_lp_liquidity` with its pool's live fee rate in parts per million and the
+  liquidity its balances can fund. It adds at most the seed times that rate, rounded down.
+  Only a positive addition starts the one-hour cooldown. Failed transactions roll back the
+  reservation. Older vaults without the field keep pending balances and cannot compound.
+  Fee collection and other payout routes continue.
 - `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded`: auto-LP.
 - `blast_vault_events::BuybackBurned`: Quote spent and Meme burned. The vault measures both from
   the buyback receipt, as it measures `AutoLiquidityAdded` from the auto-LP receipt.
