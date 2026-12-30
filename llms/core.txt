@@ -1226,6 +1226,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 7 | `ENotNominatedCap` | Only the nominated cap confirms the nomination. |
 | 8 | `ENotNominatedHolder` | Only the address Blast named as the cap's holder may confirm it. |
 | 9 | `EDeprecatedFunction` | The function is deprecated and always aborts. Its documentation names the replacement. |
+| 10 | `EInvalidCapId` | A nominated PartnerCap must have a nonzero ID. |
+| 11 | `EInvalidHolder` | The nominated holder must have a nonzero address. |
 
 ### `blast_partners::blast_partners`
 
@@ -1333,6 +1335,7 @@ public fun register(
 /// Registers and shares a partner with its share and recipient in force immediately, so it
 /// earns at once, and nominates the cap `cap_id`. No cap manages the partner until `holder`
 /// confirms with `confirm_cap`; a wrong nomination is replaced with `nominate_cap`, without a delay.
+/// Both `cap_id` and `holder` must be nonzero.
 /// `recipient` must be an account that can sign, or an object whose own module calls
 /// `receive_credit` for Quote payouts and receives the other coins.
 public fun register_with_holder(
@@ -1374,7 +1377,7 @@ public fun schedule_cap(
 /// a first nomination or to replace a lost or stolen cap. The applied cap keeps working until the
 /// new one is confirmed and applied. It replaces an open nomination and cancels a confirmed cap
 /// that waits to be applied, even a ready one. Nominating the applied or the confirmed cap, or
-/// repeating the open nomination, aborts.
+/// repeating the open nomination, aborts. Both `cap_id` and `holder` must be nonzero.
 public fun nominate_cap(
     self: &mut Partner,
     _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,

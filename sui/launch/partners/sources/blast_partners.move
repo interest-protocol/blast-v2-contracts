@@ -164,6 +164,7 @@ public fun register(
 /// Registers and shares a partner with its share and recipient in force immediately, so it
 /// earns at once, and nominates the cap `cap_id`. No cap manages the partner until `holder`
 /// confirms with `confirm_cap`; a wrong nomination is replaced with `nominate_cap`, without a delay.
+/// Both `cap_id` and `holder` must be nonzero.
 /// `recipient` must be an account that can sign, or an object whose own module calls
 /// `receive_credit` for Quote payouts and receives the other coins.
 public fun register_with_holder(
@@ -176,6 +177,7 @@ public fun register_with_holder(
 ) {
     assert!(recipient != @0x0, blast_partners::errors::invalid_recipient!());
     assert!(share_bps <= MAX_SHARE_BPS, blast_partners::errors::share_above_max!());
+    assert_valid_nomination(cap_id, holder);
 
     let mut partner = new(recipient, share_bps, ctx);
 
@@ -230,13 +232,15 @@ public fun schedule_cap(
 /// a first nomination or to replace a lost or stolen cap. The applied cap keeps working until the
 /// new one is confirmed and applied. It replaces an open nomination and cancels a confirmed cap
 /// that waits to be applied, even a ready one. Nominating the applied or the confirmed cap, or
-/// repeating the open nomination, aborts.
+/// repeating the open nomination, aborts. Both `cap_id` and `holder` must be nonzero.
 public fun nominate_cap(
     self: &mut Partner,
     _: &AdminWitness<PartnerAdmin>,
     cap_id: ID,
     holder: address,
 ) {
+    assert_valid_nomination(cap_id, holder);
+
     let pending_cap = self.cap_id.pending();
     assert!(
         cap_id != self.cap_id.value()
@@ -440,6 +444,11 @@ fun new(recipient: address, share_bps: u64, ctx: &mut TxContext): Partner {
 /// and nothing lowers it again.
 fun awaits_first_cap(self: &Partner): bool {
     self.cap_id.delay_ms() == 0
+}
+
+fun assert_valid_nomination(cap_id: ID, holder: address) {
+    assert!(cap_id != object::id_from_address(@0x0), blast_partners::errors::invalid_cap_id!());
+    assert!(holder != @0x0, blast_partners::errors::invalid_holder!());
 }
 
 fun open_nomination(self: &mut Partner, cap_id: ID, holder: address) {
