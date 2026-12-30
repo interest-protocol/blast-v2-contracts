@@ -68,7 +68,7 @@ const EPresaleNotEnded: u64 = 13;
 const EZeroCommitment: u64 = 14;
 
 #[test_only]
-/// Before the uncapped phase, the wallet commitment exceeds its eligibility cap.
+/// While wallet caps apply, the wallet commitment exceeds its eligibility cap.
 const EWalletCapExceeded: u64 = 15;
 
 #[test_only]

@@ -974,7 +974,7 @@ maps each code to its name. Common ones by flow:
   `blast_presale::errors::EWalletCapExceeded` (lower the amount, or wait for the uncapped phase);
   `blast_presale::errors::EBelowMinimumCommitment` (first commit must reach the minimum); `blast_presale::errors::EParticipantCapacityReached`;
   `blast_presale::errors::EUncappedPhaseNotOpen` (no anyone-phase, or not started); `blast_presale::errors::EPresaleFilled` (hard cap reached);
-  `blast_presale::errors::ETotalCommitmentOverflow` (the sale's total, or one wallet's in the uncapped phase, would exceed `u64`; lower the amount).
+  `blast_presale::errors::ETotalCommitmentOverflow` (the sale's total, or one wallet's in the uncapped phase, would exceed `u64`; lower the amount if the sale has `u64` room left).
 - Settle: `blast_presale::errors::EPresaleNotEnded` (the window has not ended and the sale cannot close early);
   `blast_presale::errors::EInvalidLifecycle` (already settled).
 - Migrate: `blast_presale::errors::EInvalidLifecycle` (not `Funded`: unsettled, underfunded,
