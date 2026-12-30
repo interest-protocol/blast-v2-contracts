@@ -92,7 +92,8 @@ const EInsufficientBudget: u64 = 19;
 const EWrongRoundProposal: u64 = 20;
 
 #[test_only]
-/// The expected treasury must match the treasury's destination.
+/// The expected treasury must match the treasury's destination. Scheduling also accepts its pending
+/// destination.
 const ETreasuryChanged: u64 = 21;
 
 #[test_only]
@@ -154,6 +155,10 @@ const EUnprovenRound: u64 = 35;
 #[test_only]
 /// The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote.
 const ERoundMismatch: u64 = 36;
+
+#[test_only]
+/// The claim window must not exceed `constants::max_claim_window_duration_ms`.
+const EClaimWindowTooLong: u64 = 37;
 
 macro public(package) fun invalid_witness(): u64 { 0 }
 
@@ -228,3 +233,5 @@ macro public(package) fun returned_exceeds_taken(): u64 { 34 }
 macro public(package) fun unproven_round(): u64 { 35 }
 
 macro public(package) fun round_mismatch(): u64 { 36 }
+
+macro public(package) fun claim_window_too_long(): u64 { 37 }

@@ -521,9 +521,10 @@ if True:
         else:
             assert 'AdminWitness' not in signature, name
     signature, body = flows['schedule_proven_round']
-    require(signature, 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
+    require(signature, 'treasury: &Treasury', 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
     assert 'delay_ms: u64,' not in signature.replace('claim_window_duration_ms: u64,', '')
-    steps = [f'{module}::new_round_terms(', 'assert_fundable(vault, &terms);', 'reward_tree::open(',
+    steps = [f'{module}::new_round_terms(', 'expected_treasury == treasury.destination()', 'treasury.pending_destination()',
+             error('ETreasuryChanged'), 'assert_fundable(vault, &terms);', 'reward_tree::open(',
              'totals.meme_amount() == meme_amount && totals.quote_amount() == quote_amount', error('ERoundMismatch'),
              'vault.set_proven_root(root);', 'vault.schedule_round_publication(terms, clock);']
     require(body, *steps)

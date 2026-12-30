@@ -60,6 +60,11 @@ macro public(package) fun max_reward_leaves(): u64 {
     65_536
 }
 
+/// Longest claim window a holder-reward round may have, in milliseconds: 365 days.
+macro public(package) fun max_claim_window_duration_ms(): u64 {
+    365 * 24 * 60 * 60 * 1_000
+}
+
 /// Byte length of a round's Merkle root and manifest digest.
 macro public(package) fun digest_length(): u64 {
     32

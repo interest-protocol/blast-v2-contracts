@@ -11,6 +11,7 @@ module blast_vault::vault_fixture;
 
 const SENDER: address = @0x5E4D;
 const TREASURY: address = @0x7EA5;
+const TREASURY_DELAY_MS: u64 = 48 * 60 * 60 * 1_000;
 const PARTNER_RECIPIENT: address = @0xBA27;
 const POOL: address = @0x9001;
 const MEME_SUPPLY: u64 = 1_000_000_000_000;
@@ -357,11 +358,22 @@ public fun burn_buyback(
 
 /// Moves the treasury to `destination` through its full delay, advancing the fixture clock.
 public fun change_treasury(self: &mut VaultFixture, destination: address) {
-    let delay_ms = 48 * 60 * 60 * 1_000;
+    self.schedule_treasury(destination);
+    self.apply_treasury();
+}
+
+/// Schedules the treasury's move to `destination`, which stays pending.
+public fun schedule_treasury(self: &mut VaultFixture, destination: address) {
     let treasury_admin: AdminWitness<TreasuryAdmin> = blast_acl::witness_for_testing();
     self.treasury.accept_destination_for_testing(destination);
-    self.treasury.schedule_destination(&treasury_admin, destination, delay_ms, &self.clock);
-    self.clock.increment_for_testing(delay_ms);
+    self
+        .treasury
+        .schedule_destination(&treasury_admin, destination, TREASURY_DELAY_MS, &self.clock);
+}
+
+/// Waits out the treasury's delay on the fixture clock and applies its pending destination.
+public fun apply_treasury(self: &mut VaultFixture) {
+    self.clock.increment_for_testing(TREASURY_DELAY_MS);
     self.treasury.apply_destination(&self.clock);
 }
 
