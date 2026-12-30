@@ -1154,7 +1154,7 @@ maps each code to its name. Common ones by flow:
   `blast_presale::errors::EWalletCapExceeded` (lower the amount, or wait for the uncapped phase);
   `blast_presale::errors::EBelowMinimumCommitment` (first commit must reach the minimum); `blast_presale::errors::EParticipantCapacityReached`;
   `blast_presale::errors::EUncappedPhaseNotOpen` (no anyone-phase, or not started); `blast_presale::errors::EPresaleFilled` (hard cap reached);
-  `blast_presale::errors::ETotalCommitmentOverflow`.
+  `blast_presale::errors::ETotalCommitmentOverflow` (the sale's total, or one wallet's in the uncapped phase, would exceed `u64`; lower the amount if the sale has `u64` room left).
 - Settle: `blast_presale::errors::EPresaleNotEnded` (the window has not ended and the sale cannot close early);
   `blast_presale::errors::EInvalidLifecycle` (already settled).
 - Migrate: `blast_presale::errors::EInvalidLifecycle` (not `Funded`: unsettled, underfunded,
@@ -3015,11 +3015,11 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 12 | `EPresaleEnded` | The presale commitment window has ended. |
 | 13 | `EPresaleNotEnded` | The presale commitment window has not ended, and the sale cannot close early: its raise is not full under a hard cap that closes it when filled. |
 | 14 | `EZeroCommitment` | A presale commitment must be positive. |
-| 15 | `EWalletCapExceeded` | The wallet commitment exceeds its eligibility cap. |
+| 15 | `EWalletCapExceeded` | While wallet caps apply, the wallet commitment exceeds its eligibility cap. |
 | 16 | `EParticipantCapacityReached` | The presale already contains its maximum number of participants. |
 | 17 | `EInvalidEligibilityProof` | The submitted wallet, cap, index, or proof does not match the allowlist. |
 | 18 | `EWrongEligibilityPolicy` | The commit function does not match the presale eligibility policy. |
-| 19 | `ETotalCommitmentOverflow` | Adding the commitment would overflow the presale total. |
+| 19 | `ETotalCommitmentOverflow` | Adding the commitment would overflow the presale total, including when an uncapped wallet overflows its own. |
 | 20 | `ENoCommitment` | The wallet has no undelivered presale commitment. |
 | 21 | `EWrongPresaleCap` | The creator capability belongs to a different presale. |
 | 22 | `ELiquidityDeadlineNotReached` | The deadline to cancel an unlaunched funded presale has not arrived. |
