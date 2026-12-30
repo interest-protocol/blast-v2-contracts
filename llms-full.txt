@@ -1752,7 +1752,9 @@ These have no abilities, so the PTB that creates one must consume it:
 - `blast_core::owner_proof::OwnerProof`: returned by `launch::prove_owner`, consumed by a vault
   owner call.
 
-`launch::Launch` has only `key`: the PTB that finalizes it must share it with `launch::share`.
+`launch::Launch` has only `key`. The PTB that finalizes it must call `launch::share`.
+The creator can reach the graduation target before sharing a launch. Share it while it is
+`MigrationReady`, then migrate it. Sharing after migration aborts with code 12.
 
 #### Admin roles
 
@@ -8963,8 +8965,8 @@ public fun finalize<Meme, Quote>(
     _: &mut TxContext,
 ): Launch<Meme, Quote>
 
-/// Shares the launch. Public time starts now: trading, or the opening round, which ends
-/// `opening_round_ms` later.
+/// Shares the launch and records its public start. A creator may reach the graduation target
+/// before sharing, but must share before migration.
 public fun share<Meme, Quote>(
     self: Launch<Meme, Quote>,
     package_version: &blast_admin::package_version::PackageVersion<blast_fun::BLAST_FUN>,

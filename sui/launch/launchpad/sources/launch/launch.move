@@ -372,8 +372,8 @@ public fun finalize<Meme, Quote>(
     launch
 }
 
-/// Shares the launch. Public time starts now: trading, or the opening round, which ends
-/// `opening_round_ms` later.
+/// Shares the launch and records its public start. A creator may reach the graduation target
+/// before sharing, but must share before migration.
 public fun share<Meme, Quote>(
     mut self: Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -383,7 +383,10 @@ public fun share<Meme, Quote>(
     package_version.assert_current(constants::version!());
 
     package_version.assert_not_paused(constants::create_pause_bit!());
-    assert!(self.public_start_ms.is_none(), blast_fun::errors::invalid_launch_lifecycle!());
+    assert!(
+        self.public_start_ms.is_none() && self.lifecycle != Lifecycle::Migrated,
+        blast_fun::errors::invalid_launch_lifecycle!(),
+    );
 
     let public_starts_at_ms = clock.timestamp_ms();
 
