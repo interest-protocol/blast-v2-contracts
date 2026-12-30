@@ -47,6 +47,14 @@ const ENotNominatedHolder: u64 = 8;
 /// The function is deprecated and always aborts. Its documentation names the replacement.
 const EDeprecatedFunction: u64 = 9;
 
+#[test_only]
+/// A nominated PartnerCap must have a nonzero ID.
+const EInvalidCapId: u64 = 10;
+
+#[test_only]
+/// The nominated holder must have a nonzero address.
+const EInvalidHolder: u64 = 11;
+
 macro public(package) fun invalid_recipient(): u64 { 0 }
 
 macro public(package) fun share_above_max(): u64 { 1 }
@@ -66,3 +74,7 @@ macro public(package) fun not_nominated_cap(): u64 { 7 }
 macro public(package) fun not_nominated_holder(): u64 { 8 }
 
 macro public(package) fun deprecated_function(): u64 { 9 }
+
+macro public(package) fun invalid_cap_id(): u64 { 10 }
+
+macro public(package) fun invalid_holder(): u64 { 11 }

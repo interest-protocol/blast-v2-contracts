@@ -78,9 +78,11 @@ controls nothing until it is confirmed for a partner. It goes through these
 states, per partner:
 
 1. *Nominated.* Blast names the cap ID and the holder, at registration or later
-   with `blast_partners::blast_partners::nominate_cap`. Nothing changes yet: an
-   already applied cap keeps working. A new nomination replaces an open one, and
-   cancels a confirmed cap that still waits.
+   with `blast_partners::blast_partners::nominate_cap`. Both values must be nonzero.
+   A zero value aborts before registration or replacement, preserving any open
+   nomination or confirmed replacement and its deadline. A valid nomination
+   replaces an open one and cancels a confirmed replacement, even if it is ready.
+   The applied cap keeps working.
 2. *Confirmed.* The nominated holder signs
    `blast_partners::blast_partners::confirm_cap` and passes the cap. The first cap
    of a partner applies at once. A replacement becomes pending for seven days.
@@ -413,9 +415,11 @@ Every event is emitted directly (no envelope).
 | 7 | `ENotNominatedCap` | `confirm_cap` | pass the cap whose ID is nominated |
 | 8 | `ENotNominatedHolder` | `confirm_cap` | sign with the nominated holder's address |
 | 9 | `EDeprecatedFunction` | `register`, `schedule_cap` | call `register_with_holder` or `nominate_cap` and name the address that holds the cap |
+| 10 | `EInvalidCapId` | `register_with_holder`, `nominate_cap` | supply a nonzero cap ID |
+| 11 | `EInvalidHolder` | `register_with_holder`, `nominate_cap` | supply a nonzero holder address |
 
 The codes come from the package registry `blast_partners::errors`. Codes 0 to 3
-and 5 to 9 are raised in module `blast_partners`; `partner_list::add` and
+and 5 to 11 are raised in module `blast_partners`. `partner_list::add` and
 `partner_list::remove` also raise `EUnchanged` (adding an accepted partner, or
 removing one whose removal is pending), and code 4 is raised in module
 `partner_list`. The share and cap calls also
