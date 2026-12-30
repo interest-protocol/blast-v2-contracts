@@ -111,7 +111,9 @@ These have no abilities, so the PTB that creates one must consume it:
 - `blast_core::owner_proof::OwnerProof`: returned by `launch::prove_owner`, consumed by a vault
   owner call.
 
-`launch::Launch` has only `key`: the PTB that finalizes it must share it with `launch::share`.
+`launch::Launch` has only `key`. The PTB that finalizes it must call `launch::share`.
+The creator can reach the graduation target before sharing a launch. Share it while it is
+`MigrationReady`, then migrate it. Sharing after migration aborts with code 12.
 
 #### Admin roles
 

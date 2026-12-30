@@ -2146,6 +2146,39 @@ fun share_starts_public_trading_and_emits_launch_shared() {
 }
 
 #[test, expected_failure(abort_code = blast_fun::errors::EInvalidLaunchLifecycle, location = blast_fun::launch)]
+fun share_rejects_a_launch_migrated_before_sharing() {
+    let mut fixture = start();
+
+    fixture.next_tx!(LAUNCHER, |f| {
+        let ticket = f.new_ticket(CREATOR);
+        let initializer = f.configured_initializer(ticket);
+        let mut currency = f.take_currency();
+        let creation_fee = coin::mint_for_testing<SUI>(f.config.creation_fee(), f.ctx!());
+        let mut launch = initializer.finalize(
+            &f.package_version,
+            &mut f.registry,
+            &mut currency,
+            &f.config,
+            creation_fee,
+            f.ctx!(),
+        );
+        f.graduate(&mut launch);
+        let (meme, quote, _) = launch
+            .migrate(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
+            .redeem(TestVenue());
+        destroy(meme);
+        destroy(quote);
+        destroy(currency);
+
+        assert!(launch.is_migrated_for_testing());
+        assert!(launch.public_start_ms_for_testing().is_none());
+        f.share_launch(launch);
+    });
+
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_fun::errors::EInvalidLaunchLifecycle, location = blast_fun::launch)]
 fun share_rejects_a_second_share() {
     let mut fixture = start();
 
