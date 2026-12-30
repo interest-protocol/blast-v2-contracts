@@ -1955,7 +1955,8 @@ claims deliver Quote as owned payout credits. Owner claims return coins for use 
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
 nonzero admission notice on both lists and a nonzero core `blast_core::blast_treasury::Treasury` notice,
 with no pending admission or change to zero; it takes the `Treasury` beside the registry. A
-terms-witness list not created yet has no notice to check.
+terms-witness list not created yet has no notice to check. If a check on either list
+or on the treasury fails, it aborts with `unguarded_delay`.
 
 ### Upgrades and immutability
 
@@ -5441,7 +5442,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | --- | --- | --- |
 | 0 | `EInvalidWitness` | An admitted witness must not be a primitive or framework type. |
 | 1 | `EUnadmittedVenue` | Only an admitted venue may create vaults. |
-| 2 | `EUnguardedDelay` | Unpause needs a nonzero witness admission delay and no pending admission. |
+| 2 | `EUnguardedDelay` | Unpause needs a nonzero delay on the venue list, on the terms-witness list once it exists, and on the core `Treasury`, with no pending admission and no pending change to zero. |
 | 3 | `EInvalidProtocolBps` | Blast's share must be at most 3,000 basis points per asset. |
 | 4 | `EZeroLiquidity` | The migration position must hold liquidity. |
 | 5 | `EWrongVenue` | Only the venue bound at vault construction may act on it. |
