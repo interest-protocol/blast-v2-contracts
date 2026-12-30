@@ -39,11 +39,3 @@ jobs:
           workspaces: sui/launch/launchpad/ptb_tests
       - name: Run all PTB suites
         run: cargo test --locked --tests -- --test-threads=1
-      - name: Measure auto-LP coverage against pinned venue bytecode
-        if: github.head_ref == 'codex/auto-lp-limits-312'
-        run: |
-          set -eo pipefail
-          export BLAST_FORK_COVERAGE_DIR="$(mktemp -d)"
-          python3 fork/coverage_cargo.py test --locked --features fork-coverage --test venue_fork -- against_mainnet_bytecode --test-threads=1
-          cd "$GITHUB_WORKSPACE"
-          bash scripts/test_admin_delay.sh --coverage migrators
