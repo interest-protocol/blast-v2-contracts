@@ -2903,8 +2903,8 @@ fun vested_raise_allocations_lock_quote_in_a_schedule_from_migration() {
 
 #[test]
 /// Under participant vesting each claim locks the wallet's tokens in its own irrevocable schedule
-/// starting at that claim and pays its Quote refund at once; the last claim still takes the
-/// token remainder.
+/// starting at that claim and credits any Quote refund for separate withdrawal.
+/// The last claim still takes the token remainder.
 fun claims_lock_participant_tokens_in_a_schedule_from_each_claim() {
     let mut fixture = start_with_participant_vesting(
         presale::open_eligibility(WALLET_CAP, 2, RAISE_TARGET / 2),
@@ -3007,6 +3007,7 @@ fun a_participant_claim_without_tokens_creates_no_schedule() {
 
     assert_eq!(fixture.claim(KEEPER, ALICE), vector[1, 0, 0, 1]);
     assert!(event::events_by_type<VestingCreated>().is_empty());
+    fixture.scenario.next_tx(ALICE);
     assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ALICE));
 
     let (claimed, vesting_id) = fixture.claim_with_vesting(KEEPER, BOB);
