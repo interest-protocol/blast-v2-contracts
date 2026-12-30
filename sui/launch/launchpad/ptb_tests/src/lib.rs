@@ -1451,8 +1451,8 @@ impl VaultStack {
         ))?)
     }
 
-    /// Appends `blast_vault_package::unpause`, which clears `bits` only while both admission
-    /// lists' delays, the core treasury's and the package's upgrade delay are guarded.
+    /// Appends `blast_vault_package::unpause`, which clears `bits` only while the delays of
+    /// every existing admission list, the core treasury and the package's upgrades are guarded.
     pub fn append_unpause(&self, h: &Harness, b: &mut ProgrammableTransactionBuilder, witness: Argument, treasury: ObjectID, bits: u8) -> Result<()> {
         let registry = b.obj(h.shared(self.registry, false))?;
         let package_admin = b.obj(h.shared(self.package_admin, false))?;
