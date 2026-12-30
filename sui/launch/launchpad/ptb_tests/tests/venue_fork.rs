@@ -181,7 +181,9 @@ fn capped_auto_lp_against_mainnet_bytecode() -> Result<()> {
 
         // Accumulate more than a single addition on both sides, near the seed price.
         for _ in 0..6 {
-            w.swap(&launch, &m, Side::MemeIn, LP_MEME / 2)?;
+            // Swap proceeds are separate coins. Spend only what the selected coin holds.
+            let available = w.h.object(w.meme_coin(&launch)?).get_coin_value_unsafe();
+            w.swap(&launch, &m, Side::MemeIn, available.min(LP_MEME / 2))?;
             w.swap(&launch, &m, Side::QuoteIn, w.lp_quote() / 3)?;
         }
         let first = w.collect(&launch, &mut m, None)?;
@@ -194,9 +196,9 @@ fn capped_auto_lp_against_mainnet_bytecode() -> Result<()> {
 
         // Retry with the same available balances. A refused add must neither spend nor
         // restart the cooldown. The very next millisecond must allow the remainder.
-        for elapsed in [0, AUTO_LP_COOLDOWN_MS - 1, 1] {
-            if elapsed > 0 {
-                w.h.sim.advance_clock(std::time::Duration::from_millis(elapsed));
+        for (advance_ms, ready) in [(0, false), (AUTO_LP_COOLDOWN_MS - 1, false), (1, true)] {
+            if advance_ms > 0 {
+                w.h.sim.advance_clock(std::time::Duration::from_millis(advance_ms));
             }
             let mut b = ProgrammableTransactionBuilder::new();
             w.append_compound(&mut b, &launch, &m, m.pool, 1, u128::MAX)?;
@@ -204,7 +206,7 @@ fn capped_auto_lp_against_mainnet_bytecode() -> Result<()> {
             result.assert_success();
             let events: Vec<AutoLiquidityAdded> = w.vault_events(&result, "AutoLiquidityAdded");
             let current = w.position_liquidity(position)?;
-            if elapsed != 1 {
+            if !ready {
                 ensure!(events.is_empty() && w.vault(&m)? == pending && current == initial + cap);
             } else {
                 ensure!(events.len() == 1 && current > initial + cap && current <= initial + 2 * cap);
