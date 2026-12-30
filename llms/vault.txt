@@ -193,7 +193,8 @@ venue's calls, and call the owner, round, and payout functions on it directly.
   witness types: the venues that may create vaults, and the terms witnesses whose sealed terms they
   may use (the launchpad's and the presale's package witnesses), a `DelayedSet` under
   `blast_vault_package::TermsWitnessesKey` on the registry. Each list has its own admissions and its
-  own check, and a type admitted to both passes both. While the terms-witness list holds no admitted
+  own check, and a type admitted to both passes both. Each holds at most 32 witnesses, admitted and
+  pending together. While the terms-witness list holds no admitted
   witness, the venue list answers the terms check too (see Upgrades). A witness is admitted by its type,
   which only its own module can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
   terms from its caller.
@@ -453,6 +454,8 @@ role, package witness, admission, treasury and pause bit checks still apply.
 
 - Vault creation: `unadmitted_venue`, then `unadmitted_package_witness`. Scheduling Blast's share above
   3,000 basis points per asset aborts with `invalid_protocol_bps`.
+- Admission: `invalid_witness` for a primitive, Move or Sui framework type, and `too_many_witnesses`
+  for a new witness when the list already holds 32.
 - Sharing: `wrong_venue` when the witness differs from the venue bound at construction, checked
   before `zero_liquidity`. Re-sharing with the bound venue aborts with the Sui dynamic-field
   `EFieldAlreadyExists` error. Use the existing vault through its venue's calls.
@@ -764,6 +767,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 35 | `EUnprovenRound` | A round must be scheduled through `schedule_proven_round`, which proves what its root allocates. |
 | 36 | `ERoundMismatch` | The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote. |
 | 37 | `EClaimWindowTooLong` | The claim window must not exceed `constants::max_claim_window_duration_ms`. |
+| 38 | `ETooManyWitnesses` | An admission list already holds `constants::max_listed_witnesses` admitted and pending witnesses. |
 
 ### `blast_vault::blast_vault_events`
 
@@ -928,8 +932,9 @@ public struct VaultRegistry has key {
 ```move
 /// Schedules the admission of `Witness`, whose package seals vault terms, to the terms-witness
 /// list after that list's applied delay. Framework and primitive types are rejected because anyone
-/// can construct them. On a registry of the first release, apply every product's admission in one
-/// transaction: the first applied one moves the terms check to this list.
+/// can construct them, and so is a new witness on a full list. On a registry of the first release,
+/// apply every product's admission in one transaction: the first applied one moves the terms check to
+/// this list.
 public fun schedule_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
@@ -984,7 +989,7 @@ public fun cancel_terms_witness_delay(
 )
 
 /// Schedules the admission of `Witness`, a venue, after the applied delay. Framework and primitive
-/// types are rejected because anyone can construct them.
+/// types are rejected because anyone can construct them, and so is a new venue on a full list.
 public fun schedule_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::VenueAdmin>,
@@ -1080,6 +1085,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 - `admin_pause_bit: u8 = 1`: Stops protocol-share changes, new holder rounds, fee collection and buyback. Existing rounds can still settle gas, close and pay claims.
 - `valid_pause_bits: u8 = blast_vault::constants::admin_pause_bit!()`: Every supported vault pause flag.
 - `witness_admission_delay_ms: u64 = 0`: Initial witness admission delay: zero, so Blast lists its products and venues at launch while publication keeps the package paused. `blast_vault_package::unpause` refuses until a nonzero delay applies.
+- `max_listed_witnesses: u64 = 32`: Most witnesses one admission list holds, admitted and pending together.
 - `auto_lp_cooldown_ms: u64 = 60 * 60 * 1_000`: Minimum time between positive auto-LP additions to the same vault.
 - `fee_rate_denominator: u256 = 1_000_000`: Cetus and Bluefin express their swap fees in parts per million.
 - `fee_change_delay_ms: u64 = 48 * 60 * 60 * 1_000`: Fixed delay before a vault's fee split or Blast share changes; no call can change it.

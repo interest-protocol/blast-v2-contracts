@@ -160,6 +160,10 @@ const ERoundMismatch: u64 = 36;
 /// The claim window must not exceed `constants::max_claim_window_duration_ms`.
 const EClaimWindowTooLong: u64 = 37;
 
+#[test_only]
+/// An admission list already holds `constants::max_listed_witnesses` admitted and pending witnesses.
+const ETooManyWitnesses: u64 = 38;
+
 macro public(package) fun invalid_witness(): u64 { 0 }
 
 macro public(package) fun unadmitted_venue(): u64 { 1 }
@@ -235,3 +239,5 @@ macro public(package) fun unproven_round(): u64 { 35 }
 macro public(package) fun round_mismatch(): u64 { 36 }
 
 macro public(package) fun claim_window_too_long(): u64 { 37 }
+
+macro public(package) fun too_many_witnesses(): u64 { 38 }

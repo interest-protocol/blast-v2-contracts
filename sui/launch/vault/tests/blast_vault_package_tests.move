@@ -16,6 +16,9 @@ public struct NewVenue() has drop;
 /// A second product's package witness.
 public struct OtherProduct() has drop;
 
+/// One of many distinct witnesses, told apart by its type arguments.
+public struct Filler<phantom Group, phantom Member>() has drop;
+
 // === Tests ===
 
 // Launch
@@ -250,6 +253,80 @@ fun a_venue_cannot_be_admitted_before_its_delay() {
     registry.apply_witness<NewVenue>(f.version(), f.clock());
 
     abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_vault::errors::ETooManyWitnesses,
+    location = blast_vault::blast_vault_package,
+)]
+fun a_full_venue_list_rejects_another_venue() {
+    let mut scenario = vault_fixture::begin();
+    let f = vault_fixture::start(&mut scenario);
+    let mut registry = blast_vault_package::empty_registry_for_testing(scenario.ctx());
+    fill_venues(&mut registry, &f);
+    registry.apply_witness<Filler<u8, u8>>(f.version(), f.clock());
+
+    registry.schedule_witness<NewVenue>(&venue_admin(), f.version(), f.clock());
+
+    abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_vault::errors::ETooManyWitnesses,
+    location = blast_vault::blast_vault_package,
+)]
+fun a_full_terms_witness_list_rejects_another_product() {
+    let mut scenario = vault_fixture::begin();
+    let f = vault_fixture::start(&mut scenario);
+    let mut registry = blast_vault_package::empty_registry_for_testing(scenario.ctx());
+    fill_terms_witnesses(&mut registry, &f);
+    registry.apply_terms_witness<Filler<u8, u8>>(f.version(), f.clock());
+
+    registry.schedule_terms_witness<OtherProduct>(&venue_admin(), f.version(), f.clock());
+
+    abort
+}
+
+#[test]
+/// Rescheduling keeps a full list full; applying, cancelling and removing still work, and the last
+/// two each free one place.
+fun a_full_venue_list_still_reschedules_applies_cancels_and_removes() {
+    let mut scenario = vault_fixture::begin();
+    let f = vault_fixture::start(&mut scenario);
+    let mut registry = blast_vault_package::empty_registry_for_testing(scenario.ctx());
+    fill_venues(&mut registry, &f);
+
+    registry.schedule_witness<Filler<u8, u8>>(&venue_admin(), f.version(), f.clock());
+    registry.apply_witness<Filler<u8, u8>>(f.version(), f.clock());
+    registry.cancel_witness<Filler<u8, u16>>(&cancel_admin(), f.version());
+    registry.schedule_witness<NewVenue>(&venue_admin(), f.version(), f.clock());
+    registry.remove_witness<Filler<u8, u8>>(&venue_admin(), f.version());
+    registry.schedule_witness<OtherProduct>(&venue_admin(), f.version(), f.clock());
+
+    destroy(registry);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+fun a_full_terms_witness_list_still_reschedules_applies_cancels_and_removes() {
+    let mut scenario = vault_fixture::begin();
+    let f = vault_fixture::start(&mut scenario);
+    let mut registry = blast_vault_package::empty_registry_for_testing(scenario.ctx());
+    fill_terms_witnesses(&mut registry, &f);
+
+    registry.schedule_terms_witness<Filler<u8, u8>>(&venue_admin(), f.version(), f.clock());
+    registry.apply_terms_witness<Filler<u8, u8>>(f.version(), f.clock());
+    registry.cancel_terms_witness<Filler<u8, u16>>(&cancel_admin(), f.version());
+    registry.schedule_terms_witness<NewVenue>(&venue_admin(), f.version(), f.clock());
+    registry.remove_terms_witness<Filler<u8, u8>>(&venue_admin(), f.version());
+    registry.schedule_terms_witness<OtherProduct>(&venue_admin(), f.version(), f.clock());
+
+    destroy(registry);
+    f.end();
+    scenario.end();
 }
 
 #[test]
@@ -983,6 +1060,44 @@ fun single_list_registry(f: &VaultFixture, ctx: &mut TxContext): VaultRegistry {
     registry.apply_witness_delay(f.version(), f.clock());
 
     registry
+}
+
+/// Schedules 32 distinct venues, the most the list holds.
+fun fill_venues(registry: &mut VaultRegistry, f: &VaultFixture) {
+    schedule_eight_venues<u8>(registry, f);
+    schedule_eight_venues<u16>(registry, f);
+    schedule_eight_venues<u32>(registry, f);
+    schedule_eight_venues<u64>(registry, f);
+}
+
+fun schedule_eight_venues<Group>(registry: &mut VaultRegistry, f: &VaultFixture) {
+    registry.schedule_witness<Filler<Group, u8>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_witness<Filler<Group, u16>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_witness<Filler<Group, u32>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_witness<Filler<Group, u64>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_witness<Filler<Group, u128>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_witness<Filler<Group, u256>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_witness<Filler<Group, bool>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_witness<Filler<Group, address>>(&venue_admin(), f.version(), f.clock());
+}
+
+/// Schedules 32 distinct terms witnesses, the most the list holds.
+fun fill_terms_witnesses(registry: &mut VaultRegistry, f: &VaultFixture) {
+    schedule_eight_terms_witnesses<u8>(registry, f);
+    schedule_eight_terms_witnesses<u16>(registry, f);
+    schedule_eight_terms_witnesses<u32>(registry, f);
+    schedule_eight_terms_witnesses<u64>(registry, f);
+}
+
+fun schedule_eight_terms_witnesses<Group>(registry: &mut VaultRegistry, f: &VaultFixture) {
+    registry.schedule_terms_witness<Filler<Group, u8>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<Filler<Group, u16>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<Filler<Group, u32>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<Filler<Group, u64>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<Filler<Group, u128>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<Filler<Group, u256>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<Filler<Group, bool>>(&venue_admin(), f.version(), f.clock());
+    registry.schedule_terms_witness<Filler<Group, address>>(&venue_admin(), f.version(), f.clock());
 }
 
 /// Admits `Witness` to the terms-witness list after the 48-hour delay.

@@ -271,12 +271,19 @@ for name, role in (('schedule_terms_witness', 'VenueAdmin'), ('remove_terms_witn
                    ('apply_terms_witness_delay', None)):
     entry, effect = registry_fs[name]
     assert effect.startswith('package_version.assert_current(constants::version!());'), name
-    require(effect, 'self.terms_witnesses_mut().')
+    require(effect, 'self.terms_witnesses_mut()')
     assert 'self.witnesses' not in effect, name
     if role:
         require(entry, f'&AdminWitness<{role}>')
     else:
         assert 'AdminWitness' not in entry, name
+# Both lists admit through one bounded helper, so neither can outgrow its object.
+for name, witnesses in (('schedule_witness', '&mut self.witnesses'), ('schedule_terms_witness', 'self.terms_witnesses_mut()')):
+    require(registry_fs[name][1], f'schedule_admission({witnesses}, witness, clock)')
+bounded = registry_fs['schedule_admission'][1]
+require(bounded, 'witnesses.length() + witnesses.pending_count() - replaced < constants::max_listed_witnesses!()',
+        'blast_vault::errors::too_many_witnesses!()', 'witnesses.schedule_add(witness, clock)')
+assert bounded.index('max_listed_witnesses') < bounded.index('schedule_add'), bounded
 creators = sorted(name for name, (_, effect) in registry_fs.items() if 'dynamic_field::add(' in effect)
 assert creators == ['new_registry', 'terms_witnesses_mut'], creators
 require(registry_fs['terms_witnesses_mut'][1],

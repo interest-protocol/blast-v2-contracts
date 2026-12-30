@@ -29,6 +29,11 @@ macro public(package) fun witness_admission_delay_ms(): u64 {
     0
 }
 
+/// Most witnesses one admission list holds, admitted and pending together.
+macro public(package) fun max_listed_witnesses(): u64 {
+    32
+}
+
 /// Minimum time between positive auto-LP additions to the same vault.
 macro public(package) fun auto_lp_cooldown_ms(): u64 {
     60 * 60 * 1_000

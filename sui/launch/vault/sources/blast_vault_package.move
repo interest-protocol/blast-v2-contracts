@@ -73,8 +73,9 @@ fun init(otw: BLAST_VAULT_PACKAGE, ctx: &mut TxContext) {
 
 /// Schedules the admission of `Witness`, whose package seals vault terms, to the terms-witness
 /// list after that list's applied delay. Framework and primitive types are rejected because anyone
-/// can construct them. On a registry of the first release, apply every product's admission in one
-/// transaction: the first applied one moves the terms check to this list.
+/// can construct them, and so is a new witness on a full list. On a registry of the first release,
+/// apply every product's admission in one transaction: the first applied one moves the terms check to
+/// this list.
 public fun schedule_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
@@ -85,7 +86,7 @@ public fun schedule_terms_witness<Witness: drop>(
 
     let witness = reviewed_witness<Witness>();
 
-    self.terms_witnesses_mut().schedule_add(witness, clock);
+    schedule_admission(self.terms_witnesses_mut(), witness, clock);
 }
 
 /// Applies `Witness`'s ready terms-witness admission; anyone may call it.
@@ -159,7 +160,7 @@ public fun cancel_terms_witness_delay(
 }
 
 /// Schedules the admission of `Witness`, a venue, after the applied delay. Framework and primitive
-/// types are rejected because anyone can construct them.
+/// types are rejected because anyone can construct them, and so is a new venue on a full list.
 public fun schedule_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
@@ -170,7 +171,7 @@ public fun schedule_witness<Witness: drop>(
 
     let witness = reviewed_witness<Witness>();
 
-    self.witnesses.schedule_add(witness, clock);
+    schedule_admission(&mut self.witnesses, witness, clock);
 }
 
 /// Applies `Witness`'s ready admission; anyone may call it.
@@ -334,6 +335,23 @@ fun reviewed_witness<Witness>(): TypeName {
     assert!(origin != @0x1 && origin != @0x2, blast_vault::errors::invalid_witness!());
 
     witness
+}
+
+/// Schedules `witness` on one admission list, keeping its admitted and pending witnesses within the
+/// limit. A pending witness is rescheduled in its own place.
+fun schedule_admission<Key: copy + drop + store>(
+    witnesses: &mut DelayedSet<Key, TypeName>,
+    witness: TypeName,
+    clock: &Clock,
+) {
+    let replaced = if (witnesses.is_pending(&witness)) 1 else 0;
+    assert!(
+        witnesses.length() + witnesses.pending_count() - replaced
+            < constants::max_listed_witnesses!(),
+        blast_vault::errors::too_many_witnesses!(),
+    );
+
+    witnesses.schedule_add(witness, clock);
 }
 
 /// Whether the terms-witness list has been created.
