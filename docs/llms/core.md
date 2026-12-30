@@ -180,9 +180,14 @@ refuse a sale that is outside this range in either coin order. Both are pure rea
 
 `blast_core::merkle::verify` checks a positional Blake2b-256 proof of a leaf digest at an index. Leaves hash
 as `blake2b256(0x00 || domain || payload)` with `blast_core::merkle::leaf`, where each tree's
-purpose names its own domain string; internal nodes hash as `blake2b256(0x01 || left || right)`;
-an odd node at any level is its own sibling. Malformed roots, digests, or siblings,
-an empty tree, an index outside it, or a proof of the wrong depth return false instead of aborting.
+purpose names its own domain string. An odd node at any level is its own sibling.
+Malformed roots, digests, or siblings, an empty tree, an index outside it, or a proof of
+the wrong depth make `verify` return false.
+
+Anyone can call `blast_core::merkle::node` to hash `blake2b256(0x01 || left || right)`.
+Both inputs must have the same byte length or the call aborts with
+`blast_core::errors::EMerkleNodeLengthMismatch` (code 17). Core pairs two 32-byte digests.
+Vault reward trees pair two 48-byte entries.
 
 `blast_core::merkle::commits_to_width` proves that a root has exactly a claimed number of leaves.
 It takes the last leaf's digest and proof, and returns true only when that leaf really is the last
