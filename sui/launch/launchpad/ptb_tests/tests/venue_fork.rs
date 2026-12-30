@@ -341,8 +341,8 @@ fn bluefin_migrates_a_funded_launch_whose_symbol_grew_past_32_bytes() -> Result<
     Ok(())
 }
 
-/// A graduated Cetus launch moves to Bluefin after VenueAdmin's 48-hour notice, at Bluefin's fixed
-/// recovery tier.
+/// After VenueAdmin's 48-hour notice the live curve-fee cap holder moves a graduated Cetus
+/// launch to Bluefin at its fixed recovery tier.
 #[test]
 fn a_graduated_cetus_launch_recovers_on_bluefin() -> Result<()> {
     let mut w = World::new(Case::CetusMemeA)?;
@@ -363,9 +363,18 @@ fn a_graduated_cetus_launch_recovers_on_bluefin() -> Result<()> {
         vec![launch_arg, version, admin, config, readiness, clock]);
     w.h.execute(b.finish())?.assert_success();
 
+    let cap = w.claim_curve_fee_cap(&launch)?;
+    // Even the live cap holder must wait. A failed attempt preserves the same proposal.
+    let mut b = ProgrammableTransactionBuilder::new();
+    w.bluefin_migrate_command(&mut b, &launch, BluefinRoute::Replacement(cap), w.pair(&launch), None)?;
+    let expected = Expected::Abort { package: w.admin, module: "delayed", code: 13 };
+    let watched = [launch.launch, launch.currency, cap, w.venue("bluefin_global_config")];
+    let owners = [w.h.sender, DESTINATION.into(), LP_PROTOCOL.into()];
+    w.h.assert_rolled_back(b.finish(), expected, &watched, &owners)?;
+
     w.h.sim.advance_clock(std::time::Duration::from_millis(VAULT_FEE_DELAY_MS));
     let mut b = ProgrammableTransactionBuilder::new();
-    w.bluefin_migrate_command(&mut b, &launch, "migrate_to_replacement", w.pair(&launch), None)?;
+    w.bluefin_migrate_command(&mut b, &launch, BluefinRoute::Replacement(cap), w.pair(&launch), None)?;
     let outcome = w.h.execute(b.finish())?;
     outcome.assert_success();
 
@@ -681,6 +690,11 @@ fn migrators() -> &'static UnlinkedPackage {
 }
 
 // === World ===
+
+enum BluefinRoute {
+    Original,
+    Replacement(ObjectID),
+}
 
 struct Launch {
     meme: TypeTag,
@@ -1456,19 +1470,18 @@ impl World {
                 ],
             );
         } else {
-            self.bluefin_migrate_command(b, launch, "migrate", types, creation_fee)?;
+            self.bluefin_migrate_command(b, launch, BluefinRoute::Original, types, creation_fee)?;
         }
 
         Ok(())
     }
 
-    /// The launch's `function` (`migrate` or `migrate_to_replacement`), then the Bluefin venue's
-    /// `migrate` with that Migration.
+    /// Only a replacement needs the live curve-fee cap. Bluefin consumes either hand-off.
     fn bluefin_migrate_command(
         &self,
         b: &mut ProgrammableTransactionBuilder,
         launch: &Launch,
-        function: &str,
+        route: BluefinRoute,
         types: Vec<TypeTag>,
         creation_fee: Option<u64>,
     ) -> Result<()> {
@@ -1482,14 +1495,14 @@ impl World {
         let vault_version = self.vault_version(b)?;
         let treasury = self.shared(b, self.treasury, false)?;
         let clock = self.clock(b)?;
-        let migration = call(
-            b,
-            self.blast,
-            "launch",
-            function,
-            self.pair(launch),
-            vec![launch_arg, version, config, currency, clock],
-        );
+        let (function, args) = match route {
+            BluefinRoute::Original => ("migrate", vec![launch_arg, version, config, currency, clock]),
+            BluefinRoute::Replacement(cap) => {
+                let cap = b.obj(self.h.owned(cap))?;
+                ("migrate_to_replacement", vec![launch_arg, version, cap, config, currency, clock])
+            }
+        };
+        let migration = call(b, self.blast, "launch", function, self.pair(launch), args);
         let quote_currency = self.shared(b, self.venue("sui_currency"), false)?;
         let bluefin_config = self.shared(b, self.venue("bluefin_global_config"), true)?;
         let fee = b.pure(creation_fee.map_or_else(|| self.bluefin_creation_fee(), Ok)?)?;

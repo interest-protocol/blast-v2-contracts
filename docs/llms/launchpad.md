@@ -61,8 +61,8 @@ Aborts).
   Coin Registry, which makes the supply burn-only or fixed, so no one can mint Meme afterwards. The
   ticket and the sealed cap can be transferred before launch; whoever launches needs both.
 - `creator_authority::CurveFeeCap<Meme>` (`key, store`): authority over the launch's creator trade
-  fees, and over the launch's LP vault through `launch::prove_owner`. The launch honors only the cap
-  ID it records in `curve_fee_cap_id`.
+  fees, consent to a replacement venue and control of the launch's LP vault through
+  `launch::prove_owner`. The launch honors only the cap ID it records in `curve_fee_cap_id`.
 - `creator_authority::CreatorMetadataCap<Meme>` (`key, store`): authority to change the coin's name,
   description, and icon URL through the launch. The launch honors only the cap ID in
   `creator_metadata_cap_id`.
@@ -599,9 +599,18 @@ cannot take the coin (see the venues guide). An unadmitted venue aborts with 2
 `blast_fun::errors::EUnchanged`. A new nomination restarts the fixed 48 hours.
 CancelAdmin can call `launch::cancel_venue_recovery`; that veto protects only when CancelAdmin belongs
 to a different signer set than VenueAdmin and the root. Watch the delayed action events keyed by
-`launch::VenueRecovery`. Anyone can then call `launch::migrate_to_replacement` with the same
-arguments as `migrate`, followed by the replacement venue call in that PTB. Admission is checked
-again. A failure rolls back the switch. Ordinary migration remains possible until success.
+`launch::VenueRecovery`.
+
+Once the notice expires, the current curve-fee cap holder consents by calling
+`launch::migrate_to_replacement<Meme, Quote>` with the mutable launch, `PackageVersion`,
+`&CurveFeeCap<Meme>`, `LaunchConfig`, mutable Meme currency and `Clock`. Pass the returned
+`Migration` to the nominated venue's `migrate` in the same PTB. The launch rechecks admission.
+A failed transaction preserves the original route and the proposal. Anyone can still migrate
+through the original venue until migration succeeds.
+
+An accepted fee cap reassignment gives the successor this choice even for a pending nomination.
+The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`.
+
 Cetus needs the reservation made for this coin before its launch, and a coin its deny list accepts.
 Bluefin can seed an unprepared pair at spacing 60 and fee rate 3,000. A symbol over 32 bytes is
 shortened in the Bluefin pool's name and never stops the migration.
@@ -1006,10 +1015,10 @@ counts. Version 1 included unsold tokens in the disposal.
 and has no cancel cap. If a regulated Quote's issuer denies the beneficiary, claims of that schedule
 fail until the denial is lifted; the schedule keeps the funds.
 
-**Can the creator change the target, plan, fees, venue, tier, or LP-fee split after launch?** No; the
-launch fixes them. Only the metadata (name, description, icon) changes, with the metadata cap. After
-migration the curve-fee cap holder can propose a new split to the vault with an owner proof, after a
-48-hour notice.
+**What can the creator change after launch?** The target, plan and trade fees stay fixed. The
+metadata cap controls the name, description and icon. After graduation the curve-fee cap holder
+can accept a replacement venue proposed by VenueAdmin after the 48-hour notice. After migration
+the holder can use an owner proof to propose a new vault fee split with its own 48-hour notice.
 
 **How does the creator get paid?** The creator recipient claims a `CurveFeeCap<Meme>` once with
 `launch::claim_creator_caps` or, if only the metadata cap has been reassigned,

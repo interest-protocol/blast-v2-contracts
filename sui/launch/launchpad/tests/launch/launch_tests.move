@@ -119,31 +119,17 @@ fun replacement_rejects_the_original_venue() {
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
 
-        let admin = blast_acl::witness_for_testing<VenueAdmin>();
-        f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
-
-        launch.schedule_venue_recovery(
-            &f.package_version,
-            &admin,
-            &f.config,
-            migration::venue_ready(OtherVenue()),
-            &f.clock,
-        );
-        launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
-        launch.schedule_venue_recovery(
-            &f.package_version,
-            &admin,
-            &f.config,
-            migration::venue_ready(OtherVenue()),
-            &f.clock,
-        );
+        f.propose_replacement(&mut launch);
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
 
         f.clock.set_for_testing(172_800_000);
         let mut currency = f.take_currency();
         let (meme, quote, _) = launch
-            .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
+            .migrate_to_replacement(&f.package_version, &cap, &f.config, &mut currency, &f.clock, f.ctx!())
             .redeem(TestVenue());
 
+        destroy(cap);
         destroy(meme);
         destroy(quote);
         f.return_currency(currency);
@@ -209,35 +195,15 @@ fun venue_recovery_rechecks_admission() {
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
 
-        let admin = blast_acl::witness_for_testing<VenueAdmin>();
-        f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
+        f.propose_replacement(&mut launch);
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
 
-        launch.schedule_venue_recovery(
-            &f.package_version,
-            &admin,
-            &f.config,
-            migration::venue_ready(OtherVenue()),
-            &f.clock,
-        );
-        launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
-        launch.schedule_venue_recovery(
-            &f.package_version,
-            &admin,
-            &f.config,
-            migration::venue_ready(OtherVenue()),
-            &f.clock,
-        );
-
-        f.config.remove_venue<OtherVenue>(&f.package_version, &admin);
+        f.config.remove_venue<OtherVenue>(&f.package_version, &blast_acl::witness_for_testing<VenueAdmin>());
         f.clock.set_for_testing(172_800_000);
-        let mut currency = f.take_currency();
-        let (meme, quote, _) = launch
-            .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
-            .redeem(OtherVenue());
+        f.execute_replacement(&mut launch, &cap);
 
-        destroy(meme);
-        destroy(quote);
-        f.return_currency(currency);
+        destroy(cap);
         launch.put_back();
     });
 
@@ -253,34 +219,43 @@ fun venue_recovery_cannot_execute_early() {
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
 
-        let admin = blast_acl::witness_for_testing<VenueAdmin>();
-        f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
-
-        launch.schedule_venue_recovery(
-            &f.package_version,
-            &admin,
-            &f.config,
-            migration::venue_ready(OtherVenue()),
-            &f.clock,
-        );
-        launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
-        launch.schedule_venue_recovery(
-            &f.package_version,
-            &admin,
-            &f.config,
-            migration::venue_ready(OtherVenue()),
-            &f.clock,
-        );
+        f.propose_replacement(&mut launch);
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
 
         f.clock.set_for_testing(172_799_999);
-        let mut currency = f.take_currency();
-        let (meme, quote, _) = launch
-            .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
-            .redeem(OtherVenue());
+        f.execute_replacement(&mut launch, &cap);
 
-        destroy(meme);
-        destroy(quote);
-        f.return_currency(currency);
+        destroy(cap);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test]
+fun the_current_cap_can_migrate_until_the_successor_accepts() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
+        f.propose_replacement(&mut launch);
+        launch.schedule_curve_fee_cap_reassignment(
+            &f.package_version,
+            &creator_admin(),
+            NEW_CREATOR,
+            &f.clock,
+        );
+
+        f.clock.set_for_testing(172_800_000);
+        f.execute_replacement(&mut launch, &cap);
+        assert!(launch.is_migrated_for_testing());
+
+        destroy(cap);
         launch.put_back();
     });
 
@@ -296,34 +271,147 @@ fun a_ready_replacement_redeems_only_through_the_new_venue() {
         let mut launch = f.open_launch(launch);
         f.graduate(&mut launch);
 
-        let admin = blast_acl::witness_for_testing<VenueAdmin>();
-        f.config.set_venue_allowed_for_testing<OtherVenue>(&f.package_version, &admin, true, f.ctx!());
-
-        launch.schedule_venue_recovery(
-            &f.package_version,
-            &admin,
-            &f.config,
-            migration::venue_ready(OtherVenue()),
-            &f.clock,
-        );
+        f.propose_replacement(&mut launch);
         launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
         launch.schedule_venue_recovery(
             &f.package_version,
-            &admin,
+            &blast_acl::witness_for_testing<VenueAdmin>(),
             &f.config,
             migration::venue_ready(OtherVenue()),
             &f.clock,
         );
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
 
         f.clock.set_for_testing(172_800_000);
-        let mut currency = f.take_currency();
-        let (meme, quote, _) = launch
-            .migrate_to_replacement(&f.package_version, &f.config, &mut currency, &f.clock, f.ctx!())
-            .redeem(OtherVenue());
+        f.execute_replacement(&mut launch, &cap);
 
-        destroy(meme);
-        destroy(quote);
-        f.return_currency(currency);
+        destroy(cap);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_fun::errors::ECreatorCapNotLive, location = blast_fun::launch)]
+fun a_retired_fee_cap_cannot_redirect_a_ready_launch() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+        f.propose_replacement(&mut launch);
+        let (old_cap, metadata) = f.claim(&mut launch);
+        f.as_sender(NEW_CREATOR);
+        launch.reassign_curve_fee_cap_for_testing(&f.package_version, &creator_admin(), NEW_CREATOR, f.ctx!());
+        f.clock.set_for_testing(172_800_000);
+
+        f.execute_replacement(&mut launch, &old_cap);
+
+        destroy(old_cap);
+        destroy(metadata);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun replacement_migration_pause_precedes_the_notice() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+        let (cap, metadata) = f.claim(&mut launch);
+        f.pause(4);
+
+        f.execute_replacement(&mut launch, &cap);
+
+        destroy(cap);
+        destroy(metadata);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_admin::errors::EVersionMismatch, location = blast_admin::package_version)]
+fun replacement_version_precedes_the_pause() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+        let (cap, metadata) = f.claim(&mut launch);
+        f.pause(4);
+        f.package_version.set_version_for_testing(1);
+
+        f.execute_replacement(&mut launch, &cap);
+
+        destroy(cap);
+        destroy(metadata);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test]
+fun an_accepted_fee_cap_reassignment_can_recover_an_abandoned_launch() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+        f.propose_replacement(&mut launch);
+        launch.schedule_curve_fee_cap_reassignment(
+            &f.package_version,
+            &creator_admin(),
+            NEW_CREATOR,
+            &f.clock,
+        );
+        launch.put_back();
+    });
+
+    fixture.next_tx!(NEW_CREATOR, |f| {
+        let mut launch = f.take_launch();
+        f.clock.set_for_testing(172_800_000);
+        launch.apply_curve_fee_cap_reassignment(&f.package_version, &f.clock, f.ctx!());
+        launch.put_back();
+    });
+
+    fixture.next_tx!(NEW_CREATOR, |f| {
+        let mut launch = f.take_launch();
+        let cap = f.take_curve_fee_cap();
+        f.execute_replacement(&mut launch, &cap);
+        assert!(launch.is_migrated_for_testing());
+        assert_eq!(launch.venue_for_testing(), type_name::with_original_ids<OtherVenue>());
+        destroy(cap);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test]
+fun a_pending_replacement_does_not_require_consent_for_the_original_route() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+        f.propose_replacement(&mut launch);
+        f.clock.set_for_testing(172_800_000);
+
+        f.migrate(&mut launch);
+        assert!(launch.is_migrated_for_testing());
+        assert_eq!(launch.venue_for_testing(), type_name::with_original_ids<TestVenue>());
         launch.put_back();
     });
 
@@ -5693,6 +5781,32 @@ fun launch_claim(
 }
 
 // --- Migration ---
+
+fun propose_replacement(self: &mut LaunchFixture, launch: &mut Launch<LAUNCH_TESTS, TEST_QUOTE>) {
+    let admin = blast_acl::witness_for_testing<VenueAdmin>();
+    self.config.set_venue_allowed_for_testing<OtherVenue>(&self.package_version, &admin, true, self.ctx!());
+    launch.schedule_venue_recovery(
+        &self.package_version,
+        &admin,
+        &self.config,
+        migration::venue_ready(OtherVenue()),
+        &self.clock,
+    );
+}
+
+fun execute_replacement(
+    self: &mut LaunchFixture,
+    launch: &mut Launch<LAUNCH_TESTS, TEST_QUOTE>,
+    cap: &CurveFeeCap<LAUNCH_TESTS>,
+) {
+    let mut currency = self.take_currency();
+    let (meme, quote, _) = launch
+        .migrate_to_replacement(&self.package_version, cap, &self.config, &mut currency, &self.clock, self.ctx!())
+        .redeem(OtherVenue());
+    destroy(meme);
+    destroy(quote);
+    self.return_currency(currency);
+}
 
 /// Migrates, redeems the hand-off as the stored venue, discards the pool's share, and returns the
 /// vault's terms.

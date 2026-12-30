@@ -160,9 +160,11 @@ nonempty approved Quote/adapter allowlists, consumer bindings and ACL/key custod
 from the deployment-record guidance. Keep root, cancellation and unpause powers
 under the approved independent multisig arrangement: grant `blast_domain::CancelAdmin`,
 `CancelAdmin<BLAST_FUN>` and PauseAdmin to a signer set other than the one holding VenueAdmin and the
-root, record its address, threshold and signers, and re-read the ACL to confirm it. The only veto of a
-venue recovery is CancelAdmin, so one signer set holding both has no check on it. Do this before
-release so incident response can cancel pending proposals and pause. Grant `UnpauseAdmin<BLAST_FUN>` through the shared Blast ACL, sign in
+root, record its address, threshold and signers, and re-read the ACL to confirm it. Separate signers
+let CancelAdmin independently veto a venue nomination. After the 48-hour notice, the current
+`CurveFeeCap` holder must still consent by executing the switch. Anyone can use the original venue.
+Complete this setup before release so incident response can cancel pending proposals and pause.
+Grant `UnpauseAdmin<BLAST_FUN>` through the shared Blast ACL, sign in
 with its AdminCap, and call `launch_config::unpause` with the LaunchConfig, the
 RuntimeConfig, the core Treasury, the witness, the shared `PackageAdmin<BLAST_FUN>`,
 the mutable `PackageVersion<BLAST_FUN>` and the selected bits (all = 7). It refuses

@@ -1049,7 +1049,7 @@ for authority_spec in \
   'self.protocol_fees.pay(|claim_protocol_fees ' \
   'self.protocol_fees.pay_with_partner(|claim_protocol_fees_with_partner ' \
   'self.partner_id = |set_partner ' \
-  'self.assert_curve_fee_cap(|claim_creator_fees prove_owner ' \
+  'self.assert_curve_fee_cap(|claim_creator_fees migrate_to_replacement prove_owner ' \
   'owner_proof::new(|prove_owner ' \
   'package_witness()|finalize migrate new prove_owner ' \
   'self.assert_metadata_update(|set_description set_icon_url set_name ' \
