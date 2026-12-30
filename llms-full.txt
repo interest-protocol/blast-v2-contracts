@@ -5734,10 +5734,11 @@ they add up to. `docs/vectors/holder-rewards.json` is a worked example.
    it, each a little-endian u64. A parent's digest is `blast_core::merkle::node` over its two
    children's entries, and its amounts are their sums. A node without a right neighbour pairs with
    48 zero bytes. The root is the top node's 32-byte digest.
-3. Call `blast_vault::holder_rewards::schedule_proven_round` with the round's terms and the last
-   leaf: its beneficiary, its two amounts, and its proof. It aborts with `round_mismatch` unless the
-   root commits exactly the stated leaf count, Meme, and Quote, so a published round can always pay
-   every leaf.
+3. Call `blast_vault::holder_rewards::schedule_proven_round` with the treasury, the round's terms and
+   the last leaf: its beneficiary, its two amounts, and its proof. The expected treasury must be the
+   treasury's current or pending destination, and the claim window at most 365 days. It aborts with
+   `round_mismatch` unless the root commits exactly the stated leaf count, Meme, and Quote, so a
+   published round can always pay every leaf.
 
 `blast_vault::holder_rewards::schedule_round` always aborts with `unproven_round`.
 
@@ -5888,7 +5889,10 @@ role, package witness, admission, treasury and pause bit checks still apply.
   `invalid_beneficiary` for `0x0`, `empty_claim` for zero amounts, and `invalid_proof` when any
   leaf value or the proof is wrong.
 - Closing a round early: `claims_still_open`; with another vault: `wrong_vault`.
-- Scheduling: `round_mismatch` when the last leaf does not prove the root's leaf count and totals,
+- Scheduling: `zero_treasury` for `0x0`, `treasury_changed` for any other expected treasury that is
+  neither the current nor the pending destination, `zero_claim_window` or `claim_window_too_long`
+  for a window outside 1 ms to 365 days, `round_mismatch` when the last leaf does not prove the
+  root's leaf count and totals,
   `unproven_round` from the retired `blast_vault::holder_rewards::schedule_round`.
 - Publishing: the scheduled round's notice must have passed, the treasury must still be the one it
   expected (`treasury_changed`), and the vault must still hold its budget
@@ -14290,7 +14294,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 18 | `EOverlappingInterval` | The checkpoint interval must not overlap the previous round. |
 | 19 | `EInsufficientBudget` | Holder funding and gas reserve must fit the vault's unreserved rewards. |
 | 20 | `EWrongRoundProposal` | Cancel the pending proposal with the call matching its kind. |
-| 21 | `ETreasuryChanged` | The expected treasury must match the treasury's destination. |
+| 21 | `ETreasuryChanged` | The expected treasury must match the treasury's destination. Scheduling also accepts its pending destination. |
 | 22 | `EClaimDeadlineOverflow` | The claim window must end within u64 milliseconds. |
 | 23 | `EClaimsClosed` | The claim deadline has been reached. |
 | 24 | `EInvalidIndex` | The claim index must be less than the committed leaf count. |
@@ -14306,6 +14310,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 34 | `EReturnedExceedsTaken` | A venue returns at most what it took from the vault. |
 | 35 | `EUnprovenRound` | A round must be scheduled through `schedule_proven_round`, which proves what its root allocates. |
 | 36 | `ERoundMismatch` | The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote. |
+| 37 | `EClaimWindowTooLong` | The claim window must not exceed `constants::max_claim_window_duration_ms`. |
 
 ### `blast_vault::blast_vault_events`
 
@@ -14628,6 +14633,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 - `round_delay_ms: u64 = 2 * 60 * 60 * 1_000`: Initial delay before a scheduled holder-reward round may publish, or its next delay period may change: 2 hours, so a cancel administrator can stop a bad round while daily rounds fit.
 - `max_gas_reserve_bps: u64 = 1_000`: Largest holder-reward gas reserve, in basis points of the round's holder Quote.
 - `max_reward_leaves: u64 = 65_536`: The most leaves one holder-reward round may commit.
+- `max_claim_window_duration_ms: u64 = 365 * 24 * 60 * 60 * 1_000`: Longest claim window a holder-reward round may have, in milliseconds: 365 days.
 - `digest_length: u64 = 32`: Byte length of a round's Merkle root and manifest digest.
 - `proven_reward_leaf_domain: vector<u8> = b"blast-holder-rewards-v3"`: The domain every proven round's leaf hashes under, in its Merkle-sum tree.
 - `reward_leaf_domain: vector<u8> = b"blast-holder-rewards-v2"`: The domain of the leaves of rounds published by version 1, whose roots commit no totals.
@@ -14689,6 +14695,9 @@ public fun schedule_round<Meme, Quote>(
 /// interval, and budget are checked against the vault now to fail fast and again at publication.
 /// A zero reserve disables gas reimbursement. Gas attribution remains off chain.
 ///
+/// `expected_treasury` must be the treasury's destination now or its pending one, and must be its
+/// destination at publication.
+///
 /// The last three arguments open the tree's last leaf, at index `leaf_count - 1`: its beneficiary
 /// and amounts, and its `proof` of 48-byte `reward_tree` entries. They must show that `root`
 /// commits exactly `leaf_count` leaves adding up to `meme_amount` and `quote_amount`.
@@ -14696,6 +14705,7 @@ public fun schedule_proven_round<Meme, Quote>(
     vault: &mut vault::Vault<Meme, Quote>,
     _: &blast_admin::blast_acl::AdminWitness<blast_core::blast_domain::RewardsAdmin>,
     package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
+    treasury: &blast_core::blast_treasury::Treasury,
     number: u64,
     start_checkpoint: u64,
     end_checkpoint: u64,
