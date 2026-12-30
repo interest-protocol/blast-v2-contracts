@@ -828,8 +828,8 @@ fun a_partial_withdrawal_remembers_the_departure() {
     fixture.end();
 }
 
-/// Nobody touches the vault between the departure and the return, so nothing on chain tells the
-/// only listed pool from a live one without a rate. Removal by the admin reopens redemptions.
+/// Nobody touches the vault between the departure and the return, so the listed pools alone cannot
+/// tell the only one from a live pool without a rate. Removal by the admin reopens redemptions.
 #[test]
 fun an_unseen_departure_of_the_only_pool_ends_with_its_removal() {
     let mut fixture = start(5, 1);
@@ -842,6 +842,117 @@ fun an_unseen_departure_of_the_only_pool_ends_with_its_removal() {
     fixture.remove(pool);
     let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
     assert!(net > 0);
+    fixture.end();
+}
+
+/// Without an admin, a pool that was never listed proves the same departure. The mark moves no
+/// stake and survives safe mode, then anyone can retire the pool.
+#[test]
+fun an_unlisted_pool_proves_an_unseen_departure_of_the_only_pool() {
+    let mut fixture = start_with_unseen_departure();
+    let pool = fixture.pools()[0];
+    let witness = fixture.pool_of(1);
+    let before = fixture.sync();
+
+    let after = fixture.record_departure(pool, witness);
+    assert_eq!(after, before);
+    assert_eq!(fixture.pools(), vector[pool]);
+
+    fixture.advance_epoch_safe_mode();
+    fixture.retire_departed(pool);
+    assert!(fixture.pools().is_empty());
+    let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(net > 0);
+    fixture.redeem_fun(5 * MIST_PER_SUI);
+    fixture.end();
+}
+
+/// A new pool gets its first entry at the end of its first epoch, so it is a witness after that.
+#[test]
+fun the_rejoined_validators_new_pool_proves_that_its_old_pool_departed() {
+    let mut fixture = start_with_unseen_departure();
+    fixture.advance_epoch();
+    let pool = fixture.pools()[0];
+    let witness = fixture.pool_of(0);
+    assert!(witness != pool);
+
+    fixture.record_departure(pool, witness);
+    fixture.record_departure(pool, witness);
+    fixture.withdraw_departed(pool, 1);
+    fixture.retire_departed(pool);
+    assert!(fixture.pools().is_empty());
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun an_unseen_departure_cannot_be_retired_before_it_is_recorded() {
+    let mut fixture = start_with_unseen_departure();
+    let pool = fixture.pools()[0];
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun a_live_pool_with_a_current_entry_cannot_be_recorded_as_departed() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    let witness = fixture.pool_of(1);
+    fixture.advance_epoch();
+    fixture.record_departure(pool, witness);
+    fixture.end();
+}
+
+/// Safe mode writes no entry for any pool, so there is no witness against a live one.
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun safe_mode_offers_no_proof_of_a_departure() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    let witness = fixture.pool_of(1);
+    fixture.advance_epoch_safe_mode();
+    fixture.record_departure(pool, witness);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun a_pool_in_its_first_epoch_proves_nothing() {
+    let mut fixture = start_with_unseen_departure();
+    let pool = fixture.pools()[0];
+    let witness = fixture.pool_of(0);
+    fixture.record_departure(pool, witness);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorStillActive, location = blast_sui::vault)]
+fun a_departed_pool_cannot_prove_its_own_departure() {
+    let mut fixture = start_with_unseen_departure();
+    let pool = fixture.pools()[0];
+    fixture.record_departure(pool, pool);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun an_unlisted_pool_cannot_be_recorded_as_departed() {
+    let mut fixture = start(2, 1);
+    let listed = fixture.pools()[0];
+    let unlisted = fixture.pool_of(1);
+    fixture.record_departure(unlisted, listed);
+    fixture.end();
+}
+
+/// The version check comes before the membership check.
+#[test]
+#[expected_failure(abort_code = 9, location = blast_admin::package_version)]
+fun recording_a_departure_requires_the_current_version() {
+    let mut fixture = start(2, 1);
+    let unlisted = fixture.pool_of(1);
+    fixture.version.set_version_for_testing(2);
+    fixture.record_departure(unlisted, unlisted);
     fixture.end();
 }
 
@@ -2589,6 +2700,19 @@ fun start(validators: u64, members: u64): Fixture {
     start_from(builders, members)
 }
 
+/// The only listed pool holds stake on both ledgers. Its validator left and returned at the same
+/// address with a new pool, and nobody touched the vault in between.
+fun start_with_unseen_departure(): Fixture {
+    let mut fixture = start(5, 1);
+    let pool = fixture.pools()[0];
+    fixture.mint_blast(pool, 10 * MIST_PER_SUI);
+    fixture.mint(pool, 5 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.rejoin_at_same_address(0);
+
+    fixture
+}
+
 /// The second pool has only pending stake. Its final rate is the activation rate,
 /// but the first search stops one epoch short of proving that no later rate exists.
 fun start_with_pending_rate_gap(): Fixture {
@@ -2799,6 +2923,15 @@ fun retire_departed(self: &mut Fixture, id: ID) {
 fun withdraw_departed(self: &mut Fixture, id: ID, pool_tokens: u64): events::VaultCustody {
     self.next_tx!(USER, |f| {
         f.vault!().withdraw_departed_stake(&f.version, f.system!(), id, pool_tokens, f.ctx!());
+    });
+
+    events::collect_one<events::VaultSynced>(0).vault_synced_custody()
+}
+
+/// Anyone proves with `witness` that `id` departed.
+fun record_departure(self: &mut Fixture, id: ID, witness: ID): events::VaultCustody {
+    self.next_tx!(USER, |f| {
+        f.vault!().record_departure(&f.version, f.system!(), id, witness, f.ctx!());
     });
 
     events::collect_one<events::VaultSynced>(0).vault_synced_custody()
