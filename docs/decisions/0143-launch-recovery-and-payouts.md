@@ -97,6 +97,9 @@ mask without a history of pauses.
   leaf. A holder-reward round commits a Merkle-sum tree, so its last leaf also proves the Meme and
   Quote it allocates, which must equal the funded budget. Rounds the first release published keep
   their own proofs until they close. A round it left scheduled must be scheduled again.
+- Reject a holder-reward round that could never publish when it is scheduled, not after its notice.
+  The expected treasury must be the current or pending destination, and the claim window at most 365
+  days. Publication keeps its own checks, because the treasury can change during the notice.
 - Keep vault venues and terms witnesses (the products whose witness seals a vault's terms) on two
   independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
   applied after the notice, cancelled or removed. No call moves a witness between the lists, and a

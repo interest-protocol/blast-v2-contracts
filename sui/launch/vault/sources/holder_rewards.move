@@ -68,6 +68,9 @@ public fun schedule_round<Meme, Quote>(
 /// interval, and budget are checked against the vault now to fail fast and again at publication.
 /// A zero reserve disables gas reimbursement. Gas attribution remains off chain.
 ///
+/// `expected_treasury` must be the treasury's destination now or its pending one, and must be its
+/// destination at publication.
+///
 /// The last three arguments open the tree's last leaf, at index `leaf_count - 1`: its beneficiary
 /// and amounts, and its `proof` of 48-byte `reward_tree` entries. They must show that `root`
 /// commits exactly `leaf_count` leaves adding up to `meme_amount` and `quote_amount`.
@@ -75,6 +78,7 @@ public fun schedule_proven_round<Meme, Quote>(
     vault: &mut Vault<Meme, Quote>,
     _: &AdminWitness<RewardsAdmin>,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    treasury: &Treasury,
     number: u64,
     start_checkpoint: u64,
     end_checkpoint: u64,
@@ -106,6 +110,13 @@ public fun schedule_proven_round<Meme, Quote>(
         gas_reserve_amount,
         claim_window_duration_ms,
         expected_treasury,
+    );
+    assert!(
+        expected_treasury == treasury.destination()
+            || treasury.pending_destination().is_some_and!(|proposal| {
+                proposal.proposal_value() == expected_treasury
+            }),
+        blast_vault::errors::treasury_changed!(),
     );
     assert_fundable(vault, &terms);
 

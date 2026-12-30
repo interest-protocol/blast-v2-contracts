@@ -47,8 +47,9 @@ fun error_registry_is_stable() {
         errors::returned_exceeds_taken!(),
         errors::unproven_round!(),
         errors::round_mismatch!(),
+        errors::claim_window_too_long!(),
     ];
-    assert_eq!(codes.length(), 37);
+    assert_eq!(codes.length(), 38);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

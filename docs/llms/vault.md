@@ -132,10 +132,11 @@ they add up to. `docs/vectors/holder-rewards.json` is a worked example.
    it, each a little-endian u64. A parent's digest is `blast_core::merkle::node` over its two
    children's entries, and its amounts are their sums. A node without a right neighbour pairs with
    48 zero bytes. The root is the top node's 32-byte digest.
-3. Call `blast_vault::holder_rewards::schedule_proven_round` with the round's terms and the last
-   leaf: its beneficiary, its two amounts, and its proof. It aborts with `round_mismatch` unless the
-   root commits exactly the stated leaf count, Meme, and Quote, so a published round can always pay
-   every leaf.
+3. Call `blast_vault::holder_rewards::schedule_proven_round` with the treasury, the round's terms and
+   the last leaf: its beneficiary, its two amounts, and its proof. The expected treasury must be the
+   treasury's current or pending destination, and the claim window at most 365 days. It aborts with
+   `round_mismatch` unless the root commits exactly the stated leaf count, Meme, and Quote, so a
+   published round can always pay every leaf.
 
 `blast_vault::holder_rewards::schedule_round` always aborts with `unproven_round`.
 
@@ -286,7 +287,9 @@ role, package witness, admission, treasury and pause bit checks still apply.
   `invalid_beneficiary` for `0x0`, `empty_claim` for zero amounts, and `invalid_proof` when any
   leaf value or the proof is wrong.
 - Closing a round early: `claims_still_open`; with another vault: `wrong_vault`.
-- Scheduling: `round_mismatch` when the last leaf does not prove the root's leaf count and totals,
+- Scheduling: `treasury_changed` when the expected treasury is neither the current nor the pending
+  destination, `zero_claim_window` or `claim_window_too_long` for a window outside 1 ms to 365 days,
+  `round_mismatch` when the last leaf does not prove the root's leaf count and totals,
   `unproven_round` from the retired `blast_vault::holder_rewards::schedule_round`.
 - Publishing: the scheduled round's notice must have passed, the treasury must still be the one it
   expected (`treasury_changed`), and the vault must still hold its budget

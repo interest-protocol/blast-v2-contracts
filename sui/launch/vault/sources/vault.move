@@ -740,6 +740,10 @@ public(package) fun new_round_terms(
 
     assert!(expected_treasury != @0x0, blast_vault::errors::zero_treasury!());
     assert!(claim_window_duration_ms > 0, blast_vault::errors::zero_claim_window!());
+    assert!(
+        claim_window_duration_ms <= constants::max_claim_window_duration_ms!(),
+        blast_vault::errors::claim_window_too_long!(),
+    );
 
     RoundTerms {
         number,

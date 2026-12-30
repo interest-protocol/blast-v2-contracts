@@ -2823,11 +2823,13 @@ impl World {
         let signed_in = self.sign_in_core(&mut b, "RewardsAdmin")?;
         let vault = self.shared(&mut b, m.vault, true)?;
         let vault_version = self.vault_version(&mut b)?;
+        let treasury = self.shared(&mut b, self.treasury, false)?;
         let clock = self.clock(&mut b)?;
         let args = vec![
             vault,
             signed_in,
             vault_version,
+            treasury,
             b.pure(0u64)?,
             b.pure(start)?,
             b.pure(end)?,
@@ -2979,8 +2981,9 @@ impl World {
         let signed_in = self.sign_in_core(&mut b, "RewardsAdmin")?;
         let vault = self.shared(&mut b, m.vault, true)?;
         let version = self.vault_version(&mut b)?;
+        let treasury = self.shared(&mut b, self.treasury, false)?;
         let clock = self.clock(&mut b)?;
-        let args = vec![vault, signed_in, version,
+        let args = vec![vault, signed_in, version, treasury,
             b.pure(1u64)?, b.pure(end + 100)?, b.pure(end + 200)?,
             b.pure(second_root.to_vec())?, b.pure(vec![0xBBu8; 32])?,
             b.pure(1u64)?, b.pure(1u64)?, b.pure(SECOND_ROUND_QUOTE)?, b.pure(1u64)?,

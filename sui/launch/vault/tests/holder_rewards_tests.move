@@ -11,6 +11,7 @@ const BOB: address = @0xB0B;
 const RELAYER: address = @0x4E1A;
 const ROUND_DELAY_MS: u64 = 2 * 60 * 60 * 1_000;
 const CLAIM_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+const MAX_CLAIM_WINDOW_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
 const MANIFEST: vector<u8> = x"0000000000000000000000000000000000000000000000000000000000000001";
 
 // === Tests ===
@@ -562,7 +563,10 @@ fun a_round_cannot_publish_before_its_delay() {
 fun a_claim_window_past_the_end_of_time_is_rejected_at_publication() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule_with_window(&mut vault, &f, 100, std::u64::max_value!() - ROUND_DELAY_MS + 1);
+    // The first moment at which the longest window no longer fits.
+    let publishes_at_ms = std::u64::max_value!() - MAX_CLAIM_WINDOW_MS + 1;
+    f.clock_mut().set_for_testing(publishes_at_ms - ROUND_DELAY_MS);
+    schedule_with_window(&mut vault, &f, 100, MAX_CLAIM_WINDOW_MS);
     f.clock_mut().increment_for_testing(ROUND_DELAY_MS);
 
     holder_rewards::publish_round(&mut vault, f.version(), f.treasury(), f.clock(), scenario.ctx());
@@ -766,6 +770,79 @@ fun a_round_without_a_claim_window_is_rejected() {
 }
 
 #[test]
+#[expected_failure(abort_code = blast_vault::errors::EClaimWindowTooLong, location = blast_vault::vault)]
+fun a_claim_window_above_one_year_is_rejected() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_with_window(&mut vault, &f, 100, MAX_CLAIM_WINDOW_MS + 1);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+fun a_claim_window_of_exactly_one_year_publishes() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_with_window(&mut vault, &f, 100, MAX_CLAIM_WINDOW_MS);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ETreasuryChanged, location = blast_vault::holder_rewards)]
+fun a_round_cannot_schedule_for_a_wrong_treasury() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_for_treasury(&mut vault, &f, 100, CLAIM_WINDOW_MS, RELAYER);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ETreasuryChanged, location = blast_vault::holder_rewards)]
+fun a_pending_treasury_does_not_admit_another_address() {
+    let mut scenario = vault_fixture::begin();
+    let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    f.schedule_treasury(RELAYER);
+
+    schedule_for_treasury(&mut vault, &f, 100, CLAIM_WINDOW_MS, BOB);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+fun a_round_for_the_current_treasury_publishes_while_a_change_is_pending() {
+    let mut scenario = vault_fixture::begin();
+    let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    f.schedule_treasury(RELAYER);
+
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+fun a_round_for_the_pending_treasury_publishes_once_the_change_applies() {
+    let mut scenario = vault_fixture::begin();
+    let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    f.schedule_treasury(RELAYER);
+
+    schedule_for_treasury(&mut vault, &f, 100, CLAIM_WINDOW_MS, RELAYER);
+    f.apply_treasury();
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
 fun the_admin_pause_stops_round_publication() {
     let mut scenario = vault_fixture::begin();
@@ -895,6 +972,7 @@ fun schedule(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         number,
         start_checkpoint,
         end_checkpoint,
@@ -927,6 +1005,7 @@ fun schedule_two_leaves(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         0,
         0,
         100,
@@ -960,6 +1039,7 @@ fun schedule_tree(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         0,
         0,
         100,
@@ -1009,6 +1089,7 @@ fun schedule_for_treasury(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         0,
         0,
         100,
