@@ -1757,7 +1757,7 @@ impl World {
                     == (terms.commitment, terms.sale_tokens(), refund, 0)
         );
         ensure!(claimed[0].vesting_id.is_none());
-        ensure!(outcome.coins_created_for(&self.h, self.h.sender) == self.coins(&sale.meme, terms.sale_tokens(), refund));
+        ensure!(outcome.payouts_created_for(&self.h, self.h.sender, self.quote()) == self.coins(&sale.meme, terms.sale_tokens(), refund));
         let state = self.sale_state(sale)?;
         ensure!((state.quote, state.sale_tokens, state.participants) == (0, 0, 0), "the sale is drained");
         self.report(format!("claim: {} tokens and {refund} overflow Quote", terms.sale_tokens()));

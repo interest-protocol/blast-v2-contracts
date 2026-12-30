@@ -107,8 +107,13 @@ cut is paid to the treasury during each collection.
    version 1 published, whose object has no `blast_vault::holder_rewards::SumTreeKey` field, takes
    32-byte siblings instead.
 2. Call `blast_vault::holder_rewards::claim` with the round (shared), the package version, those
-   values, and the `Clock`. Anyone may relay a claim; the coins always go to the committed
-   beneficiary. It emits `blast_vault_events::RewardClaimed`.
+   values, and the `Clock`. Anyone may relay. The committed beneficiary receives Meme as a coin
+   and Quote as a `PayoutCredit<Quote>`, including when Quote is SUI. Zero amounts create no object.
+   `blast_vault_events::RewardClaimed` records this allocation. The leaf cannot be claimed again.
+3. The beneficiary redeems the credit in a separate transaction with
+   `blast_partners::blast_partners::withdraw_credit` and the shared Sui `DenyList` at `0x403`,
+   then uses or transfers the returned coin. A restriction leaves the credit intact. Once claimed,
+   the credit remains redeemable after the round closes.
 
 #### Close a round
 
@@ -156,9 +161,10 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
   owner, because the vault can compound, distribute, and burn only its own pair. The split applied
   when the reward is collected decides, so collect before applying a new split.
 - Migration residuals go to Blast or the owner, as the sale's terms say.
-- A round's gas reserve is at most 10% of its Quote budget. It is reimbursed to the treasury once,
-  measured and capped, with `blast_vault::holder_rewards::settle_gas_reserve` (Blast admin:
-  `RewardsAdmin`); the rest returns to the vault at once.
+- A round's gas reserve is at most 10% of its Quote budget. `RewardsAdmin` calls
+  `blast_vault::holder_rewards::settle_gas_reserve` once. The treasury receives a Quote credit
+  for the measured reimbursement. The unused balance returns to the vault immediately.
+  `GasReserveSettled` records the credit allocation. Withdrawal is a separate transaction.
 
 ### Time rules
 
@@ -176,8 +182,8 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 The package is published fully paused. The admin pause bit stops Blast-share changes, buybacks,
 round scheduling and publication, fee and reward collection and settlement of a new split. Existing
 rounds can settle their gas reserve once. Venue admission, owner claims, partner payouts,
-holder claims, round closing and cancellations remain available. Address routes deliver
-Quote as an owned payout credit. Owner and holder claims retain their individual flow.
+holder claims, round closing and cancellations remain available. Address routes and holder
+claims deliver Quote as owned payout credits. Owner claims return coins for use in the PTB.
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
 nonzero admission notice on both lists and a nonzero core `blast_core::blast_treasury::Treasury` notice,
 with no pending admission or change to zero; it takes the `Treasury` beside the registry. A
@@ -284,10 +290,9 @@ role, package witness, admission, treasury and pause bit checks still apply.
 - The coins from an owner claim must be consumed in the same PTB.
 - An `OwnerProof` cannot be stored or dropped; create it in the PTB that uses it.
 - A claim relayed by anyone still pays the beneficiary in the leaf, never the relayer.
-- A leaf's beneficiary must be an account. A claim pays by coin transfer, so a beneficiary that is
-  an object (a pool, a vesting schedule, another vault) could never receive it, and the claimed
-  leaf never returns to the vault. Blast's allocation leaves object-held balances out; nothing on
-  chain tells the two apart.
+- Use accounts that can receive Meme and sign for Quote withdrawals as leaf beneficiaries.
+  Exclude object-held balances when building the tree. The chain cannot distinguish the two
+  kinds of address, and claimed amounts never return to the vault.
 
 ### Q&A
 

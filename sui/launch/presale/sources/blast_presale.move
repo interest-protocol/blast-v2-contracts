@@ -979,11 +979,10 @@ public fun cancel_unlaunched<SaleToken, Quote>(
     self.cancel();
 }
 
-/// Delivers one participant's pro-rata tokens and overflow Quote after migration,
-/// or its full Quote after cancellation. Under participant vesting, the tokens are
-/// locked in a shared irrevocable linear schedule starting at this claim instead of
-/// paid out; the Quote refund is always paid at once. Anyone may relay; the final
-/// claim receives the bounded integer-rounding remainder.
+/// After migration, pays or vests the participant's tokens and credits any overflow Quote
+/// for separate withdrawal. Participant vesting starts at this claim. Cancellation returns
+/// the full commitment directly as a coin. Anyone may relay. The final claim receives the
+/// bounded integer-rounding remainder.
 public fun claim<SaleToken, Quote>(
     self: &mut Presale<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -1014,7 +1013,11 @@ public fun claim<SaleToken, Quote>(
         clock,
         ctx,
     );
-    payout::pay(&mut self.quote, quote_refund, participant, ctx);
+    if (self.lifecycle == Lifecycle::Cancelled) {
+        payout::pay(&mut self.quote, quote_refund, participant, ctx);
+    } else {
+        blast_partners::blast_partners::credit(self.quote.split(quote_refund), participant, ctx);
+    };
 
     events::claimed<SaleToken, Quote>(
         self.id.to_inner(),

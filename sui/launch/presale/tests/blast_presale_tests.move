@@ -579,9 +579,9 @@ fun oversubscription_uses_one_fill_rate_and_refunds_the_rest() {
     fixture.take_recipient_allocations();
 
     assert_eq!(fixture.claim(KEEPER, ALICE), vector[1_000, 2_500, 750, 1]);
-    fixture.take_payout(ALICE, 2_500, 750);
+    fixture.take_credited_payout(ALICE, 2_500, 750);
     assert_eq!(fixture.claim(KEEPER, BOB), vector[3_000, 7_501, 2_250, 0]);
-    fixture.take_payout(BOB, 7_501, 2_250);
+    fixture.take_credited_payout(BOB, 7_501, 2_250);
     assert_eq!(fixture.custody(), vector[4_000, 0, 0, 0, 0, 0, 0]);
 
     fixture.destroy_migrated_cap();
@@ -601,9 +601,9 @@ fun claim_order_changes_only_who_takes_the_remainder() {
 
     // Bob's 10,001 * 3,000 / 4,000 = 7,500.75 rounds down; Alice's last claim takes the rest.
     assert_eq!(fixture.claim(KEEPER, BOB), vector[3_000, 7_500, 2_250, 1]);
-    fixture.take_payout(BOB, 7_500, 2_250);
+    fixture.take_credited_payout(BOB, 7_500, 2_250);
     assert_eq!(fixture.claim(KEEPER, ALICE), vector[1_000, 2_501, 750, 0]);
-    fixture.take_payout(ALICE, 2_501, 750);
+    fixture.take_credited_payout(ALICE, 2_501, 750);
     assert_eq!(fixture.custody(), vector[4_000, 0, 0, 0, 0, 0, 0]);
 
     fixture.destroy_migrated_cap();
@@ -2929,7 +2929,7 @@ fun claims_lock_participant_tokens_in_a_schedule_from_each_claim() {
         ),
         alice_vesting_id,
     );
-    fixture.take_quote(ALICE, 750);
+    fixture.take_credit(ALICE, 750);
     assert!(!test_scenario::has_most_recent_for_address<Coin<BLAST_PRESALE_TESTS>>(ALICE));
 
     let bob_claimed_at_ms = COMMITMENT_ENDS_AT_MS + 30;
@@ -2945,7 +2945,7 @@ fun claims_lock_participant_tokens_in_a_schedule_from_each_claim() {
         ),
         bob_vesting_id,
     );
-    fixture.take_quote(BOB, 2_250);
+    fixture.take_credit(BOB, 2_250);
     assert_eq!(fixture.custody(), vector[4_000, 0, 0, 0, 0, 0, 0]);
 
     fixture.claim_vesting<BLAST_PRESALE_TESTS>(
@@ -3007,10 +3007,12 @@ fun a_participant_claim_without_tokens_creates_no_schedule() {
 
     assert_eq!(fixture.claim(KEEPER, ALICE), vector[1, 0, 0, 1]);
     assert!(event::events_by_type<VestingCreated>().is_empty());
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ALICE));
 
     let (claimed, vesting_id) = fixture.claim_with_vesting(KEEPER, BOB);
     assert_eq!(claimed, vector[20_000, TOKEN_ALLOCATION, 19_001, 0]);
     assert!(vesting_id.is_some());
+    fixture.take_credit(BOB, 19_001);
 
     fixture.end();
 }
@@ -5624,16 +5626,6 @@ fun take_credit(self: &mut Fixture, recipient: address, quote: u64) {
 fun take_credited_payout(self: &mut Fixture, recipient: address, tokens: u64, quote: u64) {
     self.take_tokens(recipient, tokens);
     self.take_credit(recipient, quote);
-}
-
-fun take_payout(self: &mut Fixture, participant: address, tokens: u64, quote: u64) {
-    self.next_tx!(participant, |fixture| {
-        assert_eq!(
-            fixture.scenario.take_from_sender<Coin<BLAST_PRESALE_TESTS>>().burn_for_testing(),
-            tokens,
-        );
-        assert_eq!(fixture.scenario.take_from_sender<Coin<QUOTE>>().burn_for_testing(), quote);
-    });
 }
 
 fun take_tokens(self: &mut Fixture, participant: address, tokens: u64) {

@@ -38,7 +38,7 @@ fun a_published_round_pays_each_leaf_once_and_returns_the_rest_at_close() {
     assert_eq!(event::events_by_type<RewardClaimed<VAULT_FIXTURE, QUOTE>>().length(), 1);
     scenario.next_tx(RELAYER);
     assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, ALICE), 100);
-    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, ALICE), 10);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ALICE), 10);
 
     f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
     round.close_round(f.version(), &mut vault, f.clock(), scenario.ctx());
@@ -50,6 +50,43 @@ fun a_published_round_pays_each_leaf_once_and_returns_the_rest_at_close() {
     test_scenario::return_shared(vault);
     f.end();
     scenario.end();
+}
+
+#[test]
+fun restricted_quote_keeps_the_credit_redeemable_after_round_close() {
+    let (mut scenario, mut cap) = vault_fixture::begin_with_restricted_quote(ALICE);
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 10);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 10, 0);
+    let mut f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    scenario.next_tx(RELAYER);
+    let list = scenario.take_shared<DenyList>();
+    assert!(coin::deny_list_v2_contains_current_epoch<QUOTE>(&list, ALICE, scenario.ctx()));
+    test_scenario::return_shared(list);
+    let mut round = take_round(&scenario);
+    round.claim(f.version(), 0, ALICE, 100, 10, vector[], f.clock(), scenario.ctx());
+    assert!(round.is_claimed_for_testing(0));
+
+    scenario.next_tx(vault_fixture::sender());
+    assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, ALICE), 100);
+    assert!(!vault_fixture::has_coin<QUOTE>(ALICE));
+    assert!(test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ALICE));
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(RELAYER));
+    f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
+    round.close_round(f.version(), &mut vault, f.clock(), scenario.ctx());
+    let (_, remaining) = vault.rewards_balances();
+    assert_eq!(remaining, 0);
+
+    let mut list = scenario.take_shared<DenyList>();
+    coin::deny_list_v2_remove(&mut list, &mut cap, ALICE, scenario.ctx());
+    test_scenario::return_shared(list);
+    scenario.next_epoch(ALICE);
+    let list = scenario.take_shared<DenyList>();
+    let credit = scenario.take_from_sender<PayoutCredit<QUOTE>>();
+    assert_eq!(credit.withdraw_credit(&list, scenario.ctx()).burn_for_testing(), 10);
+    test_scenario::return_shared(list);
+    destroy(cap);
+    finish_vault(scenario, f, vault);
 }
 
 #[test]
@@ -78,6 +115,8 @@ fun a_single_leaf_round_verifies_with_an_empty_proof() {
     let (round_meme, round_quote, gas_reserve) = round.round_balances_for_testing();
     assert_eq!(vector[round_meme, round_quote], vector[0, 0]);
     assert!(gas_reserve.is_none());
+    scenario.next_tx(RELAYER);
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ALICE));
     finish(scenario, f, vault, round);
 }
 
@@ -316,6 +355,9 @@ fun a_round_published_by_version_1_keeps_paying_and_closing() {
 
     let (unreserved_meme, unreserved_quote) = vault.rewards_balances();
     assert_eq!(vector[unreserved_meme, unreserved_quote], vector[850, 980]);
+    scenario.next_tx(RELAYER);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ALICE), 10);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, BOB), 10);
     finish_vault(scenario, f, vault);
 }
 
@@ -335,7 +377,7 @@ fun every_leaf_of_a_proven_round_is_paid_in_full() {
 // Gas reserve
 
 #[test]
-fun settling_the_gas_reserve_pays_the_treasury_and_returns_the_rest_at_once() {
+fun settling_the_gas_reserve_credits_the_treasury_and_returns_the_rest_at_once() {
     let (mut scenario, f, mut vault, mut round, _) = two_leaf_round();
 
     round.settle_gas_reserve(&rewards_admin(), f.version(), &mut vault, 1, scenario.ctx());
@@ -347,9 +389,31 @@ fun settling_the_gas_reserve_pays_the_treasury_and_returns_the_rest_at_once() {
     assert_eq!(event::events_by_type<GasReserveSettled<VAULT_FIXTURE, QUOTE>>().length(), 1);
     scenario.next_tx(RELAYER);
     assert_eq!(
-        vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::treasury_address()),
+        vault_fixture::take_credit_value<QUOTE>(&scenario, vault_fixture::treasury_address()),
         1,
     );
+    finish(scenario, f, vault, round);
+}
+
+#[test]
+fun a_restricted_treasury_cannot_delay_the_unused_reserve_return() {
+    let treasury = vault_fixture::treasury_address();
+    let (mut scenario, cap) = vault_fixture::begin_with_restricted_quote(treasury);
+    let (f, mut vault) = start_with_rewards(&mut scenario, 0, 110);
+    schedule(&mut vault, &f, 0, 0, 100, 0, 100, 10);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+    let mut round = take_round(&scenario);
+    round.settle_gas_reserve(&rewards_admin(), f.version(), &mut vault, 4, scenario.ctx());
+
+    let (_, unreserved_quote) = vault.rewards_balances();
+    assert_eq!(unreserved_quote, 6);
+    round.claim(f.version(), 0, ALICE, 0, 100, vector[], f.clock(), scenario.ctx());
+    scenario.next_tx(RELAYER);
+    assert!(!vault_fixture::has_coin<QUOTE>(treasury));
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, treasury), 4);
+    assert!(!vault_fixture::has_coin<VAULT_FIXTURE>(ALICE));
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ALICE), 100);
+    destroy(cap);
     finish(scenario, f, vault, round);
 }
 
@@ -1080,6 +1144,8 @@ use blast_admin::{blast_acl::{Self, AdminWitness}, package_admin::{Self, PauseAd
 
 use blast_core::{blast_domain::{CancelAdmin, RewardsAdmin}, merkle};
 
+use blast_partners::blast_partners::PayoutCredit;
+
 use blast_vault::{
     blast_vault_events::{GasReserveSettled, RewardClaimed, RoundClosed, RoundPublished},
     blast_vault_package::BLAST_VAULT_PACKAGE,
@@ -1092,4 +1158,4 @@ use blast_vault::{
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{balance, event, test_scenario::{Self, Scenario}};
+use sui::{balance, coin, deny_list::DenyList, event, test_scenario::{Self, Scenario}};
