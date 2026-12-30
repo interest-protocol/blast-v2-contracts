@@ -277,7 +277,7 @@ for name, role in (('schedule_terms_witness', 'VenueAdmin'), ('remove_terms_witn
         require(entry, f'&AdminWitness<{role}>')
     else:
         assert 'AdminWitness' not in entry, name
-# Both lists admit through one bounded helper, so neither can outgrow its object.
+# Both lists admit through one helper that bounds how many witnesses each holds.
 for name, witnesses in (('schedule_witness', '&mut self.witnesses'), ('schedule_terms_witness', 'self.terms_witnesses_mut()')):
     require(registry_fs[name][1], f'schedule_admission({witnesses}, witness, clock)')
 bounded = registry_fs['schedule_admission'][1]
