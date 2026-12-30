@@ -1999,6 +1999,13 @@ public fun hard_cap_for_testing(start_delay_ms: u64, closes_when_filled: bool): 
 }
 
 #[test_only]
+public(package) fun created_uncapped<SaleToken, Quote>(
+    event: &PresaleCreated<SaleToken, Quote>,
+): Option<UncappedPhase> {
+    event.uncapped
+}
+
+#[test_only]
 public fun created_hard_cap<SaleToken, Quote>(
     event: &PresaleCreated<SaleToken, Quote>,
 ): Option<HardCap> {
@@ -2016,6 +2023,11 @@ public fun protocol_fee_balances_for_testing<SaleToken, Quote>(
 #[test_only]
 public fun recipient_for_testing(share: &RecipientShare): Recipient {
     share.recipient
+}
+
+#[test_only]
+public(package) fun bps_for_testing(share: &RecipientShare): u64 {
+    share.bps.value()
 }
 
 #[test_only]
