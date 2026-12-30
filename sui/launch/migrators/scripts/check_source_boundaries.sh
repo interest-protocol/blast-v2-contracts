@@ -207,19 +207,19 @@ package_aliases="$(for source in "${source_files[@]}"; do
 done | LC_ALL=C sort)"
 require_text "$package_aliases" \
     "every rename and method alias in the package must be exactly the pinned set" <<'EOF'
+bluefin: available_liquidity as Pool.available_liquidity
 bluefin: collect_position_fees as Vault.collect_position_fees
 bluefin: compound as Vault.compound
-bluefin: fixed_side as Pool.fixed_side
 bluefin: full_range_tick_range as GlobalConfig.full_range_tick_range
 bluefin: is_meme_seed_side as Pool.is_meme_seed_side
 bluefin: pool_symbol as Currency.pool_symbol
 bluefin: seed as Pool.seed
 bluefin: settle_fees as Vault.settle_fees
 cetus: add_liquidity as Vault.add_liquidity
+cetus: available_liquidity as Pool.available_liquidity
 cetus: cast as UID.cast
 cetus: collect_position_fees as Vault.collect_position_fees
 cetus: compound as Vault.compound
-cetus: fixed_side as Pool.fixed_side
 cetus: pool_creation_cap as VenueConfig.pool_creation_cap
 cetus: prepared_tick_spacing as VenueConfig.prepared_tick_spacing
 cetus: settle_fees as Vault.settle_fees
@@ -350,7 +350,7 @@ done
 # so every later subtraction is positive, and then prefers fixing coin A. Each side's check needs
 # positive liquidity (below 2^128 when fixing A) and leaves the pinned margin of the other unused;
 # an empty side yields zero liquidity or a need it cannot meet.
-# Bluefin owns it, privately, beside its only caller `fixed_side`.
+# Bluefin owns it, privately, beside its only caller `available_liquidity`.
 math_body() {
     move_facts "$BLUEFIN_SOURCE" | awk -F'\t' -v name="$1" '$1 == "FN" && $2 == name && $6 == 0 { print $10 }' \
         | tr -d '[:space:]'
@@ -548,11 +548,10 @@ in_order \
     '(meme_fee,quote_fee)' \
     <<<"$(bluefin_body collect_position_fees)" || \
     fail "Bluefin collection must check the custodied position's pool once, before the venue call"
-# Auto-LP adds the waiting balances to the custodied position, fixing the side the shared
-# selection chooses from the pool's price and the position's own tick bounds, and keeps the rest.
-[[ "$(bluefin_body compound)" == 'let(meme,quote,receipt)=self.take_auto_lp(&Venue(),vault_version);letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);let(fix_meme,fixed_amount)=pool.fixed_side(position,meme.value(),quote.value());let(_,_,meme,quote)=if(fixed_amount>0){pool::add_liquidity_with_fixed_amount(clock,bluefin_config,pool,position,meme,quote,fixed_amount,fix_meme)}else{(0,0,meme,quote)};self.keep_auto_lp(&Venue(),vault_version,receipt,meme,quote);' ]] \
-    && [[ "$(bluefin_body fixed_side)" == 'letticks=pool.get_tick_manager();letsqrt_lower=ticks.get_tick_from_manager(position.lower_tick()).sqrt_price();letsqrt_upper=ticks.get_tick_from_manager(position.upper_tick()).sqrt_price();auto_lp_fixed_side(sqrt_lower,pool.current_sqrt_price(),sqrt_upper,meme_amount,quote_amount)' ]] || \
-    fail "Bluefin auto-LP must add to the custodied position on the side the shared selection fixes and keep the rest"
+# Quote once, reserve using the pool fee, and pass exactly the reservation to the venue.
+[[ "$(bluefin_body compound)" == 'let(meme,quote,receipt)=self.take_auto_lp(&Venue(),vault_version);letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);letrequested=pool.available_liquidity(position,meme.value(),quote.value());letliquidity=self.reserve_auto_lp_liquidity(&Venue(),vault_version,pool.get_fee_rate(),requested,clock);let(_,_,meme,quote)=if(liquidity>0){letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);pool::add_liquidity(clock,bluefin_config,pool,position,meme,quote,liquidity)}else{(0,0,meme,quote)};self.keep_auto_lp(&Venue(),vault_version,receipt,meme,quote);' ]] \
+    && [[ "$(bluefin_body available_liquidity)" == 'letticks=pool.get_tick_manager();letsqrt_lower=ticks.get_tick_from_manager(position.lower_tick()).sqrt_price();letsqrt_upper=ticks.get_tick_from_manager(position.upper_tick()).sqrt_price();let(fix_meme,amount)=auto_lp_fixed_side(sqrt_lower,pool.current_sqrt_price(),sqrt_upper,meme_amount,quote_amount);if(amount==0)return0;let(liquidity,_,_)=pool::get_liquidity_by_amount(position.lower_tick(),position.upper_tick(),pool.current_tick_index(),pool.current_sqrt_price(),amount,fix_meme);liquidity' ]] || \
+    fail "Bluefin must add exactly the reserved liquidity and keep the rest"
 # Bluefin's public routes share one parameter order: preparation takes this package's version
 # and the venue config first; migration takes the product's hand-off, this package's version,
 # then the venue config; every vault route takes the vault, this package's version,
@@ -706,13 +705,12 @@ pair_proof='letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();'
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'lp_burn::collect_reward' | wc -l)" -eq 1 ]] || \
     fail "the burn proof must be borrowed only to collect its fees and rewards through LP Burn"
 # Auto-LP opens at most one full-range position in the vault's pool, on first use, then adds with
-# Cetus's own fixed-coin math, fixing coin A first when coin B covers it, and repays exactly what
-# the receipt asks.
-[[ "$(cetus_body add_liquidity)" == 'if(a.value()==0||b.value()==0)return(a,b);if(!self.has_auto_lp_position(&Venue())){let(tick_lower,tick_upper)=pool_creator::full_range_tick_range(pool.tick_spacing());letposition=pool::open_position(cetus_config,pool,tick_lower,tick_upper,ctx);self.attach_auto_lp_position(&Venue(),vault_version,position);};letposition=self.auto_lp_position_mut<_,_,_,Position>(&Venue(),vault_version);let(fix_a,fixed_amount)=pool.fixed_side(position,a.value(),b.value());if(fixed_amount==0)return(a,b);letreceipt=pool::add_liquidity_fix_coin(cetus_config,pool,position,fixed_amount,fix_a,clock);let(paid_a,paid_b)=receipt.add_liquidity_pay_amount();pool::repay_add_liquidity(cetus_config,pool,a.split(paid_a),b.split(paid_b),receipt);(a,b)' ]] \
-    && [[ "$(cetus_body fixed_side)" == 'let(lower,upper)=position.tick_range();lettick=pool.current_tick_index();letprice=pool.current_sqrt_price();let(liquidity_a,_,needed_b)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_a,true);let(liquidity_b,needed_a,_)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_b,false);if(liquidity_a>0&&needed_b<=amount_b)return(true,amount_a);if(liquidity_b>0&&needed_a<=amount_a)return(false,amount_b);(true,0)' ]] \
+# the lower of the venue quotes capped by the vault, and repays the receipt exactly.
+[[ "$(cetus_body add_liquidity)" == 'if(a.value()==0||b.value()==0)return(a,b);if(!self.has_auto_lp_position(&Venue())){let(tick_lower,tick_upper)=pool_creator::full_range_tick_range(pool.tick_spacing());letposition=pool::open_position(cetus_config,pool,tick_lower,tick_upper,ctx);self.attach_auto_lp_position(&Venue(),vault_version,position);};letposition=self.auto_lp_position<_,_,_,Position>(&Venue());letrequested=pool.available_liquidity(position,a.value(),b.value());letliquidity=self.reserve_auto_lp_liquidity(&Venue(),vault_version,pool.fee_rate(),requested,clock);if(liquidity==0)return(a,b);letposition=self.auto_lp_position_mut<_,_,_,Position>(&Venue(),vault_version);letreceipt=pool::add_liquidity(cetus_config,pool,position,liquidity,clock);let(paid_a,paid_b)=receipt.add_liquidity_pay_amount();pool::repay_add_liquidity(cetus_config,pool,a.split(paid_a),b.split(paid_b),receipt);(a,b)' ]] \
+    && [[ "$(cetus_body available_liquidity)" == 'let(lower,upper)=position.tick_range();lettick=pool.current_tick_index();letprice=pool.current_sqrt_price();let(liquidity_a,_,_)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_a,true);let(liquidity_b,_,_)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_b,false);liquidity_a.min(liquidity_b)' ]] \
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'open_position' | wc -l)" -eq 1 ]] \
-    && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'add_liquidity_fix_coin' | wc -l)" -eq 1 ]] || \
-    fail "Cetus auto-LP must open at most one full-range auto-LP position, then add with the fixed-coin receipt and repay it exactly"
+    && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'pool::add_liquidity(' | wc -l)" -eq 1 ]] || \
+    fail "Cetus auto-LP must open at most one full-range auto-LP position, then add the reserved liquidity and repay it exactly"
 # A swap runs all of its input to the widest price limit, since the admin's minimum is the
 # protection, and repays exactly what the receipt asks.
 in_order \

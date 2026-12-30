@@ -34,6 +34,15 @@ public struct PositionKey<phantom Venue>() has copy, drop, store;
 /// receive more liquidity (Cetus burns it).
 public struct AutoLpPositionKey<phantom Venue>() has copy, drop, store;
 
+/// Keys the vault's auto-LP limits independently of its published layout.
+public struct AutoLpLimitsKey() has copy, drop, store;
+
+/// The immutable migration seed and the time of the last positive addition.
+public struct AutoLpLimits has store {
+    seed_liquidity: u128,
+    last_add_ms: Option<u64>,
+}
+
 /// Keys the fee split's delayed lifecycle.
 public struct FeeSplitKey() has copy, drop, store;
 
@@ -212,6 +221,10 @@ public fun share_with_position<Meme, Quote, Venue, Position: key + store>(
     let residual_quote_amount = residual_quote.value();
     let position_id = object::id(&position);
     self.id.add_dynamic_object_field(PositionKey<Venue>(), position);
+    self.id.add_dynamic_field(
+        AutoLpLimitsKey(),
+        AutoLpLimits { seed_liquidity: liquidity, last_add_ms: option::none() },
+    );
     if (self.terms.residuals().is_protocol()) {
         self.protocol.accrue(residual_meme, residual_quote);
         if (self.terms.partner_id().is_none()) self.protocol.pay(treasury, ctx);
@@ -390,6 +403,37 @@ public fun apply_fee_split<Meme, Quote, Venue>(
     self.assert_position<_, _, Venue>();
 
     self.fee_split.apply(clock);
+}
+
+/// Reserves up to the pool fee rate times the original liquidity for one addition.
+/// Only the bound venue supplies the pool's fee in ppm and the liquidity its balances cover.
+/// It must add the returned amount in this transaction. A failed addition rolls back the
+/// reservation. Missing seed data, a running cooldown or a zero allocation returns zero.
+public fun reserve_auto_lp_liquidity<Meme, Quote, Venue>(
+    self: &mut Vault<Meme, Quote>,
+    _: &Venue,
+    package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    fee_rate_ppm: u64,
+    requested: u128,
+    clock: &Clock,
+): u128 {
+    package_version.assert_current(constants::version!());
+    self.assert_position<_, _, Venue>();
+    let key = AutoLpLimitsKey();
+    if (!self.id.has_dynamic_field(key)) return 0;
+
+    let limits: &mut AutoLpLimits = self.id.dynamic_field_mut(key);
+    let now = clock.timestamp_ms();
+    if (limits.last_add_ms.is_some()) {
+        let elapsed = now - *limits.last_add_ms.borrow();
+        if (elapsed < constants::auto_lp_cooldown_ms!()) return 0;
+    };
+
+    let cap = (limits.seed_liquidity as u256) * (fee_rate_ppm as u256)
+        / constants::fee_rate_denominator!();
+    let liquidity = cap.min(requested as u256) as u128;
+    if (liquidity > 0) limits.last_add_ms = option::some(now);
+    liquidity
 }
 
 /// Takes every Meme and Quote waiting to be added back to the position, with the receipt
@@ -984,6 +1028,13 @@ fun burn<Meme>(currency: &mut Currency<Meme>, meme: Balance<Meme>, ctx: &mut TxC
 }
 
 // === Test-Only Functions ===
+
+#[test_only]
+/// Reproduces a vault shared before the migration seed was stored.
+public fun remove_auto_lp_limits_for_testing<Meme, Quote>(self: &mut Vault<Meme, Quote>) {
+    let AutoLpLimits { seed_liquidity: _, last_add_ms: _ } =
+        self.id.remove_dynamic_field(AutoLpLimitsKey());
+}
 
 #[test_only]
 /// The key a vault's ID derives from, for terms sealed by `package_witness` for the sale `origin`.

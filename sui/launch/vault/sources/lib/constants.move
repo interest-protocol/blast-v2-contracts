@@ -29,6 +29,16 @@ macro public(package) fun witness_admission_delay_ms(): u64 {
     0
 }
 
+/// Minimum time between positive auto-LP additions to the same vault.
+macro public(package) fun auto_lp_cooldown_ms(): u64 {
+    60 * 60 * 1_000
+}
+
+/// Cetus and Bluefin express their swap fees in parts per million.
+macro public(package) fun fee_rate_denominator(): u256 {
+    1_000_000
+}
+
 /// Fixed delay before a vault's fee split or Blast share changes; no call can change it.
 macro public(package) fun fee_change_delay_ms(): u64 {
     48 * 60 * 60 * 1_000

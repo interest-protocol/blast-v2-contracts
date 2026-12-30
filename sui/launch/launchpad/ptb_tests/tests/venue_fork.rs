@@ -71,6 +71,7 @@ const CETUS_UNREGISTERED_SPACING: u32 = 7;
 const CETUS_UNADMITTED_SPACING: u32 = 60;
 const BLUEFIN_TICK_SPACING: u32 = 60;
 const BLUEFIN_FEE_RATE: u64 = 3_000;
+const AUTO_LP_COOLDOWN_MS: u64 = 3_600_000;
 
 /// Supply is 10^18 atoms (9 decimals); 20% of the Meme and 90% of the Quote at the target seed
 /// the pool, and Blast and the creator's recipient each take 5% of both.
@@ -164,6 +165,58 @@ fn cetus_meme_b_with_usdc_against_mainnet_bytecode() -> Result<()> {
 #[test]
 fn bluefin_with_sui_against_mainnet_bytecode() -> Result<()> {
     run(Case::Bluefin)
+}
+
+#[test]
+fn capped_auto_lp_against_mainnet_bytecode() -> Result<()> {
+    for case in [Case::CetusMemeA, Case::CetusMemeB, Case::Bluefin] {
+        let mut w = World::new(case)?;
+        let split = FeeSplit::new([(Destination::AutoLp, 10_000)]);
+        let launch = w.start_launch(&split)?;
+        w.graduate(&launch)?;
+        let mut m = w.migrate(&launch)?;
+        let rate = if case.is_cetus() { w.cetus_tier.1 } else { BLUEFIN_FEE_RATE };
+        let cap = m.liquidity * u128::from(rate) / 1_000_000;
+        ensure!(cap > 0);
+
+        // Accumulate more than a single addition on both sides, near the seed price.
+        for _ in 0..6 {
+            // Swap proceeds are separate coins. Spend only what the selected coin holds.
+            let available = w.h.object(w.meme_coin(&launch)?).get_coin_value_unsafe();
+            w.swap(&launch, &m, Side::MemeIn, available.min(LP_MEME / 2))?;
+            w.swap(&launch, &m, Side::QuoteIn, w.lp_quote() / 3)?;
+        }
+        let first = w.collect(&launch, &mut m, None)?;
+        ensure!(first.added.is_some());
+        let position = m.auto_lp_position.unwrap_or(m.position);
+        let initial = if case.is_cetus() { 0 } else { m.liquidity };
+        ensure!(w.position_liquidity(position)? == initial + cap, "{case:?} must hit the exact cap");
+        let pending = w.vault(&m)?;
+        ensure!(pending.auto_lp_meme > 0 && pending.auto_lp_quote > 0);
+
+        // Retry with the same available balances. A refused add must neither spend nor
+        // restart the cooldown. The very next millisecond must allow the remainder.
+        for (advance_ms, ready) in [(0, false), (AUTO_LP_COOLDOWN_MS - 1, false), (1, true)] {
+            if advance_ms > 0 {
+                w.h.sim.advance_clock(std::time::Duration::from_millis(advance_ms));
+            }
+            let mut b = ProgrammableTransactionBuilder::new();
+            w.append_compound(&mut b, &launch, &m, m.pool, 1, u128::MAX)?;
+            let result = w.h.execute(b.finish())?;
+            result.assert_success();
+            let events: Vec<AutoLiquidityAdded> = w.vault_events(&result, "AutoLiquidityAdded");
+            let current = w.position_liquidity(position)?;
+            if !ready {
+                ensure!(events.is_empty() && w.vault(&m)? == pending && current == initial + cap);
+            } else {
+                ensure!(events.len() == 1 && current > initial + cap && current <= initial + 2 * cap);
+                let after = w.vault(&m)?;
+                ensure!(pending.auto_lp_meme == after.auto_lp_meme + events[0].meme_amount);
+                ensure!(pending.auto_lp_quote == after.auto_lp_quote + events[0].quote_amount);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A public share sink must reject an existing shared input before attaching a second venue's
@@ -616,6 +669,7 @@ fn run(case: Case) -> Result<()> {
     w.swap(&launch, &m, Side::MemeIn, LP_MEME / 50)?;
     let c = w.collect(&launch, &mut m, Some((cap, &next)))?;
     w.report(format!("settle_and_apply_fee_split: {} then the new split", c.line()));
+    w.h.sim.advance_clock(std::time::Duration::from_millis(AUTO_LP_COOLDOWN_MS));
     w.swap(&launch, &m, Side::QuoteIn, w.case.quote_unit())?;
     let c = w.collect(&launch, &mut m, None)?;
     ensure!(w.vault(&m)?.fee_split.value == next, "the next collection runs under the new split");
@@ -2319,6 +2373,8 @@ impl World {
         let opened: Vec<AutoLpPositionOpened> = self.vault_events(&compounded, "AutoLpPositionOpened");
         let liquidity_after = self.position_liquidity(m.position)?;
         if let Some(added) = &added {
+            let rate = if self.case.is_cetus() { self.cetus_tier.1 } else { BLUEFIN_FEE_RATE };
+            let cap = m.liquidity * u128::from(rate) / 1_000_000;
             ensure!((added.auto_lp_meme_pending, added.auto_lp_quote_pending) == (after.auto_lp_meme, after.auto_lp_quote));
             ensure!(added.meme_amount > 0 || added.quote_amount > 0);
             let position = if self.case.is_cetus() {
@@ -2348,7 +2404,7 @@ impl World {
                 let position = m.auto_lp_position.expect("auto-LP position");
                 ensure!(
                     self.position_liquidity(position)? == auto_before + provided[0].liquidity
-                        && provided[0].liquidity > 0
+                        && provided[0].liquidity > 0 && provided[0].liquidity <= cap
                 );
                 position
             } else {
@@ -2358,7 +2414,8 @@ impl World {
                 ensure!(
                     (provided[0].coin_a_amount, provided[0].coin_b_amount) == (added.meme_amount, added.quote_amount)
                 );
-                ensure!(provided[0].liquidity > 0 && liquidity_after == liquidity_before + provided[0].liquidity);
+                ensure!(provided[0].liquidity > 0 && provided[0].liquidity <= cap);
+                ensure!(liquidity_after == liquidity_before + provided[0].liquidity);
                 m.position
             };
             self.report(format!(

@@ -438,9 +438,7 @@ fun collect_position_fees<Meme, Quote>(
     (meme_fee, quote_fee)
 }
 
-/// Adds as much of the waiting auto-LP balances as the position takes at the pool's current price,
-/// fixing the side the other can cover from the pool's and the position's bound sqrt prices, and
-/// keeps the rest for the next call. `pool` is already matched to the vault.
+/// Adds the permitted liquidity to the migration position and returns all unused fees.
 fun compound<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
@@ -450,19 +448,18 @@ fun compound<Meme, Quote>(
 ) {
     let (meme, quote, receipt) = self.take_auto_lp(&Venue(), vault_version);
     let position = self.position_mut<_, _, _, Position>(&Venue(), vault_version);
-    let (fix_meme, fixed_amount) = pool.fixed_side(position, meme.value(), quote.value());
+    let requested = pool.available_liquidity(position, meme.value(), quote.value());
+    let liquidity = self.reserve_auto_lp_liquidity(
+        &Venue(),
+        vault_version,
+        pool.get_fee_rate(),
+        requested,
+        clock,
+    );
 
-    let (_, _, meme, quote) = if (fixed_amount > 0) {
-        pool::add_liquidity_with_fixed_amount(
-            clock,
-            bluefin_config,
-            pool,
-            position,
-            meme,
-            quote,
-            fixed_amount,
-            fix_meme,
-        )
+    let (_, _, meme, quote) = if (liquidity > 0) {
+        let position = self.position_mut<_, _, _, Position>(&Venue(), vault_version);
+        pool::add_liquidity(clock, bluefin_config, pool, position, meme, quote, liquidity)
     } else {
         (0, 0, meme, quote)
     };
@@ -470,25 +467,35 @@ fun compound<Meme, Quote>(
     self.keep_auto_lp(&Venue(), vault_version, receipt, meme, quote);
 }
 
-/// Chooses the side an auto-LP add fixes, and how much, from the pool's price and the position's
-/// bound sqrt prices; a zero amount means nothing can be added now.
-fun fixed_side<Meme, Quote>(
+/// Quotes how much liquidity both balances can fund, retaining the rounding margin.
+fun available_liquidity<Meme, Quote>(
     pool: &Pool<Meme, Quote>,
     position: &Position,
     meme_amount: u64,
     quote_amount: u64,
-): (bool, u64) {
+): u128 {
     let ticks = pool.get_tick_manager();
     let sqrt_lower = ticks.get_tick_from_manager(position.lower_tick()).sqrt_price();
     let sqrt_upper = ticks.get_tick_from_manager(position.upper_tick()).sqrt_price();
 
-    auto_lp_fixed_side(
+    let (fix_meme, amount) = auto_lp_fixed_side(
         sqrt_lower,
         pool.current_sqrt_price(),
         sqrt_upper,
         meme_amount,
         quote_amount,
-    )
+    );
+    if (amount == 0) return 0;
+
+    let (liquidity, _, _) = pool::get_liquidity_by_amount(
+        position.lower_tick(),
+        position.upper_tick(),
+        pool.current_tick_index(),
+        pool.current_sqrt_price(),
+        amount,
+        fix_meme,
+    );
+    liquidity
 }
 
 /// Chooses the side a fixed-amount liquidity add fixes so the venue never needs more of the other
@@ -607,7 +614,7 @@ use fun collect_position_fees as Vault.collect_position_fees;
 use fun compound as Vault.compound;
 use fun settle_fees as Vault.settle_fees;
 
-use fun fixed_side as Pool.fixed_side;
+use fun available_liquidity as Pool.available_liquidity;
 
 use fun full_range_tick_range as GlobalConfig.full_range_tick_range;
 

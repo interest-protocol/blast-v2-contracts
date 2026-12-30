@@ -2773,10 +2773,9 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
   coin's `PoolCreationCap`. If it does so first, Cetus migration aborts, and a launch can use delayed
   venue recovery. A funded presale retains its bounded refund exit. If Cetus stops registering the sale's tick spacing, migration
   aborts and the sale stays ready to migrate.
-- **Auto-LP price-move skim.** Auto-LP adds at the pool's current price. A caller can move the price
-  in the same transaction, compound, and move it back, skimming part of that call's auto-LP amount.
-  Frequent compounding keeps each slice small. Buybacks are admin-only with a minimum output for
-  the same reason.
+- **Auto-LP price risk.** The keeper chooses when to add and supplies the price bounds. Overly
+  broad bounds can allow an unfavorable price. The on-chain cap and cooldown limit how much
+  liquidity can be added while a price is distorted. They cannot guarantee price recovery.
 - **Buyback timing.** The burn route's Quote waits until a `BuybackAdmin` acts; nothing forces a
   buyback.
 
@@ -2991,23 +2990,21 @@ Sui supplies `TxContext` for both entries; PTB callers omit it.
   `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`, the `ACL`, `AdminCap`, Bluefin
   `GlobalConfig`, the vault's `Pool<Meme, Quote>` (by value), sqrt-price bounds, and `Clock`.
 
-It rejects malformed bounds or an out-of-range spot price with
-`blast_migrators::errors::EInvalidAutoLpPrice` before taking vault balances. It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMismatch`), takes every
-waiting auto-LP Meme and Quote (every collection's part plus anything left from earlier calls), adds
-what the pool takes at its current price, and keeps the rest in the vault
-(`blast_vault_events::AutoLiquidityAdded`).
+Malformed bounds or a spot price outside them abort with `blast_migrators::errors::EInvalidAutoLpPrice`.
+A foreign pool aborts with `blast_migrators::errors::EPositionPoolMismatch`.
 
-Auto-LP per venue:
+Each vault can add liquidity at most once per hour, starting with an immediate first add.
+The vault caps each add at the original migration liquidity multiplied by the pool's current
+swap fee rate, rounded down. At a 0.30% fee, a seed of 1,000,000 liquidity units permits 3,000
+units per add. Fees left over stay in the vault. Only a successful positive addition starts
+the cooldown and emits `blast_vault_events::AutoLiquidityAdded`. Empty or insufficient balances,
+a running cooldown, or a missing seed leave the balances pending.
 
-- Cetus burned the migration position, so it cannot take liquidity. The first time both auto-LP
-  balances are nonzero, the vault opens a second full-range position in the same pool (emitting
-  `blast_vault_events::AutoLpPositionOpened`) and keeps it with no removal path. Each add fixes all
-  of coin A if Cetus's liquidity math says the coin B balance covers it, else all of coin B if the
-  coin A balance covers that, else adds nothing.
-- Bluefin adds to the migration position. The venue picks the fixed side from the pool price and the
-  position's bound prices, keeping a 2-atom margin on the other side (see Economics).
-- Both add nothing while either side is empty, so a one-sided auto-LP balance waits until the other
-  asset arrives.
+- Cetus burns the migration position. When both balances are available, the vault opens a
+  second full-range position in the same pool (`blast_vault_events::AutoLpPositionOpened`)
+  and keeps it with no removal path. The smaller of the two coin quotes limits the addition.
+- Bluefin adds to the migration position. Its quote keeps a two-atom rounding margin on
+  the opposite side (see Economics).
 
 #### Settle and apply a new fee split (anyone)
 
@@ -3079,8 +3076,9 @@ including partner payouts.
 
 #### Auto-LP math
 
-Auto-LP never swaps. It fixes all of one side and pays what the venue asks of the other at the
-current price; the rest of the other side waits. Bluefin's side choice, with `P`, `L`, `U` the
+Auto-LP never swaps. Both venues add the exact smaller value of the affordable liquidity and
+`floor(seed_liquidity × fee_rate_ppm / 1,000,000)`. They pay only the coins required at the
+current price. Bluefin quotes the limiting side, with `P`, `L`, `U` the
 current, lower, and upper sqrt prices (Q64.64), `a` the Meme balance, `b` the Quote balance, and a
 2-atom margin: fix Meme when `liquidity = a × (P × U / 2^64) / (U − P)` is positive and below 2^128
 and `ceil(liquidity × (P − L) / 2^64) + 2 ≤ b`; otherwise fix Quote when
@@ -5844,6 +5842,13 @@ role, package witness, admission, treasury and pause bit checks still apply.
 - `blast_vault_events::VaultCreated`: vault, pool, position, liquidity, terms, and residuals.
 - `blast_vault_events::FeesCollected`: gross amounts, Blast's cut, and each route's amounts, in
   route order.
+- `share_with_position` records the original migration liquidity and an initially empty
+  last-add timestamp under `AutoLpLimitsKey`. The bound venue calls
+  `reserve_auto_lp_liquidity` with its pool's live fee rate in parts per million and the
+  liquidity its balances can fund. It adds at most the seed times that rate, rounded down.
+  Only a positive addition starts the one-hour cooldown. Failed transactions roll back the
+  reservation. Older vaults without the field keep pending balances and cannot compound.
+  Fee collection and other payout routes continue.
 - `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded`: auto-LP.
 - `blast_vault_events::BuybackBurned`: Quote spent and Meme burned. The vault measures both from
   the buyback receipt, as it measures `AutoLiquidityAdded` from the auto-LP receipt.
@@ -14601,6 +14606,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 - `admin_pause_bit: u8 = 1`: Stops protocol-share changes, new holder rounds, fee collection and buyback. Existing rounds can still settle gas, close and pay claims.
 - `valid_pause_bits: u8 = blast_vault::constants::admin_pause_bit!()`: Every supported vault pause flag.
 - `witness_admission_delay_ms: u64 = 0`: Initial witness admission delay: zero, so Blast lists its products and venues at launch while publication keeps the package paused. `blast_vault_package::unpause` refuses until a nonzero delay applies.
+- `auto_lp_cooldown_ms: u64 = 60 * 60 * 1_000`: Minimum time between positive auto-LP additions to the same vault.
+- `fee_rate_denominator: u256 = 1_000_000`: Cetus and Bluefin express their swap fees in parts per million.
 - `fee_change_delay_ms: u64 = 48 * 60 * 60 * 1_000`: Fixed delay before a vault's fee split or Blast share changes; no call can change it.
 - `round_delay_ms: u64 = 2 * 60 * 60 * 1_000`: Initial delay before a scheduled holder-reward round may publish, or its next delay period may change: 2 hours, so a cancel administrator can stop a bad round while daily rounds fit.
 - `max_gas_reserve_bps: u64 = 1_000`: Largest holder-reward gas reserve, in basis points of the round's holder Quote.
@@ -14816,6 +14823,15 @@ public struct PositionKey<phantom Venue>() has copy, drop, store;
 /// receive more liquidity (Cetus burns it).
 public struct AutoLpPositionKey<phantom Venue>() has copy, drop, store;
 
+/// Keys the vault's auto-LP limits independently of its published layout.
+public struct AutoLpLimitsKey() has copy, drop, store;
+
+/// The immutable migration seed and the time of the last positive addition.
+public struct AutoLpLimits has store {
+    seed_liquidity: u128,
+    last_add_ms: Option<u64>,
+}
+
 /// Keys the fee split's delayed lifecycle.
 public struct FeeSplitKey() has copy, drop, store;
 
@@ -15012,6 +15028,19 @@ public fun apply_fee_split<Meme, Quote, Venue>(
     package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
     clock: &Clock,
 )
+
+/// Reserves up to the pool fee rate times the original liquidity for one addition.
+/// Only the bound venue supplies the pool's fee in ppm and the liquidity its balances cover.
+/// It must add the returned amount in this transaction. A failed addition rolls back the
+/// reservation. Missing seed data, a running cooldown or a zero allocation returns zero.
+public fun reserve_auto_lp_liquidity<Meme, Quote, Venue>(
+    self: &mut Vault<Meme, Quote>,
+    _: &Venue,
+    package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
+    fee_rate_ppm: u64,
+    requested: u128,
+    clock: &Clock,
+): u128
 
 /// Takes every Meme and Quote waiting to be added back to the position, with the receipt
 /// `keep_auto_lp` must consume, even when both are zero.

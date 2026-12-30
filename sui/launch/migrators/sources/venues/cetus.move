@@ -563,8 +563,8 @@ fun compound<Meme, Quote, CoinA, CoinB>(
     self.keep_auto_lp(&Venue(), vault_version, receipt, meme, quote);
 }
 
-/// Adds as much of `a` and `b` as the auto-LP position takes at the pool's current price, fixing
-/// the side Cetus's own liquidity math says the other side can cover, and returns the rest. The burned migration position cannot receive liquidity, so the first add
+/// Adds the permitted liquidity and returns both remainders.
+/// The burned migration position cannot receive liquidity, so the first add
 /// opens a full-range auto-LP position the vault keeps with no removal path. Nothing is added while
 /// either side is empty or would give zero liquidity.
 fun add_liquidity<A, B, Meme, Quote>(
@@ -585,37 +585,36 @@ fun add_liquidity<A, B, Meme, Quote>(
         self.attach_auto_lp_position(&Venue(), vault_version, position);
     };
 
-    let position = self.auto_lp_position_mut<_, _, _, Position>(&Venue(), vault_version);
-    let (fix_a, fixed_amount) = pool.fixed_side(position, a.value(), b.value());
-    if (fixed_amount == 0) return (a, b);
-
-    let receipt = pool::add_liquidity_fix_coin(
-        cetus_config,
-        pool,
-        position,
-        fixed_amount,
-        fix_a,
+    let position = self.auto_lp_position<_, _, _, Position>(&Venue());
+    let requested = pool.available_liquidity(position, a.value(), b.value());
+    let liquidity = self.reserve_auto_lp_liquidity(
+        &Venue(),
+        vault_version,
+        pool.fee_rate(),
+        requested,
         clock,
     );
+    if (liquidity == 0) return (a, b);
+
+    let position = self.auto_lp_position_mut<_, _, _, Position>(&Venue(), vault_version);
+    let receipt = pool::add_liquidity(cetus_config, pool, position, liquidity, clock);
     let (paid_a, paid_b) = receipt.add_liquidity_pay_amount();
     pool::repay_add_liquidity(cetus_config, pool, a.split(paid_a), b.split(paid_b), receipt);
 
     (a, b)
 }
 
-/// Chooses the side an auto-LP add fixes, and how much: `a` when Cetus's own liquidity math says
-/// `amount_b` covers it, else `b` when `amount_a` covers that. A zero amount means neither side
-/// gives positive liquidity the other can cover, so nothing is added now.
-fun fixed_side<A, B>(
+/// The smaller of the two venue quotes fits both balances at the current price.
+fun available_liquidity<A, B>(
     pool: &Pool<A, B>,
     position: &Position,
     amount_a: u64,
     amount_b: u64,
-): (bool, u64) {
+): u128 {
     let (lower, upper) = position.tick_range();
     let tick = pool.current_tick_index();
     let price = pool.current_sqrt_price();
-    let (liquidity_a, _, needed_b) = clmm_math::get_liquidity_by_amount(
+    let (liquidity_a, _, _) = clmm_math::get_liquidity_by_amount(
         lower,
         upper,
         tick,
@@ -623,7 +622,7 @@ fun fixed_side<A, B>(
         amount_a,
         true,
     );
-    let (liquidity_b, needed_a, _) = clmm_math::get_liquidity_by_amount(
+    let (liquidity_b, _, _) = clmm_math::get_liquidity_by_amount(
         lower,
         upper,
         tick,
@@ -632,10 +631,7 @@ fun fixed_side<A, B>(
         false,
     );
 
-    if (liquidity_a > 0 && needed_b <= amount_b) return (true, amount_a);
-    if (liquidity_b > 0 && needed_a <= amount_a) return (false, amount_b);
-
-    (true, 0)
+    liquidity_a.min(liquidity_b)
 }
 
 /// Swaps all of `quote` for Meme through `pool` in the pool's coin order, returning the Meme bought
@@ -829,7 +825,7 @@ use fun prepared_tick_spacing as VenueConfig.prepared_tick_spacing;
 
 use fun cast as UID.cast;
 
-use fun fixed_side as Pool.fixed_side;
+use fun available_liquidity as Pool.available_liquidity;
 
 use fun swap as Pool.swap;
 

@@ -76,6 +76,21 @@ is `blast_acl::revoke_role<AutoLpAdmin>` or revoking the keeper's administrator;
 on the keeper's next call and leave collection, claims and payouts untouched. Incident runbooks
 that pause the vault package must also revoke the compounding role when the keeper is in doubt.
 
+## Per-vault amount and frequency limits
+
+For both Cetus and Bluefin, limit each addition to the smaller of the affordable liquidity
+and the original migration liquidity times the pool's live swap fee rate, rounded down.
+The original seed is stable across both venues, including Cetus where the seed position
+is burned. Compounding cannot increase the cap. The vault stores the seed and the last
+successful add time in a dynamic field so its existing object layout stays compatible.
+Vaults without a seed retain their fees until a separately reviewed migration is available.
+
+Require one hour between successful adds to give other traders time to correct a moved price.
+This interval is an operating choice. It cannot guarantee the price will recover. Keepers
+still need an independent price reference, narrow bounds and a revocable role. The first add
+can happen immediately. Unspent fees wait, zero additions leave the timer alone, and a
+venue abort rolls back the reservation. Fee collection remains independent of this limit.
+
 ## Sources
 
 | Ref | Immutable source |
