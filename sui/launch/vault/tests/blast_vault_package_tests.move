@@ -290,6 +290,21 @@ fun a_full_terms_witness_list_rejects_another_product() {
 }
 
 #[test]
+#[expected_failure(abort_code = blast_admin::errors::EUnchanged, location = blast_admin::delayed_set)]
+/// A venue already admitted is reported as a duplicate, not as one too many.
+fun a_full_venue_list_reports_an_admitted_venue_as_unchanged() {
+    let mut scenario = vault_fixture::begin();
+    let f = vault_fixture::start(&mut scenario);
+    let mut registry = blast_vault_package::empty_registry_for_testing(scenario.ctx());
+    fill_venues(&mut registry, &f);
+    registry.apply_witness<Filler<u8, u8>>(f.version(), f.clock());
+
+    registry.schedule_witness<Filler<u8, u8>>(&venue_admin(), f.version(), f.clock());
+
+    abort
+}
+
+#[test]
 /// Rescheduling keeps a full list full; applying, cancelling and removing still work, and the last
 /// two each free one place.
 fun a_full_venue_list_still_reschedules_applies_cancels_and_removes() {

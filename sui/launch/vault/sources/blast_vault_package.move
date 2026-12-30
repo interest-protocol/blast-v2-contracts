@@ -338,16 +338,16 @@ fun reviewed_witness<Witness>(): TypeName {
 }
 
 /// Schedules `witness` on one admission list, keeping its admitted and pending witnesses within the
-/// limit. A pending witness is rescheduled in its own place.
+/// limit. A witness already on the list takes no new place.
 fun schedule_admission<Key: copy + drop + store>(
     witnesses: &mut DelayedSet<Key, TypeName>,
     witness: TypeName,
     clock: &Clock,
 ) {
-    let replaced = if (witnesses.is_pending(&witness)) 1 else 0;
+    let is_listed = witnesses.contains(&witness) || witnesses.is_pending(&witness);
     assert!(
-        witnesses.length() + witnesses.pending_count() - replaced
-            < constants::max_listed_witnesses!(),
+        is_listed
+            || witnesses.length() + witnesses.pending_count() < constants::max_listed_witnesses!(),
         blast_vault::errors::too_many_witnesses!(),
     );
 

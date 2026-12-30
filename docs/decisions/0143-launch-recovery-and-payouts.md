@@ -104,8 +104,8 @@ mask without a history of pauses.
 - Keep vault venues and terms witnesses (the products whose witness seals a vault's terms) on two
   independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
   applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
-  type may be on both. Each holds at most 32 admitted and pending witnesses, so it stays far below
-  the object size limit. The terms-witness list is created by its first admission call with the venue
+  type may be on both. Each holds at most 32 admitted and pending witnesses, so neither grows without
+  bound. The terms-witness list is created by its first admission call with the venue
   list's applied notice. It answers the terms check once it holds an admitted witness; until then,
   and again if it is emptied, the first release's single list answers, so no migration waits for an
   operator.

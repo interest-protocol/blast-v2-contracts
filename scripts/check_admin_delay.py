@@ -281,7 +281,8 @@ for name, role in (('schedule_terms_witness', 'VenueAdmin'), ('remove_terms_witn
 for name, witnesses in (('schedule_witness', '&mut self.witnesses'), ('schedule_terms_witness', 'self.terms_witnesses_mut()')):
     require(registry_fs[name][1], f'schedule_admission({witnesses}, witness, clock)')
 bounded = registry_fs['schedule_admission'][1]
-require(bounded, 'witnesses.length() + witnesses.pending_count() - replaced < constants::max_listed_witnesses!()',
+require(bounded, 'let is_listed = witnesses.contains(&witness) || witnesses.is_pending(&witness);',
+        'is_listed || witnesses.length() + witnesses.pending_count() < constants::max_listed_witnesses!()',
         'blast_vault::errors::too_many_witnesses!()', 'witnesses.schedule_add(witness, clock)')
 assert bounded.index('max_listed_witnesses') < bounded.index('schedule_add'), bounded
 creators = sorted(name for name, (_, effect) in registry_fs.items() if 'dynamic_field::add(' in effect)
