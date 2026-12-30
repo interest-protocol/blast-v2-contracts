@@ -685,9 +685,14 @@ refuse a sale that is outside this range in either coin order. Both are pure rea
 
 `blast_core::merkle::verify` checks a positional Blake2b-256 proof of a leaf digest at an index. Leaves hash
 as `blake2b256(0x00 || domain || payload)` with `blast_core::merkle::leaf`, where each tree's
-purpose names its own domain string; internal nodes hash as `blake2b256(0x01 || left || right)`;
-an odd node at any level is its own sibling. Malformed roots, digests, or siblings,
-an empty tree, an index outside it, or a proof of the wrong depth return false instead of aborting.
+purpose names its own domain string. An odd node at any level is its own sibling.
+Malformed roots, digests, or siblings, an empty tree, an index outside it, or a proof of
+the wrong depth make `verify` return false.
+
+Anyone can call `blast_core::merkle::node` to hash `blake2b256(0x01 || left || right)`.
+Both inputs must have the same byte length or the call aborts with
+`blast_core::errors::EMerkleNodeLengthMismatch` (code 17). Core pairs two 32-byte digests.
+Vault reward trees pair two 48-byte entries.
 
 `blast_core::merkle::commits_to_width` proves that a root has exactly a claimed number of leaves.
 It takes the last leaf's digest and proof, and returns true only when that leaf really is the last
@@ -1656,6 +1661,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 14 | `EVenueNotAdmitted` | A venue borrows a sealed treasury cap only with the sealing product's admission of that venue. |
 | 15 | `EDestinationNotAccepted` | A new treasury destination must first sign `accept_destination`. |
 | 16 | `EAlreadyAccepted` | The sender already holds an unused acceptance of the treasury role. |
+| 17 | `EMerkleNodeLengthMismatch` | The two inputs to a Merkle node must have the same byte length. |
 
 ### `blast_core::blast_core_events`
 
@@ -1968,7 +1974,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 /// such as `b"blast-holder-rewards-v1"`; `payload` is the leaf's BCS-encoded fields.
 public fun leaf(domain: vector<u8>, payload: vector<u8>): vector<u8>
 
-/// Hashes one ordered pair as an internal node: `blake2b256(0x01 || left || right)`.
+/// Hashes an ordered pair as `blake2b256(0x01 || left || right)`.
+/// Aborts if the inputs differ in byte length.
 public fun node(left: vector<u8>, right: vector<u8>): vector<u8>
 
 /// Verifies a positional proof of `digest` at `index` among `leaf_count` leaves under `root`.

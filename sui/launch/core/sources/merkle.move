@@ -17,8 +17,11 @@ public fun leaf(domain: vector<u8>, payload: vector<u8>): vector<u8> {
     hash::blake2b256(&bytes)
 }
 
-/// Hashes one ordered pair as an internal node: `blake2b256(0x01 || left || right)`.
+/// Hashes an ordered pair as `blake2b256(0x01 || left || right)`.
+/// Aborts if the inputs differ in byte length.
 public fun node(left: vector<u8>, right: vector<u8>): vector<u8> {
+    assert!(left.length() == right.length(), blast_core::errors::merkle_node_length_mismatch!());
+
     let mut bytes = vector[1u8];
     bytes.append(left);
     bytes.append(right);

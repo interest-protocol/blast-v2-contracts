@@ -7,6 +7,24 @@ module blast_core::merkle_tests;
 // === Tests ===
 
 #[test]
+#[expected_failure(
+    abort_code = blast_core::errors::EMerkleNodeLengthMismatch,
+    location = blast_core::merkle,
+)]
+fun node_rejects_a_shorter_left_input() {
+    merkle::node(vector[], vector[1u8]);
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_core::errors::EMerkleNodeLengthMismatch,
+    location = blast_core::merkle,
+)]
+fun node_rejects_a_shorter_right_input() {
+    merkle::node(vector[1u8, 2], vector[3u8]);
+}
+
+#[test]
 fun every_leaf_of_an_odd_tree_proves_with_its_positional_path() {
     // Three leaves: the odd third leaf is its own sibling at the first level.
     let (a, b, c) = (test_leaf(1), test_leaf(2), test_leaf(3));
