@@ -3712,6 +3712,42 @@ fun one_wallet_cannot_overflow_its_commitment_before_the_aggregate_check() {
 }
 
 #[test]
+/// With wallet caps lifted, one wallet may commit up to the largest `u64`.
+fun an_uncapped_wallet_may_commit_the_largest_amount() {
+    let mut fixture = start_with_uncapped_phase(
+        presale::open_eligibility(500, 4, RAISE_TARGET / 4),
+        presale::uncapped_for_eligible(UNCAPPED_DELAY_MS),
+    );
+    fixture.set_time(UNCAPPED_STARTS_AT_MS);
+    fixture.commit_open(ALICE, std::u64::max_value!() - 1);
+
+    fixture.commit_open(ALICE, 1);
+
+    assert_eq!(fixture.commitment(ALICE), std::u64::max_value!());
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::ETotalCommitmentOverflow,
+    location = blast_presale::blast_presale,
+)]
+/// With wallet caps lifted, a wallet that overflows its own commitment has not exceeded a cap.
+fun an_uncapped_wallet_overflow_is_not_a_wallet_cap_error() {
+    let mut fixture = start_with_uncapped_phase(
+        presale::open_eligibility(500, 4, RAISE_TARGET / 4),
+        presale::uncapped_for_eligible(UNCAPPED_DELAY_MS),
+    );
+    fixture.set_time(UNCAPPED_STARTS_AT_MS);
+    fixture.commit_open(ALICE, std::u64::max_value!());
+
+    fixture.commit_open(ALICE, 1);
+
+    abort
+}
+
+#[test]
 #[expected_failure(
     abort_code = blast_presale::errors::ETotalCommitmentOverflow,
     location = blast_presale::blast_presale,

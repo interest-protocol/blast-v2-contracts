@@ -1683,10 +1683,14 @@ fun add_within_cap(self: Commitment, quote: u64, wallet_cap: u64, uncapped: bool
         blast_presale::errors::invalid_eligibility_proof!(),
     );
 
+    // The sale total includes this wallet's commitment, so it overflows too.
     let wallet_commitment = self
         .quote
         .checked_add(quote)
-        .destroy_or!(abort blast_presale::errors::wallet_cap_exceeded!());
+        .destroy_or!(
+            if (uncapped) abort blast_presale::errors::total_commitment_overflow!()
+            else abort blast_presale::errors::wallet_cap_exceeded!(),
+        );
     assert!(
         uncapped || wallet_commitment <= wallet_cap,
         blast_presale::errors::wallet_cap_exceeded!(),

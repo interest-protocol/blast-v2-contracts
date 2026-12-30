@@ -68,7 +68,7 @@ const EPresaleNotEnded: u64 = 13;
 const EZeroCommitment: u64 = 14;
 
 #[test_only]
-/// The wallet commitment exceeds its eligibility cap.
+/// While wallet caps apply, the wallet commitment exceeds its eligibility cap.
 const EWalletCapExceeded: u64 = 15;
 
 #[test_only]
@@ -84,7 +84,7 @@ const EInvalidEligibilityProof: u64 = 17;
 const EWrongEligibilityPolicy: u64 = 18;
 
 #[test_only]
-/// Adding the commitment would overflow the presale total.
+/// Adding the commitment would overflow the presale total, including when an uncapped wallet overflows its own.
 const ETotalCommitmentOverflow: u64 = 19;
 
 #[test_only]
