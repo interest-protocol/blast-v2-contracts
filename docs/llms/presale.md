@@ -503,14 +503,16 @@ Who may call: *anyone* may relay; payment always goes to `participant`.
 `Migrated` or `Cancelled`. Batch many claims in one PTB. It removes the wallet's commitment record,
 so each wallet claims once.
 
-- `Migrated`: pays the wallet's pro-rata tokens and its share of the overflow refund.
-- `Cancelled`: pays back the full commitment; no tokens.
-- With participant vesting, the tokens go into a new shared, irrevocable schedule for the
-  participant that starts at this claim; the Quote refund is always paid at once. A claim whose
-  token amount is zero creates no schedule.
+- `Migrated` pays the wallet's pro-rata tokens and issues the participant a `PayoutCredit<Quote>`
+  for a positive overflow refund, even when Quote is SUI. With participant vesting, the tokens go
+  into an irrevocable schedule starting at this claim. Zero tokens create no schedule.
+- `Cancelled` returns the full commitment directly as a coin. No tokens or credits are issued.
 
-Emits `blast_presale::events::Claimed` with `tokens`, `quote_refund`, `remaining_participants`, and
-`vesting_id`.
+`blast_presale::events::Claimed` reports `tokens`, `quote_refund`, `remaining_participants`, and
+`vesting_id`. After migration, `quote_refund` records the credit allocation. The participant signs
+a separate transaction calling `blast_partners::blast_partners::withdraw_credit` with the credit
+and the Sui `DenyList` at `0x403`, then uses or transfers the returned coin. A restriction blocks
+only that withdrawal. The participant keeps the credit and can retry when eligible.
 
 #### Claiming vested tokens
 
@@ -1041,9 +1043,8 @@ maps each code to its name. Common ones by flow:
 - `min_commitment × max_participants` must reach the raise; size the policy before creating.
 - A cancelled sale's tokens are locked forever and still count in the coin's total supply. Its
   supply is already fixed or burn-only; the coin type cannot run another sale.
-- Outright raise recipients and Quote fee recipients receive owned payout credits at
-  migration or settlement. They withdraw separately. Individual participant refunds and
-  vesting claims still require an eligible coin recipient.
+- Outright raise allocations, Quote fees and participant overflow refunds use owned payout
+  credits. Cancellation refunds and vesting claims still require an eligible coin recipient.
 - During an Anyone phase every route uses that phase's participant limit, and every route except
   `blast_presale::blast_presale::commit_allowlisted` its minimum: a listed wallet may still commit
   any positive amount. The exception for filling the last hard-cap remainder still applies.

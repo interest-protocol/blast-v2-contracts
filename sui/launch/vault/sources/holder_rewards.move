@@ -13,10 +13,8 @@
 /// proof afterwards; each leaf pays its committed beneficiary once, and anyone closes the round at
 /// its deadline, returning what is left to the vault.
 ///
-/// A claim pays by transfer, so a leaf's beneficiary must be an account: a coin sent to an object's
-/// address (a pool, a vesting schedule, another vault) has no recovery path, and the claimed leaf
-/// never returns to the vault. Nothing on chain tells the two apart, so the allocation leaves
-/// object-held balances out.
+/// Allocate only to accounts that can receive Meme and withdraw Quote credits. A claimed
+/// leaf never returns to the vault. Exclude object-held balances when building the tree.
 module blast_vault::holder_rewards;
 
 // === Public Types ===
@@ -262,8 +260,9 @@ public fun cancel_round_delay<Meme, Quote>(
     vault.cancel_round_publication_delay();
 }
 
-/// Pays one committed allocation before the claim deadline, only to its committed beneficiary;
-/// anyone may relay an unchanged proof. `proof` holds the 48-byte `reward_tree` entries beside the
+/// Sends Meme and credits Quote to the committed beneficiary before the claim deadline.
+/// A Quote restriction affects only withdrawal of the credit, which survives round closure.
+/// Anyone may relay an unchanged proof. `proof` holds the 48-byte `reward_tree` entries beside the
 /// leaf's path, or the 32-byte siblings of a round version 1 published. Claims never pause.
 public fun claim<Meme, Quote>(
     self: &mut Round<Meme, Quote>,
@@ -294,7 +293,7 @@ public fun claim<Meme, Quote>(
     let claimed_word = &mut self.claimed_bitmap[word];
     *claimed_word = *claimed_word | bit;
     payout::pay(&mut self.meme, meme_amount, beneficiary, ctx);
-    payout::pay(&mut self.quote, quote_amount, beneficiary, ctx);
+    blast_partners::blast_partners::credit(self.quote.split(quote_amount), beneficiary, ctx);
 
     blast_vault_events::reward_claimed<Meme, Quote>(
         self.id.to_inner(),
@@ -307,8 +306,8 @@ public fun claim<Meme, Quote>(
     );
 }
 
-/// Settles a measured, capped gas reimbursement once: the round's treasury receives it, and all
-/// unused reserve returns to the vault at once.
+/// Credits the round's treasury once for measured gas costs and returns the unused reserve
+/// to the vault immediately, even when the treasury cannot yet withdraw Quote.
 public fun settle_gas_reserve<Meme, Quote>(
     self: &mut Round<Meme, Quote>,
     _: &AdminWitness<RewardsAdmin>,
@@ -328,7 +327,7 @@ public fun settle_gas_reserve<Meme, Quote>(
 
     let mut reserve = self.gas_reserve.extract();
     let reserve_returned = reserve.value() - reimbursement_amount;
-    payout::pay(&mut reserve, reimbursement_amount, self.treasury, ctx);
+    blast_partners::blast_partners::credit(reserve.split(reimbursement_amount), self.treasury, ctx);
     vault.restore_rewards(balance::zero(), reserve);
     let (_, quote_unallocated) = vault.rewards_balances();
 

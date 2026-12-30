@@ -2864,12 +2864,12 @@ impl World {
             (self.quote().to_canonical_string(true), quote_paid),
         ];
         coins.sort();
-        ensure!(outcome.coins_created_for(&self.h, beneficiary.into()) == coins);
+        ensure!(outcome.payouts_created_for(&self.h, beneficiary.into(), self.quote()) == coins);
         let expected = Expected::Abort { package: self.vault_package(), module: "holder_rewards", code: ALREADY_CLAIMED };
         let pt = claim(self)?;
         self.h.assert_rolled_back(pt, expected, &[round], &[beneficiary.into()])?;
         // A valid settlement followed by a replay in one PTB must roll back both
-        // the treasury transfer and returned custody, with no committed event.
+        // the treasury credit and returned custody, with no committed event.
         let settlement = |w: &Self, round_id: ObjectID, amount: u64, replay: bool| -> Result<ProgrammableTransaction> {
             let mut b = ProgrammableTransactionBuilder::new();
             let admin = w.sign_in_core(&mut b, "RewardsAdmin")?;
@@ -2892,6 +2892,8 @@ impl World {
         let pt = settlement(self, round, reimbursement, false)?;
         let settled = self.h.execute(pt)?;
         settled.assert_success();
+        ensure!(settled.payouts_created_for(&self.h, LP_PROTOCOL.into(), self.quote())
+            == self.coins(launch, 0, reimbursement));
         let events: Vec<GasReserveSettled> = self.vault_events(&settled, "GasReserveSettled");
         ensure!(events.len() == 1);
         let event = &events[0];

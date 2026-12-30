@@ -52,7 +52,11 @@ mask without a history of pauses.
   and global pauses before returning a coin to the transaction. Include both
   current and next epoch restrictions and the legacy list. SUI in the Quote leg
   follows the same rule. Other coin legs and vesting keep their own settlement.
-  Claims and indexers must distinguish allocation from successful withdrawal.
+  Credit the Quote share of holder rewards and migrated presale refunds so a
+  Quote restriction cannot block token delivery or vesting. Credit gas reimbursements
+  so unused reserves return to the vault at settlement. Cancellation refunds pay
+  only Quote and stay direct. Claims and indexers must distinguish allocation
+  from successful withdrawal.
   Partner terms at payment apply to all accrued balances. Floor each payment
   separately and retain the remainder for Blast.
 - Require a permissionless notice at or after the original LP deadline while

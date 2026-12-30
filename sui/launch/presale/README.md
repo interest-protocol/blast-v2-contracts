@@ -48,7 +48,8 @@ locks it through `blast_core::payout::pay_or_vest` in an irrevocable
 [`blast_fun_vesting`](../../utilities/vesting/README.md) linear schedule that starts at migration
 instead of paying it out. Fee shares cannot vest. Participant tokens may vest too, under terms fixed at creation:
 each claim then locks the participant's tokens in its own irrevocable schedule
-that starts at that claim, while its Quote refund is paid at once.
+that starts at that claim. The participant receives any overflow refund as a
+Quote credit for separate withdrawal. Cancelled sales refund the full commitment directly.
 
 Blast's shared `FeePolicy` sets its shares of the raise, the token supply, and
 collected LP fees; each sale snapshots them at creation, and every rate can be zero.
