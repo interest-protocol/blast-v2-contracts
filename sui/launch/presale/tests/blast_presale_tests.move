@@ -1559,6 +1559,15 @@ fun a_liquidity_window_below_seven_days_is_rejected() {
 }
 
 #[test]
+/// Swapping the two percentages changes the deal even though the total stays the same.
+fun the_created_event_pairs_each_raise_recipient_with_its_share() {
+    start_with_raise_allocations(vector[
+        outright_share(RAISE_RECIPIENT, 2_000),
+        outright_share(CAROL, 1_000),
+    ]).end();
+}
+
+#[test]
 /// A raise allocation is paid in Quote at migration and the LP takes the rest.
 fun raise_allocations_are_paid_at_migration_and_the_lp_takes_the_rest() {
     let mut fixture = start_with_raise_allocations(vector[
@@ -4396,8 +4405,6 @@ fun start_configured(
             TEST_VENUE,
         >(scenario.ctx());
 
-        let raise_recipients = raise_allocations.map_ref!(|share| share.recipient_for_testing());
-
         let mut terms = valid_sale_terms();
         terms.recipient_allocations = vector[
             recipient_a_share(recipient_a_vesting),
@@ -4435,7 +4442,8 @@ fun start_configured(
                 payout::recipient(RECIPIENT_A, recipient_a_vesting),
                 payout::recipient(RECIPIENT_B, option::none()),
             ],
-            raise_recipients,
+            raise_allocations,
+            uncapped,
             hard_cap,
         );
         assert_eq!(currency.is_supply_fixed(), !burnable);
@@ -4596,7 +4604,8 @@ fun assert_created_event(
     recipient_b_bps: u64,
     participant_vesting: Option<VestingTerms>,
     recipients: vector<Recipient>,
-    raise_recipients: vector<Recipient>,
+    raise_allocations: vector<RecipientShare>,
+    uncapped: Option<UncappedPhase>,
     hard_cap: Option<HardCapTerms>,
 ) {
     let created = only_event<PresaleCreated<BLAST_PRESALE_TESTS, QUOTE>>();
@@ -4645,9 +4654,11 @@ fun assert_created_event(
     assert_eq!(recipient_bps, vector[RECIPIENT_A_BPS, recipient_b_bps]);
     assert_eq!(created_burnable, burnable);
 
-    let (created_raise_recipients, _) = created.created_raise_fields();
-    assert_eq!(created_raise_recipients, raise_recipients);
+    let (raise_recipients, raise_recipient_bps) = created.created_raise_fields();
+    assert_eq!(raise_recipients, raise_allocations.map_ref!(|share| share.recipient_for_testing()));
+    assert_eq!(raise_recipient_bps, raise_allocations.map_ref!(|share| share.bps_for_testing()));
     assert_eq!(created.created_participant_vesting(), participant_vesting);
+    assert_eq!(created.created_uncapped(), uncapped);
     assert_eq!(
         created.created_hard_cap(),
         hard_cap.map!(
