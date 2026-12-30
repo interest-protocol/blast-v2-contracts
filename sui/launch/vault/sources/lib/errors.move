@@ -16,7 +16,8 @@ const EInvalidWitness: u64 = 0;
 const EUnadmittedVenue: u64 = 1;
 
 #[test_only]
-/// Unpause needs a nonzero witness admission delay and no pending admission.
+/// Unpause needs a nonzero delay on the venue list, on the terms-witness list once it exists, and on
+/// the core `Treasury`, with no pending admission and no pending change to zero.
 const EUnguardedDelay: u64 = 2;
 
 #[test_only]
