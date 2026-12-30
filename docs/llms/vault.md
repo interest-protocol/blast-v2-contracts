@@ -16,7 +16,8 @@ venue's calls, and call the owner, round, and payout functions on it directly.
   witness types: the venues that may create vaults, and the terms witnesses whose sealed terms they
   may use (the launchpad's and the presale's package witnesses), a `DelayedSet` under
   `blast_vault_package::TermsWitnessesKey` on the registry. Each list has its own admissions and its
-  own check, and a type admitted to both passes both. While the terms-witness list holds no admitted
+  own check, and a type admitted to both passes both. Each holds at most 32 witnesses, admitted and
+  pending together. While the terms-witness list holds no admitted
   witness, the venue list answers the terms check too (see Upgrades). A witness is admitted by its type,
   which only its own module can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
   terms from its caller.
@@ -276,6 +277,8 @@ role, package witness, admission, treasury and pause bit checks still apply.
 
 - Vault creation: `unadmitted_venue`, then `unadmitted_package_witness`. Scheduling Blast's share above
   3,000 basis points per asset aborts with `invalid_protocol_bps`.
+- Admission: `invalid_witness` for a primitive, Move or Sui framework type, and `too_many_witnesses`
+  for a new witness when the list already holds 32.
 - Sharing: `wrong_venue` when the witness differs from the venue bound at construction, checked
   before `zero_liquidity`. Re-sharing with the bound venue aborts with the Sui dynamic-field
   `EFieldAlreadyExists` error. Use the existing vault through its venue's calls.
