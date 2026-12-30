@@ -287,8 +287,8 @@ role, package witness, admission, treasury and pause bit checks still apply.
   `invalid_beneficiary` for `0x0`, `empty_claim` for zero amounts, and `invalid_proof` when any
   leaf value or the proof is wrong.
 - Closing a round early: `claims_still_open`; with another vault: `wrong_vault`.
-- Scheduling: `treasury_changed` when the expected treasury is neither the current nor the pending
-  destination, `zero_claim_window` or `claim_window_too_long` for a window outside 1 ms to 365 days,
+- Scheduling: `zero_treasury` for `0x0`, `treasury_changed` for any other expected treasury that is
+  neither the current nor the pending destination, `zero_claim_window` or `claim_window_too_long` for a window outside 1 ms to 365 days,
   `round_mismatch` when the last leaf does not prove the root's leaf count and totals,
   `unproven_round` from the retired `blast_vault::holder_rewards::schedule_round`.
 - Publishing: the scheduled round's notice must have passed, the treasury must still be the one it
