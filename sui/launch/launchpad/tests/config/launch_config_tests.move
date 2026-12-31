@@ -30,6 +30,11 @@ public struct TEST_QUOTE has key { id: UID }
 
 public struct TestVenue() has drop;
 
+public struct OtherVenue() has drop;
+
+/// One of many distinct venues, told apart by its type arguments.
+public struct Filler<phantom Group, phantom Member>() has drop;
+
 public struct QUOTE<phantom Marker>() has drop;
 
 public struct Q0() has drop;
@@ -976,6 +981,61 @@ fun allowing_a_venue_rejects_a_duplicate_type() {
     fixture.end();
 }
 
+#[test, expected_failure(abort_code = blast_fun::errors::ETooManyVenues, location = blast_fun::launch_config)]
+/// bb1c300b: admitted and pending venues share the 32 places.
+fun a_full_venue_list_rejects_another_venue() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        f.fill_venues();
+        f.clock.increment_for_testing(DELAY_MS);
+        f.config.apply_venue<Filler<u8, u8>>(&f.package_version, &f.clock);
+
+        f.schedule_venue<TestVenue>();
+    });
+
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_admin::errors::EUnchanged, location = blast_admin::delayed_set)]
+/// A venue already admitted is reported as a duplicate, not as one too many.
+fun a_full_venue_list_reports_an_admitted_venue_as_unchanged() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        f.fill_venues();
+        f.clock.increment_for_testing(DELAY_MS);
+        f.config.apply_venue<Filler<u8, u8>>(&f.package_version, &f.clock);
+
+        f.schedule_venue<Filler<u8, u8>>();
+    });
+
+    fixture.end();
+}
+
+#[test]
+/// Rescheduling keeps a full list full; applying, cancelling and removing still work, and the last
+/// two each free one place.
+fun a_full_venue_list_still_reschedules_applies_cancels_and_removes() {
+    let mut fixture = start();
+
+    fixture.next_tx!(PROTOCOL_ADMIN, |f| {
+        f.fill_venues();
+
+        f.schedule_venue<Filler<u8, u8>>();
+        f.clock.increment_for_testing(DELAY_MS);
+        f.config.apply_venue<Filler<u8, u8>>(&f.package_version, &f.clock);
+        f.config.cancel_venue<Filler<u8, u16>>(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
+        f.schedule_venue<TestVenue>();
+        f.config.remove_venue<Filler<u8, u8>>(&f.package_version, &venue_admin());
+        f.schedule_venue<OtherVenue>();
+
+        assert_eq!(f.config.allowed_venue_count_for_testing(), 0);
+    });
+
+    fixture.end();
+}
+
 #[test]
 #[
     expected_failure(
@@ -1361,6 +1421,29 @@ fun removing_a_partner_checks_the_version_before_the_list() {
 macro fun config_ctx($fixture: &mut ConfigFixture): &mut TxContext {
     let fixture = $fixture;
     fixture.scenario.ctx()
+}
+
+/// Schedules 32 distinct venues, the most the list holds.
+fun fill_venues(self: &mut ConfigFixture) {
+    self.schedule_eight_venues<u8>();
+    self.schedule_eight_venues<u16>();
+    self.schedule_eight_venues<u32>();
+    self.schedule_eight_venues<u64>();
+}
+
+fun schedule_eight_venues<Group>(self: &mut ConfigFixture) {
+    self.schedule_venue<Filler<Group, u8>>();
+    self.schedule_venue<Filler<Group, u16>>();
+    self.schedule_venue<Filler<Group, u32>>();
+    self.schedule_venue<Filler<Group, u64>>();
+    self.schedule_venue<Filler<Group, u128>>();
+    self.schedule_venue<Filler<Group, u256>>();
+    self.schedule_venue<Filler<Group, bool>>();
+    self.schedule_venue<Filler<Group, address>>();
+}
+
+fun schedule_venue<Venue: drop>(self: &mut ConfigFixture) {
+    self.config.schedule_venue<Venue>(&self.package_version, &venue_admin(), &self.clock);
 }
 
 /// The venue a ticket from the test venue hands to launch intake.

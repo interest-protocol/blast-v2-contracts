@@ -490,7 +490,8 @@ inside `sui::vec_set` when the entry already has the requested state.
   Emits `blast_fun::events::MemeDecimalsAllowed`.
 - `launch_config::schedule_venue` (VenueAdmin, type argument the venue's witness, for example
   `blast_migrators::cetus::Venue`), with `Clock`: schedules admission after the applied venue
-  notice; rejects primitive types and types defined at `0x1` or `0x2`. Anyone applies it with
+  notice; rejects primitive types and types defined at `0x1` or `0x2`, and a new venue once 32 are
+  admitted or pending (40 `blast_fun::errors::ETooManyVenues`). Anyone applies it with
   `launch_config::apply_venue` once ready; CancelAdmin discards it with
   `launch_config::cancel_venue`, even when ready. `launch_config::remove_venue` (VenueAdmin)
   removes a venue for new launches at once and cancels its pending admission. Existing launches
@@ -945,7 +946,8 @@ Admin setters also abort with 0 `blast_fun::errors::EInvalidTradeFeeBps`, 3
 (creation fee above 10 SUI), 20 (zero reassignment recipient), 38
 `blast_fun::errors::EQuoteSymbolTooLong`, 39 `blast_fun::errors::EQuoteCurrencyRequired`, 2 and 19
 (recovery to an unadmitted venue, and to the current or the pending venue), 22
-`blast_fun::errors::EInvalidCreatorClaimPublicKey`, 31 `blast_fun::errors::ETooManyClaimSigners`;
+`blast_fun::errors::EInvalidCreatorClaimPublicKey`, 31 `blast_fun::errors::ETooManyClaimSigners`, 40
+`blast_fun::errors::ETooManyVenues` (a 33rd venue, admitted and pending together);
 with `blast_partners::errors::EPartnerNotAccepted` (removing a partner not accepted now) or
 `blast_partners::errors::EUnchanged` (adding an accepted partner, or removing one already being
 removed) from `blast_partners::partner_list`; and in `blast_acl::sign_in` when the cap is not a

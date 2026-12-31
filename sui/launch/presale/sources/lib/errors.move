@@ -183,6 +183,10 @@ const EMigrationReopeningRequired: u64 = 42;
 /// A Quote symbol must fit the 32 bytes every venue accepts.
 const EQuoteSymbolTooLong: u64 = 43;
 
+#[test_only]
+/// At most 32 venues can be admitted or awaiting admission.
+const ETooManyVenues: u64 = 44;
+
 macro public(package) fun unguarded_delay(): u64 { 0 }
 
 macro public(package) fun allowance_unchanged(): u64 { 1 }
@@ -270,3 +274,5 @@ macro public(package) fun no_cancellation_notice(): u64 { 41 }
 macro public(package) fun migration_reopening_required(): u64 { 42 }
 
 macro public(package) fun quote_symbol_too_long(): u64 { 43 }
+
+macro public(package) fun too_many_venues(): u64 { 44 }

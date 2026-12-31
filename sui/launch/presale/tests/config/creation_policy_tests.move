@@ -23,6 +23,11 @@ public struct OTHER_QUOTE() has drop;
 
 public struct VENUE() has drop;
 
+public struct OTHER_VENUE() has drop;
+
+/// One of many distinct venues, told apart by its type arguments.
+public struct Filler<phantom Group, phantom Member>() has drop;
+
 // === Tests ===
 
 #[test, expected_failure(
@@ -235,6 +240,69 @@ fun an_unlisted_venue_cannot_be_disallowed() {
     );
     std::unit_test::destroy(package_version);
     abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::ETooManyVenues,
+    location = blast_presale::creation_policy,
+)]
+/// bb1c300b: admitted and pending venues share the 32 places.
+fun a_full_venue_list_rejects_another_venue() {
+    let mut ctx = tx_context::dummy();
+    let package_version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
+    let mut clock = clock_at(0, &mut ctx);
+    let mut policy = empty_policy(&mut ctx);
+    fill_venues(&mut policy, &package_version, &clock);
+    clock.increment_for_testing(policy.venues_for_testing().delay_ms());
+    policy.apply_venue<Filler<u8, u8>>(&package_version, &clock);
+
+    policy.schedule_venue<VENUE>(&package_version, &venue_admin(), &clock);
+
+    abort
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EUnchanged,
+    location = blast_admin::delayed_set,
+)]
+/// A venue already admitted is reported as a duplicate, not as one too many.
+fun a_full_venue_list_reports_an_admitted_venue_as_unchanged() {
+    let mut ctx = tx_context::dummy();
+    let package_version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
+    let mut clock = clock_at(0, &mut ctx);
+    let mut policy = empty_policy(&mut ctx);
+    fill_venues(&mut policy, &package_version, &clock);
+    clock.increment_for_testing(policy.venues_for_testing().delay_ms());
+    policy.apply_venue<Filler<u8, u8>>(&package_version, &clock);
+
+    policy.schedule_venue<Filler<u8, u8>>(&package_version, &venue_admin(), &clock);
+
+    abort
+}
+
+#[test]
+/// Rescheduling keeps a full list full; applying, cancelling and removing still work, and the last
+/// two each free one place.
+fun a_full_venue_list_still_reschedules_applies_cancels_and_removes() {
+    let mut ctx = tx_context::dummy();
+    let package_version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
+    let mut clock = clock_at(0, &mut ctx);
+    let mut policy = empty_policy(&mut ctx);
+    fill_venues(&mut policy, &package_version, &clock);
+
+    policy.schedule_venue<Filler<u8, u8>>(&package_version, &venue_admin(), &clock);
+    clock.increment_for_testing(policy.venues_for_testing().delay_ms());
+    policy.apply_venue<Filler<u8, u8>>(&package_version, &clock);
+    policy.cancel_venue<Filler<u8, u16>>(&package_version, &blast_acl::witness_for_testing<CancelAdmin>());
+    policy.schedule_venue<VENUE>(&package_version, &venue_admin(), &clock);
+    policy.remove_venue<Filler<u8, u8>>(&package_version, &venue_admin());
+    policy.schedule_venue<OTHER_VENUE>(&package_version, &venue_admin(), &clock);
+
+    policy.destroy_for_testing();
+    destroy(package_version);
+    destroy(clock);
 }
 
 #[test]
@@ -653,6 +721,33 @@ fun empty_policy(ctx: &mut TxContext): CreationPolicy {
     creation_policy::new_for_testing(ctx)
 }
 
+/// Schedules 32 distinct venues, the most the list holds.
+fun fill_venues(
+    policy: &mut CreationPolicy,
+    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+    clock: &Clock,
+) {
+    schedule_eight_venues<u8>(policy, package_version, clock);
+    schedule_eight_venues<u16>(policy, package_version, clock);
+    schedule_eight_venues<u32>(policy, package_version, clock);
+    schedule_eight_venues<u64>(policy, package_version, clock);
+}
+
+fun schedule_eight_venues<Group>(
+    policy: &mut CreationPolicy,
+    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
+    clock: &Clock,
+) {
+    policy.schedule_venue<Filler<Group, u8>>(package_version, &venue_admin(), clock);
+    policy.schedule_venue<Filler<Group, u16>>(package_version, &venue_admin(), clock);
+    policy.schedule_venue<Filler<Group, u32>>(package_version, &venue_admin(), clock);
+    policy.schedule_venue<Filler<Group, u64>>(package_version, &venue_admin(), clock);
+    policy.schedule_venue<Filler<Group, u128>>(package_version, &venue_admin(), clock);
+    policy.schedule_venue<Filler<Group, u256>>(package_version, &venue_admin(), clock);
+    policy.schedule_venue<Filler<Group, bool>>(package_version, &venue_admin(), clock);
+    policy.schedule_venue<Filler<Group, address>>(package_version, &venue_admin(), clock);
+}
+
 /// A registered Blast partner whose cut of Blast's fee is in force.
 fun new_partner(ctx: &mut TxContext): Partner {
     partners::new_for_testing(PARTNER, PARTNER_CUT_BPS, ctx)
@@ -719,7 +814,7 @@ fun last_event<Event: copy + drop>(): Event {
 use blast_admin::package_version::PackageVersion;
 use blast_admin::{blast_acl::{Self, AdminWitness}, delayed_set::{MemberRemoved, SetApplied}};
 
-use blast_core::blast_domain::{VenueAdmin, FeeAdmin, ListingAdmin};
+use blast_core::blast_domain::{VenueAdmin, CancelAdmin, FeeAdmin, ListingAdmin};
 
 use blast_partners::{
     blast_partners::{Self as partners, Partner},
