@@ -1404,18 +1404,10 @@ fun recovery_redelegates_both_ledgers_and_prices_the_settled_yield_once() {
     fixture.end();
 }
 
-/// Retirement draws on the standby, and the live pool's rewards then replace that draw.
+/// Settlement after retirement draws on the standby, and the live pool's rewards replace that draw.
 #[test]
 fun recovery_returns_a_standby_draw_that_live_rewards_replace() {
-    let mut fixture = start(4, 2);
-    let pools = fixture.pools();
-    let standby = constants::fun_exit_low_water_mist!() / 2;
-    fixture.mint(pools[1], 40 * MIST_PER_SUI);
-    fixture.advance_epoch();
-    fixture.next_tx!(USER, |f| {
-        f.vault!().consume_fun_buffer_for_testing(constants::fun_rounding_reserve_mist!());
-        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(standby, f.ctx!()));
-    });
+    let (mut fixture, pools, standby) = start_with_funded_standby();
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(240);
 
@@ -1423,6 +1415,73 @@ fun recovery_returns_a_standby_draw_that_live_rewards_replace() {
     assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
     assert_eq!(custody.fun_standby_sui(), standby);
     fixture.end();
+}
+
+/// Taking a pool out draws nothing for an empty buffer, so the live pool's rewards, booked by the
+/// next sync, cannot sweep the donation to blastSUI.
+#[test]
+fun a_removal_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.advance_epoch_with_rewards(240);
+
+    assert_eq!(fixture.remove(pools[0]).fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+#[test]
+fun an_urgent_removal_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.advance_epoch_with_rewards(240);
+
+    assert_eq!(fixture.remove_and_forfeit(pools[0]).fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+#[test]
+fun a_departed_retirement_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    fixture.retire_departed(pools[0]);
+    assert_eq!(fixture.snapshot().fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+/// The standby pays what a retirement writes off, and the event shows the vault after that.
+#[test]
+fun a_departed_retirement_reports_the_backing_it_restored() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, tokens, _) = fixture.sync().fun_position(pool).position_custody_fields();
+    // Retirement writes off this remainder.
+    fixture.withdraw_departed(pool, tokens - 10);
+    fixture.spend_fun_buffer(0);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(100, f.ctx!()));
+    });
+
+    fixture.retire_departed(pool);
+    let (_, unwound) = events::collect_one<events::PoolUnwound>(0).pool_unwound_fields();
+    let after = fixture.snapshot();
+    let (_, _, _, supply, _) = after.vault_custody_fields();
+    assert!(after.fun_standby_sui() < 100);
+    assert_eq!(after.fun_totals().pool_assets(), supply);
+    assert_eq!(unwound, after);
+    fixture.end();
+}
+
+#[test]
+fun a_departed_withdrawal_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    fixture.withdraw_departed(pools[0], 0);
+    assert_eq!(fixture.snapshot().fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
 }
 
 #[test]
@@ -3136,6 +3195,28 @@ fun start_with_active_fun(count: u64): Fixture {
     fixture.sync();
 
     fixture
+}
+
+/// A funSUI receipt at the second pool, an empty buffer, and a standby that covers part of it.
+fun start_with_funded_standby(): (Fixture, vector<ID>, u64) {
+    let mut fixture = start(4, 2);
+    let pools = fixture.pools();
+    let standby = constants::fun_exit_low_water_mist!() / 2;
+    fixture.mint(pools[1], 40 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().consume_fun_buffer_for_testing(constants::fun_rounding_reserve_mist!());
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(standby, f.ctx!()));
+    });
+
+    (fixture, pools, standby)
+}
+
+fun assert_standby_survives_a_sweep(mut fixture: Fixture, standby: u64) {
+    let custody = fixture.sync();
+    assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
+    assert_eq!(custody.fun_standby_sui(), standby);
+    fixture.end();
 }
 
 /// Three pools with active fun stake at a rate above one, the second departed. Fun custody holds

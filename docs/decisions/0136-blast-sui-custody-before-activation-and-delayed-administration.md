@@ -73,7 +73,8 @@ rounding into a deficit. A donation of a few MIST pays for that rounding. Remova
 `ValidatorAdmin` has no such check, so funSUI backing never blocks it. With an exhausted buffer it
 can leave a shortfall of a few MIST, and so can a protective unwind. A donation closes both.
 The next settlement covers missing backing and restores the rounding buffer as
-far as funds allow. With active stake, cover the gap plus the low-water mark
+far as funds allow, then gives back what booked rewards replaced. Until then those calls draw at most
+the backing that their own rounding took, so later rewards cannot sweep a donation to blastSUI. With active stake, cover the gap plus the low-water mark
 and one additional MIST to avoid a protective unwind. Unused SUI stays in reserve.
 
 **Unusable rate entries.** An entry with a zero component counts as missing, exactly like a
