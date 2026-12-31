@@ -175,13 +175,12 @@ cetus:public:fun migrate<Meme, Quote, CoinA, CoinB>( migration: Migration<Meme, 
 cetus:public:fun prepare<Meme, Quote>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig, cetus_config: &GlobalConfig, pools: &mut Pools, sealed_treasury_cap: &mut SealedTreasuryCap<Meme>, admission: VenueAdmission, tick_spacing: u32, ctx: &mut TxContext, ): VenueTicket<Meme, Quote>
 cetus:public:fun readiness<Meme, Quote, CoinA, CoinB>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &VenueConfig, cetus_config: &GlobalConfig, pools: &mut Pools, ): VenueReadiness<Meme, Quote>
 cetus:public:fun settle_and_apply_fee_split<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, burn_manager: &BurnManager, pool: &mut Pool<CoinA, CoinB>, clock: &Clock, ctx: &mut TxContext, )
-constants:package:fun auto_lp_margin(): u256
+constants:package:fun auto_lp_margin(): u64
 constants:package:fun bluefin_max_fee_rate(): u64
 constants:package:fun bluefin_max_tick_spacing(): u32
 constants:package:fun max_swap_sqrt_price(): u128
 constants:package:fun max_symbol_length(): u64
 constants:package:fun min_swap_sqrt_price(): u128
-constants:package:fun q128_shift(): u8
 constants:package:fun q64_shift(): u8
 constants:package:fun version(): u64
 errors:package:fun coin_denied(): u64
@@ -219,7 +218,6 @@ bluefin: pool_symbol as Currency.pool_symbol
 bluefin: seed as Pool.seed
 bluefin: settle_fees as Vault.settle_fees
 cetus: add_liquidity as Vault.add_liquidity
-cetus: available_liquidity as Pool.available_liquidity
 cetus: cast as UID.cast
 cetus: collect_position_fees as Vault.collect_position_fees
 cetus: compound as Vault.compound
@@ -340,8 +338,8 @@ for module in $matrix_venue_modules; do
 done
 
 # The seed price is core's `migration::sqrt_price_x64`, the one the presale checks at creation, so no
-# venue derives its own, and no shared math module exists: each venue owns its seed and auto-LP
-# side selection beside its only caller.
+# venue derives its own, and no shared math module exists: each venue owns its seed side and
+# auto-LP sizing beside its only caller.
 [[ ! -e "$SOURCE_DIR/migration_math.move" ]] || fail "venue math lives beside its caller, not in a separate math module"
 if rg -q '\b(integer_sqrt|ratio_q128|sqrt_upper_bound_shift)\b|fun sqrt_price_x64' "$SOURCE_DIR"; then
     fail "the seed price must be blast_core's sqrt_price_x64, never a local copy"
@@ -350,23 +348,21 @@ for module in bluefin cetus; do
     [[ "$(move_norm "$SOURCE_DIR/venues/${module}.move" | grep -o 'migration::sqrt_price_x64(' | wc -l)" -eq 1 ]] || \
         fail "${module}::migrate must price its pool once with blast_core's sqrt_price_x64"
 done
-# Auto-LP side selection adds nothing unless the price is strictly inside the range, checked first
-# so every later subtraction is positive, and then prefers fixing coin A. Each side's check needs
-# positive liquidity (below 2^128 when fixing A) and leaves the pinned margin of the other unused;
-# an empty side yields zero liquidity or a need it cannot meet.
-# Bluefin owns it, privately, beside its only caller `available_liquidity`.
-math_body() {
-    move_facts "$BLUEFIN_SOURCE" | awk -F'\t' -v name="$1" '$1 == "FN" && $2 == name && $6 == 0 { print $10 }' \
+# Auto-LP sizing adds nothing unless the price is strictly inside the range, checked first so every
+# later subtraction is positive. It then takes the smaller liquidity the two balances fund, rounded
+# down in u256, so no price or amount aborts. Bluefin first holds back the pinned margin of each
+# balance. Each venue owns its copy, privately, beside its only caller.
+auto_lp_range='if(sqrt_price<=sqrt_lower||sqrt_price>=sqrt_upper)return0;'
+auto_lp_math='let(lower,price,upper)=(sqrt_lowerasu256,sqrt_priceasu256,sqrt_upperasu256);letliquidity_a=(amount_aasu256)*((price*upper)>>constants::q64_shift!())/(upper-price);letliquidity_b=((amount_basu256)<<constants::q64_shift!())/(price-lower);liquidity_a.min(liquidity_b).min(std::u128::max_value!()asu256)asu128'
+auto_lp_margins='letamount_a=amount_a-amount_a.min(constants::auto_lp_margin!());letamount_b=amount_b-amount_b.min(constants::auto_lp_margin!());'
+auto_lp_sizing() {
+    move_facts "$1" | awk -F'\t' '$1 == "FN" && $2 == "auto_lp_liquidity" && $6 == 0 { print $3 ":" $10 }' \
         | tr -d '[:space:]'
 }
-[[ "$(move_facts "$BLUEFIN_SOURCE" | awk -F'\t' '$1 == "FN" && $6 == 0 && ($2 == "auto_lp_fixed_side" || $2 == "can_fix_a" || $2 == "can_fix_b") { print $2 ":" $3 }' | LC_ALL=C sort | tr '\n' ' ')" \
-    == 'auto_lp_fixed_side:private can_fix_a:private can_fix_b:private ' ]] || \
-    fail "Bluefin's auto-LP side selection must be private to bluefin"
 [[ "$(constant_body auto_lp_margin)" == '2' ]] \
-    && [[ "$(math_body auto_lp_fixed_side)" == 'if(sqrt_price<=sqrt_lower||sqrt_price>=sqrt_upper)return(true,0);let(lower,price,upper)=(sqrt_lowerasu256,sqrt_priceasu256,sqrt_upperasu256);if(can_fix_a(lower,price,upper,amount_a,amount_b))return(true,amount_a);if(can_fix_b(lower,price,upper,amount_a,amount_b))return(false,amount_b);(true,0)' ]] \
-    && [[ "$(math_body can_fix_a)" == 'letone=1u256<<constants::q64_shift!();letliquidity=(amount_aasu256)*(price*upper/one)/(upper-price);if(liquidity==0||liquidity>=(1u256<<constants::q128_shift!()))returnfalse;letneeded_b=(liquidity*(price-lower)).div_ceil(one);needed_b+constants::auto_lp_margin!()<=(amount_basu256)' ]] \
-    && [[ "$(math_body can_fix_b)" == 'letliquidity=((amount_basu256)<<constants::q64_shift!())/(price-lower);if(liquidity==0)returnfalse;letneeded_a=(liquidity<<constants::q64_shift!()).div_ceil(price)-(liquidity<<constants::q64_shift!())/upper;needed_a+constants::auto_lp_margin!()<=(amount_aasu256)' ]] || \
-    fail "auto-LP side selection must first skip out-of-range prices, prefer coin A, and keep a two-atom margin"
+    && [[ "$(auto_lp_sizing "$BLUEFIN_SOURCE")" == "private:${auto_lp_range}${auto_lp_margins}${auto_lp_math}" ]] \
+    && [[ "$(auto_lp_sizing "$CETUS_SOURCE")" == "private:${auto_lp_range}${auto_lp_math}" ]] || \
+    fail "auto-LP sizing must be private, skip out-of-range prices first, and take the smaller funded liquidity, with a two-atom margin on Bluefin"
 
 # === Events ===
 #
@@ -556,7 +552,7 @@ in_order \
     fail "Bluefin collection must check the custodied position's pool once, before the venue call"
 # Quote once, reserve using the pool fee, and pass exactly the reservation to the venue.
 [[ "$(bluefin_body compound)" == 'let(meme,quote,receipt)=self.take_auto_lp(&Venue(),vault_version);letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);letrequested=pool.available_liquidity(position,meme.value(),quote.value());letseed_liquidity=position.liquidity();if(!self.has_auto_lp_limits()){self.record_auto_lp_seed(&Venue(),vault_version,seed_liquidity);};letliquidity=self.reserve_auto_lp_liquidity(&Venue(),vault_version,&receipt,pool.get_fee_rate(),requested,clock);let(_,_,meme,quote)=if(liquidity>0){letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);pool::add_liquidity(clock,bluefin_config,pool,position,meme,quote,liquidity)}else{(0,0,meme,quote)};self.keep_auto_lp(&Venue(),vault_version,receipt,meme,quote);' ]] \
-    && [[ "$(bluefin_body available_liquidity)" == 'letticks=pool.get_tick_manager();letsqrt_lower=ticks.get_tick_from_manager(position.lower_tick()).sqrt_price();letsqrt_upper=ticks.get_tick_from_manager(position.upper_tick()).sqrt_price();let(fix_meme,amount)=auto_lp_fixed_side(sqrt_lower,pool.current_sqrt_price(),sqrt_upper,meme_amount,quote_amount);if(amount==0)return0;let(liquidity,_,_)=pool::get_liquidity_by_amount(position.lower_tick(),position.upper_tick(),pool.current_tick_index(),pool.current_sqrt_price(),amount,fix_meme);liquidity' ]] || \
+    && [[ "$(bluefin_body available_liquidity)" == 'letticks=pool.get_tick_manager();auto_lp_liquidity(ticks.get_tick_from_manager(position.lower_tick()).sqrt_price(),pool.current_sqrt_price(),ticks.get_tick_from_manager(position.upper_tick()).sqrt_price(),meme_amount,quote_amount)' ]] || \
     fail "Bluefin must add exactly the reserved liquidity and keep the rest"
 # Bluefin's public routes share one parameter order: preparation takes this package's version
 # and the venue config first; migration takes the product's hand-off, this package's version,
@@ -717,10 +713,9 @@ pair_proof='letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();'
 [[ "$(cetus_body burned_liquidity)" == 'letmutbytes=bcs::new(proof);bytes.peel_address();3u8.do!(|_|{bytes.peel_vec_u8();});bytes.peel_address();bytes.peel_address();bytes.peel_u64();5u8.do!(|_|{bytes.peel_vec_u8();});bytes.peel_u32();bytes.peel_u32();bytes.peel_u128()' ]] \
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'bcs::to_bytes' | wc -l)" -eq 1 ]] || \
     fail "the first-release seed must be read from the vault's own burn proof"
-# Auto-LP opens at most one full-range position in the vault's pool, on first use, then adds with
-# the lower of the venue quotes capped by the vault, and repays the receipt exactly.
-[[ "$(cetus_body add_liquidity)" == 'if(a.value()==0||b.value()==0)return(a,b);if(!self.has_auto_lp_position(&Venue())){let(tick_lower,tick_upper)=pool_creator::full_range_tick_range(pool.tick_spacing());letposition=pool::open_position(cetus_config,pool,tick_lower,tick_upper,ctx);self.attach_auto_lp_position(&Venue(),vault_version,position);};if(!self.has_auto_lp_limits()){letproof=self.position_mut<_,_,_,CetusLPBurnProof>(&Venue(),vault_version);letseed_liquidity=burned_liquidity(bcs::to_bytes(proof));self.record_auto_lp_seed(&Venue(),vault_version,seed_liquidity);};letposition=self.auto_lp_position<_,_,_,Position>(&Venue());letrequested=pool.available_liquidity(position,a.value(),b.value());letliquidity=self.reserve_auto_lp_liquidity(&Venue(),vault_version,receipt,pool.fee_rate(),requested,clock);if(liquidity==0)return(a,b);letposition=self.auto_lp_position_mut<_,_,_,Position>(&Venue(),vault_version);letdebt=pool::add_liquidity(cetus_config,pool,position,liquidity,clock);let(paid_a,paid_b)=debt.add_liquidity_pay_amount();pool::repay_add_liquidity(cetus_config,pool,a.split(paid_a),b.split(paid_b),debt);(a,b)' ]] \
-    && [[ "$(cetus_body available_liquidity)" == 'let(lower,upper)=position.tick_range();lettick=pool.current_tick_index();letprice=pool.current_sqrt_price();let(liquidity_a,_,_)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_a,true);let(liquidity_b,_,_)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_b,false);liquidity_a.min(liquidity_b)' ]] \
+# Auto-LP opens at most one full-range position in the vault's pool, on first use, then adds
+# what both balances fund, capped by the vault, and repays the receipt exactly.
+[[ "$(cetus_body add_liquidity)" == 'let(tick_lower,tick_upper)=pool_creator::full_range_tick_range(pool.tick_spacing());letrequested=auto_lp_liquidity(tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_lower)),pool.current_sqrt_price(),tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_upper)),a.value(),b.value());if(requested==0)return(a,b);if(!self.has_auto_lp_position(&Venue())){letposition=pool::open_position(cetus_config,pool,tick_lower,tick_upper,ctx);self.attach_auto_lp_position(&Venue(),vault_version,position);};if(!self.has_auto_lp_limits()){letproof=self.position_mut<_,_,_,CetusLPBurnProof>(&Venue(),vault_version);letseed_liquidity=burned_liquidity(bcs::to_bytes(proof));self.record_auto_lp_seed(&Venue(),vault_version,seed_liquidity);};letliquidity=self.reserve_auto_lp_liquidity(&Venue(),vault_version,receipt,pool.fee_rate(),requested,clock);if(liquidity==0)return(a,b);letposition=self.auto_lp_position_mut<_,_,_,Position>(&Venue(),vault_version);letdebt=pool::add_liquidity(cetus_config,pool,position,liquidity,clock);let(paid_a,paid_b)=debt.add_liquidity_pay_amount();pool::repay_add_liquidity(cetus_config,pool,a.split(paid_a),b.split(paid_b),debt);(a,b)' ]] \
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'open_position' | wc -l)" -eq 1 ]] \
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'pool::add_liquidity(' | wc -l)" -eq 1 ]] || \
     fail "Cetus auto-LP must open at most one full-range auto-LP position, then add the reserved liquidity and repay it exactly"

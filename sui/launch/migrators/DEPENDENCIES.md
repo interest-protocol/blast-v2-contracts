@@ -282,16 +282,17 @@ Only modules that declare a venue-consumed type or function are fingerprinted.
 | `cetus_clmm` | `pool_creator` | `23c78096ed45feda5349e098d9827f37cee0fce662544e98ea28de5f6e8c57b6` |
 | `cetus_clmm` | `position` | `78f71fd13a5ab6528509d1a2ceb279e4d6616cd8e6877baf4a5ee25627789cc3` |
 | `cetus_clmm` | `rewarder` | `bb17e90c90e35d03a0706e546fbeb9ce0d641749189a5b2b64b7694b9dcf39ca` |
+| `cetus_clmm` | `tick_math` | `81091ef574eb4a1880721aec957e7b9e96a25063d019d84aee4b9e9de88f34a1` |
 | `lp_burn` | `lp_burn` | `cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457` |
 
 ## Normalized ABI coverage
 
 | Venue | Modules | Functions | Structs | Type origins |
 | --- | --- | --- | --- | --- |
-| Bluefin Spot | 4 | 19 | 5 | 5 |
-| Cetus CLMM | 7 | 25 | 8 | 8 |
+| Bluefin Spot | 4 | 21 | 5 | 5 |
+| Cetus CLMM | 8 | 27 | 8 | 8 |
 | Cetus LP Burn | 1 | 3 | 2 | 2 |
-| **Total** | **12** | **47** | **15** | **15** |
+| **Total** | **13** | **51** | **15** | **15** |
 
 The list contains only the Bluefin Spot, Cetus CLMM and Cetus LP Burn functions
 and structs the venues actually reference; `node scripts/check_mainnet_abi.mjs`

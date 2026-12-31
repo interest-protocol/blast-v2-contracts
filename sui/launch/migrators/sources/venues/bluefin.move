@@ -522,7 +522,7 @@ fun compound<Meme, Quote>(
     self.keep_auto_lp(&Venue(), vault_version, receipt, meme, quote);
 }
 
-/// Quotes how much liquidity both balances can fund, retaining the rounding margin.
+/// The most liquidity both balances can fund at the pool's price.
 fun available_liquidity<Meme, Quote>(
     pool: &Pool<Meme, Quote>,
     position: &Position,
@@ -530,71 +530,37 @@ fun available_liquidity<Meme, Quote>(
     quote_amount: u64,
 ): u128 {
     let ticks = pool.get_tick_manager();
-    let sqrt_lower = ticks.get_tick_from_manager(position.lower_tick()).sqrt_price();
-    let sqrt_upper = ticks.get_tick_from_manager(position.upper_tick()).sqrt_price();
 
-    let (fix_meme, amount) = auto_lp_fixed_side(
-        sqrt_lower,
+    auto_lp_liquidity(
+        ticks.get_tick_from_manager(position.lower_tick()).sqrt_price(),
         pool.current_sqrt_price(),
-        sqrt_upper,
+        ticks.get_tick_from_manager(position.upper_tick()).sqrt_price(),
         meme_amount,
         quote_amount,
-    );
-    if (amount == 0) return 0;
-
-    let (liquidity, _, _) = pool::get_liquidity_by_amount(
-        position.lower_tick(),
-        position.upper_tick(),
-        pool.current_tick_index(),
-        pool.current_sqrt_price(),
-        amount,
-        fix_meme,
-    );
-    liquidity
+    )
 }
 
-/// Chooses the side a fixed-amount liquidity add fixes so the venue never needs more of the other
-/// asset than is available, from the pool's and the position's bound sqrt prices (Q64.64).
-///
-/// Returns `(fix_a, amount)`; a zero amount means nothing can be added now (an empty side, a price
-/// outside the range, or too little for positive liquidity), and the balances wait for later.
-fun auto_lp_fixed_side(
+/// The smaller of the liquidity each balance funds, less a rounding margin, between Q64.64 sqrt
+/// prices: `a * P * U / (U - P)` and `b / (P - L)`, both rounded down. Bluefin rounds what it takes
+/// up, so the margin of each balance covers it. Zero means nothing can be added now: a price at or
+/// outside the range, or a balance too small for positive liquidity.
+fun auto_lp_liquidity(
     sqrt_lower: u128,
     sqrt_price: u128,
     sqrt_upper: u128,
     amount_a: u64,
     amount_b: u64,
-): (bool, u64) {
-    if (sqrt_price <= sqrt_lower || sqrt_price >= sqrt_upper) return (true, 0);
+): u128 {
+    if (sqrt_price <= sqrt_lower || sqrt_price >= sqrt_upper) return 0;
 
+    let amount_a = amount_a - amount_a.min(constants::auto_lp_margin!());
+    let amount_b = amount_b - amount_b.min(constants::auto_lp_margin!());
     let (lower, price, upper) = (sqrt_lower as u256, sqrt_price as u256, sqrt_upper as u256);
-    if (can_fix_a(lower, price, upper, amount_a, amount_b)) return (true, amount_a);
-    if (can_fix_b(lower, price, upper, amount_a, amount_b)) return (false, amount_b);
+    let liquidity_a =
+        (amount_a as u256) * ((price * upper) >> constants::q64_shift!()) / (upper - price);
+    let liquidity_b = ((amount_b as u256) << constants::q64_shift!()) / (price - lower);
 
-    (true, 0)
-}
-
-/// Whether fixing all of `amount_a` gives positive liquidity whose B need, plus the margin,
-/// `amount_b` covers: L = a * P * U / (U - P), then B = ceil(L * (P - lower)).
-fun can_fix_a(lower: u256, price: u256, upper: u256, amount_a: u64, amount_b: u64): bool {
-    let one = 1u256 << constants::q64_shift!();
-    let liquidity = (amount_a as u256) * (price * upper / one) / (upper - price);
-    if (liquidity == 0 || liquidity >= (1u256 << constants::q128_shift!())) return false;
-
-    let needed_b = (liquidity * (price - lower)).div_ceil(one);
-    needed_b + constants::auto_lp_margin!() <= (amount_b as u256)
-}
-
-/// Whether fixing all of `amount_b` gives positive liquidity whose A need, plus the margin,
-/// `amount_a` covers: L = b / (P - lower), then A = ceil(L / P) - floor(L / U).
-fun can_fix_b(lower: u256, price: u256, upper: u256, amount_a: u64, amount_b: u64): bool {
-    let liquidity = ((amount_b as u256) << constants::q64_shift!()) / (price - lower);
-    if (liquidity == 0) return false;
-
-    let needed_a =
-        (liquidity << constants::q64_shift!()).div_ceil(price)
-            - (liquidity << constants::q64_shift!()) / upper;
-    needed_a + constants::auto_lp_margin!() <= (amount_a as u256)
+    liquidity_a.min(liquidity_b).min(std::u128::max_value!() as u256) as u128
 }
 
 // === Test-Only Functions ===
@@ -618,15 +584,15 @@ public fun seed_fixed_side_for_testing(
 }
 
 #[test_only]
-/// Runs the auto-LP side selection on explicit sqrt prices and balances.
-public fun auto_lp_fixed_side_for_testing(
+/// Runs the auto-LP sizing on explicit sqrt prices and balances.
+public fun auto_lp_liquidity_for_testing(
     sqrt_lower: u128,
     sqrt_price: u128,
     sqrt_upper: u128,
     amount_a: u64,
     amount_b: u64,
-): (bool, u64) {
-    auto_lp_fixed_side(sqrt_lower, sqrt_price, sqrt_upper, amount_a, amount_b)
+): u128 {
+    auto_lp_liquidity(sqrt_lower, sqrt_price, sqrt_upper, amount_a, amount_b)
 }
 
 // === Imports ===

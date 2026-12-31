@@ -284,11 +284,11 @@ address routes receive their parts and the owner claims the rest with
 
 A keeper supplies its owned `AdminCap` and the shared `ACL`. A keeper that holds the soulbound
 `RestrictedAdminCap` calls `compound_auto_lp_restricted` instead, with the same other arguments.
-Each private `entry` checks the live `AutoLpAdmin` role internally. The keeper supplies positive, ordered, inclusive minimum and
-maximum Q64.64 sqrt prices in the pool's coin order, derived from a trusted off-chain quote and
-its maximum slippage. A spot read from the same pool alone is not a trusted reference. Convert
-price slippage to sqrt-price bounds with outward rounding; do not apply price BPS directly to
-the sqrt price. A call that finds nothing the pool takes is valid and adds nothing.
+Each private `entry` checks the live `AutoLpAdmin` role internally. The keeper supplies positive,
+ordered, inclusive minimum and maximum Q64.64 sqrt prices in the pool's coin order, derived from a
+trusted off-chain quote and its maximum slippage. A spot read from the same pool alone is not a
+trusted reference. Convert price slippage to sqrt-price bounds with outward rounding; do not apply
+price BPS directly to the sqrt price. A call that finds nothing the pool takes is valid and adds nothing.
 
 Each endpoint takes the shared pool by value and re-shares it as its final operation. The input
 cannot be used by later PTB commands; the same pool remains available to later transactions.
@@ -321,9 +321,10 @@ position: the burned position's liquidity on Cetus, the live position's on Bluef
 
 - Cetus burns the migration position. When both balances are available, the vault opens a
   second full-range position in the same pool (`blast_vault_events::AutoLpPositionOpened`)
-  and keeps it with no removal path. The smaller of the two coin quotes limits the addition.
-- Bluefin adds to the migration position. Its quote keeps a two-atom rounding margin on
-  the opposite side (see Economics).
+  and keeps it with no removal path. No position opens while the price is at or outside the
+  full range.
+- Bluefin adds to the migration position and holds back two atoms of each balance as a rounding
+  margin. On both venues the scarcer balance limits the addition (see Economics).
 
 #### Settle and apply a new fee split (anyone)
 
@@ -397,13 +398,11 @@ including partner payouts.
 
 Auto-LP never swaps. Both venues add the exact smaller value of the affordable liquidity and
 `floor(seed_liquidity × fee_rate_ppm / 1,000,000)`. They pay only the coins required at the
-current price. Bluefin quotes the limiting side, with `P`, `L`, `U` the
-current, lower, and upper sqrt prices (Q64.64), `a` the Meme balance, `b` the Quote balance, and a
-2-atom margin: fix Meme when `liquidity = a × (P × U / 2^64) / (U − P)` is positive and below 2^128
-and `ceil(liquidity × (P − L) / 2^64) + 2 ≤ b`; otherwise fix Quote when
-`liquidity = b × 2^64 / (P − L)` is positive and `ceil(liquidity × 2^64 / P) − floor(liquidity ×
-2^64 / U) + 2 ≤ a`; otherwise wait. A price at or outside the range adds nothing. Cetus uses Cetus's
-own liquidity math with no margin.
+current price. With `P`, `L`, `U` the current, lower, and upper sqrt prices (Q64.64) and `a`, `b`
+the balances in the pool's coin order, the affordable liquidity is the smaller of
+`a × (P × U / 2^64) / (U − P)` and `b × 2^64 / (P − L)`, each rounded down. Bluefin first takes 2
+atoms off each balance as a rounding margin; Cetus needs none. A price at or outside the range adds
+nothing, and on Cetus opens no position.
 
 #### Buybacks
 

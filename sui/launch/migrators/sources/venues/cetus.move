@@ -618,8 +618,8 @@ fun compound<Meme, Quote, CoinA, CoinB>(
 
 /// Adds the permitted liquidity and returns both remainders.
 /// The burned migration position cannot receive liquidity, so the first add
-/// opens a full-range auto-LP position the vault keeps with no removal path. Nothing is added while
-/// either side is empty or would give zero liquidity.
+/// opens a full-range auto-LP position the vault keeps with no removal path. Nothing is opened or
+/// added while either side would give zero liquidity or the price is at or outside the full range.
 fun add_liquidity<A, B, Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
@@ -631,10 +631,17 @@ fun add_liquidity<A, B, Meme, Quote>(
     clock: &Clock,
     ctx: &mut TxContext,
 ): (Balance<A>, Balance<B>) {
-    if (a.value() == 0 || b.value() == 0) return (a, b);
+    let (tick_lower, tick_upper) = pool_creator::full_range_tick_range(pool.tick_spacing());
+    let requested = auto_lp_liquidity(
+        tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_lower)),
+        pool.current_sqrt_price(),
+        tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_upper)),
+        a.value(),
+        b.value(),
+    );
+    if (requested == 0) return (a, b);
 
     if (!self.has_auto_lp_position(&Venue())) {
-        let (tick_lower, tick_upper) = pool_creator::full_range_tick_range(pool.tick_spacing());
         let position = pool::open_position(cetus_config, pool, tick_lower, tick_upper, ctx);
         self.attach_auto_lp_position(&Venue(), vault_version, position);
     };
@@ -646,8 +653,6 @@ fun add_liquidity<A, B, Meme, Quote>(
         self.record_auto_lp_seed(&Venue(), vault_version, seed_liquidity);
     };
 
-    let position = self.auto_lp_position<_, _, _, Position>(&Venue());
-    let requested = pool.available_liquidity(position, a.value(), b.value());
     let liquidity = self.reserve_auto_lp_liquidity(
         &Venue(),
         vault_version,
@@ -686,34 +691,26 @@ fun burned_liquidity(proof: vector<u8>): u128 {
     bytes.peel_u128()
 }
 
-/// The smaller of the two venue quotes fits both balances at the current price.
-fun available_liquidity<A, B>(
-    pool: &Pool<A, B>,
-    position: &Position,
+/// The smaller of the liquidity each balance funds between Q64.64 sqrt prices:
+/// `a * P * U / (U - P)` and `b / (P - L)`, both rounded down as Cetus rounds them, so what Cetus
+/// takes fits. Computed here because Cetus's own quote also returns the other coin's need as a
+/// `u64`, which aborts near a range edge. Zero means nothing can be added now: a price at or outside
+/// the range, or a balance too small for positive liquidity.
+fun auto_lp_liquidity(
+    sqrt_lower: u128,
+    sqrt_price: u128,
+    sqrt_upper: u128,
     amount_a: u64,
     amount_b: u64,
 ): u128 {
-    let (lower, upper) = position.tick_range();
-    let tick = pool.current_tick_index();
-    let price = pool.current_sqrt_price();
-    let (liquidity_a, _, _) = clmm_math::get_liquidity_by_amount(
-        lower,
-        upper,
-        tick,
-        price,
-        amount_a,
-        true,
-    );
-    let (liquidity_b, _, _) = clmm_math::get_liquidity_by_amount(
-        lower,
-        upper,
-        tick,
-        price,
-        amount_b,
-        false,
-    );
+    if (sqrt_price <= sqrt_lower || sqrt_price >= sqrt_upper) return 0;
 
-    liquidity_a.min(liquidity_b)
+    let (lower, price, upper) = (sqrt_lower as u256, sqrt_price as u256, sqrt_upper as u256);
+    let liquidity_a =
+        (amount_a as u256) * ((price * upper) >> constants::q64_shift!()) / (upper - price);
+    let liquidity_b = ((amount_b as u256) << constants::q64_shift!()) / (price - lower);
+
+    liquidity_a.min(liquidity_b).min(std::u128::max_value!() as u256) as u128
 }
 
 /// Swaps all of `quote` for Meme through `pool` in the pool's coin order, returning the Meme bought
@@ -854,6 +851,18 @@ public fun reorder_for_testing<X: store, Y: store, First: store, Second: store>(
     reorder(x, y, meme_is_a, ctx)
 }
 
+#[test_only]
+/// Runs the auto-LP sizing on explicit sqrt prices and balances.
+public fun auto_lp_liquidity_for_testing(
+    sqrt_lower: u128,
+    sqrt_price: u128,
+    sqrt_upper: u128,
+    amount_a: u64,
+    amount_b: u64,
+): u128 {
+    auto_lp_liquidity(sqrt_lower, sqrt_price, sqrt_upper, amount_a, amount_b)
+}
+
 // === Imports ===
 
 use blast_admin::{
@@ -887,7 +896,8 @@ use cetus_clmm::{
     pool::{Self, Pool},
     pool_creator,
     position::Position,
-    rewarder::RewarderGlobalVault
+    rewarder::RewarderGlobalVault,
+    tick_math
 };
 
 use integer_mate::i32;
@@ -917,8 +927,6 @@ use fun pool_creation_cap as VenueConfig.pool_creation_cap;
 use fun prepared_tick_spacing as VenueConfig.prepared_tick_spacing;
 
 use fun cast as UID.cast;
-
-use fun available_liquidity as Pool.available_liquidity;
 
 use fun swap as Pool.swap;
 

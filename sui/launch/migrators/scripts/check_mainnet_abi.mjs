@@ -254,6 +254,12 @@ const PACKAGES = [
                 structs: ['RewarderGlobalVault'],
                 functions: [],
             },
+            {
+                name: 'tick_math',
+                sha256: '81091ef574eb4a1880721aec957e7b9e96a25063d019d84aee4b9e9de88f34a1',
+                structs: [],
+                functions: ['get_sqrt_price_at_tick'],
+            },
         ],
     },
     {
@@ -728,6 +734,8 @@ const ABI = {
         'public fun tick_range(&@self::position::Position): (0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32)',
     'cetus_clmm::rewarder::RewarderGlobalVault':
         'struct RewarderGlobalVault has store, key',
+    'cetus_clmm::tick_math::get_sqrt_price_at_tick':
+        'public fun get_sqrt_price_at_tick(0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32): u128',
     'lp_burn::lp_burn::BurnManager':
         'struct BurnManager has key',
     'lp_burn::lp_burn::CetusLPBurnProof':
