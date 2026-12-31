@@ -432,7 +432,7 @@ public fun claim_blast_sui(
     let contributed_sui = math::sui_at_rate_down(pool_tokens, rate.sui(), rate.pool_tokens());
     let blast_out = math::blast_shares_out_down(
         contributed_sui,
-        self.blast_custody.assets(),
+        self.share_assets(),
         self.treasury_cap<BLAST_SUI>().total_supply(),
     );
     assert!(blast_out >= min_blast_out, blast_sui::errors::slippage_exceeded!());
@@ -497,7 +497,7 @@ public fun mint_blast_sui_instant(
 
     let (fee, posting_charge, blast_out) = math::instant_mint_quote(
         amount,
-        self.blast_custody.assets(),
+        self.share_assets(),
         self.treasury_cap<BLAST_SUI>().total_supply(),
         fee_bps,
         self.expected_posting(growth, terms.reward_multiplier_bps, ctx.epoch()),
@@ -1640,7 +1640,7 @@ fun sweep_fun_yield(self: &mut Vault, ctx: &mut TxContext) {
     if (!self.has_fun_rates(ctx.epoch())) return;
 
     let reserve = constants::fun_rounding_reserve_mist!();
-    let retained = self.fun_buffer_target() + self.fun_standby_owed;
+    let retained = self.fun_retained();
     let assets = self.fun_custody.assets();
     if (assets <= retained) return;
 
@@ -1727,6 +1727,19 @@ fun repay_fun_standby(self: &mut Vault) {
 
     self.fun_standby.join(self.fun_custody.take_liquid(repaid));
     self.fun_standby_owed = self.fun_standby_owed - repaid;
+}
+
+/// Assets that price new blastSUI shares: blast custody plus the fun yield that a sweep left behind.
+///
+/// Rounding leaves up to about one pool token per position. A later sweep pays it to every share, so
+/// new shares pay for it too. Redemptions price on blast custody alone, which never pays it early.
+fun share_assets(self: &Vault): u64 {
+    self.blast_custody.assets() + self.fun_custody.assets().saturating_sub(self.fun_retained())
+}
+
+/// Fun assets that no sweep takes: the buffer target and what the standby is still owed.
+fun fun_retained(self: &Vault): u64 {
+    self.fun_buffer_target() + self.fun_standby_owed
 }
 
 /// The funSUI supply plus the rounding reserve.

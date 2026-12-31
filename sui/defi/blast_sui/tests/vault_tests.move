@@ -1855,6 +1855,60 @@ fun activated_receipt_claim_prices_after_staking_rewards_and_honors_minimum_outp
     fixture.end();
 }
 
+/// A sweep rounds in favour of funSUI and leaves a few MIST of yield behind. A later sweep pays it to
+/// every share, so a claim is priced as if blast custody already held it.
+#[test]
+fun a_claim_pays_for_the_yield_that_a_sweep_left_behind() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    let principal = 100_000 * MIST_PER_SUI;
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.advance_epoch_with_rewards(1_003);
+    fixture.request_blast(principal);
+    fixture.advance_epoch();
+
+    let (fun_custody, blast, rate, fun_supply, blast_supply) =
+        fixture.sync().vault_custody_fields();
+    let unswept = fun_custody.pool_assets() - fun_supply - reserve;
+    assert!(unswept > 0);
+    let (_, sui, tokens) = rate.exchange_rate_fields();
+    let contributed = principal.mul_div(tokens, sui).mul_div(sui, tokens);
+    let expected = contributed.mul_div(blast_supply, blast.pool_assets() + unswept);
+    assert!(expected < contributed.mul_div(blast_supply, blast.pool_assets()));
+    let (shares, _) = fixture.claim_blast(expected);
+    assert_eq!(shares, expected);
+    fixture.end();
+}
+
+/// The remainder is a few MIST, so the test looks for a deposit whose shares it changes.
+#[test]
+fun an_instant_deposit_pays_for_the_yield_that_a_sweep_left_behind() {
+    let mut fixture = start_vault();
+    fixture.set_all_instant_terms(0, 2_500, 10_000, 7);
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.advance_epoch_with_rewards(1_003);
+    // The reward leaves the lookback, so a deposit has no next posting to pay for.
+    8u64.do!(|_| fixture.advance_epoch());
+
+    let (fun_custody, blast, _, fun_supply, blast_supply) = fixture.sync().vault_custody_fields();
+    let unswept =
+        fun_custody.pool_assets() - fun_supply - constants::fun_rounding_reserve_mist!();
+    let assets = blast.pool_assets();
+    let mut amount = 10 * MIST_PER_SUI;
+    while (
+        amount.mul_div(blast_supply, assets + unswept) == amount.mul_div(blast_supply, assets)
+    ) {
+        amount = amount + 1;
+    };
+    let minted = fixture.instant(amount, 1);
+    let (_, _, _, fee, charge, shares, _, _) = minted.instant_minted_fields();
+    assert_eq!(fee + charge, 0);
+    assert_eq!(shares, amount.mul_div(blast_supply, assets + unswept));
+    fixture.end();
+}
+
 #[test]
 fun rewards_from_both_ledgers_accrue_only_to_blast_custody() {
     let mut fixture = start_vault();
@@ -1884,7 +1938,7 @@ fun rewards_from_both_ledgers_accrue_only_to_blast_custody() {
 }
 
 #[test]
-fun later_blast_sui_deposit_prices_on_blast_custody_only() {
+fun a_later_blast_sui_deposit_prices_on_blast_custody_and_unswept_yield() {
     let mut fixture = start_vault();
     fixture.mint_fun(20 * MIST_PER_SUI);
     fixture.advance_epoch();
@@ -1896,9 +1950,12 @@ fun later_blast_sui_deposit_prices_on_blast_custody_only() {
     fixture.request_blast(deposit);
     fixture.advance_epoch();
 
-    let (blast_assets, blast_supply);
+    let (priced_assets, blast_supply);
     fixture.next_tx!(USER, |f| {
-        blast_assets = f.vault!().blast_custody_for_testing().pool_assets();
+        let blast_assets = f.vault!().blast_custody_for_testing().pool_assets();
+        let fun_assets = f.vault!().fun_custody_for_testing().pool_assets();
+        let retained = 20 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!();
+        priced_assets = blast_assets + fun_assets - retained;
         blast_supply = f.vault!().blast_supply_for_testing();
         assert!(blast_assets > BOOTSTRAP);
     });
@@ -1907,7 +1964,7 @@ fun later_blast_sui_deposit_prices_on_blast_custody_only() {
     let claimed = events::collect_one<events::BlastSuiDepositClaimed>(0);
     let (_, _, principal, contributed, pool_tokens, emitted_shares, _) =
         claimed.blast_sui_deposit_claimed_fields();
-    let expected_shares = math::blast_shares_out_down(contributed, blast_assets, blast_supply);
+    let expected_shares = math::blast_shares_out_down(contributed, priced_assets, blast_supply);
     let (_, blast_custody, _, _, final_supply) = custody.vault_custody_fields();
     let (_, pending, active_tokens, _) = blast_custody.ledger_totals_fields();
     assert_eq!(principal, deposit);
