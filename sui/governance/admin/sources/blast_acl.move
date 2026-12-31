@@ -506,7 +506,7 @@ fun assert_restricted_recipient(self: &ACL, sender: address, recipient: address)
 }
 
 fun deposit_restricted_admin(
-    self: &mut ACL,
+    self: &ACL,
     mut cap: RestrictedAdminCap,
     sender: address,
     recipient: address,
