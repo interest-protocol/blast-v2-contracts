@@ -2188,6 +2188,27 @@ fun a_posting_past_the_largest_growth_blocks_neither_removal_nor_the_record() {
     fixture.end();
 }
 
+/// The capped growth is smaller than the posting it stands for, so it would price a deposit too low.
+/// The estimate itself still fits, because little stake earns at the pool that remains.
+#[test]
+#[expected_failure(abort_code = errors::ERewardGrowthCapped, location = blast_sui::vault)]
+fun a_capped_growth_closes_instant_mints() {
+    let (mut fixture, pool) = start_with_capped_growth();
+    fixture.mint_instant(pool);
+    fixture.end();
+}
+
+#[test]
+fun instant_mints_reopen_once_a_capped_growth_leaves_the_lookback() {
+    let (mut fixture, pool) = start_with_capped_growth();
+    fixture.set_lookback(7);
+    7u64.do!(|_| fixture.advance_epoch());
+    while (!fixture.record(30).is_empty()) {};
+    assert!(fixture.recorded_growth() < std::u64::max_value!());
+    fixture.mint_instant(pool);
+    fixture.end();
+}
+
 /// A listed pool with no usable rate yet adds nothing and has no base for its next posting.
 #[test]
 fun a_pool_without_a_rate_does_not_stop_the_record() {
@@ -3764,6 +3785,25 @@ fun record(self: &mut Fixture, max_epochs: u64): vector<events::RewardGrowthReco
     });
 
     events::collect()
+}
+
+/// A removed pool posted more than the largest growth, and the pool left charges full commission.
+fun start_with_capped_growth(): (Fixture, ID) {
+    let mut fixture = start_with_commission(vector[10_000, 0]);
+    let pools = fixture.pools();
+    while (!fixture.record(30).is_empty()) {};
+    fixture.advance_epoch_with_rewards(1_000_000);
+    fixture.remove(pools[1]);
+    fixture.record(1);
+
+    (fixture, pools[0])
+}
+
+fun mint_instant(self: &mut Fixture, pool: ID) {
+    self.next_tx!(USER, |f| {
+        let sui = coin::mint_for_testing(MIST_PER_SUI, f.ctx!());
+        destroy(f.vault!().mint_blast_sui_instant(&f.version, f.system!(), pool, sui, 0, f.ctx!()));
+    });
 }
 
 /// The growth an instant deposit would use in this epoch.

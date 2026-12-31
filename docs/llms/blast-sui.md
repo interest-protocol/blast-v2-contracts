@@ -590,8 +590,8 @@ blastSUI). BPS are out of 10,000.
 - **Instant quote**. For input `D` in MIST, the flat fee is
   `fee = ceil(D * fee_bps / 10,000)` and `net = D - fee`. With `P` the
   estimated next posting, the posting charge is
-  `charge = ceil(net * P / (A_b + net + P))`. A quote needs `P <= u64::MAX - A_b - net`.
-  Past that the mint aborts with code 28. The output is
+  `charge = ceil(net * P / (A_b + net + P))`. A quote needs `P <= u64::MAX - A_b - net`,
+  or the mint aborts with code 28. A recorded growth of `u64::MAX` aborts with code 31. The output is
   `floor((net - charge) * B / (A_b + fee + charge))`. Both charges raise the value
   of pre-existing shares including locked seed. Count gross input once. Future
   postings accrue to all shares, including those just minted.
@@ -768,6 +768,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 28 | `EPostingEstimateTooLarge` | instant mint | the largest recent reward growth is too large to price; use the receipt route or wait until it leaves the lookback |
 | 29 | `EDelayBelowMinimum` | schedule redemption fee, schedule validator delay | pass a next delay of at least 48 hours |
 | 30 | `EPartialWithdrawalTooSmall` | departed withdrawal, departed recovery | take at least half of the larger active token count, rounded up, or pass zero to `withdraw_departed_stake`. Positions worth at most 0.001 SUI are exempt |
+| 31 | `ERewardGrowthCapped` | instant mint | a pool's rate grew about 18.4 times or more in the lookback; use the receipt route or wait until it leaves the lookback |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared

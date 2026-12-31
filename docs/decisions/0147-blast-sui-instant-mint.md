@@ -153,8 +153,9 @@ The receipt route is unaffected.
 
 A growth above the largest `u64`, about 18.4 times the earlier rate, is recorded as
 that maximum, so it cannot block the record or the retirement of the pool that
-posted it. If the resulting estimate is too large to price a deposit, the route
-refuses it with its own error.
+posted it. That record cannot be told from a larger growth, and an estimate from it could
+be too low, so the route aborts with its own error until that posting leaves the lookback.
+An estimate too large to price a deposit also has its own error.
 
 **Keep the flat fee on top.** P is an estimate. The fee b absorbs a posting that
 exceeds it by up to about A × b / 10,000. At zero, the multiplier is the only margin.

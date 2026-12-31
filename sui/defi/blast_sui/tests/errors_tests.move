@@ -39,6 +39,7 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::posting_estimate_too_large!(), 28);
     assert_eq!(errors::delay_below_minimum!(), 29);
     assert_eq!(errors::partial_withdrawal_too_small!(), 30);
+    assert_eq!(errors::reward_growth_capped!(), 31);
 }
 
 // === Imports ===

@@ -129,6 +129,10 @@ const EDelayBelowMinimum: u64 = 29;
 /// A partial recovery takes less than half of a position that is worth more than 0.001 SUI.
 const EPartialWithdrawalTooSmall: u64 = 30;
 
+#[test_only]
+/// The largest reward growth of the lookback was recorded at its cap, so its real size is unknown.
+const ERewardGrowthCapped: u64 = 31;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -190,3 +194,5 @@ macro public(package) fun posting_estimate_too_large(): u64 { 28 }
 macro public(package) fun delay_below_minimum(): u64 { 29 }
 
 macro public(package) fun partial_withdrawal_too_small(): u64 { 30 }
+
+macro public(package) fun reward_growth_capped(): u64 { 31 }
