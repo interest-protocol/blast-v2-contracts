@@ -1394,6 +1394,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 32 | `ERecoveryDisabled` |  |
 | 33 | `EInvalidRecoveryAuthority` |  |
 | 34 | `EPendingEntryCapacityReached` |  |
+| 35 | `ERestrictedAdminTransferPending` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -1442,6 +1443,10 @@ public struct SuperAdminTransfer() has copy, drop, store;
 /// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
 
+/// Marks a restricted cap held by the ACL while its handover is pending. A dynamic field keeps the
+/// published ACL layout.
+public struct RestrictedCustodyKey(ID) has copy, drop, store;
+
 /// Names the single optional recovery field on the published ACL.
 public struct RecoverySlot() has copy, drop, store;
 
@@ -1466,7 +1471,8 @@ public fun grant_admin(
 /// Revokes one live administrator and all its roles without requiring possession of its cap.
 public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
-/// Adds `Role` to a live administrator.
+/// Adds `Role` to a live administrator. A restricted cap in ACL custody is refused, because the
+/// depositor could cancel the handover and keep a role meant for the nominee.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
@@ -1534,7 +1540,7 @@ public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): Admin
 
 /// Surrenders the cap to the ACL immediately. Neither wallet can sign in while it is held there.
 public fun begin_restricted_admin_transfer(
-    self: &ACL,
+    self: &mut ACL,
     cap: RestrictedAdminCap,
     recipient: address,
     ctx: &mut TxContext,

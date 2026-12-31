@@ -259,7 +259,9 @@ role, package witness, admission, treasury and pause bit checks still apply.
   `reserve_auto_lp_liquidity` with its pool's live fee rate in parts per million and the
   liquidity its balances can fund. It adds at most the seed times that rate, rounded down.
   Only a positive addition starts the one-hour cooldown. Failed transactions roll back the
-  reservation. Older vaults without the field keep pending balances and cannot compound.
+  reservation. A vault shared by the first release lacks the field, which
+  `has_auto_lp_limits` reports. Its bound venue records the seed once from the vault's own
+  migration position with `record_auto_lp_seed`, inside the same compounding call.
   Fee collection and other payout routes continue.
 - `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded`: auto-LP.
 - `blast_vault_events::BuybackBurned`: Quote spent and Meme burned. The vault measures both from

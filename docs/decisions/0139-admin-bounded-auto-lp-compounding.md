@@ -83,7 +83,12 @@ and the original migration liquidity times the pool's live swap fee rate, rounde
 The original seed is stable across both venues, including Cetus where the seed position
 is burned. Compounding cannot increase the cap. The vault stores the seed and the last
 successful add time in a dynamic field so its existing object layout stays compatible.
-Vaults without a seed retain their fees until a separately reviewed migration is available.
+Vaults shared by the first release have no stored seed. The bound venue records it once, during
+compounding, from the vault's own migration position. No caller supplies the value. Bluefin reads
+the live position, so any add made before the upgrade counts toward the seed. Cetus reads the
+burned position from the serialized `CetusLPBurnProof`, because LP Burn exposes no getter and Sui
+upgrades cannot change a published struct's layout. On 2026-12-30 that reading matched the
+`VaultCreated` liquidity of all 13 live Cetus vaults.
 
 Require one hour between successful adds to give other traders time to correct a moved price.
 This interval is an operating choice. It cannot guarantee the price will recover. Keepers

@@ -312,7 +312,9 @@ The vault caps each add at the original migration liquidity multiplied by the po
 swap fee rate, rounded down. At a 0.30% fee, a seed of 1,000,000 liquidity units permits 3,000
 units per add. Fees left over stay in the vault. Only a successful positive addition starts
 the cooldown and emits `blast_vault_events::AutoLiquidityAdded`. Empty or insufficient balances,
-a running cooldown, or a missing seed leave the balances pending.
+or a running cooldown leave the balances pending. A vault shared by the first release has no
+stored seed. The first add that reaches the limit records it once from the vault's own migration
+position: the burned position's liquidity on Cetus, the live position's on Bluefin.
 
 - Cetus burns the migration position. When both balances are available, the vault opens a
   second full-range position in the same pool (`blast_vault_events::AutoLpPositionOpened`)

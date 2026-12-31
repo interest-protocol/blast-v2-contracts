@@ -1218,6 +1218,66 @@ fun auto_lp_never_spends_without_a_positive_seed_based_limit() {
 }
 
 #[test]
+fun a_first_release_vault_compounds_once_its_venue_records_the_seed() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    let venue = vault_fixture::venue();
+    assert!(vault.has_auto_lp_limits());
+    vault.remove_auto_lp_limits_for_testing();
+    assert!(!vault.has_auto_lp_limits());
+
+    vault.record_auto_lp_seed(&venue, f.version(), 1_000_333);
+    assert!(vault.has_auto_lp_limits());
+    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 3_001, f.clock()), 3_000);
+    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 1, f.clock()), 0);
+
+    test_scenario::return_shared(vault);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(abort_code = sui::dynamic_field::EFieldAlreadyExists, location = sui::dynamic_field)]
+fun a_recorded_seed_cannot_be_replaced() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    vault.record_auto_lp_seed(&vault_fixture::venue(), f.version(), 2);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EZeroLiquidity, location = blast_vault::vault)]
+fun a_zero_seed_cannot_be_recorded() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    vault.remove_auto_lp_limits_for_testing();
+    vault.record_auto_lp_seed(&vault_fixture::venue(), f.version(), 0);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EWrongVenue, location = blast_vault::vault)]
+fun another_venue_cannot_record_the_seed() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    vault.remove_auto_lp_limits_for_testing();
+    vault.record_auto_lp_seed(&vault_fixture::other_venue(), f.version(), 1);
+    abort
+}
+
+#[test]
 #[expected_failure(abort_code = blast_vault::errors::EWrongVenue, location = blast_vault::vault)]
 fun another_venue_cannot_consume_the_auto_lp_cooldown() {
     let mut scenario = vault_fixture::begin();

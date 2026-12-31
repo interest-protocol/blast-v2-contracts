@@ -449,6 +449,11 @@ fun compound<Meme, Quote>(
     let (meme, quote, receipt) = self.take_auto_lp(&Venue(), vault_version);
     let position = self.position_mut<_, _, _, Position>(&Venue(), vault_version);
     let requested = pool.available_liquidity(position, meme.value(), quote.value());
+    let seed_liquidity = position.liquidity();
+    // A first-release vault has no stored seed. Its position holds the seed plus any earlier adds.
+    if (!self.has_auto_lp_limits()) {
+        self.record_auto_lp_seed(&Venue(), vault_version, seed_liquidity);
+    };
     let liquidity = self.reserve_auto_lp_liquidity(
         &Venue(),
         vault_version,

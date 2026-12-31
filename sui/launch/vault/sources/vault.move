@@ -221,10 +221,7 @@ public fun share_with_position<Meme, Quote, Venue, Position: key + store>(
     let residual_quote_amount = residual_quote.value();
     let position_id = object::id(&position);
     self.id.add_dynamic_object_field(PositionKey<Venue>(), position);
-    self.id.add_dynamic_field(
-        AutoLpLimitsKey(),
-        AutoLpLimits { seed_liquidity: liquidity, last_add_ms: option::none() },
-    );
+    self.add_auto_lp_limits(liquidity);
     if (self.terms.residuals().is_protocol()) {
         self.protocol.accrue(residual_meme, residual_quote);
         if (self.terms.partner_id().is_none()) self.protocol.pay(treasury, ctx);
@@ -403,6 +400,28 @@ public fun apply_fee_split<Meme, Quote, Venue>(
     self.assert_position<_, _, Venue>();
 
     self.fee_split.apply(clock);
+}
+
+/// Whether the vault holds the seed its auto-LP cap derives from. Vaults shared by the first release
+/// do not until their venue records it.
+public fun has_auto_lp_limits<Meme, Quote>(self: &Vault<Meme, Quote>): bool {
+    self.id.has_dynamic_field(AutoLpLimitsKey())
+}
+
+/// Records, once, the seed of a vault shared by the first release. The bound venue must read
+/// `seed_liquidity` from the vault's own migration position, never from a caller. A recorded seed
+/// cannot be replaced: the second add aborts in `dynamic_field`.
+public fun record_auto_lp_seed<Meme, Quote, Venue>(
+    self: &mut Vault<Meme, Quote>,
+    _: &Venue,
+    package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    seed_liquidity: u128,
+) {
+    package_version.assert_current(constants::version!());
+    self.assert_position<_, _, Venue>();
+    assert!(seed_liquidity > 0, blast_vault::errors::zero_liquidity!());
+
+    self.add_auto_lp_limits(seed_liquidity);
 }
 
 /// Reserves up to the pool fee rate times the original liquidity for one addition.
@@ -983,6 +1002,14 @@ fun new_protocol_bps(meme_bps: Bps, quote_bps: Bps): ProtocolBps {
     );
 
     ProtocolBps { meme_bps, quote_bps }
+}
+
+/// Stores the seed with no addition yet, so the first one can happen at once.
+fun add_auto_lp_limits<Meme, Quote>(self: &mut Vault<Meme, Quote>, seed_liquidity: u128) {
+    self.id.add_dynamic_field(
+        AutoLpLimitsKey(),
+        AutoLpLimits { seed_liquidity, last_add_ms: option::none() },
+    );
 }
 
 /// Aborts unless `Venue` holds the vault's migration position.

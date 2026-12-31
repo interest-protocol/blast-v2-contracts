@@ -436,7 +436,9 @@ role, package witness, admission, treasury and pause bit checks still apply.
   `reserve_auto_lp_liquidity` with its pool's live fee rate in parts per million and the
   liquidity its balances can fund. It adds at most the seed times that rate, rounded down.
   Only a positive addition starts the one-hour cooldown. Failed transactions roll back the
-  reservation. Older vaults without the field keep pending balances and cannot compound.
+  reservation. A vault shared by the first release lacks the field, which
+  `has_auto_lp_limits` reports. Its bound venue records the seed once from the vault's own
+  migration position with `record_auto_lp_seed`, inside the same compounding call.
   Fee collection and other payout routes continue.
 - `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded`: auto-LP.
 - `blast_vault_events::BuybackBurned`: Quote spent and Meme burned. The vault measures both from
@@ -1513,6 +1515,20 @@ public fun apply_fee_split<Meme, Quote, Venue>(
     _: &Venue,
     package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
     clock: &Clock,
+)
+
+/// Whether the vault holds the seed its auto-LP cap derives from. Vaults shared by the first release
+/// do not until their venue records it.
+public fun has_auto_lp_limits<Meme, Quote>(self: &Vault<Meme, Quote>): bool
+
+/// Records, once, the seed of a vault shared by the first release. The bound venue must read
+/// `seed_liquidity` from the vault's own migration position, never from a caller. A recorded seed
+/// cannot be replaced: the second add aborts in `dynamic_field`.
+public fun record_auto_lp_seed<Meme, Quote, Venue>(
+    self: &mut Vault<Meme, Quote>,
+    _: &Venue,
+    package_version: &blast_admin::package_version::PackageVersion<blast_vault_package::BLAST_VAULT_PACKAGE>,
+    seed_liquidity: u128,
 )
 
 /// Reserves up to the pool fee rate times the original liquidity for one addition.
@@ -2897,6 +2913,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 32 | `ERecoveryDisabled` |  |
 | 33 | `EInvalidRecoveryAuthority` |  |
 | 34 | `EPendingEntryCapacityReached` |  |
+| 35 | `ERestrictedAdminTransferPending` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -2945,6 +2962,10 @@ public struct SuperAdminTransfer() has copy, drop, store;
 /// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
 
+/// Marks a restricted cap held by the ACL while its handover is pending. A dynamic field keeps the
+/// published ACL layout.
+public struct RestrictedCustodyKey(ID) has copy, drop, store;
+
 /// Names the single optional recovery field on the published ACL.
 public struct RecoverySlot() has copy, drop, store;
 
@@ -2969,7 +2990,8 @@ public fun grant_admin(
 /// Revokes one live administrator and all its roles without requiring possession of its cap.
 public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
-/// Adds `Role` to a live administrator.
+/// Adds `Role` to a live administrator. A restricted cap in ACL custody is refused, because the
+/// depositor could cancel the handover and keep a role meant for the nominee.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
@@ -3037,7 +3059,7 @@ public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): Admin
 
 /// Surrenders the cap to the ACL immediately. Neither wallet can sign in while it is held there.
 public fun begin_restricted_admin_transfer(
-    self: &ACL,
+    self: &mut ACL,
     cap: RestrictedAdminCap,
     recipient: address,
     ctx: &mut TxContext,

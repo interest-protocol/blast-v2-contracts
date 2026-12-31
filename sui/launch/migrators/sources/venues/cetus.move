@@ -585,6 +585,13 @@ fun add_liquidity<A, B, Meme, Quote>(
         self.attach_auto_lp_position(&Venue(), vault_version, position);
     };
 
+    // A first-release vault has no stored seed. Read it from the vault's own burn proof.
+    if (!self.has_auto_lp_limits()) {
+        let proof = self.position_mut<_, _, _, CetusLPBurnProof>(&Venue(), vault_version);
+        let seed_liquidity = burned_liquidity(bcs::to_bytes(proof));
+        self.record_auto_lp_seed(&Venue(), vault_version, seed_liquidity);
+    };
+
     let position = self.auto_lp_position<_, _, _, Position>(&Venue());
     let requested = pool.available_liquidity(position, a.value(), b.value());
     let liquidity = self.reserve_auto_lp_liquidity(
@@ -602,6 +609,26 @@ fun add_liquidity<A, B, Meme, Quote>(
     pool::repay_add_liquidity(cetus_config, pool, a.split(paid_a), b.split(paid_b), receipt);
 
     (a, b)
+}
+
+/// Reads the burned position's liquidity from a serialized `CetusLPBurnProof`. LP Burn exposes no
+/// getter for it. Sui upgrades cannot change either struct's published layout.
+fun burned_liquidity(proof: vector<u8>): u128 {
+    let mut bytes = bcs::new(proof);
+    // The proof's `id`, `name`, `description` and `image_url`.
+    bytes.peel_address();
+    3u8.do!(|_| { bytes.peel_vec_u8(); });
+    // The position's `id`, `pool` and `index`.
+    bytes.peel_address();
+    bytes.peel_address();
+    bytes.peel_u64();
+    // Its `coin_type_a`, `coin_type_b`, `name`, `description` and `url`.
+    5u8.do!(|_| { bytes.peel_vec_u8(); });
+    // Its `tick_lower_index` and `tick_upper_index`.
+    bytes.peel_u32();
+    bytes.peel_u32();
+
+    bytes.peel_u128()
 }
 
 /// The smaller of the two venue quotes fits both balances at the current price.
@@ -726,6 +753,12 @@ fun cast<From: store, To: store>(scratch: &mut UID, value: From): To {
 // === Test-Only Functions ===
 
 #[test_only]
+/// Reads the seed from serialized `CetusLPBurnProof` bytes.
+public fun burned_liquidity_for_testing(proof: vector<u8>): u128 {
+    burned_liquidity(proof)
+}
+
+#[test_only]
 /// Runs the preparation check `readiness` and `migrate` share.
 public fun prepared_tick_spacing_for_testing<Meme>(venue_config: &VenueConfig): u32 {
     venue_config.prepared_tick_spacing<Meme>()
@@ -807,6 +840,7 @@ use std::type_name;
 
 use sui::{
     balance::{Self, Balance},
+    bcs,
     clock::Clock,
     coin::Coin,
     coin_registry::Currency,
