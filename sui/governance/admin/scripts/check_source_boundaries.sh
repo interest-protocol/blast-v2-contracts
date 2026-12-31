@@ -270,6 +270,7 @@ actual_acl_public="$({
   externally_callable_function_names "$acl_file"
 } | sort)"
 expected_acl_public="$(printf '%s\n' \
+  accept_recovery_authority \
   accept_restricted_admin_transfer \
   accept_super_admin_recovery \
   accept_super_admin_transfer \

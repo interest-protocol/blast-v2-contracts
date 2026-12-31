@@ -85,7 +85,9 @@ mask without a history of pauses.
 - Allow the active root to opt into independent recovery before access is lost.
   Keep one delayed action in a dynamic field to preserve the published ACL layout.
   Bind enrollment to the active cap ID because earlier package versions can
-  still rotate root. A separate signer can nominate a successor after enrollment.
+  still rotate root. The root nominates the signer, which must accept before it is enrolled,
+  so an address that cannot sign is found before it is needed. Disabling takes effect at once.
+  A separate signer can nominate a successor after enrollment.
   Require 30 days of notice and nominee acceptance. Root can veto and the
   signer can withdraw until acceptance. The first accepted handover ends both
   proposals and enrollment. Ordinary transfers still take seven days. This

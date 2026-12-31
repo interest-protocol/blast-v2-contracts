@@ -401,13 +401,15 @@ the receiving input.
    address. Losing that address could disable both. Root recovery cannot replace a lost
    ManagerCap. Verify current custody and prefer separate multisigs.
 7. **Recovery starts disabled.** Publishing or upgrading never enrolls a signer. Before any
-   enrollment, verify independent signers, keys and custody at least as strong as root. Verify
-   the address by threshold signature and monitor the ACL's recovery events. The live root
-   opts in with `set_recovery_authority`. Confirm the signer on chain. Rehearse cancellation
+   enrollment, verify independent signers, keys and custody at least as strong as root, and
+   monitor the ACL's recovery events. The live root nominates with `set_recovery_authority`, and
+   the signer enrolls with `accept_recovery_authority`. Acceptance proves the address can sign, not
+   that its keys are independent. Confirm the signer on chain. Rehearse cancellation
    and acceptance on a disposable network before making Admin immutable. If left off, record
    the signing threshold, succession plan and risk of losing governance permanently.
 8. **After either root rotation**, confirm the new root ID, check that recovery is off and
-   decide whether to enroll again. Review pending restricted grants because the original
+   decide whether to enroll again. A rotation through Admin version 1 leaves an inert enrollment;
+   delete it with `set_recovery_authority` and `none`. Review pending restricted grants because the original
    depositor retains cancellation rights.
 
 ## Before wrapping a package

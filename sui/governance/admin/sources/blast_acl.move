@@ -66,7 +66,10 @@ public struct AdminWitness<phantom Role>() has drop;
 /// Names the single optional recovery field on the published ACL.
 public struct RecoverySlot() has copy, drop, store;
 
-/// The delayed action key binds the independent signer to the root that enrolled it.
+/// Names the nominated recovery signer, a `SuperAdminRecovery`, until that signer accepts.
+public struct RecoveryNominationSlot() has copy, drop, store;
+
+/// The delayed action key binds the independent signer to the root that nominated it.
 public struct SuperAdminRecovery has copy, drop, store {
     root_id: ID,
     authority: address,
@@ -194,8 +197,10 @@ public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut 
     self.replace_super_admin(ctx);
 }
 
-/// Enroll or replace an independent recovery signer. Pass none to disable recovery.
-/// Every change cancels pending recovery. Only the current root may opt in.
+/// Nominates an independent recovery signer, who takes over once it accepts. Until then the
+/// enrolled signer and its pending recovery stay live. A new nomination replaces the last one.
+/// Pass none to disable recovery at once: it drops the nomination, the enrolled signer and its
+/// pending recovery, including any that an earlier package version left behind after a root change.
 public fun set_recovery_authority(
     self: &mut ACL,
     root: &SuperAdminCap,
@@ -203,20 +208,46 @@ public fun set_recovery_authority(
     ctx: &mut TxContext,
 ) {
     self.assert_super_admin(root);
-    authority.do_ref!(|signer| {
+    if (authority.is_none()) {
         assert!(
-            *signer != @0x0 && *signer != ctx.sender(),
-            blast_admin::errors::invalid_recovery_authority!(),
+            self.id.has_dynamic_field(RecoverySlot())
+                || self.id.has_dynamic_field(RecoveryNominationSlot()),
+            blast_admin::errors::unchanged!(),
         );
-    });
+        self.clear_recovery();
+        return
+    };
+
+    let signer = authority.destroy_some();
+    assert!(
+        signer != @0x0 && signer != ctx.sender(),
+        blast_admin::errors::invalid_recovery_authority!(),
+    );
     assert!(authority != self.recovery_authority(), blast_admin::errors::unchanged!());
 
+    self.clear_recovery_nomination();
+    self.id.add_dynamic_field(
+        RecoveryNominationSlot(),
+        SuperAdminRecovery { root_id: self.super_admin_cap_id, authority: signer },
+    );
+}
+
+/// Only the signer the current root nominated may accept, which proves the address can sign. It
+/// replaces the enrolled signer and cancels that signer's pending recovery.
+public fun accept_recovery_authority(self: &mut ACL, ctx: &mut TxContext) {
+    let key = SuperAdminRecovery {
+        root_id: self.super_admin_cap_id,
+        authority: ctx.sender(),
+    };
+    assert!(
+        self.id.has_dynamic_field(RecoveryNominationSlot())
+            && *self.id.dynamic_field(RecoveryNominationSlot()) == key,
+        blast_admin::errors::invalid_recovery_authority!(),
+    );
+
     self.clear_recovery();
-    authority.do!(|signer| {
-        let key = SuperAdminRecovery { root_id: self.super_admin_cap_id, authority: signer };
-        let recovery = delayed_action::new<SuperAdminRecovery, address>(key, &self.id, RECOVERY_DELAY_MS);
-        self.id.add_dynamic_field(RecoverySlot(), recovery);
-    });
+    let recovery = delayed_action::new<SuperAdminRecovery, address>(key, &self.id, RECOVERY_DELAY_MS);
+    self.id.add_dynamic_field(RecoverySlot(), recovery);
 }
 
 /// The enrolled signer may nominate a successor. Every nomination starts a full 30 days.
@@ -435,7 +466,12 @@ fun recovery_mut(self: &mut ACL): &mut DelayedAction<SuperAdminRecovery, address
     self.id.dynamic_field_mut(RecoverySlot())
 }
 
+fun clear_recovery_nomination(self: &mut ACL) {
+    let _: Option<SuperAdminRecovery> = self.id.remove_dynamic_field_opt(RecoveryNominationSlot());
+}
+
 fun clear_recovery(self: &mut ACL) {
+    self.clear_recovery_nomination();
     let slot: Option<DelayedAction<SuperAdminRecovery, address>> =
         self.id.remove_dynamic_field_opt(RecoverySlot());
     slot.do!(|value| {
@@ -572,6 +608,11 @@ public fun pending_recovery_for_testing(self: &ACL): Option<Proposal<Change<addr
     let recovery: &DelayedAction<SuperAdminRecovery, address> =
         self.id.dynamic_field(RecoverySlot());
     recovery.pending()
+}
+
+#[test_only]
+public fun has_recovery_fields_for_testing(self: &ACL): bool {
+    self.id.has_dynamic_field(RecoverySlot()) || self.id.has_dynamic_field(RecoveryNominationSlot())
 }
 
 #[test_only]

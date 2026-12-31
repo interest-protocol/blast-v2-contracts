@@ -32,7 +32,7 @@ fun recovery_is_absent_until_the_root_opts_in() {
     let mut f = start();
     assert_eq!(f.acl.recovery_authority_for_testing(), option::none());
     assert!(f.acl.pending_recovery_for_testing().is_none());
-    f.set(option::some(RECOVERY));
+    f.enroll(RECOVERY);
     assert_eq!(f.acl.recovery_authority_for_testing(), option::some(RECOVERY));
     assert!(f.acl.pending_recovery_for_testing().is_none());
     let created = events::collect_one<ActionCreated<SuperAdminRecovery, address>>(0);
@@ -277,7 +277,7 @@ fun no_proposal_cannot_be_cancelled() {
 #[expected_failure(abort_code = errors::ENotPendingSuperAdminRecipient, location = blast_admin::blast_acl)]
 fun replacing_authority_cancels_the_nomination() {
     let mut f = pending();
-    f.set(option::some(OTHER));
+    f.enroll(OTHER);
     f.accept(NOMINEE, READY_AT_MS);
     f.end();
 }
@@ -286,7 +286,7 @@ fun replacing_authority_cancels_the_nomination() {
 #[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
 fun previous_authority_cannot_start_again() {
     let mut f = pending();
-    f.set(option::some(OTHER));
+    f.enroll(OTHER);
     f.propose(RECOVERY, NOMINEE);
     f.end();
 }
@@ -296,7 +296,7 @@ fun previous_authority_cannot_start_again() {
 fun disabling_and_reenrolling_does_not_restore_the_nomination() {
     let mut f = pending();
     f.set(option::none());
-    f.set(option::some(RECOVERY));
+    f.enroll(RECOVERY);
     f.accept(NOMINEE, READY_AT_MS);
     f.end();
 }
@@ -388,6 +388,109 @@ fun recovery_after_the_deadline_works_without_an_ordinary_nomination() {
     f.end();
 }
 
+#[test]
+fun a_nominated_signer_has_no_authority_and_leaves_the_enrolled_one_live() {
+    let mut f = pending();
+    f.set(option::some(OTHER));
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(RECOVERY));
+    assert!(f.acl.pending_recovery_for_testing().is_some());
+    f.accept_authority(OTHER);
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(OTHER));
+    assert!(f.acl.pending_recovery_for_testing().is_none());
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ERecoveryDisabled, location = blast_admin::blast_acl)]
+fun a_signer_that_never_accepted_cannot_propose() {
+    let mut f = start();
+    f.set(option::some(RECOVERY));
+    f.propose(RECOVERY, NOMINEE);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
+fun an_outsider_cannot_accept_the_nomination() {
+    let mut f = start();
+    f.set(option::some(RECOVERY));
+    f.accept_authority(OTHER);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
+fun nobody_can_accept_without_a_nomination() {
+    let mut f = start();
+    f.accept_authority(RECOVERY);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
+fun a_replaced_nominee_cannot_accept() {
+    let mut f = start();
+    f.set(option::some(OTHER));
+    f.set(option::some(RECOVERY));
+    f.accept_authority(OTHER);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
+fun disabling_drops_the_nomination() {
+    let mut f = start();
+    f.set(option::some(RECOVERY));
+    f.set(option::none());
+    assert!(!f.acl.has_recovery_fields_for_testing());
+    f.accept_authority(RECOVERY);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
+fun a_root_rotation_drops_the_nomination() {
+    let mut f = start();
+    f.set(option::some(RECOVERY));
+    f.rotate();
+    assert!(!f.acl.has_recovery_fields_for_testing());
+    f.accept_authority(RECOVERY);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidRecoveryAuthority, location = blast_admin::blast_acl)]
+fun a_legacy_rotation_voids_the_nomination() {
+    let mut f = start();
+    f.set(option::some(RECOVERY));
+    destroy(f.legacy_rotation());
+    f.accept_authority(RECOVERY);
+    f.end();
+}
+
+#[test]
+fun the_new_root_can_clear_what_a_legacy_rotation_left() {
+    let mut f = pending();
+    let root = f.legacy_rotation();
+    f.acl.set_recovery_authority(&root, option::none(), f.scenario.ctx());
+    let cancelled = events::collect_one<ActionCancelled<SuperAdminRecovery, address>>(0);
+    let (_, key, change, _, _) = cancelled.action_cancelled_fields();
+    let (root_id, _) = key.recovery_fields();
+    assert_eq!(root_id, object::id(&f.root));
+    assert_eq!(change.action(), option::some(NOMINEE));
+    assert!(!f.acl.has_recovery_fields_for_testing());
+    destroy(root);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUnchanged, location = blast_admin::blast_acl)]
+fun disabling_absent_recovery_is_rejected() {
+    let mut f = start();
+    f.set(option::none());
+    f.end();
+}
+
 // === Test Helpers ===
 
 fun start(): Fixture {
@@ -408,7 +511,7 @@ fun end(self: Fixture) {
 
 fun enrolled(): Fixture {
     let mut f = start();
-    f.set(option::some(RECOVERY));
+    f.enroll(RECOVERY);
     f
 }
 
@@ -423,6 +526,17 @@ fun set(self: &mut Fixture, authority: Option<address>) {
     self.acl.set_recovery_authority(&self.root, authority, self.scenario.ctx());
 }
 
+fun accept_authority(self: &mut Fixture, signer: address) {
+    self.scenario.next_tx(signer);
+    self.acl.accept_recovery_authority(self.scenario.ctx());
+}
+
+/// The root nominates `signer`, which accepts in its own transaction.
+fun enroll(self: &mut Fixture, signer: address) {
+    self.set(option::some(signer));
+    self.accept_authority(signer);
+}
+
 fun take_root(self: &mut Fixture, recipient: address): SuperAdminCap {
     self.scenario.next_tx(recipient);
     self.scenario.take_from_sender<SuperAdminCap>()
@@ -435,6 +549,7 @@ fun legacy_rotation(self: &mut Fixture): SuperAdminCap {
 
 fun enroll_new_root(self: &mut Fixture, root: &SuperAdminCap, authority: address) {
     self.acl.set_recovery_authority(root, option::some(authority), self.scenario.ctx());
+    self.accept_authority(authority);
 }
 
 fun withdraw(self: &mut Fixture, sender: address) {

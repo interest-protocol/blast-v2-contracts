@@ -206,10 +206,15 @@ what each transaction leaves on chain.
 
 1. While the current root can sign, the cap holder calls
    `blast_acl::set_recovery_authority` with the shared ACL, the active
-   `SuperAdminCap` and `some(address)` for a separate signer. Pass `none` to
-   disable. Replacing or removing the signer cancels its pending proposal.
-   Enrollment gives the signer no roles or direct administrative powers.
-2. Only that signer can call `blast_acl::begin_super_admin_recovery` with the
+   `SuperAdminCap` and `some(address)` to nominate a separate signer. That signer
+   calls `blast_acl::accept_recovery_authority` with the ACL to enroll, which
+   proves the address can sign. Until it accepts, any signer already enrolled
+   stays live. Acceptance replaces that signer and cancels its pending proposal.
+   Pass `none` to disable recovery at once. It drops the nomination, the enrolled
+   signer and its pending proposal. To cut off a suspect signer, disable first,
+   then nominate. A root change also drops the nomination. Enrollment gives the
+   signer no roles or direct administrative powers.
+2. Only the enrolled signer can call `blast_acl::begin_super_admin_recovery` with the
    ACL, successor address and `Clock` at `0x6`. Every nomination starts a fresh
    30 days. Monitor `delayed_action::ActionScheduled<blast_acl::SuperAdminRecovery, address>`
    for the trusted ACL ID. Its key records the enrolling root cap ID and signer.
@@ -221,7 +226,9 @@ what each transaction leaves on chain.
    ACL and `Clock` at or after the deadline. This cancels any ordinary nomination,
    issues a fresh root cap and retires the old cap. No signature from the lost
    root is needed. Either kind of root change ends recovery enrollment.
-   The new root must opt in again.
+   The new root must opt in again. A root change through version 1 of this package
+   leaves the old enrollment in storage, inert and without closing events. The new
+   root can delete it with `set_recovery_authority` and `none`.
 
 #### Publish and wrap a package (publisher)
 
@@ -506,7 +513,8 @@ Off-chain readers can read object content over RPC or replay events.
 For recovery, read the canonical ACL's dynamic field named by
 `blast_acl::RecoverySlot`. Treat a missing field or a `key.root_id` different
 from the current `super_admin_cap_id` as disabled. Otherwise `key.authority`
-is the enrolled signer. The pending action gives the nominee and
+is the enrolled signer. The field named by `blast_acl::RecoveryNominationSlot`
+holds a nominated signer that has not accepted, under the same `root_id` rule. The pending action gives the nominee and
 `ready_at_ms` gives the earliest acceptance time. A signer can be enrolled
 without a pending nomination.
 
@@ -649,7 +657,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 30 | `ENotPendingRestrictedAdminSender` | `blast_acl` | only the depositor can cancel a handover |
 | 31 | `EAdminCapStillActive` | `blast_acl` | a cap in ACL custody must be revoked before cleanup |
 | 32 | `ERecoveryDisabled` | `blast_acl` | no recovery signer enrolled for this root |
-| 33 | `EInvalidRecoveryAuthority` | `blast_acl` | enrollment names zero or the root signer, or the caller is not the enrolled signer |
+| 33 | `EInvalidRecoveryAuthority` | `blast_acl` | the nomination names zero or the root signer, or the caller is not the nominated signer (accept) or the enrolled signer (propose, withdraw) |
 | 34 | `EPendingEntryCapacityReached` | `delayed_map` | scheduling a new key with 32 or more pending entries. Cancel or apply pending changes to free a slot |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
