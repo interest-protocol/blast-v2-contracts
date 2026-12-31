@@ -116,7 +116,8 @@ thresholds separately. An `AdminCap` moves in one step with no acceptance
 by the recipient, and `sign_in` checks the cap, not the sender: whoever can pass
 the cap uses its roles, so a frozen cap would serve everyone. Root can revoke
 any cap at once. An embedder of `delayed_map` must bound distinct
-pending keys. For delayed events, verify the package and expected `parent`
+pending keys. `delayed_set` has no limit of its own, so its embedder must cap
+admitted plus pending members. For delayed events, verify the package and expected `parent`
 object ID before interpreting the key.
 
 Use a constructible private package witness distinct from every one-time
@@ -409,7 +410,12 @@ Rules shared by all four:
   so any notice can always be changed again.
 - **No-op rejection.** A `Delayed` proposal that changes neither value nor notice,
   a notice proposal equal to the applied notice, admitting a current member, and
-  a map change to the entry's applied value abort with code 16.
+  a map change to the entry's applied or pending value abort with code 16. Only the
+  map refuses a repeat of the pending proposal; the other types restart its notice.
+- **No expiry.** A ready proposal stays ready until it is applied or cancelled, and
+  raising a notice does not move a deadline already set. Where applying is open to
+  anyone, anyone can apply it at any later time. Apply or cancel each proposal soon
+  after it is ready, and cancel pending admissions before raising a set's notice.
 - **Overflow.** Scheduling and application abort with code 15 when a notice exceeds
   the ceiling, or a deadline or the next notice would not fit in a `u64` millisecond
   timestamp.
@@ -443,7 +449,9 @@ later notice change never moves it. Clearing is a delayed change like any other.
 `Entry { entry, value }` or `Delay`.
 
 Each map can have changes pending for up to 32 distinct keys, including clears.
-Replacing a proposal reuses its slot and restarts the delay. At capacity, call
+Replacing a proposal with a different value reuses its slot and restarts the delay.
+Proposing the pending value again aborts with code 16; to restart its delay, cancel
+it first. At capacity, call
 `delayed_map::cancel` or apply a ready change before scheduling another key.
 Applied entries and the separate delay proposal do not count toward the limit.
 Older Admin versions allow more than 32 pending keys. After upgrading, bring
@@ -457,6 +465,10 @@ Before calling `delayed_map::destroy`, resolve pending entry and notice changes
 `ETableNotEmpty` (code 0). Follow the same cleanup steps on older Admin versions
 that allow deleting a nonempty map, or the entries and their storage rebates
 become unreachable.
+A map cannot list its keys. An embedder that may destroy it must be able to supply
+the key of every applied entry, from a key type it can construct again or from its
+own record. The `delayed_map::MapApplied` events also name each key.
+
 
 #### Delayed readers
 
@@ -640,7 +652,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 13 | `ENotReady` | `delayed`; `delayed_set` for `delayed_set::apply_add`, `delayed_map` for `delayed_map::apply` | applying a proposal, or accepting a root transfer, before its `ready_at_ms` (including recovery) |
 | 14 | `ENoPending` | the type's module | applying or cancelling when nothing is pending |
 | 15 | `EInvalidDelay` | `delayed` | a notice above `delayed::max_delay_ms` (30 days), or a deadline or next notice that would overflow a Unix millisecond timestamp; choose a notice of at most 30 days |
-| 16 | `EUnchanged` | the type's module | the proposal changes nothing, the member is already admitted, `remove` names an unknown member, or a map change repeats the entry's applied value (clearing an absent entry included) |
+| 16 | `EUnchanged` | the type's module | the proposal changes nothing, the member is already admitted, `remove` names an unknown member, a map change repeats the entry's applied or pending value (clearing an absent entry included), recovery is disabled when none exists, or `waive_activation` finds no release awaiting activation |
 | 17 | `EProposalPending` | the type's module | destroying a delayed value, action slot, set or map while a proposal is pending; cancel it first |
 | 18 | `EWrongChange` | `delayed_action` | `take_action` on a notice change, or a notice `apply_delay` on an action; checked before readiness |
 | 19 | `EInvalidPauseBits` | `package_version` | pause or unpause names zero bits or a bit the package does not define |

@@ -203,6 +203,45 @@ fun a_replaced_entry_change_is_cancelled_first_and_restarts_the_delay() {
 }
 
 #[test]
+#[expected_failure(abort_code = errors::EUnchanged, location = blast_admin::delayed_map)]
+fun repeating_a_pending_value_cannot_restart_its_delay() {
+    let mut clock = clock_at(0);
+    let mut map = new_map(100);
+    map.schedule(@0xA, option::some(1), &clock);
+    clock.set_for_testing(99);
+    map.schedule(@0xA, option::some(1), &clock);
+
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUnchanged, location = blast_admin::delayed_map)]
+fun repeating_a_pending_clear_cannot_restart_its_delay() {
+    let clock = clock_at(0);
+    let mut map = new_map(0);
+    map.schedule(@0xA, option::some(1), &clock);
+    map.apply(@0xA, &clock);
+    map.schedule(@0xA, option::none(), &clock);
+    map.schedule(@0xA, option::none(), &clock);
+
+    abort
+}
+
+#[test]
+fun a_cancelled_value_can_be_scheduled_again_with_a_full_delay() {
+    let mut clock = clock_at(0);
+    let mut map = new_map(100);
+    map.schedule(@0xA, option::some(1), &clock);
+    clock.set_for_testing(40);
+    map.cancel(@0xA);
+    assert_eq!(map.schedule(@0xA, option::some(1), &clock), 140);
+
+    map.cancel(@0xA);
+    destroy(map);
+    clock.destroy_for_testing();
+}
+
+#[test]
 fun a_ready_entry_change_can_still_be_cancelled() {
     let mut clock = clock_at(0);
     let mut map = new_map(10);
