@@ -368,7 +368,8 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 - **Run it again before the commit.** Another upgrade that activated meanwhile moved the counter.
 - **Schedule the digest it prints**, and compare the dependency IDs it prints with the step's table.
 - **A fresh publication compiles version 1.** The launch packages compile 2 today, for the upgrade of the
-  live lineage. Set them to 1 before publishing a new lineage.
+  live lineage. Set them to 1 before publishing a new lineage, after the package's full test gate passes:
+  the presale's stale-version tests use 1 as the old version and fail once it compiles 1.
 - **Use a fresh number.** Normally increment by one. If 1 is active and 2 was committed but rejected,
   give the repair version 3 and activate it directly. The old version serves through the notice.
 - **Activate only the reviewed package ID.** Record every committed ID and compiled number. The script
