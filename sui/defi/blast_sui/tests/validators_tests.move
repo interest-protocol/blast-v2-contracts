@@ -867,6 +867,55 @@ fun an_unlisted_pool_proves_an_unseen_departure_of_the_only_pool() {
     fixture.end();
 }
 
+/// The last reward landed after the vault was last touched. Recording alone finds the final rate
+/// and values both ledgers at it, so nothing depends on an earlier sync.
+#[test]
+fun recording_a_departure_values_both_ledgers_at_the_final_rate() {
+    let mut fixture = start(5, 1);
+    let pool = fixture.pools()[0];
+    fixture.mint(pool, 5 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    let before = fixture.sync();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(1_000);
+    let final_epoch;
+    fixture.next_tx!(USER, |f| final_epoch = f.ctx!().epoch());
+    fixture.rejoin_departed(0);
+
+    let witness = fixture.pool_of(1);
+    let custody = fixture.record_departure(pool, witness);
+    let (epoch, sui, tokens) = custody.rate_of(pool).exchange_rate_fields();
+    fixture.next_tx!(USER, |f| {
+        let final_rate = &f.system!().pool_exchange_rates(&pool)[final_epoch];
+        assert_eq!(epoch, final_epoch);
+        assert_eq!(sui, final_rate.sui_amount());
+        assert_eq!(tokens, final_rate.pool_token_amount());
+    });
+    let positions = vector[custody.fun_position(pool), custody.blast_position(pool)];
+    let earlier = vector[before.fun_position(pool), before.blast_position(pool)];
+    positions.zip_do!(earlier, |position, old| {
+        let (_, held, value) = position.position_custody_fields();
+        let (_, old_held, old_value) = old.position_custody_fields();
+        assert_eq!(held, old_held);
+        assert_eq!(value, math::sui_at_rate_down(held, sui, tokens));
+        assert!(value > old_value);
+    });
+    fixture.end();
+}
+
+#[test]
+fun one_transaction_can_record_a_departure_and_retire_the_pool() {
+    let mut fixture = start_with_unseen_departure();
+    let pool = fixture.pools()[0];
+    let witness = fixture.pool_of(1);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().record_departure(&f.version, f.system!(), pool, witness, f.ctx!());
+        f.vault!().retire_departed_validator(&f.version, f.system!(), pool, f.ctx!());
+    });
+    assert!(fixture.pools().is_empty());
+    fixture.end();
+}
+
 /// A new pool gets its first entry at the end of its first epoch, so it is a witness after that.
 #[test]
 fun the_rejoined_validators_new_pool_proves_that_its_old_pool_departed() {

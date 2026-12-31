@@ -5239,8 +5239,9 @@ the 10 new shares receive 10/11 of the posting.
    the old pool ID and, as `witness_pool_id`, any other staking pool on Sui that has an
    entry for the current epoch. The witness does not have to be listed. A validator in
    its first active epoch has no entry yet. Recording moves no stake and emits
-   `VaultSynced`. It can run earlier in the same PTB. A validator admin can also remove
-   the old pool directly.
+   `VaultSynced`. Run it in its own transaction, or earlier in the same PTB as the
+   withdrawal. If that PTB aborts, the record rolls back too, so repeat it with the next
+   attempt. A validator admin can also remove the old pool directly.
 2. A successful retirement withdraws both positions to their respective
    liquid balances, removes the pool and emits `PoolUnwound`. A later
    `blast_sui::vault::sync` can delegate the proceeds.

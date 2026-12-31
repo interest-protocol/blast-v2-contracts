@@ -581,3 +581,47 @@ fn recovery_and_a_healthy_mint_compose_and_replay_rolls_back() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn a_recorded_departure_and_its_retirement_compose_or_roll_back_together() -> Result<()> {
+    let (mut h, stack, pools) = deploy("blast_sui_record_departure")?;
+    let (departed, live, unlisted) = (pools[1].pool_id, pools[2].pool_id, pools[LISTED].pool_id);
+    stack.mint_and_keep(&mut h, departed, 3 * MIST_PER_SUI)?.assert_success();
+    advance_epoch(&mut h);
+    stack.sync(&mut h)?.assert_success();
+    stack.remove_from_active_set(&mut h, pools[1].validator)?;
+    // The pool's last entry can land in the epoch it leaves.
+    advance_epoch(&mut h);
+    advance_epoch(&mut h);
+
+    let record = |h: &Harness, b: &mut ProgrammableTransactionBuilder, pool: ObjectID, witness: ObjectID| -> Result<()> {
+        let (vault, version, system) = stack.inputs(h, b)?;
+        let pool = b.pure(pool)?;
+        let witness = b.pure(witness)?;
+        call(b, stack.package, "vault", "record_departure", vec![], vec![vault, version, system, pool, witness]);
+        Ok(())
+    };
+
+    // The second command accuses a live pool, so the first record rolls back with it.
+    let mut b = ProgrammableTransactionBuilder::new();
+    record(&h, &mut b, departed, unlisted)?;
+    record(&h, &mut b, live, unlisted)?;
+    h.assert_rolled_back(
+        b.finish(),
+        Expected::Abort { package: stack.package, module: "vault", code: 21 }, // EValidatorStillActive
+        &[stack.vault, stack.version, sui_types::SUI_SYSTEM_STATE_OBJECT_ID],
+        &[h.sender],
+    )?;
+
+    let mut b = ProgrammableTransactionBuilder::new();
+    record(&h, &mut b, departed, unlisted)?;
+    let (vault, version, system) = stack.inputs(&h, &mut b)?;
+    let pool = b.pure(departed)?;
+    call(&mut b, stack.package, "vault", "retire_departed_validator", vec![], vec![vault, version, system, pool]);
+    let outcome = h.execute(b.finish())?;
+    outcome.assert_success();
+    assert_eq!(emitted(&outcome, "VaultSynced"), 1);
+    assert_eq!(emitted(&outcome, "PoolUnwound"), 1);
+
+    Ok(())
+}

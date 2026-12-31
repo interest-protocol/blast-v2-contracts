@@ -17,8 +17,10 @@ and a partial withdrawal both record it. The framework offers packages no way to
 active validator's pool ID. If the only pool with a current rate leaves and its validator
 rejoins before either call, the listed pools cannot show the departure. Anyone can
 then record it with `record_departure` and any other staking pool that has a rate for
-the current epoch. That rate proves the epoch change wrote rates for every pool still
-active, so the listed pool without one has departed. Safe mode offers no such proof.
+the current epoch. That rate proves the epoch change wrote rates for every active pool
+that was already active before it. A pool needs a current rate for admission, so a listed
+pool is never in its first epoch, and one without a rate has departed. Safe mode offers
+no such proof.
 Keep all departed positions in backing. Skip them during protective unwinds,
 delegation and activation. Refresh never withdraws from or retires a departed pool.
 
