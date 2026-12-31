@@ -109,37 +109,35 @@ offer it, and in the vault:
    fee collection, buybacks, compounding and round publication.
 
    **Upgrading the live registry from version 1.** It holds only the venue
-   list, with both products on it, and that list answers both checks. The
-   upgrade and every admission leave it that way: only the `VenueAdmin` call in
-   step 3 moves the terms check to the terms-witness list.
+   list, with both products on it. Version 2 reads products only from the
+   terms-witness list, so from the moment it is active no migration completes
+   until both products are on that list. Publishing and committing the new
+   package changes nothing for users. Then one transaction does all of this, in
+   order:
 
-   1. In one transaction, the `VenueAdmin` calls
-      `blast_vault_package::schedule_terms_witness<Witness>` for
-      `blast_fun::blast_fun::PackageWitness` and for
-      `blast_presale::blast_presale_package::PackageWitness`, at their original
-      package IDs. The first call creates the list with the venue list's
-      applied notice.
-   2. After the notice, apply both with `apply_terms_witness`, in any order.
-      Anyone may apply a ready admission, and applying one alone stops nothing.
-      Read back that the `TermsWitnessesKey` field holds the two products.
-   3. The `VenueAdmin` calls `use_terms_witness_list`. The list then answers
-      alone, so a product missing from it cannot migrate. The call aborts with
-      `ENoTermsWitness` (39) while the list holds no admitted witness.
-   4. Dry-run a migration of each product. While both products are still on
-      the venue list, the `VenueAdmin` can undo step 3 at once with
-      `use_venue_list_for_terms`.
-   5. The `VenueAdmin` calls `remove_witness` for both products, so neither can
-      act as a venue. Then read back that the `witnesses` field holds only the
-      two venues. After this step `use_venue_list_for_terms` would stop every
-      migration.
+   1. Activate the new versions with each package's `activate_upgrade`. The
+      registry calls below abort before it.
+   2. As `VenueAdmin`, call
+      `blast_vault_package::schedule_terms_witness<Witness>` and then
+      `apply_terms_witness<Witness>` for `blast_fun::blast_fun::PackageWitness`
+      and for `blast_presale::blast_presale_package::PackageWitness`, at their
+      original package IDs. The first call creates the list at zero notice, so
+      each applies at once.
+   3. Call `remove_witness` for both products, so neither can act as a venue.
+   4. Call `schedule_terms_witness_delay` with 172,800,000 ms (48 hours) and
+      then `apply_terms_witness_delay`.
 
-   After the terms-witness list is created the two notices are independent:
-   raising the venue list's notice later does not raise the terms-witness
-   notice, so raise both. `blast_vault_package::unpause` refuses while a
-   terms-witness admission is pending; apply or cancel it first.
+   Never split it. Activating without step 2 stops every migration, and until
+   step 4 a `VenueAdmin` can admit a product with no notice. Simulate the whole
+   transaction first, with a migration of each product after it. Then read back
+   that the `TermsWitnessesKey` field holds the two products at the 48-hour
+   notice with nothing pending, and that `witnesses` holds only the two venues.
 
-   To stop one product, remove it from the list that answers the terms check:
-   the venue list before step 3, the terms-witness list after it.
+   The two notices are independent: raising one list's notice later does not
+   raise the other's. `blast_vault_package::unpause` refuses while either list
+   has no notice or a pending admission; apply or cancel it first.
+
+   To stop one product, call `remove_terms_witness`.
 
 ## 5. Record and upgrade later
 

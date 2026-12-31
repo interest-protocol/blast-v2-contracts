@@ -49,11 +49,10 @@ fun error_registry_is_stable() {
         errors::round_mismatch!(),
         errors::claim_window_too_long!(),
         errors::too_many_witnesses!(),
-        errors::no_terms_witness!(),
         errors::reserved_not_added!(),
         errors::future_checkpoint!(),
     ];
-    assert_eq!(codes.length(), 42);
+    assert_eq!(codes.length(), 41);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

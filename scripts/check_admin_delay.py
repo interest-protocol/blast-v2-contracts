@@ -264,11 +264,10 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith('package_version.assert_current(constants::version!());'), body
-for guard in ('self.witnesses.is_guarded()', '(!self.has_terms_witnesses() || self.terms_witnesses().is_guarded())', 'treasury.is_guarded()'):
+for guard in ('self.witnesses.is_guarded()', 'self.has_terms_witnesses() && self.terms_witnesses().is_guarded()', 'treasury.is_guarded()'):
     assert body.index(guard) < body.index('clear_pause_bits('), body
 # Venues and terms witnesses are independent delayed lists with the same roles. No call moves a
-# witness between them, and only the terms-witness list's own accessor creates it, with the venue
-# list's applied delay.
+# witness between them, and only the terms-witness list's own accessor creates it, at zero delay.
 registry_fs = functions('vault', 'blast_vault_package')
 for name, role in (('schedule_terms_witness', 'VenueAdmin'), ('remove_terms_witness', 'VenueAdmin'),
                    ('schedule_terms_witness_delay', 'VenueAdmin'), ('cancel_terms_witness', 'CancelAdmin'),
@@ -291,25 +290,14 @@ require(bounded, 'let is_listed = witnesses.contains(&witness) || witnesses.is_p
         'blast_vault::errors::too_many_witnesses!()', 'witnesses.schedule_add(witness, clock)')
 assert bounded.index('max_listed_witnesses') < bounded.index('schedule_add'), bounded
 creators = sorted(name for name, (_, effect) in registry_fs.items() if 'dynamic_field::add(' in effect)
-assert creators == ['new_registry', 'terms_witnesses_mut', 'use_terms_witness_list'], creators
+assert creators == ['terms_witnesses_mut'], creators
 require(registry_fs['terms_witnesses_mut'][1],
-        'delayed_set::new<_, TypeName>( TermsWitnessesKey(), &self.id, self.witnesses.delay_ms(), )')
+        'delayed_set::new<_, TypeName>( TermsWitnessesKey(), &self.id, constants::witness_admission_delay_ms!(), )')
 require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
-# A stored mark names the list that answers the terms check. Only the two VenueAdmin calls change
-# it, never an admission or a removal, and the terms-witness list cannot take over while empty.
+# Only the terms-witness list answers the terms check, even while it is empty or not yet created.
 require(registry_fs['assert_terms_witness'][1],
-        'if (self.is_terms_witness_list_in_use()) { self.terms_witnesses().contains(&package_witness) }',
-        'else { self.witnesses.contains(&package_witness) };')
-assert registry_fs['is_terms_witness_list_in_use'][1].strip() == 'dynamic_field::exists(&self.id, TermsWitnessListInUseKey())'
-for name in ('use_terms_witness_list', 'use_venue_list_for_terms'):
-    require(registry_fs[name][0], '&AdminWitness<VenueAdmin>')
-    assert registry_fs[name][1].startswith('package_version.assert_current(constants::version!());'), name
-switch = registry_fs['use_terms_witness_list'][1]
-assert (switch.index('self.has_terms_witnesses() && self.terms_witnesses().length() > 0')
-        < switch.index('dynamic_field::add(&mut self.id, TermsWitnessListInUseKey(), true)')), switch
-markers = sorted(name for name, (_, effect) in registry_fs.items() if 'TermsWitnessListInUseKey()' in effect)
-assert markers == ['is_terms_witness_list_in_use', 'new_registry', 'use_terms_witness_list',
-                   'use_venue_list_for_terms'], markers
+        'self.has_terms_witnesses() && self.terms_witnesses().contains(&package_witness)')
+assert 'self.witnesses' not in registry_fs['assert_terms_witness'][1], registry_fs['assert_terms_witness']
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
 for package in ('launchpad', 'presale', 'migrators'):
     for path in (LAUNCH / package / 'sources').rglob('*.move'):

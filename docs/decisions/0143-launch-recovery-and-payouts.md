@@ -117,14 +117,13 @@ mask without a history of pauses.
   independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
   applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
   type may be on both. Each holds at most 32 admitted and pending witnesses, so neither grows without
-  bound; the launchpad's and the presale's venue lists share that limit. The terms-witness list is
-  created by its first admission call with the venue list's applied notice. The registry stores which list answers the terms check, and only a
-  `VenueAdmin` call changes it, in either direction. A new registry starts on the terms-witness list.
-  The first release's registry keeps its single list until that call, which refuses a terms-witness
-  list with no admitted witness. Admissions and removals never move the check, because anyone may
-  apply a ready admission, and because removing an unsafe product must not re-admit it through the
-  venue list.
-
+  bound; the launchpad's and the presale's venue lists share that limit. Only the
+  terms-witness list answers the terms check, even while it is empty, so no admission or removal
+  hands the check to the venue list. The first release kept one list for both roles. On its registry
+  the first terms-witness call creates the list at zero notice, as publication does, so the
+  transaction that activates the new version also admits the products, removes them from the venue
+  list, and raises the notice to 48 hours. A stored switch between the lists would let that wait
+  until after the activation, at the cost of two more calls and a way back to the shared list.
 - Keep a cancelled presale's token supply locked in the presale for good, where the coin's total
   supply keeps counting it. Refunds are paid from the Quote balance, so the locked tokens harm
   nobody, and a public call to burn them is not worth the added surface. Returning shares to their

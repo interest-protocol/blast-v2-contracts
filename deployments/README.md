@@ -282,6 +282,14 @@ on.
    is equal to or lower than the stored version. The old versions keep serving. Schedule a repair with
    a fresh, higher version and activate all four afterwards. Switch the clients at once.
 
+   The same transaction, after the activations, moves both products to the vault's terms-witness list,
+   which alone decides from then on whose terms may create a vault. As the core `VenueAdmin`, call
+   `blast_vault_package::schedule_terms_witness` and `apply_terms_witness` for the launchpad's and the
+   presale's `PackageWitness` types (the first call creates the list at zero notice), `remove_witness` for
+   both, then `schedule_terms_witness_delay` with 172,800,000 ms and `apply_terms_witness_delay`. These
+   calls abort before the vault's activation, and without them no migration completes, so never send the
+   activation alone. Simulate the whole transaction with a migration of each product after it.
+
    The client release must also handle Quote credits. From activation, a presale claim after migration
    sends the participant's overflow refund as an owned `blast_partners::blast_partners::PayoutCredit<Quote>`
    instead of a coin. Clients list those credits under the partners package ID that introduced the type
@@ -289,22 +297,11 @@ on.
    `Claimed.quote_refund` after migration as a credit to withdraw. To pay outstanding refunds as coins
    instead, relay `claim` for each participant of a migrated sale before activation; that also starts a
    participant's vesting where the sale has any.
-7. **Settings the new code needs.** None of them blocks a migration while it waits.
-   - The vault's terms-witness list is switched on when Blast chooses. Until then the first release's
-     single list answers for both roles, and no admission changes that. To switch it on, `VenueAdmin` calls
-     `blast_vault_package::schedule_terms_witness` for the launchpad's and the presale's `PackageWitness`
-     types; the first call creates the list with the venue list's applied notice. After the notice, apply
-     both with `apply_terms_witness` and read the list back. Then `VenueAdmin` calls
-     `use_terms_witness_list`, which refuses an empty list. From then on that list answers alone, so a
-     product missing from it cannot migrate.
-     Before removing anything, dry-run a migration of each product. While both products are still on
-     the venue list, `use_venue_list_for_terms` undoes the switch at once. Then `VenueAdmin`
-     removes both from the venue list with `remove_witness`. To stop one product, remove it from the
-     list that answers the terms check at that moment.
-     After the list is created the two notices are independent: raising the venue list's notice later
-     does not raise the terms-witness notice, so raise both (`schedule_terms_witness_delay`). A
-     paused vault cannot be unpaused while a terms-witness admission is pending; apply or cancel it
-     first.
+7. **Settings the new code needs.** None of the ones left blocks a migration while it waits.
+   - The vault's terms-witness list is filled by the activation transaction in step 6. Its notice is
+     independent of the venue list's: raising one later does not raise the other, so raise both
+     (`schedule_terms_witness_delay`). To stop one product, call `remove_terms_witness`. A paused vault
+     cannot be unpaused while a terms-witness admission is pending; apply or cancel it first.
    - The rewards backend switches to `schedule_proven_round` and its sum tree with the activation. A
      round scheduled but not published before it must be scheduled again; published rounds keep paying.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
