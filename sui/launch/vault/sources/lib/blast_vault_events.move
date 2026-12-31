@@ -60,6 +60,10 @@ public(package) fun fees_collected<Meme, Quote>(
     });
 }
 
+public(package) fun auto_lp_seed_recorded<Meme, Quote>(vault_id: ID, seed_liquidity: u128) {
+    sui::event::emit(AutoLpSeedRecorded<Meme, Quote> { vault_id, seed_liquidity });
+}
+
 public(package) fun auto_lp_position_opened<Meme, Quote>(vault_id: ID, position_id: ID) {
     sui::event::emit(AutoLpPositionOpened<Meme, Quote> { vault_id, position_id });
 }
@@ -199,6 +203,15 @@ public(package) fun round_closed<Meme, Quote>(
 // === Test-Only Functions ===
 
 #[test_only]
+/// The `AutoLpSeedRecorded` payload with these fields, for comparing emitted events.
+public fun auto_lp_seed_recorded_for_testing<Meme, Quote>(
+    vault_id: ID,
+    seed_liquidity: u128,
+): AutoLpSeedRecorded<Meme, Quote> {
+    AutoLpSeedRecorded { vault_id, seed_liquidity }
+}
+
+#[test_only]
 /// The `AutoLiquidityAdded` payload with these fields, for comparing emitted events.
 public fun auto_liquidity_added_for_testing<Meme, Quote>(
     vault_id: ID,
@@ -249,6 +262,13 @@ public struct FeesCollected<phantom Meme, phantom Quote> has copy, drop {
     protocol_quote_amount: u64,
     route_meme_amounts: vector<u64>,
     route_quote_amounts: vector<u64>,
+}
+
+/// The venue recorded, once, the seed that caps auto-LP for a vault the first release shared. Later
+/// vaults report theirs as `VaultCreated.liquidity`.
+public struct AutoLpSeedRecorded<phantom Meme, phantom Quote> has copy, drop {
+    vault_id: ID,
+    seed_liquidity: u128,
 }
 
 /// The venue attached the vault's auto-LP position.

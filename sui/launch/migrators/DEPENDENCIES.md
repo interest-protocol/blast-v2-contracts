@@ -435,7 +435,7 @@ auto-LP share remains in vault custody.
 
 Each separate compounding fixture must call `compound_auto_lp` and show that
 the venue adds the exact liquidity both balances can fund, capped at the
-original migration liquidity times the pool's current swap fee rate, rounded
+recorded seed liquidity times the pool's current swap fee rate, rounded
 down. Unused balances stay in the vault. The first add can happen immediately.
 After a positive add, the same vault must wait one hour. An early retry must
 preserve the balances and the original deadline. A refused add must leave

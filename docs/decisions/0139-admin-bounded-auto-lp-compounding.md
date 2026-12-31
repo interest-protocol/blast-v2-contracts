@@ -96,7 +96,9 @@ is burned. Compounding cannot increase the cap. The vault stores the seed and th
 successful add time in a dynamic field so its existing object layout stays compatible.
 Vaults shared by the first release have no stored seed. The bound venue records it once, during
 compounding, from the vault's own migration position. No caller supplies the value. Bluefin reads
-the live position, so any add made before the upgrade counts toward the seed. Cetus reads the
+the live position, so any add made before the upgrade counts toward the seed. Asymptotic
+read mainnet on 2026-12-31 and found no such add. Do not grant `AutoLpAdmin` until the vault and migrators upgrades are
+active. The vault emits `AutoLpSeedRecorded` when it records the seed. Cetus reads the
 burned position from the serialized `CetusLPBurnProof`, because LP Burn exposes no getter and Sui
 upgrades cannot change a published struct's layout. On 2026-12-30 that reading matched the
 `VaultCreated` liquidity of all 13 live Cetus vaults.

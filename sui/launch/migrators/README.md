@@ -87,9 +87,13 @@ venue's `settle_and_apply_fee_split`, which settles accrued fees under the old
 split before activating the stored replacement. Blast's share starts from
 the product's LP-fee policy, sealed into the `Migration`'s vault terms, is capped
 at 30% per asset, and changes only per vault after the vault's fixed 48-hour notice.
-Each vault can add liquidity once per hour, up to its original seed liquidity
+Each vault can add liquidity once per hour, up to its recorded seed liquidity
 times the pool's current swap fee rate, rounded down. Excess stays in the vault.
-A vault without a recorded seed cannot compound. The keeper must still derive
+The seed is the migration liquidity. A vault shared by the first release has none
+stored: its first add that reaches the limit records it once and emits
+`AutoLpSeedRecorded`. On Bluefin that seed also counts any liquidity the first
+release added, so do not grant `AutoLpAdmin` until the vault and migrators
+upgrades are active. The keeper must still derive
 tight bounds from an independent price reference. Revoke its role in the ACL
 to stop compounding. Pausing the vault stops it on every venue too.
 

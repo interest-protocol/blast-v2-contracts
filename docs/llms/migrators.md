@@ -314,13 +314,16 @@ Malformed bounds or a spot price outside them abort with `blast_migrators::error
 A foreign pool aborts with `blast_migrators::errors::EPositionPoolMismatch`.
 
 Each vault can add liquidity at most once per hour, starting with an immediate first add.
-The vault caps each add at the original migration liquidity multiplied by the pool's current
+The vault caps each add at its recorded seed, the migration liquidity, multiplied by the pool's current
 swap fee rate, rounded down. At a 0.30% fee, a seed of 1,000,000 liquidity units permits 3,000
 units per add. Fees left over stay in the vault. Only a successful positive addition starts
 the cooldown and emits `blast_vault_events::AutoLiquidityAdded`. Empty or insufficient balances,
 or a running cooldown leave the balances pending. A vault shared by the first release has no
 stored seed. The first add that reaches the limit records it once from the vault's own migration
-position: the burned position's liquidity on Cetus, the live position's on Bluefin.
+position and emits `blast_vault_events::AutoLpSeedRecorded`: the burned position's liquidity on Cetus,
+the live position's on Bluefin. The live position includes anything the first release's
+`compound_auto_lp` added, which would raise that vault's cap for good, so do not grant
+`blast_core::blast_domain::AutoLpAdmin` until the vault and migrators upgrades are active.
 
 - Cetus burns the migration position. When both balances are available, the vault opens a
   second full-range position in the same pool (`blast_vault_events::AutoLpPositionOpened`)
@@ -449,6 +452,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 | `blast_vault_events::VaultCreated` | `migrate` | `vault_id`, `pool_id`, `position_id`, `liquidity`, the sealed `terms`, residual amounts; type arguments `<Meme, Quote, Venue>` |
 | `blast_vault_events::FeesCollected` | `collect_fees`, `settle_and_apply_fee_split` | gross amounts, Blast's cut, each route's amounts in route order |
 | `blast_vault_events::EmissionCollected` | `collect_reward` | type arguments `<Meme, Quote, Reward>`; the amount and each route's part in route order |
+| `blast_vault_events::AutoLpSeedRecorded` | `compound_auto_lp`, `compound_auto_lp_restricted` | once per vault shared by the first release: `vault_id` and the `seed_liquidity` that caps its adds. Other vaults use `VaultCreated.liquidity` |
 | `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded` | `compound_auto_lp` | Cetus's auto-LP position; liquidity added and what still waits |
 | `blast_vault_events::BuybackBurned` | `buyback_and_burn` | `quote_spent`, `meme_burned`, burn Quote still waiting |
 | `blast_core::blast_core_events::ProtocolFeesPaid` | migration and collections on a vault without a partner | Blast's residuals and LP-fee cut paid to the treasury |

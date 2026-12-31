@@ -1230,6 +1230,10 @@ fun a_first_release_vault_compounds_once_its_venue_records_the_seed() {
 
     vault.record_auto_lp_seed(&venue, f.version(), 1_000_333);
     assert!(vault.has_auto_lp_limits());
+    assert_eq!(
+        event::events_by_type<AutoLpSeedRecorded<VAULT_FIXTURE, QUOTE>>(),
+        vector[blast_vault_events::auto_lp_seed_recorded_for_testing(object::id(&vault), 1_000_333)],
+    );
     assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 3_001), 3_000);
     assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 1), 0);
 
@@ -1733,6 +1737,7 @@ use blast_vault::{
     blast_vault_events::{
         Self,
         AutoLiquidityAdded,
+        AutoLpSeedRecorded,
         BuybackBurned,
         EmissionCollected,
         FeesCollected,

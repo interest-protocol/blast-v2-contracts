@@ -263,8 +263,12 @@ role, package witness, admission, treasury and pause bit checks still apply.
   this vault's `take_auto_lp`, and `keep_auto_lp` aborts with `reserved_not_added` when liquidity
   was reserved but nothing was added. Failed transactions roll back the reservation. A vault shared by the first release lacks the field, which
   `has_auto_lp_limits` reports. Its bound venue records the seed once from the vault's own
-  migration position with `record_auto_lp_seed`, inside the same compounding call.
+  migration position with `record_auto_lp_seed`, inside the same compounding call, and the vault
+  emits `blast_vault_events::AutoLpSeedRecorded`. On Bluefin that seed also counts liquidity the
+  first release added to the position.
   Fee collection and other payout routes continue.
+- `blast_vault_events::AutoLpSeedRecorded`: the vault and the `seed_liquidity` that caps its
+  auto-LP, once, for a vault shared by the first release. Other vaults use `VaultCreated.liquidity`.
 - `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded`: auto-LP.
 - `blast_vault_events::BuybackBurned`: Quote spent and Meme burned. The vault measures both from
   the buyback receipt, as it measures `AutoLiquidityAdded` from the auto-LP receipt.

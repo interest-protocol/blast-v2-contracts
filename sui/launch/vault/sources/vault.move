@@ -37,8 +37,9 @@ public struct AutoLpPositionKey<phantom Venue>() has copy, drop, store;
 /// Keys the vault's auto-LP limits independently of its published layout.
 public struct AutoLpLimitsKey() has copy, drop, store;
 
-/// The immutable migration seed, the time of the last positive addition, and whether the add that
-/// time was recorded for is still to be proven by `keep_auto_lp`.
+/// The immutable seed, the time of the last positive addition, and whether the add that time was
+/// recorded for is still to be proven by `keep_auto_lp`. The seed is the migration liquidity; on a
+/// first-release Bluefin vault it also counts liquidity added before the seed was recorded.
 public struct AutoLpLimits has store {
     seed_liquidity: u128,
     last_add_ms: Option<u64>,
@@ -414,8 +415,9 @@ public fun has_auto_lp_limits<Meme, Quote>(self: &Vault<Meme, Quote>): bool {
 }
 
 /// Records, once, the seed of a vault shared by the first release. The bound venue must read
-/// `seed_liquidity` from the vault's own migration position, never from a caller. A recorded seed
-/// cannot be replaced: the second add aborts in `dynamic_field`.
+/// `seed_liquidity` from the vault's own migration position, never from a caller. On Bluefin that
+/// includes any liquidity the first release added. A recorded seed cannot be replaced: the second
+/// add aborts in `dynamic_field`.
 public fun record_auto_lp_seed<Meme, Quote, Venue>(
     self: &mut Vault<Meme, Quote>,
     _: &Venue,
@@ -427,9 +429,11 @@ public fun record_auto_lp_seed<Meme, Quote, Venue>(
     assert!(seed_liquidity > 0, blast_vault::errors::zero_liquidity!());
 
     self.add_auto_lp_limits(seed_liquidity);
+
+    blast_vault_events::auto_lp_seed_recorded<Meme, Quote>(self.id.to_inner(), seed_liquidity);
 }
 
-/// Reserves up to the pool fee rate times the original liquidity for one addition.
+/// Reserves up to the pool fee rate times the recorded seed for one addition.
 /// Only the bound venue supplies the pool's fee in ppm and the liquidity its balances cover.
 /// `receipt` proves this vault's waiting balances were taken in this transaction, and
 /// `keep_auto_lp` aborts when they all come back after a positive reservation, so a reservation
