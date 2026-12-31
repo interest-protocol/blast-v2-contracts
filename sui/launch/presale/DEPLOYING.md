@@ -16,7 +16,11 @@ policy before the chosen delay and release.
    [README](../partners/README.md)), and the core `Treasury` every Blast fee goes to. The
    vault must also be published and wrapped, so its shared `PackageVersion` and
    `VaultRegistry` exist; it stays paused until its venues and terms witnesses are admitted
-   (step 5). Run the complete `scripts/verify.sh` gate, then `scripts/publish.sh
+   (step 5). A new lineage starts its stored version at 1, so it must compile
+   `constants::version!()` = 1; the source compiles 2 today, for the upgrade of the live package.
+   Set it to 1 and require `python3 scripts/check_release_version.py publish presale` to pass. A
+   package already wrapped with a higher compiled version refuses gated calls until one governed
+   `activate_upgrade` call. Run the complete `scripts/verify.sh` gate, then `scripts/publish.sh
    --preview` and `--execute`, which publish to mainnet. The sender receives the raw
    `UpgradeCap` and the owned
    `blast_admin::package_version::Publication<BLAST_PRESALE_PACKAGE>`; the package mints no

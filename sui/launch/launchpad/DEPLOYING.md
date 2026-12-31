@@ -35,6 +35,11 @@ dependency package IDs, and `sui --version`. Resolve dependency publication
 before starting; do not bypass dependency verification or publish missing
 dependencies as an improvised recovery step.
 
+A new lineage starts its stored version at 1, so it must compile `constants::version!()` = 1; the source
+compiles 2 today, for the upgrade of the live package. Set it to 1 and require
+`python3 scripts/check_release_version.py publish launchpad` to pass before publishing. A package already
+wrapped with a higher compiled version refuses gated calls until one governed `activate_upgrade` call.
+
 From the repository root, set `LAUNCHPAD_EVIDENCE_DIR` to a new local output
 directory and `LAUNCHPAD_GAS_BUDGET` to the approved budget in MIST. Preserve
 command output there; inspect transaction status, not just the CLI exit code.
