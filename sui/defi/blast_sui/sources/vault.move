@@ -278,8 +278,8 @@ public fun update_receipt_display(
 /// Mints funSUI one-to-one for SUI held in fun custody, delegating it to the picked pool.
 ///
 /// The pick directs only this deposit: up to `sui_in`, keeping the reserve liquid, is staked
-/// to `pool_id` when it reaches the native minimum, the pool has a current rate and a free
-/// pending slot. Otherwise it stays liquid for the idle rule. Exits follow the vault's order.
+/// to `pool_id` when it reaches the native minimum and the pool has a free pending slot and a
+/// current rate that limits the conversion loss. Otherwise it stays liquid for the idle rule. Exits follow the vault's order.
 public fun mint_fun_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -1266,7 +1266,8 @@ fun resolve_fun_receipts(
         let activation_epoch = *fun_activation_epoch.borrow();
         let buffer = self.fun_backing_buffer();
         if (
-            buffer >= loss_bound
+            rate.limits_conversion_loss()
+                && buffer >= loss_bound
                 && buffer - loss_bound > constants::fun_exit_low_water_mist!()
         ) {
             self.fun_custody.activate_oldest_pending(system_state, &pool_id, rate, ctx);

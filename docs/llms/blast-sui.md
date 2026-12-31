@@ -117,15 +117,16 @@ Minting, requesting or claiming a deposit, redeeming and calling
 3. The vault revalues both ledgers at each pool's cached rate and draws any
    missing fun buffer from standby up to the available balance. Live pools with
    a current rate process arrived receipts oldest first. Each conversion needs
-   a budget of `L = ceil(rate_sui / rate_pool_tokens)` MIST.
+   a budget of `L = ceil(rate_sui / rate_pool_tokens)` MIST. No receipt converts
+   while `L` is above 1,000 MIST.
    - Blast custody converts only if `A_b >= B` and
      `A_b - B + blast_reserve_sui >= L`.
      It immediately revalues the joined tokens, draws only the shortfall
      below `B` from the reserve and checks the budget again for the next receipt.
    - Fun custody converts only if `A_f - F - L` stays above
      `fun_exit_low_water_mist` (900 MIST).
-   - Either ledger keeps a receipt with insufficient budget through the
-     activation epoch. If the budget is still insufficient in a later live
+   - Either ledger keeps a receipt that cannot convert through the
+     activation epoch. If it still cannot convert in a later live
      epoch with a current rate, it withdraws principal and rewards to liquid SUI.
 4. **Fun yield sweep**: SUI drawn in step 3 that is now above `F + R` returns to
    standby. Nothing is swept while the rate search of a pool with active fun stake
@@ -144,7 +145,7 @@ Minting, requesting or claiming a deposit, redeeming and calling
    cause or deepen the shortfall. `top_up_fun_reserve` with a few MIST covers that.
 
 After these operations, idle SUI is delegated across the live pools that have a
-current rate and a free pending slot: fun custody stakes liquid SUI above `R`,
+current rate with `L` at most 1,000 MIST and a free pending slot: fun custody stakes liquid SUI above `R`,
 blast custody stakes all liquid SUI, each only when that excess is at least 1 SUI.
 If an even split gives each pool at least 1 SUI, each takes its share and the last
 in list order takes the remainder. Otherwise it all goes to the pool with the
@@ -221,8 +222,8 @@ must be listed.
 2. `blast_sui::vault::mint_fun_sui` with the picked `pool_id` and that
    `Coin<SUI>`. Returns `Coin<FUN_SUI>` of the same value; emits `FunSuiMinted`.
    Up to that amount, keeping `R` liquid, is staked to the pick when it reaches 1
-   SUI and the pool has a current rate and a free slot. Otherwise it stays liquid
-   for the idle rule; the mint still succeeds.
+   SUI and the pool has a free slot and a current rate with `L` at most 1,000 MIST.
+   Otherwise it stays liquid for the idle rule; the mint still succeeds.
 3. Transfer the returned coin or pass it to the next command.
 
 #### Redeem funSUI (anyone)
