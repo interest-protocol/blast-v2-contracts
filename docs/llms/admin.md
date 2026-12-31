@@ -116,7 +116,8 @@ thresholds separately. An `AdminCap` moves in one step with no acceptance
 by the recipient, and `sign_in` checks the cap, not the sender: whoever can pass
 the cap uses its roles, so a frozen cap would serve everyone. Root can revoke
 any cap at once. An embedder of `delayed_map` must bound distinct
-pending keys. For delayed events, verify the package and expected `parent`
+pending keys. `delayed_set` has no limit of its own, so its embedder must cap
+admitted plus pending members. For delayed events, verify the package and expected `parent`
 object ID before interpreting the key.
 
 Use a constructible private package witness distinct from every one-time
@@ -153,9 +154,8 @@ what each transaction leaves on chain.
    roleless cap at the ACL address and nominates that recipient in one call.
    Both grants emit `AdminGranted` with the cap ID and first custody address.
 2. `blast_acl::grant_role` with type argument `Role` and the cap ID. Emits
-   `AdminRoleGranted`. Repeat per role. For a restricted cap, wait until the
-   nominee accepts: a cap in ACL custody is refused with
-   `ERestrictedAdminTransferPending`.
+   `AdminRoleGranted`. Repeat per role. A role granted while the ACL holds a
+   restricted cap reaches only the nominee: cancelling removes it.
 3. To remove: `blast_acl::revoke_role` (one role, emits `AdminRoleRevoked`) or
    `blast_acl::revoke_admin` (the whole cap, emits `AdminRevoked` with the roles
    it held).
@@ -167,19 +167,21 @@ what each transaction leaves on chain.
    cap by value and the recipient. Verify the address before sending.
 2. Sui Transfer to Object (TTO) places that cap at the shared ACL's address.
    Read the cap by its original ID to inspect `pending_transfer.sender` and
-   `pending_transfer.recipient`. The ID stays registered and root can still
-   remove roles or revoke it, but cannot add a role until the handover ends.
-   After a cancellation the cap is back with the depositor, so confirm its owner
-   before granting. Admin versions without this check remain callable, so root
-   must grant through the latest package. Neither wallet can sign in with that cap while
-   it is in custody.
+   `pending_transfer.recipient`. `pending_transfer.deposited_roles` lists the roles
+   registered at deposit. The ID stays registered and root can still change
+   roles or revoke it. Neither wallet can sign in with that cap while it is in
+   custody.
 3. In a separate transaction, pass the mutable ACL and the current cap as
    `sui::transfer::Receiving<RestrictedAdminCap>`. Only the nominee may call
    `accept_restricted_admin_transfer`. Only the depositor may call
    `cancel_restricted_admin_transfer`. There is no timer. Either call clears
-   the nomination and delivers the same cap to the caller, with the roles
-   currently registered under its ID. Cancelling an initial grant returns the
-   roleless cap to the root signer.
+   the nomination and delivers the same cap to the caller. Acceptance keeps the
+   roles currently registered under its ID. Cancellation first removes every
+   role that was not registered at deposit and emits `AdminRoleRevoked` for each.
+   Roles revoked during custody stay revoked. An initial grant is deposited
+   without roles, so cancelling it returns a roleless cap to the root signer.
+   Roles follow the cap ID, so after a cancellation confirm the cap's owner
+   before granting again.
 4. To withdraw access entirely, root calls `revoke_admin` by ID. This blocks
    acceptance, cancellation and future sign-ins. Anyone can delete a revoked
    cap in ACL custody with `destroy_revoked_restricted_admin_cap` and its
@@ -205,10 +207,15 @@ what each transaction leaves on chain.
 
 1. While the current root can sign, the cap holder calls
    `blast_acl::set_recovery_authority` with the shared ACL, the active
-   `SuperAdminCap` and `some(address)` for a separate signer. Pass `none` to
-   disable. Replacing or removing the signer cancels its pending proposal.
-   Enrollment gives the signer no roles or direct administrative powers.
-2. Only that signer can call `blast_acl::begin_super_admin_recovery` with the
+   `SuperAdminCap` and `some(address)` to nominate a separate signer. That signer
+   calls `blast_acl::accept_recovery_authority` with the ACL to enroll, which
+   proves the address can sign. Until it accepts, any signer already enrolled
+   stays live. Acceptance replaces that signer and cancels its pending proposal.
+   Pass `none` to disable recovery at once. It drops the nomination, the enrolled
+   signer and its pending proposal. To cut off a suspect signer, disable first,
+   then nominate. A root change also drops the nomination. Enrollment gives the
+   signer no roles or direct administrative powers.
+2. Only the enrolled signer can call `blast_acl::begin_super_admin_recovery` with the
    ACL, successor address and `Clock` at `0x6`. Every nomination starts a fresh
    30 days. Monitor `delayed_action::ActionScheduled<blast_acl::SuperAdminRecovery, address>`
    for the trusted ACL ID. Its key records the enrolling root cap ID and signer.
@@ -220,7 +227,9 @@ what each transaction leaves on chain.
    ACL and `Clock` at or after the deadline. This cancels any ordinary nomination,
    issues a fresh root cap and retires the old cap. No signature from the lost
    root is needed. Either kind of root change ends recovery enrollment.
-   The new root must opt in again.
+   The new root must opt in again. A root change through version 1 of this package
+   leaves the old enrollment in storage, inert and without closing events. The new
+   root can delete it with `set_recovery_authority` and `none`.
 
 #### Publish and wrap a package (publisher)
 
@@ -287,11 +296,18 @@ way (emits `UpgradeCapDestroyed`); the `Publisher` stays sealed. Once the cap is
 destroyed, both schedule calls abort with code 12. `make_immutable` also takes
 a value of the package witness and the `PackageVersion<OTW>`, and aborts with
 code 26 for any other type before it consumes the action. Only the package's
-own code can therefore end its upgrades. Each package that may end them wraps
+own code can therefore end its upgrades. It aborts with code 35 while a committed
+release awaits activation, because that release could then never activate. The
+check compares the `UpgradeCap` version with the one recorded at the last
+activation. Activate the release first, or let `UpgradeAdmin<OTW>` give it up with
+`blast_admin::package_admin::waive_activation` (emits `ActivationWaived`). A
+package that upgraded through an earlier Admin version has no record, and the
+Boosts adapter activates through its own Protocol, so both need the waiver. The
+check protects a package once it links this Admin version. Each package that may end them wraps
 the call in a thin function that first runs
 `package_version::assert_current(constants::version!())`, so only its live
 bytecode can: the vault does, with `blast_vault::blast_vault_package::make_immutable`.
-The launchpad, presale, migrators and Blast SUI are upgradeable and have no such
+The launchpad, presale, migrators, Blast SUI and orders are upgradeable and have no such
 wrapper; one of their upgrades must add it before they can be made immutable.
 Their `UpgradeAdmin` can still call
 `blast_admin::package_admin::schedule_make_immutable`, but that action can never
@@ -401,7 +417,12 @@ Rules shared by all four:
   so any notice can always be changed again.
 - **No-op rejection.** A `Delayed` proposal that changes neither value nor notice,
   a notice proposal equal to the applied notice, admitting a current member, and
-  a map change to the entry's applied value abort with code 16.
+  a map change to the entry's applied or pending value abort with code 16. Only the
+  map refuses a repeat of the pending proposal; the other types restart its notice.
+- **No expiry.** A ready proposal stays ready until it is applied or cancelled, and
+  raising a notice does not move a deadline already set. Where applying is open to
+  anyone, anyone can apply it at any later time. Apply or cancel each proposal soon
+  after it is ready, and cancel pending admissions before raising a set's notice.
 - **Overflow.** Scheduling and application abort with code 15 when a notice exceeds
   the ceiling, or a deadline or the next notice would not fit in a `u64` millisecond
   timestamp.
@@ -435,12 +456,18 @@ later notice change never moves it. Clearing is a delayed change like any other.
 `Entry { entry, value }` or `Delay`.
 
 Each map can have changes pending for up to 32 distinct keys, including clears.
-Replacing a proposal reuses its slot and restarts the delay. At capacity, call
+Replacing a proposal with a different value reuses its slot and restarts the delay.
+Proposing the pending value again aborts with code 16; to restart its delay, cancel
+it first. At capacity, call
 `delayed_map::cancel` or apply a ready change before scheduling another key.
 Applied entries and the separate delay proposal do not count toward the limit.
 Older Admin versions allow more than 32 pending keys. After upgrading, bring
 the count below 32 before adding a new key. Keep keys and values small because
 pending proposals share the parent object's storage.
+
+A map cannot list its keys. An embedder that may destroy it must be able to supply
+the key of every applied entry, from a key type it can construct again or from its
+own record. The `delayed_map::MapApplied` events also name each key.
 
 Before calling `delayed_map::destroy`, resolve pending entry and notice changes
 (code 17). For each remaining key, call `delayed_map::schedule` with
@@ -505,7 +532,8 @@ Off-chain readers can read object content over RPC or replay events.
 For recovery, read the canonical ACL's dynamic field named by
 `blast_acl::RecoverySlot`. Treat a missing field or a `key.root_id` different
 from the current `super_admin_cap_id` as disabled. Otherwise `key.authority`
-is the enrolled signer. The pending action gives the nominee and
+is the enrolled signer. The field named by `blast_acl::RecoveryNominationSlot`
+holds a nominated signer that has not accepted, under the same `root_id` rule. The pending action gives the nominee and
 `ready_at_ms` gives the earliest acceptance time. A signer can be enrolled
 without a pending nomination.
 
@@ -561,7 +589,7 @@ The separate `blast_admin_events::SuperAdminTransferred` event has no
 | Event | Emitted by | Use |
 | --- | --- | --- |
 | `blast_admin_events::AdminGranted` | `grant_admin`, `grant_restricted_admin` | cap ID and initial custody address (the ACL for a restricted grant) |
-| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role` / `revoke_role` | role added or removed (`role` is the type name) |
+| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role` / `revoke_role`, and `cancel_restricted_admin_transfer` for each role added since deposit | role added or removed (`role` is the type name) |
 | `blast_admin_events::AdminRevoked` | `revoke_admin` | cap removed with the roles it held |
 | `blast_admin_events::AdminDestroyed` | `destroy_admin_cap`, `destroy_restricted_admin_cap`, `destroy_revoked_restricted_admin_cap` | cap deleted; `was_active` and the roles it still held |
 | `blast_admin_events::RestrictedAdminNominated` | `grant_restricted_admin`, `begin_restricted_admin_transfer` | cap ID, depositor and nominee while the ACL holds the cap |
@@ -574,6 +602,7 @@ The separate `blast_admin_events::SuperAdminTransferred` event has no
 | `blast_admin_events::UpgradeAuthorized` | `blast_admin::package_admin::authorize_upgrade` | the exact digest authorized, from `current_package_id` |
 | `blast_admin_events::UpgradeCommitted` | `blast_admin::package_admin::commit_upgrade` | new package ID and UpgradeCap version |
 | `blast_admin_events::VersionAdvanced` | `blast_admin::package_admin::activate_upgrade` or v1 `commit_upgrade_and_advance` | version bump of package `OTW`. Check the transaction target to identify the path |
+| `blast_admin_events::ActivationWaived` | `blast_admin::package_admin::waive_activation` | the release at this UpgradeCap version no longer blocks immutability; the live version did not move |
 | `blast_admin_events::UpgradeCapDestroyed` | `blast_admin::package_admin::make_immutable` | final UpgradeCap version and policy |
 | `blast_admin_events::Paused` | `blast_admin::package_admin::pause` | bits set on package `OTW`'s version and the resulting mask; the one pause event of every package |
 | `blast_admin_events::Unpaused` | `blast_admin::package_admin::clear_pause_bits` | bits cleared and the resulting mask |
@@ -631,7 +660,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 13 | `ENotReady` | `delayed`; `delayed_set` for `delayed_set::apply_add`, `delayed_map` for `delayed_map::apply` | applying a proposal, or accepting a root transfer, before its `ready_at_ms` (including recovery) |
 | 14 | `ENoPending` | the type's module | applying or cancelling when nothing is pending |
 | 15 | `EInvalidDelay` | `delayed` | a notice above `delayed::max_delay_ms` (30 days), or a deadline or next notice that would overflow a Unix millisecond timestamp; choose a notice of at most 30 days |
-| 16 | `EUnchanged` | the type's module | the proposal changes nothing, the member is already admitted, `remove` names an unknown member, or a map change repeats the entry's applied value (clearing an absent entry included) |
+| 16 | `EUnchanged` | the type's module | the proposal changes nothing, the member is already admitted, `remove` names an unknown member, a map change repeats the entry's applied or pending value (clearing an absent entry included), recovery is disabled when none exists, or `waive_activation` finds no release awaiting activation |
 | 17 | `EProposalPending` | the type's module | destroying a delayed value, action slot, set or map while a proposal is pending; cancel it first |
 | 18 | `EWrongChange` | `delayed_action` | `take_action` on a notice change, or a notice `apply_delay` on an action; checked before readiness |
 | 19 | `EInvalidPauseBits` | `package_version` | pause or unpause names zero bits or a bit the package does not define |
@@ -648,9 +677,9 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 30 | `ENotPendingRestrictedAdminSender` | `blast_acl` | only the depositor can cancel a handover |
 | 31 | `EAdminCapStillActive` | `blast_acl` | a cap in ACL custody must be revoked before cleanup |
 | 32 | `ERecoveryDisabled` | `blast_acl` | no recovery signer enrolled for this root |
-| 33 | `EInvalidRecoveryAuthority` | `blast_acl` | enrollment names zero or the root signer, or the caller is not the enrolled signer |
+| 33 | `EInvalidRecoveryAuthority` | `blast_acl` | the nomination names zero or the root signer, or the caller is not the nominated signer (accept) or the enrolled signer (propose, withdraw) |
 | 34 | `EPendingEntryCapacityReached` | `delayed_map` | scheduling a new key with 32 or more pending entries. Cancel or apply pending changes to free a slot |
-| 35 | `ERestrictedAdminTransferPending` | `blast_acl` | `grant_role` for a restricted cap in ACL custody; wait for acceptance or cancellation |
+| 35 | `EUpgradeNotActivated` | `blast_admin::package_admin` | `make_immutable` while a committed release awaits activation; activate it or call `waive_activation` |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication_with_witness`.

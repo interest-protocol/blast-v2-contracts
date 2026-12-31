@@ -270,6 +270,7 @@ actual_acl_public="$({
   externally_callable_function_names "$acl_file"
 } | sort)"
 expected_acl_public="$(printf '%s\n' \
+  accept_recovery_authority \
   accept_restricted_admin_transfer \
   accept_super_admin_recovery \
   accept_super_admin_transfer \
@@ -406,6 +407,7 @@ expected_package_admin_public="$(printf '%s\n' \
   upgrade_delay_ms \
   upgrade_digest \
   upgrade_policy \
+  waive_activation \
   wrap \
   | sort)"
 [[ "$actual_package_admin_public" == "$expected_package_admin_public" ]] \
@@ -429,6 +431,9 @@ sed -n '/^public fun activate_upgrade</,/^}/p' "$package_admin_file" \
 sed -n '/^public fun make_immutable</,/^}/p' "$package_admin_file" \
   | grep -F 'package_version.assert_package_witness<_, PackageWitness>();' >/dev/null \
   || fail "make_immutable must check the pinned package witness before ending upgrades."
+sed -n '/^public fun make_immutable</,/^}/p' "$package_admin_file" \
+  | grep -F 'upgrade_cap.version() == activated_cap_version(package_version),' >/dev/null \
+  || fail "make_immutable must refuse a committed release that was neither activated nor waived."
 for role in UpgradeAdmin PauseAdmin UnpauseAdmin CancelAdmin; do
   grep -Fqx "public struct $role<phantom OTW>()" "$package_admin_file" \
     || fail "$role must be an ability-free role typed by its package one-time witness (OTW)."

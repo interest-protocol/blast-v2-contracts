@@ -368,14 +368,16 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   live lineage. Set them to 1 before publishing a new lineage.
 - **Use a fresh number.** Normally increment by one. If 1 is active and 2 was committed but rejected,
   give the repair version 3 and activate it directly. The old version serves through the notice.
-- **Activate only the reviewed package ID.** Record every committed ID and compiled number. Check for
-  prior use manually because the script compares against the live counter. Reusing the live number
-  makes a build callable immediately. Reusing a rejected number lets both builds serve at activation.
+- **Activate only the reviewed package ID.** Record every committed ID and compiled number. The script
+  refuses a number that any committed build compiles, or one that skips past the next unused number.
+  Reusing the live number makes a build callable immediately. Reusing a rejected number lets both builds
+  serve at activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
-  release that is not active by then can never activate.
-- **The launchpad and the presale stay upgradeable.** Neither has a `make_immutable` wrapper, so its
-  package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable` still accepts
-  either package, but that action can never be applied: cancel it, or replace it by scheduling an
+  release that is not active by then can never activate. It aborts with code 35 in that case. Activate the
+  release, or give up a rejected one with `package_admin::waive_activation`.
+- **The launchpad, presale, migrators, Blast SUI and orders stay upgradeable.** None has a `make_immutable`
+  wrapper, so its package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable`
+  still accepts each package, but that action can never be applied: cancel it, or replace it by scheduling an
   upgrade or a new notice.
 
 OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
@@ -390,9 +392,9 @@ and with it every upgrade, cancellation and immutability request for admin, part
 vendor. Root and `RestrictedAdminCap` use two steps. Ordinary root transfer takes seven days. Optional recovery
 takes 30 days. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
 Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
-it while pending, and root cannot add a role to it. Grant roles only after the nominee accepts, through
-the latest Admin package, and confirm the cap's owner first. Initial cancellation returns it to the root
-signer.
+it while pending. Cancellation returns it without any role added since the deposit, so an initial
+grant returns to the root signer with no role. A role granted after a cancellation reaches the depositor,
+so confirm the cap's owner before granting.
 To retire a pending grant, revoke the ID and call `destroy_revoked_restricted_admin_cap` with
 the receiving input.
 
@@ -413,13 +415,15 @@ the receiving input.
    address. Losing that address could disable both. Root recovery cannot replace a lost
    ManagerCap. Verify current custody and prefer separate multisigs.
 7. **Recovery starts disabled.** Publishing or upgrading never enrolls a signer. Before any
-   enrollment, verify independent signers, keys and custody at least as strong as root. Verify
-   the address by threshold signature and monitor the ACL's recovery events. The live root
-   opts in with `set_recovery_authority`. Confirm the signer on chain. Rehearse cancellation
+   enrollment, verify independent signers, keys and custody at least as strong as root, and
+   monitor the ACL's recovery events. The live root nominates with `set_recovery_authority`, and
+   the signer enrolls with `accept_recovery_authority`. Acceptance proves the address can sign, not
+   that its keys are independent. Confirm the signer on chain. Rehearse cancellation
    and acceptance on a disposable network before making Admin immutable. If left off, record
    the signing threshold, succession plan and risk of losing governance permanently.
 8. **After either root rotation**, confirm the new root ID, check that recovery is off and
-   decide whether to enroll again. Review pending restricted grants because the original
+   decide whether to enroll again. A rotation through Admin version 1 leaves an inert enrollment;
+   delete it with `set_recovery_authority` and `none`. Review pending restricted grants because the original
    depositor retains cancellation rights.
 
 ## Before wrapping a package
@@ -490,7 +494,9 @@ version can become activatable after a later cutover.
 
 Schedule immutability and wait its notice before calling `make_immutable`. Keep its current-version
 check; verify intended release, dependencies and exits before burning the cap.
-It checks a version match only and does not prove that no upgrade is pending or
+A package that links the current Admin aborts while a committed release awaits
+activation. The Boosts adapter activates through its own Protocol, so after any
+adapter upgrade call `package_admin::waive_activation` first. Neither check proves
 that the latest installed code is correct. No later repair is possible once the
 cap is destroyed.
 

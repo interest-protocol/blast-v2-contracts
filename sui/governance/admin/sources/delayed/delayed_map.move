@@ -93,15 +93,20 @@ public fun pending_delay<K: copy + drop + store, E: copy + drop + store, V: copy
 }
 
 /// Proposes setting `entry` to `value` (none clears it) after the applied delay, and
-/// returns when. A replaced change is cancelled and the full delay restarts. Aborts when
-/// `value` is already the applied value or a new entry would exceed 32 pending changes.
+/// returns when. A different value cancels the pending change and restarts the full delay.
+/// Aborts when `value` is already applied or pending for `entry`, so a repeated call cannot
+/// postpone it, or when a new entry would exceed 32 pending changes.
 public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: &mut DelayedMap<K, E, V>,
     entry: E,
     value: Option<V>,
     clock: &Clock,
 ): u64 {
-    assert!(value != self.value(&entry), blast_admin::errors::unchanged!());
+    assert!(
+        value != self.value(&entry)
+            && !self.pending(&entry).is_some_and!(|proposal| proposal.value == value),
+        blast_admin::errors::unchanged!(),
+    );
     let ready_at_ms = delayed::ready_at_ms_after(self.delay_ms, 0, clock);
     assert!(
         self.pending.length() < MAX_PENDING_ENTRIES || self.pending.contains(&entry),
@@ -208,7 +213,8 @@ public fun cancel_delay<K: copy + drop + store, E: copy + drop + store, V: copy 
 }
 
 /// Deletes an empty map. Resolve pending proposals first, then clear each applied
-/// entry by scheduling `none` and applying it after the delay.
+/// entry by scheduling `none` and applying it after the delay. The map cannot list its
+/// keys, so the embedder must be able to supply every applied one.
 public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: DelayedMap<K, E, V>,
 ) {

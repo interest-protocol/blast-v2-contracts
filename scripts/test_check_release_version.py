@@ -77,17 +77,38 @@ class CompiledVersionTests(unittest.TestCase):
 
 class CounterTests(unittest.TestCase):
     def test_an_upgrade_compiles_the_next_version(self):
-        check_upgrade(compiled=2, stored=1)
+        check_upgrade(compiled=2, stored=1, committed={"0x1": 1})
 
     def test_refuses_a_lower_or_unchanged_version(self):
         for compiled in (1, 2):
             with self.subTest(compiled=compiled), self.assertRaisesRegex(ValueError, "higher unused version"):
-                check_upgrade(compiled, stored=2)
+                check_upgrade(compiled, stored=2, committed={"0x1": 1, "0x2": 2})
 
     def test_a_repair_can_skip_a_rejected_build(self):
-        check_upgrade(compiled=3, stored=1)
+        committed = {"0x1": 1, "0x2": 2}
+        check_upgrade(compiled=3, stored=1, committed=committed)
+        with self.assertRaisesRegex(ValueError, "0x2 already compiles version 2"):
+            check_upgrade(compiled=2, stored=1, committed=committed)
         with self.assertRaisesRegex(ValueError, "higher unused version"):
-            check_upgrade(compiled=3, stored=3)
+            check_upgrade(compiled=3, stored=3, committed=committed)
+
+    def test_refuses_a_jump_past_the_next_unused_version(self):
+        for compiled in (4, 2**64 - 1):
+            with self.subTest(compiled=compiled), self.assertRaisesRegex(ValueError, "next unused version is 3"):
+                check_upgrade(compiled, stored=1, committed={"0x1": 1, "0x2": 2})
+
+    def test_the_history_must_be_complete(self):
+        def response(*versions, more=False):
+            nodes = [{"address": f"0x{version}", "version": version} for version in versions]
+            return {"data": {"chainIdentifier": MAINNET,
+                             "packageVersions": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}}}
+
+        self.assertEqual(release.package_history(response(1, 2)), [("0x1", 1), ("0x2", 2)])
+        for partial in (response(2), response(1, 3), response(1, more=True)):
+            with self.assertRaisesRegex(ValueError, "every committed build"):
+                release.package_history(partial)
+        with self.assertRaisesRegex(ValueError, "no committed build"):
+            release.package_history(response())
 
     def test_a_fresh_publication_compiles_version_one(self):
         check_fresh(1)

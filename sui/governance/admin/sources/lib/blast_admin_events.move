@@ -111,6 +111,14 @@ public struct UpgradeCapDestroyed<phantom OTW: drop> has copy, drop {
     final_policy: u8,
 }
 
+/// The upgrade administrator gave up activation of the release committed at `upgrade_cap_version`.
+public struct ActivationWaived<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    upgrade_cap_version: u64,
+}
+
 /// Pause bits were set on a package version; `paused` is the resulting mask.
 public struct Paused<phantom OTW: drop> has copy, drop {
     package_version_id: ID,
@@ -285,6 +293,20 @@ public(package) fun upgrade_cap_destroyed<OTW: drop>(
     });
 }
 
+public(package) fun activation_waived<OTW: drop>(
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    upgrade_cap_version: u64,
+) {
+    sui::event::emit(ActivationWaived<OTW> {
+        package_admin_id,
+        upgrade_cap_id,
+        original_package_id,
+        upgrade_cap_version,
+    });
+}
+
 // === Test-Only Functions ===
 
 #[test_only]
@@ -423,6 +445,13 @@ public fun upgrade_cap_destroyed_fields<OTW: drop>(
         self.final_upgrade_cap_version,
         self.final_policy,
     )
+}
+
+#[test_only]
+public fun activation_waived_fields<OTW: drop>(
+    self: &ActivationWaived<OTW>,
+): (ID, ID, address, u64) {
+    (self.package_admin_id, self.upgrade_cap_id, self.original_package_id, self.upgrade_cap_version)
 }
 
 #[test_only]
