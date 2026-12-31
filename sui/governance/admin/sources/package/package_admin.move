@@ -62,8 +62,8 @@ public struct CancelAdmin<phantom OTW>()
 
 // === Public Functions ===
 
-/// Consumes the unique publication proof, seals the never-upgraded native cap of the OTW's
-/// package beside its Publisher, and shares both the administration and the package version.
+/// Requires the OTW's original, never-upgraded cap with the compatible policy. Consumes the
+/// publication proof, seals the cap beside its Publisher and shares the administration and version.
 /// The version starts with every defined bit paused; an `UnpauseAdmin` releases it through the
 /// package's own unpause.
 public fun wrap<OTW: drop>(
@@ -72,8 +72,9 @@ public fun wrap<OTW: drop>(
     ctx: &mut TxContext,
 ) {
     assert!(
-        upgrade_cap.package().to_address() == type_name::original_id<OTW>()
-            && upgrade_cap.version() == INITIAL_UPGRADE_CAP_VERSION,
+        upgrade_cap.version() == INITIAL_UPGRADE_CAP_VERSION
+            && upgrade_cap.package().to_address() == type_name::original_id<OTW>()
+            && upgrade_cap.policy() == package::compatible_policy(),
         blast_admin::errors::invalid_upgrade_cap!(),
     );
 
@@ -102,8 +103,9 @@ public fun schedule_upgrade<OTW: drop>(
     self.upgrade.schedule(UpgradeAction::Upgrade(digest), clock);
 }
 
-/// Schedules the irreversible destruction of upgrade authority under the applied delay.
-/// Aborts once the package is immutable.
+/// Schedules the irreversible destruction of upgrade authority under the applied delay. Replaces
+/// any pending upgrade or delay proposal and restarts the applied delay. A package without its own
+/// `make_immutable` wrapper can never execute this action. Aborts once the package is immutable.
 public fun schedule_make_immutable<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
@@ -197,10 +199,9 @@ public fun commit_upgrade<OTW: drop>(
     );
 }
 
-/// Advances the version by one for the new bytecode, which passes its own compiled version and
-/// its package witness from a thin function of its own. Aborts unless that version is the next
-/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
-/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+/// The package passes its pinned witness and its own compiled version. Activation requires
+/// a strictly higher version and a live upgrade cap. A repair can skip a rejected release.
+/// The upgrade administrator must select the reviewed package ID.
 public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
@@ -212,6 +213,33 @@ public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
 
     package_version.advance(compiled_version);
+    package_version.record_activated_cap(self.upgrade_cap.borrow().version());
+}
+
+/// Gives up activation of the latest committed release so that `make_immutable` can proceed, for a
+/// rejected build or for a package that activates through its own state. Nothing else changes: the
+/// release can still activate until upgrades end. Aborts when no committed release awaits activation.
+public fun waive_activation<OTW: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &AdminWitness<UpgradeAdmin<OTW>>,
+    package_version: &mut PackageVersion<OTW>,
+) {
+    assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
+    let upgrade_cap = self.upgrade_cap.borrow();
+    let upgrade_cap_version = upgrade_cap.version();
+    assert!(
+        upgrade_cap_version != activated_cap_version(package_version),
+        blast_admin::errors::unchanged!(),
+    );
+
+    package_version.record_activated_cap(upgrade_cap_version);
+
+    blast_admin_events::activation_waived<OTW>(
+        self.id.to_inner(),
+        object::id(upgrade_cap),
+        type_name::original_id<OTW>(),
+        upgrade_cap_version,
+    );
 }
 
 /// Consumes the ready immutability action and irreversibly destroys native upgrade authority;
@@ -219,7 +247,9 @@ public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
 /// never narrowed in between. The package itself must pass its package witness (aborts with
 /// `EWrongPackageWitness` otherwise), so only its own code can end its upgrades. Each package
 /// that may end its upgrades wraps this call in a thin function that first runs
-/// `package_version.assert_current(constants::version!())`, so only its live bytecode can.
+/// `package_version.assert_current(constants::version!())`, so only its live bytecode can. Aborts
+/// while a committed release awaits activation, which would be lost for good; activate it or call
+/// `waive_activation` first.
 public fun make_immutable<OTW: drop, PackageWitness: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
@@ -232,6 +262,10 @@ public fun make_immutable<OTW: drop, PackageWitness: drop>(
     assert!(action == UpgradeAction::MakeImmutable, blast_admin::errors::wrong_upgrade_action!());
 
     let upgrade_cap = self.upgrade_cap.extract();
+    assert!(
+        upgrade_cap.version() == activated_cap_version(package_version),
+        blast_admin::errors::upgrade_not_activated!(),
+    );
     let upgrade_cap_id = object::id(&upgrade_cap);
     let final_upgrade_cap_version = upgrade_cap.version();
     let final_policy = upgrade_cap.policy();
@@ -247,22 +281,25 @@ public fun make_immutable<OTW: drop, PackageWitness: drop>(
     );
 }
 
-/// Proposes only a new upgrade delay, ready after the applied one; replaces any pending
-/// upgrade or immutability action.
+/// While the package is upgradeable, proposes a new delay that takes effect after the
+/// current delay. Replaces any pending upgrade or immutability action.
 public fun schedule_upgrade_delay<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
     delay_ms: u64,
     clock: &Clock,
 ) {
+    assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
     self.upgrade.schedule_delay(delay_ms, clock);
 }
 
-/// Applies a ready delay-only proposal; anyone may call it, and it cannot consume an action.
+/// Anyone can apply a ready delay-only proposal while the package is upgradeable.
+/// An immutable package rejects even a proposal left by an earlier Admin version.
 public fun apply_upgrade_delay<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     clock: &Clock,
 ) {
+    assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
     self.upgrade.apply_delay(clock);
 }
 
@@ -277,8 +314,8 @@ public fun pause<OTW: drop>(
 
 /// Clears the requested pause bits for the package's own unpause, which first checks its own
 /// configuration delays and then passes a value of its package witness, the type pinned at
-/// publication. Aborts while any upgrade delay still to come could be zero. Only the package's
-/// own code constructs that type, so a role alone cannot skip its checks.
+/// publication. While the package is upgradeable, both the applied and proposed upgrade
+/// delays must be positive. Only the package's own code constructs the witness.
 public fun clear_pause_bits<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &AdminWitness<UnpauseAdmin<OTW>>,
@@ -287,7 +324,7 @@ public fun clear_pause_bits<OTW: drop, PackageWitness: drop>(
     bits: u8,
 ) {
     package_version.assert_unpause_witness<_, PackageWitness>();
-    assert!(self.upgrade.is_guarded(), blast_admin::errors::unguarded_upgrade_delay!());
+    assert!(self.is_upgrade_delay_guarded(), blast_admin::errors::unguarded_upgrade_delay!());
 
     package_version.clear_pause_bits(bits);
 }
@@ -335,11 +372,11 @@ public fun pending_upgrade<OTW: drop>(
     self.upgrade.pending()
 }
 
-/// True when every upgrade action still to come waits a nonzero delay.
+/// True once immutable or when every future upgrade must wait a nonzero delay.
 public fun is_upgrade_delay_guarded<OTW: drop>(
     self: &PackageAdmin<OTW>,
 ): bool {
-    self.upgrade.is_guarded()
+    self.upgrade_cap.is_none() || self.upgrade.is_guarded()
 }
 
 /// Whether native upgrade authority remains; false once the package is immutable.
@@ -386,6 +423,12 @@ public fun initial_upgrade_delay_ms(): u64 {
 }
 
 // === Private Functions ===
+
+/// A package with no record has activated nothing since `wrap` sealed its original cap. That includes
+/// a package that upgraded only through an earlier Admin version, which must activate or waive first.
+fun activated_cap_version<OTW: drop>(package_version: &PackageVersion<OTW>): u64 {
+    package_version.cap_version_at_activation().destroy_with_default(INITIAL_UPGRADE_CAP_VERSION)
+}
 
 /// Seals an already checked cap beside its Publisher, under the initial delay. The Publisher
 /// needs no check: only the package's one-time witness could have claimed it.
@@ -459,6 +502,15 @@ public fun make_immutable_for_testing<OTW: drop, PackageWitness: drop>(
     clock.set_for_testing(INITIAL_UPGRADE_DELAY_MS);
     self.make_immutable(admin, package_witness, package_version, &clock);
     clock.destroy_for_testing();
+}
+
+#[test_only]
+/// Reproduces a pending zero notice written by an older Admin after cap destruction.
+public(package) fun schedule_legacy_zero_delay_for_testing<OTW: drop>(
+    self: &mut PackageAdmin<OTW>,
+    clock: &Clock,
+) {
+    self.upgrade.schedule_delay(0, clock);
 }
 
 #[test_only]

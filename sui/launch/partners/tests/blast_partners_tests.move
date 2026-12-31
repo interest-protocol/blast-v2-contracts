@@ -218,6 +218,26 @@ fun a_zero_recipient_precedes_a_share_above_the_maximum() {
     fixture.end();
 }
 
+#[test]
+#[expected_failure(abort_code = blast_partners::errors::EInvalidCapId, location = blast_partners::blast_partners)]
+fun registration_rejects_a_zero_cap_id() {
+    let mut fixture = start();
+
+    fixture.register_under_id(@0x0.to_id(), RECIPIENT, 2_500);
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_partners::errors::EInvalidHolder, location = blast_partners::blast_partners)]
+fun registration_rejects_a_zero_holder() {
+    let mut fixture = start();
+
+    partners::register_with_holder(&partner_admin(), @0xCAFE.to_id(), @0x0, RECIPIENT, 2_500, fixture.ctx!());
+
+    fixture.end();
+}
+
 // --- Share ---
 
 #[test]
@@ -850,6 +870,43 @@ fun a_new_nomination_cancels_a_confirmed_cap() {
     });
 
     cap.destroy_cap();
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_partners::errors::EInvalidCapId, location = blast_partners::blast_partners)]
+fun replacement_rejects_a_zero_cap_id_even_with_a_ready_cap() {
+    let mut fixture = start();
+    let cap = fixture.register_confirmed(RECIPIENT, 2_500);
+
+    fixture.next_tx!(ADMIN, |fixture| {
+        let mut partner = fixture.take_partner();
+        let confirmed = fixture.reissue_cap(&mut partner);
+        fixture.advance(delay());
+        assert!(partner.is_cap_ready(&fixture.clock));
+
+        partner.nominate_cap(&partner_admin(), @0x0.to_id(), PARTNER);
+
+        confirmed.destroy_cap();
+        fixture.return_partner(partner);
+    });
+
+    cap.destroy_cap();
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = blast_partners::errors::EInvalidHolder, location = blast_partners::blast_partners)]
+fun replacement_rejects_a_zero_holder_with_an_open_nomination() {
+    let mut fixture = start();
+    fixture.register_under_id(@0xCAFE.to_id(), RECIPIENT, 2_500);
+
+    fixture.next_tx!(ADMIN, |fixture| {
+        let mut partner = fixture.take_partner();
+        partner.nominate_cap(&partner_admin(), @0xCAFE.to_id(), @0x0);
+        fixture.return_partner(partner);
+    });
+
     fixture.end();
 }
 

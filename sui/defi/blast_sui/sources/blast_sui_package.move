@@ -21,22 +21,22 @@ module blast_sui::blast_sui_package;
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_SUI_PACKAGE() has drop;
 
-/// The package witness. Only this package constructs it, through `package_witness`; each caller
-/// passes it straight into the release or activation call, and no function stores it or returns it
-/// outside this package.
+/// Only this package constructs the witness for publication, unpausing and activation.
+/// No function stores it or returns it outside this package.
 public struct PackageWitness() has drop;
 
 // === Private Initialization ===
 
 fun init(otw: BLAST_SUI_PACKAGE, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)
+    package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)
         .keep(ctx);
 }
 
 // === Public Functions ===
 
-/// Asks the linked admin to activate this package's compiled version after commit.
-/// The version must pass the admin's upgrade rule. Vault calls require exact equality.
+/// Activates this bytecode after commit. Its compiled version must be strictly higher
+/// than the stored version. A repair can skip an unactivated build. Vault calls require
+/// exact equality.
 public fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>,

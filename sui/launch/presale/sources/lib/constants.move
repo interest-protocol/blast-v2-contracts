@@ -72,6 +72,11 @@ macro public(package) fun max_token_bps(): u64 {
     1_000
 }
 
+/// Most venues admitted or pending at once.
+macro public(package) fun max_listed_venues(): u64 {
+    32
+}
+
 /// The longest Quote symbol every reviewed venue's pool creation accepts, in bytes.
 macro public(package) fun max_symbol_length(): u64 {
     32

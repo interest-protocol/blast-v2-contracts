@@ -17,8 +17,7 @@ module blast_orders::blast_orders;
 /// The package's one-time witness (OTW), typing its version, publication, and roles.
 public struct BLAST_ORDERS() has drop;
 
-/// The package witness. Only this package constructs it and passes it straight into the generic
-/// administration's pause release.
+/// Only this package constructs the witness for publication, unpausing and activation.
 public struct PackageWitness() has drop;
 
 /// May take and settle fills of any order, never below the order's floor. An `AdminCap` holding
@@ -28,7 +27,7 @@ public struct OrderKeeper()
 // === Private Initialization ===
 
 fun init(otw: BLAST_ORDERS, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)
+    package_version::new_publication_with_witness(otw, PackageWitness(), constants::valid_pause_bits!(), ctx)
         .keep(ctx);
 }
 
@@ -50,8 +49,7 @@ public fun unpause(
     package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits);
 }
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must exceed the shared version.
 public fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_ORDERS>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_ORDERS>>,

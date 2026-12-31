@@ -12,7 +12,7 @@ Every record must contain at least:
 - deployer, transaction digest, status, and the created shared/admin objects,
   including the `Publisher`, `UpgradeCap`/`PackageAdmin`, and
   `PackageVersion` object IDs, and, for `blast_admin`, the singleton `ACL`
-  and its `SuperAdminCap`; each `AdminCap` granted with its holder and roles;
+  and its `SuperAdminCap`; each `AdminCap` or `RestrictedAdminCap` granted with its holder and roles;
 - constructor/init parameters and post-deploy verification results;
 - for `blast_admin`, the `sourceDigest` printed by
   `scripts/source_digest.sh` in the admin package at the published commit, and the
@@ -120,10 +120,10 @@ starts unpaused.
 Admissions ignore the pause, and every publication-owned notice starts at zero,
 so Blast configures the stack before any release:
 
-1. The vault registry keeps two lists, each at notice zero. The issuer list admits the
+1. The vault registry keeps two lists, each at notice zero. The terms-witness list admits the
    launchpad's `blast_fun::blast_fun::PackageWitness` and the presale's
-   `blast_presale::blast_presale_package::PackageWitness` (`schedule_issuer`, then
-   `apply_issuer`). The venue list admits `blast_migrators::cetus::Venue` and
+   `blast_presale::blast_presale_package::PackageWitness` (`schedule_terms_witness`, then
+   `apply_terms_witness`). The venue list admits `blast_migrators::cetus::Venue` and
    `blast_migrators::bluefin::Venue` (`schedule_witness`, then `apply_witness`). The vendor's venue is never listed
    here: it creates no vault.
 2. Each product admits its venues at notice zero: the launchpad's
@@ -131,7 +131,7 @@ so Blast configures the stack before any release:
    `creation_policy` lists them and the vendor's `Venue`. Then set fees, Quote
    types, partners, the launchpad claim signer and allocation.
 3. Apply or cancel every outstanding zero-notice proposal, then raise every
-   notice: the vault's venue and issuer notices and each product configuration notice
+   notice: the vault's venue and terms-witness notices and each product configuration notice
    (48 hours for this rollout). Raising a notice does not rewrite older
    proposals. The vault's fee-split and Blast-share notices are compiled at
    48 hours and have no setter. `blast_core`'s treasury notice and each
@@ -160,7 +160,7 @@ reductions wait the old notice.
   PTB.
 - Every release bumps the package's `constants::version`. `commit_upgrade` installs it without moving
   the stored version. The new bytecode then calls `activate_upgrade` with its own compiled version,
-  which must be the stored one plus one. Run the [release version check](#release-version-check) before
+  which must exceed the stored version. Run the [release version check](#release-version-check) before
   and after scheduling.
 - The shared UpgradeCap manager can destroy an enrolled cap after its
   immutability request matures. The vault uses its own witness and live
@@ -175,8 +175,20 @@ again before each step.
 
 - Every package is at native version 1. Vault, launchpad, presale and migrators have a live counter
   of 1, nothing paused, a 48-hour notice, and no pending action.
-- No admin cap holds `UpgradeAdmin` or `CancelAdmin` for those four packages, so nobody can
-  schedule their upgrades yet.
+- No admin cap holds `UpgradeAdmin` for those four packages, so nobody can schedule their upgrades
+  yet. Only root can grant it: the `SuperAdminCap` sits at the Blast multisig, whose four keys weigh
+  2, 1, 1 and 1 against a threshold of 3.
+- Since 2026-12-18 one admin cap, `0xaf337323…4387c`, holds every cancel role: the shared
+  `blast_domain::CancelAdmin` and `package_admin::CancelAdmin<OTW>` for those four packages and for
+  orders. It is owned by `0xed7ba911…0f92`, a single-key address outside the multisig
+  ([record](sui/mainnet/proposals/2026-12-cancel-admin/README.md)). It can only cancel. If the key is
+  lost there is no veto until root grants the roles again; if it is stolen it can cancel waiting
+  changes until root revokes the cap.
+- No admin cap holds the launchpad's `CreatorAdmin`, which can reissue any launch's creator caps after
+  their notice. Grant it only to a cap held by the Blast multisig, never to a single key.
+- The veto does not bind root, which can withdraw a cancel role at once. The launchpad and presale
+  upgrade authority is also permanent, because neither package can be made immutable, so their users
+  trust the multisig for as long as they hold funds there.
 - The UpgradeCap manager holds the partners, core, admin and vendor caps. Only its ManagerCap, at the
   Blast multisig, requests or cancels, so these upgrades have no independent veto.
 
@@ -214,15 +226,32 @@ notice and no veto. Its shared `Policy` holds its own generation instead of a `P
 release that changes its compiled generation needs its own transition call, or creation, fills and
 settings abort; makers can still cancel.
 
+The managed orders package (`sui/utilities/orders`, ADR 0146,
+[published on 2026-12-17](sui/mainnet/2026-12-17-orders.json)) links admin and core, and partners and
+vesting through core. Its version 1 keeps working through every step, because it keeps calling version 1
+of admin and core, which have no version gate, and nothing in this stack depends on it. Its source
+compiles version 2 and adds `blast_orders::blast_orders::activate_upgrade`, which its next upgrade needs
+to move its version through the new admin. Upgrade it at any time after step 3, so it binds the new
+admin and core. Root first grants `UpgradeAdmin<BLAST_ORDERS>` and `CancelAdmin<BLAST_ORDERS>`, as in
+step 0. Run the release version check, schedule the digest on its own PackageAdmin, wait its 48-hour
+notice and commit with `commit_upgrade`. Then call `activate_upgrade` in the new package, apart from
+step 6, and point the keeper and clients at the new ID: gated calls through the old one abort from then
+on.
+
 ### Steps
 
 0. **Grant the missing roles.** Root grants `blast_admin::package_admin::UpgradeAdmin<OTW>` for each
-   of the four packages to an admin cap held by the release signers, and `CancelAdmin<OTW>` to a cap
-   held by a *different* signer set, so a scheduled upgrade has an independent veto. The OTW types
+   of the four packages to an admin cap held by the release signers. `CancelAdmin<OTW>` is already
+   granted, to the separate cap named above; confirm it is still held apart from the release signers,
+   so a scheduled upgrade has an independent veto. Moving the cancel roles to a threshold signer set
+   needs only a root grant and a revocation. The OTW types
    are `blast_vault_package::BLAST_VAULT_PACKAGE`, `blast_fun::BLAST_FUN`,
    `blast_presale_package::BLAST_PRESALE_PACKAGE` and `blast_migrators::BLAST_MIGRATORS`, each under
-   its original package ID. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
-   holder first (see [Moving an authority](#moving-an-authority)).
+   its original package ID. Confirm in `ACL.admins` that a live cap holds `PauseAdmin<OTW>` and
+   `UnpauseAdmin<OTW>` for the vault, launchpad and presale, grant what is missing, and record each
+   holder. Do not grant `blast_core::blast_domain::AutoLpAdmin` before step 6: a first-release compound
+   on a Bluefin vault would raise that vault's auto-LP cap for good. Check `ACL.admins` afterwards. Grants
+   take effect at once, so confirm each holder first (see [Moving an authority](#moving-an-authority)).
 1. **Admin.** Build, and call `blast_upgrade_cap_manager::request_upgrade` with its UpgradeCap ID and the
    exact digest. After 48 hours execute `authorize_upgrade`, the native upgrade and `commit_upgrade` in
    one transaction. Put the new ID in `published-at` of `sui/governance/admin/Published.toml`, keep
@@ -250,21 +279,39 @@ settings abort; makers can still cancel.
    sign in as each `UpgradeAdmin<OTW>` and call `activate_upgrade` in each new package:
    `blast_fun::blast_fun`, `blast_presale::blast_presale_package`, `blast_vault::blast_vault_package` and
    `blast_migrators::blast_migrators`. All four switch together or none does, so no migration or fee
-   collection meets a half-upgraded stack. If one aborts with `ENotNextVersion` (27), the old versions keep
-   serving; schedule a repair for that package and activate all four afterwards. Switch the clients at once.
-7. **Settings the new code needs.** None of them blocks a migration while it waits.
-   - Right after the activation, `VenueAdmin` calls `blast_vault_package::separate_issuers` with the
-     launchpad's and the presale's `PackageWitness` types. Until then the first release's single list
-     answers for both roles.
-   - After the activation, `VenueAdmin` calls `creation_policy::set_venue_creates_vault` with `false`
-     for the Aftermath vendor's `Venue`. Its sale flow then leaves out `set_fee_split` and `set_partner`.
+   collection meets a half-upgraded stack. If one aborts with `EVersionNotHigher` (27), its compiled version
+   is equal to or lower than the stored version. The old versions keep serving. Schedule a repair with
+   a fresh, higher version and activate all four afterwards. Switch the clients at once.
+
+   The same transaction, after the activations, moves both products to the vault's terms-witness list,
+   which alone decides from then on whose terms may create a vault. As the core `VenueAdmin`, call
+   `blast_vault_package::schedule_terms_witness` and `apply_terms_witness` for the launchpad's and the
+   presale's `PackageWitness` types (the first call creates the list at zero notice), `remove_witness` for
+   both, then `schedule_terms_witness_delay` with 172,800,000 ms and `apply_terms_witness_delay`. These
+   calls abort before the vault's activation, and without them no migration completes, so never send the
+   activation alone. Simulate the whole transaction with a migration of each product after it.
+
+   The client release must also handle Quote credits. From activation, a presale claim after migration
+   sends the participant's overflow refund as an owned `blast_partners::blast_partners::PayoutCredit<Quote>`
+   instead of a coin. Clients list those credits under the partners package ID that introduced the type
+   (the one from step 2), let their owner call `withdraw_credit` with the `DenyList` at `0x403`, and show
+   `Claimed.quote_refund` after migration as a credit to withdraw. To pay outstanding refunds as coins
+   instead, relay `claim` for each participant of a migrated sale before activation; that also starts a
+   participant's vesting where the sale has any.
+7. **Settings the new code needs.** None of the ones left blocks a migration while it waits.
+   - The vault's terms-witness list is filled by the activation transaction in step 6. Its notice is
+     independent of the venue list's: raising one later does not raise the other, so raise both
+     (`schedule_terms_witness_delay`). To stop one product, call `remove_terms_witness`. A paused vault
+     cannot be unpaused while a terms-witness admission is pending; apply or cancel it first.
    - The rewards backend switches to `schedule_proven_round` and its sum tree with the activation. A
      round scheduled but not published before it must be scheduled again; published rounds keep paying.
    - Clients prove an allowlist with `prove_allowlist` before `share`, and `ListingAdmin` admits a
      launchpad Quote with `allow_quote`. Check once that every Quote admitted earlier has a symbol of at
      most 32 bytes.
-   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting, and
-     `blast_presale::retire_cancelled_supply` on cancelled presales.
+   - Operators clear the presale's migration bit with `creation_policy::reopen`, which runs only while
+     that bit is paused; `creation_policy::unpause` aborts with `EMigrationReopeningRequired` (42) when
+     its mask has it. A creator-cap reassignment is applied by its recipient.
+   - Anyone may then call `launch::dispose_pending_burn` on launches with sell-burn waiting.
 
 Taken one after the other, the release waits five notices, ten days, with the live stack serving
 throughout. Fixing the vault's ID in advance, as below, lets steps 4 and 5 share a notice.
@@ -301,11 +348,9 @@ new transaction and schedule the migrators against the ID it creates. Nothing cl
 
 ## Release version check
 
-Every gated call compares the shared counter with the `constants::version!()` compiled into it. Only the
-new bytecode moves the counter: it calls `activate_upgrade` with its own number, which must be the counter
-plus one. A release that compiles the wrong number can never activate, and the old version keeps serving,
-but its repair waits a whole notice. Find the mistake before that. `wrap` still starts the counter at 1, so
-a fresh publication that compiles another number is closed until a repair activates:
+Every gated call requires `constants::version!()` to equal the shared version. Commit leaves that
+version unchanged. The reviewed package calls `activate_upgrade` with a strictly higher number,
+which becomes the shared version. A fresh publication must compile 1 because `wrap` starts at 1.
 
 ```
 python3 scripts/check_release_version.py upgrade <package>               # before scheduling
@@ -314,7 +359,7 @@ python3 scripts/check_release_version.py publish <package>               # befor
 python3 scripts/check_release_version.py wrap <package> --package-id <id> --upgrade-cap <id> --publication <id>
 ```
 
-`<package>` is `launchpad`, `presale`, `vault`, `migrators` or `blast_sui`. The script builds the
+`<package>` is `launchpad`, `presale`, `vault`, `migrators`, `blast_sui` or `orders`. The script builds the
 checked-out source, reads the constant at every version gate of the bytecode, and reads the live
 counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 
@@ -324,13 +369,19 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
 - **Schedule the digest it prints**, and compare the dependency IDs it prints with the step's table.
 - **A fresh publication compiles version 1.** The launch packages compile 2 today, for the upgrade of the
   live lineage. Set them to 1 before publishing a new lineage.
-- **Repair rule.** A repair compiles the live counter plus one, the same number the broken release should
-  have compiled, since that release moved nothing.
-- **Activate only the reviewed package ID**, and record every rejected one. A build that skipped ahead can
-  activate once a later release brings the counter to one below it. A build that kept the live number is
-  callable beside the live version until the next activation.
+- **Use a fresh number.** Normally increment by one. If 1 is active and 2 was committed but rejected,
+  give the repair version 3 and activate it directly. The old version serves through the notice.
+- **Activate only the reviewed package ID.** Record every committed ID and compiled number. The script
+  refuses a number that any committed build compiles, or one that skips past the next unused number.
+  Reusing the live number makes a build callable immediately. Reusing a rejected number lets both builds
+  serve at activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
-  release that is not active by then can never activate.
+  release that is not active by then can never activate. It aborts with code 35 in that case. Activate the
+  release, or give up a rejected one with `package_admin::waive_activation`.
+- **The launchpad, presale, migrators, Blast SUI and orders stay upgradeable.** None has a `make_immutable`
+  wrapper, so its package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable`
+  still accepts each package, but that action can never be applied: cancel it, or replace it by scheduling an
+  upgrade or a new notice.
 
 OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
 activates its own Protocol generation the same way, in a separate call that checks its own compiled value.
@@ -341,7 +392,15 @@ Three transfers take effect in one step, with no acceptance by the recipient:
 `blast_upgrade_cap_manager::transfer_cap` for the ManagerCap, a transfer of an `AdminCap`, and
 `blast_acl::grant_admin`, which sends a new one. A ManagerCap sent to a wrong address is lost for good,
 and with it every upgrade, cancellation and immutability request for admin, partners, core and the
-vendor. Only root is handed over in two steps.
+vendor. Root and `RestrictedAdminCap` use two steps. Ordinary root transfer takes seven days. Optional recovery
+takes 30 days. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
+Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
+it while pending. Cancellation returns it without any role added since the deposit, so an initial
+grant returns to the root signer with no role. Grant its roles with `blast_acl::grant_restricted_role`
+after the nominee accepts: it names the expected holder and aborts for any other wallet. Never use
+version 1 of `grant_role` for a restricted cap, because it checks neither.
+To retire a pending grant, revoke the ID and call `destroy_revoked_restricted_admin_cap` with
+the receiving input.
 
 1. **Prove the recipient first.** Agree the address over a second channel. Have the recipient sign a fresh
    challenge with it, or send a small transaction from it that you can read on chain. For a multisig,
@@ -356,27 +415,48 @@ vendor. Only root is handed over in two steps.
 5. **Never freeze, share or wrap an AdminCap.** It has `store`, and `sign_in` checks the cap, not the sender.
    Anyone could pass a frozen cap and use every role it holds. If it happens, root revokes the cap at once.
 6. **Keep the root cap in a multisig**, separate from the signers who hold day-to-day roles. Root grants any
-   role immediately, and nothing recovers a lost root. Where the ManagerCap and root sit at one address, as
-   on mainnet today, that address is one point of failure for both; prefer separate multisigs.
+   role immediately. At mainnet checkpoint 361242283, root and ManagerCap shared one owner
+   address. Losing that address could disable both. Root recovery cannot replace a lost
+   ManagerCap. Verify current custody and prefer separate multisigs.
+7. **Recovery starts disabled.** Publishing or upgrading never enrolls a signer. Before any
+   enrollment, verify independent signers, keys and custody at least as strong as root, and
+   monitor the ACL's recovery events. The live root nominates with `set_recovery_authority`, and
+   the signer enrolls with `accept_recovery_authority`. Acceptance proves the address can sign, not
+   that its keys are independent. Confirm the signer on chain. Rehearse cancellation
+   and acceptance on a disposable network before making Admin immutable. If left off, record
+   the signing threshold, succession plan and risk of losing governance permanently.
+8. **After either root rotation**, confirm the new root ID, check that recovery is off and
+   decide whether to enroll again. A rotation through Admin version 1 leaves an inert enrollment;
+   delete it with `set_recovery_authority` and `none`. Review pending restricted grants because the original
+   depositor retains cancellation rights.
 
 ## Before wrapping a package
 
-`wrap` is one-way: it seals the UpgradeCap and the Publisher for good. It checks the cap's package and its
-version, not its policy, and it cannot check the witness.
+`wrap` permanently seals the UpgradeCap and the Publisher. This Admin version checks the cap's
+package, initial version and compatible policy (0). Keep the release check below because older
+Admin versions remain callable and accept restricted caps.
 
 1. Run `check_release_version.py wrap`. It refuses a narrowed cap, a used cap, a foreign publication, or
    published bytecode that does not compile version 1.
-2. Confirm in the source that the package itself constructs the `PackageWitness` the Publication names. A
-   witness nobody can construct means the package can never be unpaused, use its Publisher, or be made
-   immutable.
+2. For a new launch package, use `package_version::new_publication_with_witness` in
+   `init`. The deprecated `new_publication` always aborts in this Admin version.
+   Verify the dependency points to the upgraded Admin because older bytecode remains
+   callable. Verify that the package can still construct the same witness after publication.
+   A stored type alone cannot prove this. Rehearse activation and any supported unpause
+   calls against the original binding before upgrading an existing deployment.
 3. Wrap in the transaction right after publication. Do not upgrade the raw cap first.
 
-## After making a package immutable
+## Making a package immutable
 
-Never schedule or apply an upgrade-delay change for that package again. The scheduler still accepts one
-after its cap is destroyed, and while a zero delay is applied every `unpause` aborts, so a paused package
-would stay paused. Before destroying the cap, confirm the applied notice is nonzero and no delay change is
-pending. Destroy it, then revoke `UpgradeAdmin` for that package from every cap.
+Before destroying the cap, confirm a positive upgrade notice and no pending delay change.
+Verify that the active consumer links to this Admin version. Rehearse pause and unpause
+after cap destruction on a disposable network. A consumer still linked to older Admin code
+can remain paused if the upgrade notice reaches zero.
+
+Revoke `UpgradeAdmin` for that package from every cap at destruction. Older Admin versions
+can still write a delay. This version rejects scheduling and applying delay changes after
+destruction and ignores only the upgrade notice during unpause. A `CancelAdmin` can still
+discard a legacy proposal.
 
 ## Boosts adapter upgrades
 
@@ -418,7 +498,9 @@ version can become activatable after a later cutover.
 
 Schedule immutability and wait its notice before calling `make_immutable`. Keep its current-version
 check; verify intended release, dependencies and exits before burning the cap.
-It checks a version match only and does not prove that no upgrade is pending or
+A package that links the current Admin aborts while a committed release awaits
+activation. The Boosts adapter activates through its own Protocol, so after any
+adapter upgrade call `package_admin::waive_activation` first. Neither check proves
 that the latest installed code is correct. No later repair is possible once the
 cap is destroyed.
 
@@ -444,17 +526,17 @@ upgrade, or replace an on-chain package.
 
 - Before granting roles, verify control of the live ACL root with a signed
   challenge from the intended multisig. Verify the recipient before transfer.
-  Loss of the live root has no independent replacement path. Record separately
-  controlled upgrade and veto grants.
+  Verify that the current root enrolled an independent recovery signer before relying
+  on recovery. Without enrollment, losing the root leaves no independent replacement
+  path. Record separately controlled upgrade and veto grants.
 - Verify that the package witness can be constructed by the consumer after
   initialization. Check the native cap's package, initial version and compatible
   policy before wrapping. Keep a nonzero upgrade notice and confirm no pending
   reduction before releasing deposits or retiring authority.
 - Run the [release version check](#release-version-check) on the exact release
   source. Disclose the controlling multisigs and upgrade notice before issuance.
-- When destroying a managed cap, revoke the corresponding upgrade grant and
-  test pause release. Keep the delay guarded even after destruction. The shared
-  scheduler can still accept delay changes for a capless slot.
+- Before destroying a managed cap, follow the [immutability checks](#making-a-package-immutable).
+  Revoke the corresponding upgrade grant at destruction.
 - Agree the cap ID, the address that holds it and the payout destination with
   the partner company over a trusted channel before nominating. Its
   `confirm_cap` then proves the cap. Check the applied cap, the recipient and

@@ -136,6 +136,8 @@ const PACKAGES = [
                 sha256: 'd1436b0837eab8912797b91ed68755ad6e4228243f188a43c42ea040e844e97c',
                 structs: ['Pool'],
                 functions: [
+                    'add_liquidity',
+                    'get_fee_rate',
                     'add_liquidity_with_fixed_amount',
                     'collect_fee',
                     'collect_reward',
@@ -219,7 +221,8 @@ const PACKAGES = [
                 sha256: '6f68b1ed7a8e8a5a820021000b0cdf51d6c22c3b6d9752607a464e435a5ab1f1',
                 structs: ['AddLiquidityReceipt', 'FlashSwapReceipt', 'Pool'],
                 functions: [
-                    'add_liquidity_fix_coin',
+                    'add_liquidity',
+                    'fee_rate',
                     'add_liquidity_pay_amount',
                     'collect_fee',
                     'collect_reward',
@@ -250,6 +253,12 @@ const PACKAGES = [
                 sha256: 'bb17e90c90e35d03a0706e546fbeb9ce0d641749189a5b2b64b7694b9dcf39ca',
                 structs: ['RewarderGlobalVault'],
                 functions: [],
+            },
+            {
+                name: 'tick_math',
+                sha256: '81091ef574eb4a1880721aec957e7b9e96a25063d019d84aee4b9e9de88f34a1',
+                structs: [],
+                functions: ['get_sqrt_price_at_tick'],
             },
         ],
     },
@@ -611,6 +620,10 @@ const ABI = {
         'public fun get_tick_range(&@self::config::GlobalConfig): (0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32)',
     'bluefin_spot::pool::Pool':
         'struct Pool<phantom $0, phantom $1> has store, key',
+    'bluefin_spot::pool::get_fee_rate':
+        'public fun get_fee_rate<$0, $1>(&@self::pool::Pool<$0, $1>): u64',
+    'bluefin_spot::pool::add_liquidity':
+        'public fun add_liquidity<$0, $1>(&@sui::clock::Clock, &@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &mut @self::position::Position, @sui::balance::Balance<$0>, @sui::balance::Balance<$1>, u128): (u64, u64, @sui::balance::Balance<$0>, @sui::balance::Balance<$1>)',
     'bluefin_spot::pool::add_liquidity_with_fixed_amount':
         'public fun add_liquidity_with_fixed_amount<$0, $1>(&@sui::clock::Clock, &@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &mut @self::position::Position, @sui::balance::Balance<$0>, @sui::balance::Balance<$1>, u64, bool): (u64, u64, @sui::balance::Balance<$0>, @sui::balance::Balance<$1>)',
     'bluefin_spot::pool::collect_fee':
@@ -681,8 +694,10 @@ const ABI = {
         'struct FlashSwapReceipt<phantom $0, phantom $1>',
     'cetus_clmm::pool::Pool':
         'struct Pool<phantom $0, phantom $1> has store, key',
-    'cetus_clmm::pool::add_liquidity_fix_coin':
-        'public fun add_liquidity_fix_coin<$0, $1>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &mut @self::position::Position, u64, bool, &@sui::clock::Clock): @self::pool::AddLiquidityReceipt<$0, $1>',
+    'cetus_clmm::pool::fee_rate':
+        'public fun fee_rate<$0, $1>(&@self::pool::Pool<$0, $1>): u64',
+    'cetus_clmm::pool::add_liquidity':
+        'public fun add_liquidity<$0, $1>(&@self::config::GlobalConfig, &mut @self::pool::Pool<$0, $1>, &mut @self::position::Position, u128, &@sui::clock::Clock): @self::pool::AddLiquidityReceipt<$0, $1>',
     'cetus_clmm::pool::add_liquidity_pay_amount':
         'public fun add_liquidity_pay_amount<$0, $1>(&@self::pool::AddLiquidityReceipt<$0, $1>): (u64, u64)',
     'cetus_clmm::pool::collect_fee':
@@ -719,6 +734,8 @@ const ABI = {
         'public fun tick_range(&@self::position::Position): (0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32, 0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32)',
     'cetus_clmm::rewarder::RewarderGlobalVault':
         'struct RewarderGlobalVault has store, key',
+    'cetus_clmm::tick_math::get_sqrt_price_at_tick':
+        'public fun get_sqrt_price_at_tick(0x714a63a0dba6da4f017b42d5d0fb78867f18bcde904868e51d951a5a6f5b7f57::i32::I32): u128',
     'lp_burn::lp_burn::BurnManager':
         'struct BurnManager has key',
     'lp_burn::lp_burn::CetusLPBurnProof':

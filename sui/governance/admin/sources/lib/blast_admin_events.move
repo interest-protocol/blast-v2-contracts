@@ -32,6 +32,21 @@ public struct AdminDestroyed has copy, drop {
     was_active: bool,
 }
 
+public struct RestrictedAdminNominated has copy, drop {
+    admin_cap_id: ID,
+    sender: address,
+    recipient: address,
+}
+
+public struct RestrictedAdminTransferCancelled has copy, drop {
+    admin_cap_id: ID,
+}
+
+public struct RestrictedAdminTransferred has copy, drop {
+    admin_cap_id: ID,
+    recipient: address,
+}
+
 public struct SuperAdminTransferred has copy, drop {
     previous_super_admin_cap_id: ID,
     new_super_admin_cap_id: ID,
@@ -42,7 +57,7 @@ public struct SuperAdminCapDestroyed has copy, drop {
     super_admin_cap_id: ID,
 }
 
-/// A package version moved to its next version; `container_id` is that `PackageVersion`.
+/// A package activated a higher compiled version. `container_id` is that `PackageVersion`.
 public struct VersionAdvanced<phantom OTW: drop> has copy, drop {
     container_id: ID,
     original_package_id: address,
@@ -96,6 +111,14 @@ public struct UpgradeCapDestroyed<phantom OTW: drop> has copy, drop {
     final_policy: u8,
 }
 
+/// The upgrade administrator gave up activation of the release committed at `upgrade_cap_version`.
+public struct ActivationWaived<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    upgrade_cap_version: u64,
+}
+
 /// Pause bits were set on a package version; `paused` is the resulting mask.
 public struct Paused<phantom OTW: drop> has copy, drop {
     package_version_id: ID,
@@ -138,6 +161,18 @@ public(package) fun admin_role_revoked(admin_cap_id: ID, role: TypeName) {
 
 public(package) fun admin_destroyed(admin_cap_id: ID, roles: vector<TypeName>, was_active: bool) {
     sui::event::emit(AdminDestroyed { admin_cap_id, roles, was_active });
+}
+
+public(package) fun restricted_admin_nominated(admin_cap_id: ID, sender: address, recipient: address) {
+    sui::event::emit(RestrictedAdminNominated { admin_cap_id, sender, recipient });
+}
+
+public(package) fun restricted_admin_transfer_cancelled(admin_cap_id: ID) {
+    sui::event::emit(RestrictedAdminTransferCancelled { admin_cap_id });
+}
+
+public(package) fun restricted_admin_transferred(admin_cap_id: ID, recipient: address) {
+    sui::event::emit(RestrictedAdminTransferred { admin_cap_id, recipient });
 }
 
 public(package) fun super_admin_transferred(
@@ -258,6 +293,20 @@ public(package) fun upgrade_cap_destroyed<OTW: drop>(
     });
 }
 
+public(package) fun activation_waived<OTW: drop>(
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    upgrade_cap_version: u64,
+) {
+    sui::event::emit(ActivationWaived<OTW> {
+        package_admin_id,
+        upgrade_cap_id,
+        original_package_id,
+        upgrade_cap_version,
+    });
+}
+
 // === Test-Only Functions ===
 
 #[test_only]
@@ -290,6 +339,21 @@ public fun admin_role_revoked_fields(self: &AdminRoleRevoked): (ID, TypeName) {
 #[test_only]
 public fun admin_destroyed_fields(self: &AdminDestroyed): (ID, vector<TypeName>, bool) {
     (self.admin_cap_id, self.roles, self.was_active)
+}
+
+#[test_only]
+public fun restricted_admin_nominated_fields(self: &RestrictedAdminNominated): (ID, address, address) {
+    (self.admin_cap_id, self.sender, self.recipient)
+}
+
+#[test_only]
+public fun restricted_admin_transfer_cancelled_fields(self: &RestrictedAdminTransferCancelled): ID {
+    self.admin_cap_id
+}
+
+#[test_only]
+public fun restricted_admin_transferred_fields(self: &RestrictedAdminTransferred): (ID, address) {
+    (self.admin_cap_id, self.recipient)
 }
 
 #[test_only]
@@ -381,6 +445,13 @@ public fun upgrade_cap_destroyed_fields<OTW: drop>(
         self.final_upgrade_cap_version,
         self.final_policy,
     )
+}
+
+#[test_only]
+public fun activation_waived_fields<OTW: drop>(
+    self: &ActivationWaived<OTW>,
+): (ID, ID, address, u64) {
+    (self.package_admin_id, self.upgrade_cap_id, self.original_package_id, self.upgrade_cap_version)
 }
 
 #[test_only]

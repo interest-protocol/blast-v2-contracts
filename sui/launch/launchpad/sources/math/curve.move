@@ -10,7 +10,8 @@ module blast_fun::curve;
 
 /// Caps a buy so its post-fee Quote cannot pass the graduation target. Returns
 /// `(quote_in_gross, quote_refund)`: the smallest gross input that reaches the target, and the
-/// rest of `quote_supplied`.
+/// rest of `quote_supplied`. A supply that only just reaches the target is reduced too: rounding the
+/// fee up can let one atomic unit less reach it.
 public(package) fun cap_buy_quote_input(
     real_quote: u64,
     graduation_target: u64,
@@ -19,7 +20,7 @@ public(package) fun cap_buy_quote_input(
 ): (u64, u64) {
     let quote_remaining = graduation_target - real_quote;
 
-    if (quote_supplied - quote_fee_bps.apply_up(quote_supplied) <= quote_remaining) {
+    if (quote_supplied - quote_fee_bps.apply_up(quote_supplied) < quote_remaining) {
         (quote_supplied, 0)
     } else {
         let quote_in_gross = quote_remaining.mul_div_ceil(
@@ -31,8 +32,27 @@ public(package) fun cap_buy_quote_input(
     }
 }
 
-/// Returns `(quote_fee, meme_out_gross, meme_fee, meme_out_net)`, rounded against the buyer. The
-/// net output is zero when the input buys less than one Meme atom; the caller decides.
+/// Net Meme from a fully funded opening round. The target is already net of the Quote fee.
+public(package) fun opening_round_output_at_target(
+    meme_reserve: u64,
+    virtual_quote: u64,
+    graduation_target: u64,
+    meme_fee_bps: Bps,
+): u64 {
+    let (_, _, _, meme_out_net) = quote_buy(
+        meme_reserve,
+        0,
+        virtual_quote,
+        graduation_target,
+        bps::new(0),
+        meme_fee_bps,
+    );
+
+    meme_out_net
+}
+
+/// Returns `(quote_fee, meme_out_gross, meme_fee, meme_out_net)`, rounded against the buyer.
+/// Rounding or the Meme fee can leave zero net output.
 public(package) fun quote_buy(
     meme_reserve: u64,
     real_quote: u64,
@@ -86,6 +106,6 @@ fun amount_out(amount_in: u256, reserve_in: u256, reserve_out: u256): u64 {
 
 // === Imports ===
 
-use blast_core::bps::Bps;
+use blast_core::bps::{Self, Bps};
 
 use blast_fun::constants;

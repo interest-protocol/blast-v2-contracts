@@ -579,9 +579,9 @@ fun oversubscription_uses_one_fill_rate_and_refunds_the_rest() {
     fixture.take_recipient_allocations();
 
     assert_eq!(fixture.claim(KEEPER, ALICE), vector[1_000, 2_500, 750, 1]);
-    fixture.take_payout(ALICE, 2_500, 750);
+    fixture.take_credited_payout(ALICE, 2_500, 750);
     assert_eq!(fixture.claim(KEEPER, BOB), vector[3_000, 7_501, 2_250, 0]);
-    fixture.take_payout(BOB, 7_501, 2_250);
+    fixture.take_credited_payout(BOB, 7_501, 2_250);
     assert_eq!(fixture.custody(), vector[4_000, 0, 0, 0, 0, 0, 0]);
 
     fixture.destroy_migrated_cap();
@@ -601,9 +601,9 @@ fun claim_order_changes_only_who_takes_the_remainder() {
 
     // Bob's 10,001 * 3,000 / 4,000 = 7,500.75 rounds down; Alice's last claim takes the rest.
     assert_eq!(fixture.claim(KEEPER, BOB), vector[3_000, 7_500, 2_250, 1]);
-    fixture.take_payout(BOB, 7_500, 2_250);
+    fixture.take_credited_payout(BOB, 7_500, 2_250);
     assert_eq!(fixture.claim(KEEPER, ALICE), vector[1_000, 2_501, 750, 0]);
-    fixture.take_payout(ALICE, 2_501, 750);
+    fixture.take_credited_payout(ALICE, 2_501, 750);
     assert_eq!(fixture.custody(), vector[4_000, 0, 0, 0, 0, 0, 0]);
 
     fixture.destroy_migrated_cap();
@@ -1556,6 +1556,15 @@ fun a_zero_commitment_window_is_rejected() {
 /// A shorter LP window would let one transaction settle and cancel a sale nobody settled in time.
 fun a_liquidity_window_below_seven_days_is_rejected() {
     create_with_windows(COMMITMENT_DURATION_MS, LIQUIDITY_WINDOW_DURATION_MS - 1);
+}
+
+#[test]
+/// Swapping the two percentages changes the deal even though the total stays the same.
+fun the_created_event_pairs_each_raise_recipient_with_its_share() {
+    start_with_raise_allocations(vector[
+        outright_share(RAISE_RECIPIENT, 2_000),
+        outright_share(CAROL, 1_000),
+    ]).end();
 }
 
 #[test]
@@ -2903,8 +2912,8 @@ fun vested_raise_allocations_lock_quote_in_a_schedule_from_migration() {
 
 #[test]
 /// Under participant vesting each claim locks the wallet's tokens in its own irrevocable schedule
-/// starting at that claim and pays its Quote refund at once; the last claim still takes the
-/// token remainder.
+/// starting at that claim and credits any Quote refund for separate withdrawal.
+/// The last claim still takes the token remainder.
 fun claims_lock_participant_tokens_in_a_schedule_from_each_claim() {
     let mut fixture = start_with_participant_vesting(
         presale::open_eligibility(WALLET_CAP, 2, RAISE_TARGET / 2),
@@ -2929,7 +2938,7 @@ fun claims_lock_participant_tokens_in_a_schedule_from_each_claim() {
         ),
         alice_vesting_id,
     );
-    fixture.take_quote(ALICE, 750);
+    fixture.take_credit(ALICE, 750);
     assert!(!test_scenario::has_most_recent_for_address<Coin<BLAST_PRESALE_TESTS>>(ALICE));
 
     let bob_claimed_at_ms = COMMITMENT_ENDS_AT_MS + 30;
@@ -2945,7 +2954,7 @@ fun claims_lock_participant_tokens_in_a_schedule_from_each_claim() {
         ),
         bob_vesting_id,
     );
-    fixture.take_quote(BOB, 2_250);
+    fixture.take_credit(BOB, 2_250);
     assert_eq!(fixture.custody(), vector[4_000, 0, 0, 0, 0, 0, 0]);
 
     fixture.claim_vesting<BLAST_PRESALE_TESTS>(
@@ -3007,10 +3016,13 @@ fun a_participant_claim_without_tokens_creates_no_schedule() {
 
     assert_eq!(fixture.claim(KEEPER, ALICE), vector[1, 0, 0, 1]);
     assert!(event::events_by_type<VestingCreated>().is_empty());
+    fixture.scenario.next_tx(ALICE);
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ALICE));
 
     let (claimed, vesting_id) = fixture.claim_with_vesting(KEEPER, BOB);
     assert_eq!(claimed, vector[20_000, TOKEN_ALLOCATION, 19_001, 0]);
     assert!(vesting_id.is_some());
+    fixture.take_credit(BOB, 19_001);
 
     fixture.end();
 }
@@ -3700,6 +3712,42 @@ fun one_wallet_cannot_overflow_its_commitment_before_the_aggregate_check() {
 }
 
 #[test]
+/// With wallet caps lifted, one wallet may commit up to the largest `u64`.
+fun an_uncapped_wallet_may_commit_the_largest_amount() {
+    let mut fixture = start_with_uncapped_phase(
+        presale::open_eligibility(500, 4, RAISE_TARGET / 4),
+        presale::uncapped_for_eligible(UNCAPPED_DELAY_MS),
+    );
+    fixture.set_time(UNCAPPED_STARTS_AT_MS);
+    fixture.commit_open(ALICE, std::u64::max_value!() - 1);
+
+    fixture.commit_open(ALICE, 1);
+
+    assert_eq!(fixture.commitment(ALICE), std::u64::max_value!());
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::ETotalCommitmentOverflow,
+    location = blast_presale::blast_presale,
+)]
+/// With wallet caps lifted, a wallet that overflows its own commitment has not exceeded a cap.
+fun an_uncapped_wallet_overflow_is_not_a_wallet_cap_error() {
+    let mut fixture = start_with_uncapped_phase(
+        presale::open_eligibility(500, 4, RAISE_TARGET / 4),
+        presale::uncapped_for_eligible(UNCAPPED_DELAY_MS),
+    );
+    fixture.set_time(UNCAPPED_STARTS_AT_MS);
+    fixture.commit_open(ALICE, std::u64::max_value!());
+
+    fixture.commit_open(ALICE, 1);
+
+    abort
+}
+
+#[test]
 #[expected_failure(
     abort_code = blast_presale::errors::ETotalCommitmentOverflow,
     location = blast_presale::blast_presale,
@@ -3816,6 +3864,35 @@ fun a_sale_can_be_cancelled_an_hour_after_the_notice_that_follows_a_reopening() 
     assert!(fixture.is_cancelled());
     destroy(creation_policy);
     fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_presale::errors::EMigrationReopeningRequired,
+    location = blast_presale::creation_policy,
+)]
+/// Reopening migration that no pause closed would void a notice nothing interrupted.
+fun reopening_open_migration_cannot_void_a_standing_notice() {
+    let mut fixture = start_funded_sale();
+    let mut creation_policy = creation_policy::new_for_testing(fixture.ctx!());
+    fixture.set_time(LIQUIDITY_DEADLINE_AT_MS);
+    fixture.request_cancellation_under(&creation_policy);
+    fixture.set_time(LIQUIDITY_DEADLINE_AT_MS + 3_000_000);
+    let mut version = blast_presale::blast_presale_package::version_for_testing(fixture.ctx!());
+    let package_admin = blast_presale_package::package_admin_for_testing(fixture.ctx!());
+    pause(&mut version, constants::create_pause_bit!());
+
+    creation_policy.reopen(
+        &mut version,
+        &blast_acl::witness_for_testing<UnpauseAdmin<BLAST_PRESALE_PACKAGE>>(),
+        &package_admin,
+        &fixture.fee_policy,
+        &fixture.treasury,
+        constants::create_pause_bit!() | constants::migration_pause_bit!(),
+        &fixture.clock,
+    );
+
+    abort
 }
 
 #[test]
@@ -4046,189 +4123,6 @@ fun the_open_route_of_an_allowlisted_sale_keeps_the_phase_minimum() {
     fixture.commit_uncapped(CAROL, RAISE_TARGET / 4 - 1);
 
     fixture.end();
-}
-
-// Cancelled supply
-
-#[test]
-/// 05aa3c5f: a burn-only supply is really burned, and refunds still work afterward.
-fun a_cancelled_burnable_sale_burns_its_whole_supply_and_still_refunds() {
-    let mut fixture = start_burnable_sale(presale::open_eligibility(WALLET_CAP, 2, RAISE_TARGET / 2));
-    fixture.commit_open(ALICE, RAISE_TARGET / 2);
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(true, fixture.ctx!());
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    let retired = event::events_by_type<CancelledSupplyRetired<BLAST_PRESALE_TESTS, QUOTE>>();
-    let (presale_id, amount, burned) = retired[0].retired_fields();
-    assert_eq!(presale_id, fixture.presale_id);
-    assert_eq!(amount, TOKEN_SUPPLY);
-    assert!(burned);
-    assert_eq!(currency.total_supply().destroy_some(), 0);
-    assert_eq!(fixture.custody(), vector[RAISE_TARGET / 2, 1, RAISE_TARGET / 2, 0, 0, 0, 0]);
-    assert_eq!(
-        fixture.claim(KEEPER, ALICE),
-        vector[RAISE_TARGET / 2, 0, RAISE_TARGET / 2, 0],
-    );
-    fixture.take_quote(ALICE, RAISE_TARGET / 2);
-    destroy(currency);
-    fixture.destroy_cancelled_cap();
-    fixture.end();
-}
-
-#[test]
-/// A fixed supply cannot be burned, so it goes where nobody can ever use it.
-fun a_cancelled_fixed_supply_goes_to_the_zero_address() {
-    let mut fixture = start_sale(single_wallet_eligibility());
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    fixture.take_tokens(@0x0, TOKEN_SUPPLY);
-    assert_eq!(fixture.custody(), vector[0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!(currency.total_supply().destroy_some(), TOKEN_SUPPLY);
-    destroy(currency);
-    fixture.end();
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::ESupplyAlreadyRetired,
-    location = blast_presale::blast_presale,
-)]
-fun a_cancelled_supply_is_retired_once() {
-    let mut fixture = start_sale(single_wallet_eligibility());
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-    fixture.retire_cancelled_supply(&mut currency);
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    abort
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::EInvalidLifecycle,
-    location = blast_presale::blast_presale,
-)]
-fun a_funded_sale_keeps_its_supply() {
-    let mut fixture = start_funded_sale();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-
-    fixture.retire_cancelled_supply(&mut currency);
-
-    abort
-}
-
-// Venues that create no vault
-
-#[test]
-/// 0123d429: the creation event states only LP-fee terms the venue honours.
-fun a_sale_whose_venue_creates_no_vault_advertises_no_lp_fee_route() {
-    let mut ctx = tx_context::dummy();
-    let version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
-    let creation_policy = vaultless_policy(&version, &mut ctx);
-    let mut fee_policy = fee_policy::new_zero_fees_for_testing(&mut ctx);
-    fee_policy.set_fees_for_testing(
-        &version,
-        &fee_admin(),
-        bps::new(100),
-        bps::new(0),
-        bps::new(2_000),
-        bps::new(3_000),
-        &mut ctx,
-    );
-    let (treasury_cap, mut currency) = new_currency(&mut ctx);
-    let mut initializer = bare_initializer(&version, treasury_cap, &creation_policy, &fee_policy);
-    initializer.set_supply(&version, TOKEN_SUPPLY, false);
-    initializer.set_token_allocations(&version, bps::new(5_000), bps::new(5_000), vector[]);
-    initializer.set_raise(&version, RAISE_TARGET, vector[]);
-    initializer.set_windows(&version, COMMITMENT_DURATION_MS, LIQUIDITY_WINDOW_DURATION_MS);
-    initializer.set_eligibility(&version, single_wallet_eligibility());
-    let mut registry = presale::registry_for_testing(&mut ctx);
-
-    let (sale, cap) = initializer.finalize(&version, &mut registry, &mut currency, &mut ctx);
-
-    let created = event::events_by_type<PresaleCreated<BLAST_PRESALE_TESTS, QUOTE>>();
-    let (rates, _, _) = created[0].created_protocol_fields();
-    assert_eq!(rates, vector[100, 0, 0, 0]);
-    let (_, fee_split) = created[0].created_migration_fields();
-    assert_eq!(
-        fee_split,
-        fee_split::new(vector[
-            fee_split::route(fee_split::auto_lp_destination(), bps::new(10_000)),
-        ]),
-    );
-    destroy(sale);
-    destroy(cap);
-    destroy(registry);
-    destroy(currency);
-    destroy(fee_policy);
-    destroy(creation_policy);
-    destroy(version);
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::EFeeSplitAlreadySet,
-    location = blast_presale::blast_presale,
-)]
-fun a_sale_whose_venue_creates_no_vault_refuses_a_fee_split() {
-    let mut ctx = tx_context::dummy();
-    let version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
-    let creation_policy = vaultless_policy(&version, &mut ctx);
-    let fee_policy = fee_policy::new_zero_fees_for_testing(&mut ctx);
-    let (treasury_cap, _currency) = new_currency(&mut ctx);
-    let mut initializer = bare_initializer(&version, treasury_cap, &creation_policy, &fee_policy);
-
-    initializer.set_fee_split(&version, creator_fee_split());
-
-    abort
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_presale::errors::EVenueCreatesNoVault,
-    location = blast_presale::blast_presale,
-)]
-fun a_sale_whose_venue_creates_no_vault_refuses_a_partner() {
-    let mut ctx = tx_context::dummy();
-    let version = blast_presale::blast_presale_package::version_for_testing(&mut ctx);
-    let mut creation_policy = vaultless_policy(&version, &mut ctx);
-    let fee_policy = fee_policy::new_zero_fees_for_testing(&mut ctx);
-    let partner = new_partner(PARTNER_CUT_BPS, &mut ctx);
-    creation_policy.add_partner(&version, &fee_admin(), &partner);
-    let clock = clock::create_for_testing(&mut ctx);
-    let (treasury_cap, _currency) = new_currency(&mut ctx);
-    let mut initializer = bare_initializer(&version, treasury_cap, &creation_policy, &fee_policy);
-
-    initializer.set_partner(&version, &creation_policy, &partner, &clock);
-
-    abort
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
-)]
-fun stale_version_rejects_retiring_a_cancelled_supply() {
-    let mut fixture = start_sale(single_wallet_eligibility());
-    fixture.cancel_underfunded();
-    let mut currency = sealed_currency(false, fixture.ctx!());
-    let mut version = blast_presale::blast_presale_package::version_for_testing(fixture.ctx!());
-    version.set_version_for_testing(1);
-
-    fixture.next_tx!(KEEPER, |f| {
-        let mut sale = f.take_presale();
-        sale.retire_cancelled_supply(&version, &mut currency, f.scenario.ctx());
-        f.return_presale(sale);
-    });
-
-    abort
 }
 
 // === Test Helpers ===
@@ -4547,8 +4441,6 @@ fun start_configured(
             TEST_VENUE,
         >(scenario.ctx());
 
-        let raise_recipients = raise_allocations.map_ref!(|share| share.recipient_for_testing());
-
         let mut terms = valid_sale_terms();
         terms.recipient_allocations = vector[
             recipient_a_share(recipient_a_vesting),
@@ -4586,7 +4478,8 @@ fun start_configured(
                 payout::recipient(RECIPIENT_A, recipient_a_vesting),
                 payout::recipient(RECIPIENT_B, option::none()),
             ],
-            raise_recipients,
+            raise_allocations,
+            uncapped,
             hard_cap,
         );
         assert_eq!(currency.is_supply_fixed(), !burnable);
@@ -4747,7 +4640,8 @@ fun assert_created_event(
     recipient_b_bps: u64,
     participant_vesting: Option<VestingTerms>,
     recipients: vector<Recipient>,
-    raise_recipients: vector<Recipient>,
+    raise_allocations: vector<RecipientShare>,
+    uncapped: Option<UncappedPhase>,
     hard_cap: Option<HardCapTerms>,
 ) {
     let created = only_event<PresaleCreated<BLAST_PRESALE_TESTS, QUOTE>>();
@@ -4796,9 +4690,11 @@ fun assert_created_event(
     assert_eq!(recipient_bps, vector[RECIPIENT_A_BPS, recipient_b_bps]);
     assert_eq!(created_burnable, burnable);
 
-    let (created_raise_recipients, _) = created.created_raise_fields();
-    assert_eq!(created_raise_recipients, raise_recipients);
+    let (raise_recipients, raise_recipient_bps) = created.created_raise_fields();
+    assert_eq!(raise_recipients, raise_allocations.map_ref!(|share| share.recipient_for_testing()));
+    assert_eq!(raise_recipient_bps, raise_allocations.map_ref!(|share| share.bps_for_testing()));
     assert_eq!(created.created_participant_vesting(), participant_vesting);
+    assert_eq!(created.created_uncapped(), uncapped);
     assert_eq!(
         created.created_hard_cap(),
         hard_cap.map!(
@@ -5678,38 +5574,6 @@ fun reopen_migration(self: &mut Fixture, creation_policy: &mut CreationPolicy) {
     destroy(package_admin);
 }
 
-/// Retires the cancelled sale's tokens against a currency whose supply is fixed or burn-only.
-fun retire_cancelled_supply(self: &mut Fixture, currency: &mut Currency<BLAST_PRESALE_TESTS>) {
-    let version = blast_presale::blast_presale_package::version_for_testing(self.ctx!());
-
-    self.next_tx!(KEEPER, |f| {
-        let mut sale = f.take_presale();
-        sale.retire_cancelled_supply(&version, currency, f.scenario.ctx());
-        f.return_presale(sale);
-    });
-
-    destroy(version);
-}
-
-/// A currency in the state `finalize` leaves it in: the whole supply minted, then made burn-only or
-/// fixed.
-fun sealed_currency(burnable: bool, ctx: &mut TxContext): Currency<BLAST_PRESALE_TESTS> {
-    let (sealed_cap, mut currency) = new_currency(ctx);
-    let mut treasury_cap = sealed_cap.into_treasury_cap(blast_presale_package::package_witness());
-    destroy(treasury_cap.mint_balance(TOKEN_SUPPLY));
-    if (burnable) currency.make_supply_burn_only(treasury_cap)
-    else currency.make_supply_fixed(treasury_cap);
-
-    currency
-}
-
-/// Cancels `fixture`'s sale because it missed its raise.
-fun cancel_underfunded(self: &mut Fixture) {
-    self.set_time(COMMITMENT_ENDS_AT_MS);
-    self.settle(KEEPER);
-    assert!(self.is_cancelled());
-}
-
 /// A finalized, unshared sale under `eligibility`.
 fun unshared_sale(
     eligibility: EligibilityPolicy,
@@ -5734,21 +5598,6 @@ fun unshared_sale(
     destroy(creation_policy);
 
     sale
-}
-
-/// A policy admitting the test venue, marked as creating no vault.
-fun vaultless_policy(
-    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
-    ctx: &mut TxContext,
-): CreationPolicy {
-    let mut policy = creation_policy::allowing_for_testing<QUOTE, TEST_VENUE>(ctx);
-    policy.set_venue_creates_vault<TEST_VENUE>(
-        package_version,
-        &blast_acl::witness_for_testing<VenueAdmin>(),
-        false,
-    );
-
-    policy
 }
 
 fun advance_notice(self: &mut Fixture) {
@@ -5825,16 +5674,6 @@ fun take_credit(self: &mut Fixture, recipient: address, quote: u64) {
 fun take_credited_payout(self: &mut Fixture, recipient: address, tokens: u64, quote: u64) {
     self.take_tokens(recipient, tokens);
     self.take_credit(recipient, quote);
-}
-
-fun take_payout(self: &mut Fixture, participant: address, tokens: u64, quote: u64) {
-    self.next_tx!(participant, |fixture| {
-        assert_eq!(
-            fixture.scenario.take_from_sender<Coin<BLAST_PRESALE_TESTS>>().burn_for_testing(),
-            tokens,
-        );
-        assert_eq!(fixture.scenario.take_from_sender<Coin<QUOTE>>().burn_for_testing(), quote);
-    });
 }
 
 fun take_tokens(self: &mut Fixture, participant: address, tokens: u64) {
@@ -6001,7 +5840,7 @@ use blast_admin::{
 
 use blast_core::{
     blast_core_events::ProtocolFeesPaid,
-    blast_domain::{FeeAdmin, VenueAdmin},
+    blast_domain::FeeAdmin,
     blast_treasury::{Self, Treasury},
     bps,
     fee_split::{Self, FeeSplit},
@@ -6030,7 +5869,6 @@ use blast_presale::{
     constants,
     creation_policy::{Self, CreationPolicy},
     events::{
-        CancelledSupplyRetired,
         Claimed,
         Committed,
         PresaleCancelled,

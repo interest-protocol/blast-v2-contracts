@@ -8,7 +8,9 @@ result in the format required by [`deployments/README.md`](../../../deployments/
 The [mainnet record](../../governance/admin/Published.toml) in this checkout
 points to admin v1. That version lacks `package_admin::activate_upgrade`.
 Verify the live admin package and upgrade it first if necessary. Confirm its
-ABI includes `activate_upgrade` and `commit_upgrade`. Verify that the release
+ABI includes `activate_upgrade`, `commit_upgrade` and
+`package_version::new_publication_with_witness`: Blast SUI's initializer calls it, and the older
+`new_publication` always aborts after that upgrade. Verify that the release
 record's `published-at` and the compiled Blast SUI dependency both use the
 upgraded package ID, preserving the original ID for type identity. Rehearse
 publish, wrap and activation on a disposable network with the release versions.

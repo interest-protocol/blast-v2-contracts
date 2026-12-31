@@ -291,6 +291,17 @@ public fun finalize<Meme, Quote>(
         migration::is_seedable_price(migration::sqrt_price_x64(lp_meme, lp_quote, true)),
         blast_fun::errors::invalid_graduation_target!(),
     );
+    if (opening_round_duration_ms > 0) {
+        assert!(
+            curve::opening_round_output_at_target(
+                curve_meme,
+                virtual_quote,
+                graduation_target,
+                meme_fee_bps,
+            ) > 0,
+            blast_fun::errors::invalid_graduation_target!(),
+        );
+    };
 
     let creation_fee_amount = creation_fee.value();
     let (mut meme, metadata_cap, creator, sell_burn_bps) = ticket.destroy(treasury_cap, currency, atomic_supply);
@@ -361,8 +372,8 @@ public fun finalize<Meme, Quote>(
     launch
 }
 
-/// Shares the launch. Public time starts now: trading, or the opening round, which ends
-/// `opening_round_ms` later.
+/// Shares the launch and records its public start. A creator may reach the graduation target
+/// before sharing, but must share before migration.
 public fun share<Meme, Quote>(
     mut self: Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -372,7 +383,10 @@ public fun share<Meme, Quote>(
     package_version.assert_current(constants::version!());
 
     package_version.assert_not_paused(constants::create_pause_bit!());
-    assert!(self.public_start_ms.is_none(), blast_fun::errors::invalid_launch_lifecycle!());
+    assert!(
+        self.public_start_ms.is_none() && self.lifecycle != Lifecycle::Migrated,
+        blast_fun::errors::invalid_launch_lifecycle!(),
+    );
 
     let public_starts_at_ms = clock.timestamp_ms();
 
@@ -731,9 +745,8 @@ public fun join_opening_round<Meme, Quote>(
     events::opening_round_joined<Meme, Quote>(self.id.to_inner(), quote, self.opening_round_bids);
 }
 
-/// Closes the ended opening round: buys from the curve once with the whole pot, at the usual fees
-/// and graduation cap, and holds the Meme bought and any Quote refunded for delivery. A pot too
-/// small to buy one Meme atom is held whole for refund unless it reaches graduation. Anyone may settle.
+/// Anyone can settle an ended round. The pot buys once at the usual fees and graduation cap.
+/// If net Meme is zero, the entire pot stays available for refund and the launch opens for trading.
 public fun settle_opening_round<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -750,10 +763,12 @@ public fun settle_opening_round<Meme, Quote>(
     );
     assert!(self.has_opening_round_ended(clock), blast_fun::errors::opening_round_not_ended!());
 
-    self.lifecycle = Lifecycle::Live;
-
     let pot = self.opening_round_quote.withdraw_all();
     let (meme, quote_refund) = self.buy_from_curve(runtime_config, pot, 0);
+
+    if (self.lifecycle == Lifecycle::OpeningRound) {
+        self.lifecycle = Lifecycle::Live;
+    };
 
     self.opening_round_meme.join(meme);
     self.opening_round_quote.join(quote_refund);
@@ -964,7 +979,8 @@ public fun claim_protocol_fees_with_partner<Meme, Quote>(
 /// VenueAdmin may propose an alternate admitted venue only after graduation. The venue's own module
 /// states that it can take this coin now, so one that never can is refused before the notice starts
 /// instead of after it. The statement does not bind the venue later.
-/// A new proposal restarts the fixed 48-hour notice. The original route stays usable.
+/// Naming another venue restarts the fixed 48-hour notice; naming the pending one again aborts, so a
+/// repeated call cannot push a running or matured notice back. The original route stays usable.
 public fun schedule_venue_recovery<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -993,6 +1009,7 @@ public fun schedule_venue_recovery<Meme, Quote>(
     };
 
     let slot = self.id.dynamic_field_mut<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
+    assert!(slot.pending_action() != option::some(venue), blast_fun::errors::unchanged!());
 
     slot.schedule(venue, clock);
 }
@@ -1011,17 +1028,21 @@ public fun cancel_venue_recovery<Meme, Quote>(
     slot.destroy();
 }
 
-/// Recheck admission and migrate atomically. The alternate must redeem the sealed hand-off
-/// in this transaction or the original route and pending notice remain intact.
+/// The current curve-fee cap holder consents by executing the replacement after notice.
+/// Only the nominated venue can redeem the hand-off in this transaction. A failed migration
+/// leaves the original route and the pending notice intact.
 public fun migrate_to_replacement<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
+    curve_fee_cap: &CurveFeeCap<Meme>,
     config: &LaunchConfig,
     currency: &mut Currency<Meme>,
     clock: &Clock,
     ctx: &mut TxContext,
 ): Migration<Meme, Quote> {
     package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::migration_pause_bit!());
+    self.assert_curve_fee_cap(curve_fee_cap);
 
     let mut slot = self.id.remove_dynamic_field<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
     let venue = slot.take_action(clock);
@@ -1200,7 +1221,7 @@ fun emit_metadata_updated<Meme, Quote>(self: &Launch<Meme, Quote>, currency: &Cu
 }
 
 /// Buys from the curve with `quote_in` and returns the net Meme and the Quote refunded past the
-/// graduation target. Zero-output input is returned whole unless its net Quote reaches the target.
+/// graduation target. Only a public buy can accept zero output to fill the target.
 fun buy_from_curve<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     runtime_config: &RuntimeConfig,
@@ -1226,7 +1247,9 @@ fun buy_from_curve<Meme, Quote>(
     let reaches_target =
         quote_in_gross - quote_fee == self.graduation_target - self.real_quote_reserve.value();
 
-    if (meme_out_net == 0 && !reaches_target) return (balance::zero(), quote_in);
+    if (meme_out_net == 0 && (self.lifecycle == Lifecycle::OpeningRound || !reaches_target)) {
+        return (balance::zero(), quote_in)
+    };
     assert!(meme_out_net >= min_meme_out, blast_fun::errors::slippage_exceeded!());
 
     let quote_refund = quote_in.split(quote_refund);
@@ -1488,6 +1511,15 @@ public fun is_migration_ready_for_testing<Meme, Quote>(self: &Launch<Meme, Quote
 #[test_only]
 public fun is_migrated_for_testing<Meme, Quote>(self: &Launch<Meme, Quote>): bool {
     self.lifecycle == Lifecycle::Migrated
+}
+
+#[test_only]
+/// Recreates a round finalized before the minimum output check was introduced.
+public fun set_legacy_virtual_quote_for_testing<Meme, Quote>(
+    self: &mut Launch<Meme, Quote>,
+    virtual_quote: u64,
+) {
+    self.virtual_quote = virtual_quote;
 }
 
 #[test_only]

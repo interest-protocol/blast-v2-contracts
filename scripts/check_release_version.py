@@ -1,11 +1,11 @@
 """Refuse a release whose bytecode compiles the wrong package version.
 
-A committed upgrade takes over only when the new bytecode activates itself, and activation refuses any
-version but the live one plus one. A wrong build therefore changes nothing, but its repair waits the
-whole upgrade notice. This finds the mistake first. Run it before and after scheduling:
+Run before scheduling and again before committing. A build that repeats the live
+number could already serve after commit. A repair may skip an unactivated version.
+Use a fresh number above the live version that no committed build compiles.
 
-  upgrade <package>              the build must compile the live version plus one and be able to
-                                 activate itself; prints its digest
+  upgrade <package>              require a fresh compiled version, higher than the live one but not
+                                 past the next unused number, and an activation call
   upgrade <package> --scheduled  and the digest scheduled on mainnet must be this build's
   upgrade <package> --relink LIVE=NEXT
                                  the digest this build will have once the dependency at LIVE is
@@ -15,7 +15,7 @@ whole upgrade notice. This finds the mistake first. Run it before and after sche
   wrap <package> --package-id ID --upgrade-cap ID --publication ID
                                  the published bytecode, native cap and package witness must match
 
-A repair is an ordinary upgrade here: it compiles the live counter plus one. Needs Python 3.11+ and the pinned Sui CLI. Reads mainnet; sends nothing.
+Needs Python 3.11+ and the pinned Sui CLI. Reads mainnet; sends nothing.
 """
 
 import argparse
@@ -69,6 +69,14 @@ query Modules($id: SuiAddress!) {
 """
 
 
+HISTORY = """
+query History($id: SuiAddress!) {
+  chainIdentifier
+  packageVersions(address: $id, first: 50) { pageInfo { hasNextPage } nodes { address version } }
+}
+"""
+
+
 def compiled_version(listings):
     """The one version every gate compiles, from the packages' disassembled modules."""
     versions = set()
@@ -87,12 +95,19 @@ def compiled_version(listings):
     return versions.pop()
 
 
-def check_upgrade(compiled, stored):
-    if compiled != stored + 1:
+def check_upgrade(compiled, stored, committed):
+    """`committed` maps each committed package ID to the version it compiles."""
+    if compiled <= stored:
         raise ValueError(
-            f"the build compiles version {compiled}, but the live counter is {stored} and only version "
-            f"{stored + 1} can activate: set constants::version!() to {stored + 1} and rebuild"
+            f"the build compiles version {compiled}, but the live counter is {stored}. "
+            "Set constants::version!() to a higher unused version and rebuild"
         )
+    for package_id, used in committed.items():
+        if used == compiled:
+            raise ValueError(f"{package_id} already compiles version {compiled}: use a number no committed build has")
+    following = max(stored, *committed.values()) + 1
+    if compiled > following:
+        raise ValueError(f"the build compiles version {compiled}, but the next unused version is {following}")
 
 
 def check_activation(listings):
@@ -256,13 +271,32 @@ def read_objects(wanted):
     return contents(query(OBJECTS, {"keys": keys}), wanted)
 
 
-def published_modules(package_id):
+def package_history(response):
+    """Every committed package ID of the lineage with its native version, oldest first."""
+    if response.get("errors") or response["data"]["chainIdentifier"] != MAINNET:
+        raise ValueError("mainnet query failed or chain mismatch")
+    versions = response["data"]["packageVersions"]
+    history = [(node["address"], node["version"]) for node in versions["nodes"]]
+    if versions["pageInfo"]["hasNextPage"] or [version for _, version in history] != list(range(1, len(history) + 1)):
+        raise ValueError("cannot read every committed build of the package")
+    if not history:
+        raise ValueError("no committed build of the package")
+    return history
+
+
+def committed_versions(original_id):
+    history = package_history(query(HISTORY, {"id": original_id}))
+    return {package_id: compiled_version(disassemble(published_modules(package_id, version)))
+            for package_id, version in history}
+
+
+def published_modules(package_id, version=1):
     response = query(MODULES, {"id": package_id})
     if response.get("errors") or response["data"]["chainIdentifier"] != MAINNET:
         raise ValueError("mainnet query failed or chain mismatch")
     package = response["data"]["package"]
-    if not package or package["version"] != 1 or package["modules"]["pageInfo"]["hasNextPage"]:
-        raise ValueError("no original publication with at most 50 modules at the package ID")
+    if not package or package["version"] != version or package["modules"]["pageInfo"]["hasNextPage"]:
+        raise ValueError(f"no build {version} with at most 50 modules at {package_id}")
     return [base64.b64decode(module["bytes"]) for module in package["modules"]["nodes"]]
 
 
@@ -280,11 +314,13 @@ def upgrade(args):
         dependencies, digest = relink(modules, dependencies, digest, args.relink)
     listings = list(disassemble(modules))
     compiled, stored = compiled_version(listings), int(version["version"])
-    check_upgrade(compiled, stored)
+    committed = committed_versions(original_id)
+    check_upgrade(compiled, stored, committed)
     check_activation(listings)
     if args.scheduled:
         check_scheduled(scheduled_digest(package_admin), digest)
     print(f"{args.package}: compiles version {compiled}; the live counter is {stored}")
+    print("committed builds compile " + ", ".join(f"{used} ({at})" for at, used in committed.items()))
     print(f"digest 0x{digest.hex()}" + (" is the one scheduled" if args.scheduled else ""))
     print("links " + "\n      ".join(dependencies))
 

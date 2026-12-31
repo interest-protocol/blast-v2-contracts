@@ -3,6 +3,18 @@ module bluefin_spot::pool;
 
 public struct Pool<phantom A, phantom B> has store, key { id: UID }
 
+public fun get_fee_rate<A, B>(_arg0: &Pool<A, B>): u64 { abort 0 }
+
+public fun add_liquidity<A, B>(
+    _arg0: &sui::clock::Clock,
+    _arg1: &bluefin_spot::config::GlobalConfig,
+    _arg2: &mut Pool<A, B>,
+    _arg3: &mut bluefin_spot::position::Position,
+    _arg4: sui::balance::Balance<A>,
+    _arg5: sui::balance::Balance<B>,
+    _arg6: u128,
+): (u64, u64, sui::balance::Balance<A>, sui::balance::Balance<B>) { abort 0 }
+
 public fun add_liquidity_with_fixed_amount<A, B>(
     _arg0: &sui::clock::Clock,
     _arg1: &bluefin_spot::config::GlobalConfig,

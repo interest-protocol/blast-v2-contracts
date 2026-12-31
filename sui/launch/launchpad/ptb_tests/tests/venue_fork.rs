@@ -71,6 +71,7 @@ const CETUS_UNREGISTERED_SPACING: u32 = 7;
 const CETUS_UNADMITTED_SPACING: u32 = 60;
 const BLUEFIN_TICK_SPACING: u32 = 60;
 const BLUEFIN_FEE_RATE: u64 = 3_000;
+const AUTO_LP_COOLDOWN_MS: u64 = 3_600_000;
 
 /// Supply is 10^18 atoms (9 decimals); 20% of the Meme and 90% of the Quote at the target seed
 /// the pool, and Blast and the creator's recipient each take 5% of both.
@@ -164,6 +165,58 @@ fn cetus_meme_b_with_usdc_against_mainnet_bytecode() -> Result<()> {
 #[test]
 fn bluefin_with_sui_against_mainnet_bytecode() -> Result<()> {
     run(Case::Bluefin)
+}
+
+#[test]
+fn capped_auto_lp_against_mainnet_bytecode() -> Result<()> {
+    for case in [Case::CetusMemeA, Case::CetusMemeB, Case::Bluefin] {
+        let mut w = World::new(case)?;
+        let split = FeeSplit::new([(Destination::AutoLp, 10_000)]);
+        let launch = w.start_launch(&split)?;
+        w.graduate(&launch)?;
+        let mut m = w.migrate(&launch)?;
+        let rate = if case.is_cetus() { w.cetus_tier.1 } else { BLUEFIN_FEE_RATE };
+        let cap = m.liquidity * u128::from(rate) / 1_000_000;
+        ensure!(cap > 0);
+
+        // Accumulate more than a single addition on both sides, near the seed price.
+        for _ in 0..6 {
+            // Swap proceeds are separate coins. Spend only what the selected coin holds.
+            let available = w.h.object(w.meme_coin(&launch)?).get_coin_value_unsafe();
+            w.swap(&launch, &m, Side::MemeIn, available.min(LP_MEME / 2))?;
+            w.swap(&launch, &m, Side::QuoteIn, w.lp_quote() / 3)?;
+        }
+        let first = w.collect(&launch, &mut m, None)?;
+        ensure!(first.added.is_some());
+        let position = m.auto_lp_position.unwrap_or(m.position);
+        let initial = if case.is_cetus() { 0 } else { m.liquidity };
+        ensure!(w.position_liquidity(position)? == initial + cap, "{case:?} must hit the exact cap");
+        let pending = w.vault(&m)?;
+        ensure!(pending.auto_lp_meme > 0 && pending.auto_lp_quote > 0);
+
+        // Retry with the same available balances. A refused add must neither spend nor
+        // restart the cooldown. The very next millisecond must allow the remainder.
+        for (advance_ms, ready) in [(0, false), (AUTO_LP_COOLDOWN_MS - 1, false), (1, true)] {
+            if advance_ms > 0 {
+                w.h.sim.advance_clock(std::time::Duration::from_millis(advance_ms));
+            }
+            let mut b = ProgrammableTransactionBuilder::new();
+            w.append_compound(&mut b, &launch, &m, m.pool, 1, u128::MAX)?;
+            let result = w.h.execute(b.finish())?;
+            result.assert_success();
+            let events: Vec<AutoLiquidityAdded> = w.vault_events(&result, "AutoLiquidityAdded");
+            let current = w.position_liquidity(position)?;
+            if !ready {
+                ensure!(events.is_empty() && w.vault(&m)? == pending && current == initial + cap);
+            } else {
+                ensure!(events.len() == 1 && current > initial + cap && current <= initial + 2 * cap);
+                let after = w.vault(&m)?;
+                ensure!(pending.auto_lp_meme == after.auto_lp_meme + events[0].meme_amount);
+                ensure!(pending.auto_lp_quote == after.auto_lp_quote + events[0].quote_amount);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A public share sink must reject an existing shared input before attaching a second venue's
@@ -341,8 +394,8 @@ fn bluefin_migrates_a_funded_launch_whose_symbol_grew_past_32_bytes() -> Result<
     Ok(())
 }
 
-/// A graduated Cetus launch moves to Bluefin after VenueAdmin's 48-hour notice, at Bluefin's fixed
-/// recovery tier.
+/// After VenueAdmin's 48-hour notice the live curve-fee cap holder moves a graduated Cetus
+/// launch to Bluefin at its fixed recovery tier.
 #[test]
 fn a_graduated_cetus_launch_recovers_on_bluefin() -> Result<()> {
     let mut w = World::new(Case::CetusMemeA)?;
@@ -363,9 +416,18 @@ fn a_graduated_cetus_launch_recovers_on_bluefin() -> Result<()> {
         vec![launch_arg, version, admin, config, readiness, clock]);
     w.h.execute(b.finish())?.assert_success();
 
+    let cap = w.claim_curve_fee_cap(&launch)?;
+    // Even the live cap holder must wait. A failed attempt preserves the same proposal.
+    let mut b = ProgrammableTransactionBuilder::new();
+    w.bluefin_migrate_command(&mut b, &launch, BluefinRoute::Replacement(cap), w.pair(&launch), None)?;
+    let expected = Expected::Abort { package: w.admin, module: "delayed", code: 13 };
+    let watched = [launch.launch, launch.currency, cap, w.venue("bluefin_global_config")];
+    let owners = [w.h.sender, DESTINATION.into(), LP_PROTOCOL.into()];
+    w.h.assert_rolled_back(b.finish(), expected, &watched, &owners)?;
+
     w.h.sim.advance_clock(std::time::Duration::from_millis(VAULT_FEE_DELAY_MS));
     let mut b = ProgrammableTransactionBuilder::new();
-    w.bluefin_migrate_command(&mut b, &launch, "migrate_to_replacement", w.pair(&launch), None)?;
+    w.bluefin_migrate_command(&mut b, &launch, BluefinRoute::Replacement(cap), w.pair(&launch), None)?;
     let outcome = w.h.execute(b.finish())?;
     outcome.assert_success();
 
@@ -607,6 +669,7 @@ fn run(case: Case) -> Result<()> {
     w.swap(&launch, &m, Side::MemeIn, LP_MEME / 50)?;
     let c = w.collect(&launch, &mut m, Some((cap, &next)))?;
     w.report(format!("settle_and_apply_fee_split: {} then the new split", c.line()));
+    w.h.sim.advance_clock(std::time::Duration::from_millis(AUTO_LP_COOLDOWN_MS));
     w.swap(&launch, &m, Side::QuoteIn, w.case.quote_unit())?;
     let c = w.collect(&launch, &mut m, None)?;
     ensure!(w.vault(&m)?.fee_split.value == next, "the next collection runs under the new split");
@@ -681,6 +744,11 @@ fn migrators() -> &'static UnlinkedPackage {
 }
 
 // === World ===
+
+enum BluefinRoute {
+    Original,
+    Replacement(ObjectID),
+}
 
 struct Launch {
     meme: TypeTag,
@@ -830,12 +898,12 @@ impl World {
         let venue_config = one(&h, &migrators_publication, "venue_config", "VenueConfig");
         let migrators_version = h.wrap_migrators(admin, migrators, &migrators_publication)?;
         // Both admissions name the case's one venue witness: the vault registry lists it, beside
-        // the launchpad's package witness as the issuer of the launch's vault terms, while the
+        // the launchpad's package witness as the terms witness of the launch's vault, while the
         // vault package is paused, and the launch config admits it.
         let venue_type = tag(&format!("{migrators}::{}::Venue", case.module()));
-        let issuer_type = tag(&format!("{blast}::blast_fun::PackageWitness"));
+        let terms_witness_type = tag(&format!("{blast}::blast_fun::PackageWitness"));
         let vault_stack = h.wrap_vault(admin, vault, &vault_publication)?;
-        h.release_vault(admin, admin_published, core, &vault_stack, stack.treasury, &[venue_type.clone(), issuer_type])?;
+        h.release_vault(admin, admin_published, core, &vault_stack, stack.treasury, &[venue_type.clone(), terms_witness_type])?;
         let (version, package_admin) = h.wrap_launchpad(blast, published, admin, admin_published, core, case.quote(), venue_type)?;
         h.unpause_launchpad(blast, admin, admin_published, version, package_admin, runtime, config, stack.treasury, 7)?;
         let (fixture, project_token) = if burnable {
@@ -1456,19 +1524,18 @@ impl World {
                 ],
             );
         } else {
-            self.bluefin_migrate_command(b, launch, "migrate", types, creation_fee)?;
+            self.bluefin_migrate_command(b, launch, BluefinRoute::Original, types, creation_fee)?;
         }
 
         Ok(())
     }
 
-    /// The launch's `function` (`migrate` or `migrate_to_replacement`), then the Bluefin venue's
-    /// `migrate` with that Migration.
+    /// Only a replacement needs the live curve-fee cap. Bluefin consumes either hand-off.
     fn bluefin_migrate_command(
         &self,
         b: &mut ProgrammableTransactionBuilder,
         launch: &Launch,
-        function: &str,
+        route: BluefinRoute,
         types: Vec<TypeTag>,
         creation_fee: Option<u64>,
     ) -> Result<()> {
@@ -1482,14 +1549,14 @@ impl World {
         let vault_version = self.vault_version(b)?;
         let treasury = self.shared(b, self.treasury, false)?;
         let clock = self.clock(b)?;
-        let migration = call(
-            b,
-            self.blast,
-            "launch",
-            function,
-            self.pair(launch),
-            vec![launch_arg, version, config, currency, clock],
-        );
+        let (function, args) = match route {
+            BluefinRoute::Original => ("migrate", vec![launch_arg, version, config, currency, clock]),
+            BluefinRoute::Replacement(cap) => {
+                let cap = b.obj(self.h.owned(cap))?;
+                ("migrate_to_replacement", vec![launch_arg, version, cap, config, currency, clock])
+            }
+        };
+        let migration = call(b, self.blast, "launch", function, self.pair(launch), args);
         let quote_currency = self.shared(b, self.venue("sui_currency"), false)?;
         let bluefin_config = self.shared(b, self.venue("bluefin_global_config"), true)?;
         let fee = b.pure(creation_fee.map_or_else(|| self.bluefin_creation_fee(), Ok)?)?;
@@ -1827,10 +1894,10 @@ impl World {
         ensure!((terms.protocol_meme_bps, terms.protocol_quote_bps) == DEFAULT_SHARES);
         ensure!(terms.partner_id.is_none() && terms.residuals == ResidualPolicy::Protocol);
         let vault_id = created.vault_id;
-        let issuer = tag(&format!("{}::blast_fun::PackageWitness", self.blast));
-        ensure!(terms.package_witness == issuer.to_canonical_string(false), "{}", terms.package_witness);
+        let terms_witness = tag(&format!("{}::blast_fun::PackageWitness", self.blast));
+        ensure!(terms.package_witness == terms_witness.to_canonical_string(false), "{}", terms.package_witness);
         ensure!(
-            vault_id == self.vault_stack.vault_id(&issuer, launch.launch)?,
+            vault_id == self.vault_stack.vault_id(&terms_witness, launch.launch)?,
             "the vault ID derives from the VaultRegistry, the launchpad's witness, and the launch"
         );
         ensure!(self.h.object(vault_id).is_shared() && self.h.object(created.pool_id).is_shared());
@@ -2306,6 +2373,8 @@ impl World {
         let opened: Vec<AutoLpPositionOpened> = self.vault_events(&compounded, "AutoLpPositionOpened");
         let liquidity_after = self.position_liquidity(m.position)?;
         if let Some(added) = &added {
+            let rate = if self.case.is_cetus() { self.cetus_tier.1 } else { BLUEFIN_FEE_RATE };
+            let cap = m.liquidity * u128::from(rate) / 1_000_000;
             ensure!((added.auto_lp_meme_pending, added.auto_lp_quote_pending) == (after.auto_lp_meme, after.auto_lp_quote));
             ensure!(added.meme_amount > 0 || added.quote_amount > 0);
             let position = if self.case.is_cetus() {
@@ -2335,7 +2404,7 @@ impl World {
                 let position = m.auto_lp_position.expect("auto-LP position");
                 ensure!(
                     self.position_liquidity(position)? == auto_before + provided[0].liquidity
-                        && provided[0].liquidity > 0
+                        && provided[0].liquidity > 0 && provided[0].liquidity <= cap
                 );
                 position
             } else {
@@ -2345,7 +2414,8 @@ impl World {
                 ensure!(
                     (provided[0].coin_a_amount, provided[0].coin_b_amount) == (added.meme_amount, added.quote_amount)
                 );
-                ensure!(provided[0].liquidity > 0 && liquidity_after == liquidity_before + provided[0].liquidity);
+                ensure!(provided[0].liquidity > 0 && provided[0].liquidity <= cap);
+                ensure!(liquidity_after == liquidity_before + provided[0].liquidity);
                 m.position
             };
             self.report(format!(
@@ -2745,7 +2815,7 @@ impl World {
         ensure!(quote >= 10, "rewards fund a gas reserve");
         let gas_reserve = quote / 10;
         let (_, now_at_ms): (ObjectID, u64) = bcs::from_bytes(&self.h.contents(SUI_CLOCK_OBJECT_ID))?;
-        let claim_window_duration_ms = 1_000u64;
+        let claim_window_duration_ms = 24 * 60 * 60 * 1_000u64;
         let deadline_at_ms = now_at_ms + ROUND_DELAY_MS + claim_window_duration_ms;
         ensure!(before.round_publication.delay_ms == ROUND_DELAY_MS && before.round_publication.pending.is_none());
 
@@ -2753,11 +2823,13 @@ impl World {
         let signed_in = self.sign_in_core(&mut b, "RewardsAdmin")?;
         let vault = self.shared(&mut b, m.vault, true)?;
         let vault_version = self.vault_version(&mut b)?;
+        let treasury = self.shared(&mut b, self.treasury, false)?;
         let clock = self.clock(&mut b)?;
         let args = vec![
             vault,
             signed_in,
             vault_version,
+            treasury,
             b.pure(0u64)?,
             b.pure(start)?,
             b.pure(end)?,
@@ -2851,12 +2923,12 @@ impl World {
             (self.quote().to_canonical_string(true), quote_paid),
         ];
         coins.sort();
-        ensure!(outcome.coins_created_for(&self.h, beneficiary.into()) == coins);
+        ensure!(outcome.payouts_created_for(&self.h, beneficiary.into(), self.quote()) == coins);
         let expected = Expected::Abort { package: self.vault_package(), module: "holder_rewards", code: ALREADY_CLAIMED };
         let pt = claim(self)?;
         self.h.assert_rolled_back(pt, expected, &[round], &[beneficiary.into()])?;
         // A valid settlement followed by a replay in one PTB must roll back both
-        // the treasury transfer and returned custody, with no committed event.
+        // the treasury credit and returned custody, with no committed event.
         let settlement = |w: &Self, round_id: ObjectID, amount: u64, replay: bool| -> Result<ProgrammableTransaction> {
             let mut b = ProgrammableTransactionBuilder::new();
             let admin = w.sign_in_core(&mut b, "RewardsAdmin")?;
@@ -2879,6 +2951,8 @@ impl World {
         let pt = settlement(self, round, reimbursement, false)?;
         let settled = self.h.execute(pt)?;
         settled.assert_success();
+        ensure!(settled.payouts_created_for(&self.h, LP_PROTOCOL.into(), self.quote())
+            == self.coins(launch, 0, reimbursement));
         let events: Vec<GasReserveSettled> = self.vault_events(&settled, "GasReserveSettled");
         ensure!(events.len() == 1);
         let event = &events[0];
@@ -2907,8 +2981,9 @@ impl World {
         let signed_in = self.sign_in_core(&mut b, "RewardsAdmin")?;
         let vault = self.shared(&mut b, m.vault, true)?;
         let version = self.vault_version(&mut b)?;
+        let treasury = self.shared(&mut b, self.treasury, false)?;
         let clock = self.clock(&mut b)?;
-        let args = vec![vault, signed_in, version,
+        let args = vec![vault, signed_in, version, treasury,
             b.pure(1u64)?, b.pure(end + 100)?, b.pure(end + 200)?,
             b.pure(second_root.to_vec())?, b.pure(vec![0xBBu8; 32])?,
             b.pure(1u64)?, b.pure(1u64)?, b.pure(SECOND_ROUND_QUOTE)?, b.pure(1u64)?,
@@ -2939,7 +3014,7 @@ impl World {
         self.h.impersonate_cap_owner(self.root, b.finish())?.assert_success();
         let pt = settlement(self, second_round, 0, false)?;
         self.h.assert_rolled_back(pt, Expected::Abort { package: self.admin, module: "blast_acl", code: 5 }, &[second_round, m.vault, self.admin_cap], &[LP_PROTOCOL.into()])?;
-        self.h.sim.advance_clock(std::time::Duration::from_millis(1_000));
+        self.h.sim.advance_clock(std::time::Duration::from_millis(claim_window_duration_ms));
         let pt = claim(self)?;
         self.h.assert_rolled_back(pt, Expected::Abort { package: self.vault_package(), module: "holder_rewards", code: CLAIMS_CLOSED }, &[round], &[beneficiary.into()])?;
         let pt = close(self, round)?;

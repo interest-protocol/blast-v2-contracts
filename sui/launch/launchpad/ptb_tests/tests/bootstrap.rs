@@ -258,9 +258,10 @@ fn assert_initial_partner_payment(
     let cap = call(&mut b, partners, "blast_partners", "new_cap", vec![], vec![]);
     let cap_type = parse_sui_type_tag(&format!("{partners}::blast_partners::PartnerCap"))?;
     let cap_id = call(&mut b, framework, "object", "id", vec![cap_type], vec![cap]);
+    let holder = b.pure(h.sender)?;
     let recipient_arg = b.pure(recipient)?;
     let share = b.pure(8_000u64)?;
-    call(&mut b, partners, "blast_partners", "register_with_holder", vec![], vec![witness, cap_id, recipient_arg, recipient_arg, share]);
+    call(&mut b, partners, "blast_partners", "register_with_holder", vec![], vec![witness, cap_id, holder, recipient_arg, share]);
     b.transfer_arg(h.sender, cap);
     let registered = h.execute(b.finish())?;
     registered.assert_success();
@@ -311,6 +312,9 @@ fn assert_initial_partner_payment(
         let cap_arg = b.obj(h.owned(admin_cap))?;
         Ok(call(b, admin, "blast_acl", "sign_in", vec![role.clone()], vec![acl_arg, cap_arg]))
     };
+    let first_cap = registered.created(h, "blast_partners", "PartnerCap")[0];
+    assert_nomination_rollback(h, partners, partner, first_cap, admin_cap, &sign_in)?;
+
     let mut b = ProgrammableTransactionBuilder::new();
     let witness = sign_in(h, &mut b)?;
     let partner_arg = b.obj(h.shared(partner, true))?;
@@ -368,5 +372,69 @@ fn assert_initial_partner_payment(
     );
     assert!(applied.events.iter().all(|event| event.type_.name.as_str() != "PartnerUpdated"));
 
+    Ok(())
+}
+
+/// A rejected nomination preserves both an unconfirmed holder and a confirmed replacement's deadline.
+fn assert_nomination_rollback(
+    h: &mut Harness,
+    partners: ObjectID,
+    partner: ObjectID,
+    first_cap: ObjectID,
+    admin_cap: ObjectID,
+    sign_in: &impl Fn(&Harness, &mut ProgrammableTransactionBuilder) -> Result<Argument>,
+) -> Result<()> {
+    let reject = |h: &mut Harness, id: ObjectID, holder: SuiAddress, code| -> Result<()> {
+        let mut b = ProgrammableTransactionBuilder::new();
+        let witness = sign_in(h, &mut b)?;
+        let partner_arg = b.obj(h.shared(partner, true))?;
+        let cap_id = b.pure(id)?;
+        let holder = b.pure(holder)?;
+        call(&mut b, partners, "blast_partners", "nominate_cap", vec![], vec![partner_arg, witness, cap_id, holder]);
+        h.assert_rolled_back(
+            b.finish(),
+            Expected::Abort { package: partners, module: "blast_partners", code },
+            &[partner, admin_cap],
+            &[h.sender],
+        )?;
+        Ok(())
+    };
+
+    // The original nomination lives in a dynamic field. Confirm it after the failed overwrite.
+    let sender = h.sender;
+    reject(h, ObjectID::ZERO, sender, 10)?;
+    reject(h, first_cap, SuiAddress::ZERO, 11)?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let witness = sign_in(h, &mut b)?;
+    let partner_arg = b.obj(h.shared(partner, true))?;
+    let clock = b.obj(h.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?;
+    let first = b.obj(h.owned(first_cap))?;
+    call(&mut b, partners, "blast_partners", "confirm_cap", vec![], vec![partner_arg, first, clock]);
+    let next = call(&mut b, partners, "blast_partners", "new_cap", vec![], vec![]);
+    let cap_type = parse_sui_type_tag(&format!("{partners}::blast_partners::PartnerCap"))?;
+    let id = call(&mut b, sui_types::SUI_FRAMEWORK_PACKAGE_ID, "object", "id", vec![cap_type], vec![next]);
+    let holder = b.pure(sender)?;
+    call(&mut b, partners, "blast_partners", "nominate_cap", vec![], vec![partner_arg, witness, id, holder]);
+    call(&mut b, partners, "blast_partners", "confirm_cap", vec![], vec![partner_arg, next, clock]);
+    b.transfer_arg(sender, next);
+    let confirmed = h.execute(b.finish())?;
+    confirmed.assert_success();
+    let replacement = confirmed.created(h, "blast_partners", "PartnerCap")[0];
+
+    // Apply at the original deadline, without a second confirmation or another wait.
+    let scheduled: Vec<DelayedScheduled<ObjectID>> = confirmed.delayed("DelayedScheduled", "blast_partners", "CapKey")?;
+    let (_, now_ms): (ObjectID, u64) = bcs::from_bytes(&h.contents(sui_types::SUI_CLOCK_OBJECT_ID))?;
+    let ready_at_ms = scheduled.iter().find(|event| event.value == replacement).unwrap().ready_at_ms;
+    h.sim.advance_clock(std::time::Duration::from_millis(ready_at_ms - now_ms));
+    reject(h, ObjectID::ZERO, sender, 10)?;
+    let mut b = ProgrammableTransactionBuilder::new();
+    let partner_arg = b.obj(h.shared(partner, true))?;
+    let clock = b.obj(h.shared(sui_types::SUI_CLOCK_OBJECT_ID, false))?;
+    call(&mut b, partners, "blast_partners", "apply_cap", vec![], vec![partner_arg, clock]);
+    let applied = h.execute(b.finish())?;
+    applied.assert_success();
+    let changes: Vec<DelayedApplied<ObjectID>> = applied.delayed("DelayedApplied", "blast_partners", "CapKey")?;
+    assert_eq!(changes.len(), 1);
+    assert_eq!((changes[0].previous_value, changes[0].value), (first_cap, replacement));
     Ok(())
 }

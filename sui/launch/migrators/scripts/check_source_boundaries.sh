@@ -135,7 +135,7 @@ for source in "${source_files[@]}"; do
         fail "${module}.move must declare exactly its own module"
     entries="$(awk -F'\t' '$1 == "FN" && $4 == 1 { print $2 ":" $3 }' <<<"$facts")"
     case "$module" in
-        bluefin|cetus) [[ "$entries" == 'compound_auto_lp:private' ]] || fail "${module} must have only the private compounding entry" ;;
+        bluefin|cetus) [[ "$entries" == $'compound_auto_lp:private\ncompound_auto_lp_restricted:private' ]] || fail "${module} must have only the two private compounding entries" ;;
         *) [[ -z "$entries" ]] || fail "${module} must not declare an entry function" ;;
     esac
     # Production checks skip `#[test_only]` declarations, so the attribute and the test-only
@@ -157,7 +157,8 @@ done | LC_ALL=C sort)"
 require_text "$package_surface" \
     "the package's public, package and entry functions must have exactly the pinned signatures" <<'EOF'
 blast_migrators:public:fun activate_upgrade( package_admin: &PackageAdmin<BLAST_MIGRATORS>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_MIGRATORS>>, package_version: &mut PackageVersion<BLAST_MIGRATORS>, )
-bluefin:private:fun compound_auto_lp<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, bluefin_config: &GlobalConfig, mut pool: Pool<Meme, Quote>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, _: &mut TxContext, )
+bluefin:private:fun compound_auto_lp<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, bluefin_config: &GlobalConfig, pool: Pool<Meme, Quote>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, _: &mut TxContext, )
+bluefin:private:fun compound_auto_lp_restricted<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, bluefin_config: &GlobalConfig, pool: Pool<Meme, Quote>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, _: &mut TxContext, )
 bluefin:public:fun buyback_and_burn<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, quote_in: u64, min_meme_out: u64, clock: &Clock, ctx: &mut TxContext, )
 bluefin:public:fun collect_fees<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, clock: &Clock, ctx: &mut TxContext, )
 bluefin:public:fun collect_reward<Meme, Quote, Reward>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, clock: &Clock, ctx: &mut TxContext, )
@@ -165,7 +166,8 @@ bluefin:public:fun migrate<Meme, Quote>( migration: Migration<Meme, Quote>, migr
 bluefin:public:fun prepare<Meme, Quote>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig, _: &SealedTreasuryCap<Meme>, currency: &Currency<Meme>, tick_spacing: u32, fee_rate: u64, _: &mut TxContext, ): VenueTicket<Meme, Quote>
 bluefin:public:fun readiness<Meme, Quote>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, ): VenueReadiness<Meme, Quote>
 bluefin:public:fun settle_and_apply_fee_split<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, clock: &Clock, ctx: &mut TxContext, )
-cetus:private:fun compound_auto_lp<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, cetus_config: &GlobalConfig, mut pool: Pool<CoinA, CoinB>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, ctx: &mut TxContext, )
+cetus:private:fun compound_auto_lp<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, cetus_config: &GlobalConfig, pool: Pool<CoinA, CoinB>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, ctx: &mut TxContext, )
+cetus:private:fun compound_auto_lp_restricted<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, cetus_config: &GlobalConfig, pool: Pool<CoinA, CoinB>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, ctx: &mut TxContext, )
 cetus:public:fun buyback_and_burn<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, pool: &mut Pool<CoinA, CoinB>, quote_in: u64, min_meme_out: u64, clock: &Clock, ctx: &mut TxContext, )
 cetus:public:fun collect_fees<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, burn_manager: &BurnManager, pool: &mut Pool<CoinA, CoinB>, ctx: &mut TxContext, )
 cetus:public:fun collect_reward<Meme, Quote, CoinA, CoinB, Reward>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, burn_manager: &BurnManager, reward_vault: &mut RewarderGlobalVault, pool: &mut Pool<CoinA, CoinB>, clock: &Clock, ctx: &mut TxContext, )
@@ -173,13 +175,12 @@ cetus:public:fun migrate<Meme, Quote, CoinA, CoinB>( migration: Migration<Meme, 
 cetus:public:fun prepare<Meme, Quote>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig, cetus_config: &GlobalConfig, pools: &mut Pools, sealed_treasury_cap: &mut SealedTreasuryCap<Meme>, admission: VenueAdmission, tick_spacing: u32, ctx: &mut TxContext, ): VenueTicket<Meme, Quote>
 cetus:public:fun readiness<Meme, Quote, CoinA, CoinB>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &VenueConfig, cetus_config: &GlobalConfig, pools: &mut Pools, ): VenueReadiness<Meme, Quote>
 cetus:public:fun settle_and_apply_fee_split<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, burn_manager: &BurnManager, pool: &mut Pool<CoinA, CoinB>, clock: &Clock, ctx: &mut TxContext, )
-constants:package:fun auto_lp_margin(): u256
+constants:package:fun auto_lp_margin(): u64
 constants:package:fun bluefin_max_fee_rate(): u64
 constants:package:fun bluefin_max_tick_spacing(): u32
 constants:package:fun max_swap_sqrt_price(): u128
 constants:package:fun max_symbol_length(): u64
 constants:package:fun min_swap_sqrt_price(): u128
-constants:package:fun q128_shift(): u8
 constants:package:fun q64_shift(): u8
 constants:package:fun version(): u64
 errors:package:fun coin_denied(): u64
@@ -207,9 +208,10 @@ package_aliases="$(for source in "${source_files[@]}"; do
 done | LC_ALL=C sort)"
 require_text "$package_aliases" \
     "every rename and method alias in the package must be exactly the pinned set" <<'EOF'
+bluefin: available_liquidity as Pool.available_liquidity
 bluefin: collect_position_fees as Vault.collect_position_fees
 bluefin: compound as Vault.compound
-bluefin: fixed_side as Pool.fixed_side
+bluefin: compound_within_bounds as Vault.compound_within_bounds
 bluefin: full_range_tick_range as GlobalConfig.full_range_tick_range
 bluefin: is_meme_seed_side as Pool.is_meme_seed_side
 bluefin: pool_symbol as Currency.pool_symbol
@@ -219,7 +221,7 @@ cetus: add_liquidity as Vault.add_liquidity
 cetus: cast as UID.cast
 cetus: collect_position_fees as Vault.collect_position_fees
 cetus: compound as Vault.compound
-cetus: fixed_side as Pool.fixed_side
+cetus: compound_within_bounds as Vault.compound_within_bounds
 cetus: pool_creation_cap as VenueConfig.pool_creation_cap
 cetus: prepared_tick_spacing as VenueConfig.prepared_tick_spacing
 cetus: settle_fees as Vault.settle_fees
@@ -234,7 +236,7 @@ EOF
 # of the package each route checks: this package's own for the guard, the vault package's for the vault calls.
 for module in bluefin cetus; do
     [[ "$(move_norm "$SOURCE_DIR/venues/${module}.move" | rg -o 'use blast_admin::[^;]*;')" \
-        == 'use blast_admin::{blast_acl::{ACL, AdminCap, AdminWitness}, package_version::PackageVersion};' ]] || \
+        == 'use blast_admin::{ blast_acl::{ACL, AdminCap, AdminWitness, RestrictedAdminCap}, package_version::PackageVersion };' ]] || \
         fail "${module}.move must import blast_admin's generic PackageVersion once, unaliased"
 done
 # Every abort the package raises is a numeric code of the one registry, renumbered from zero, and
@@ -336,8 +338,8 @@ for module in $matrix_venue_modules; do
 done
 
 # The seed price is core's `migration::sqrt_price_x64`, the one the presale checks at creation, so no
-# venue derives its own, and no shared math module exists: each venue owns its seed and auto-LP
-# side selection beside its only caller.
+# venue derives its own, and no shared math module exists: each venue owns its seed side and
+# auto-LP sizing beside its only caller.
 [[ ! -e "$SOURCE_DIR/migration_math.move" ]] || fail "venue math lives beside its caller, not in a separate math module"
 if rg -q '\b(integer_sqrt|ratio_q128|sqrt_upper_bound_shift)\b|fun sqrt_price_x64' "$SOURCE_DIR"; then
     fail "the seed price must be blast_core's sqrt_price_x64, never a local copy"
@@ -346,23 +348,21 @@ for module in bluefin cetus; do
     [[ "$(move_norm "$SOURCE_DIR/venues/${module}.move" | grep -o 'migration::sqrt_price_x64(' | wc -l)" -eq 1 ]] || \
         fail "${module}::migrate must price its pool once with blast_core's sqrt_price_x64"
 done
-# Auto-LP side selection adds nothing unless the price is strictly inside the range, checked first
-# so every later subtraction is positive, and then prefers fixing coin A. Each side's check needs
-# positive liquidity (below 2^128 when fixing A) and leaves the pinned margin of the other unused;
-# an empty side yields zero liquidity or a need it cannot meet.
-# Bluefin owns it, privately, beside its only caller `fixed_side`.
-math_body() {
-    move_facts "$BLUEFIN_SOURCE" | awk -F'\t' -v name="$1" '$1 == "FN" && $2 == name && $6 == 0 { print $10 }' \
+# Auto-LP sizing adds nothing unless the price is strictly inside the range, checked first so every
+# later subtraction is positive. It then takes the smaller liquidity the two balances fund, rounded
+# down in u256, so no price or amount aborts. Bluefin first holds back the pinned margin of each
+# balance. Each venue owns its copy, privately, beside its only caller.
+auto_lp_range='if(sqrt_price<=sqrt_lower||sqrt_price>=sqrt_upper)return0;'
+auto_lp_math='let(lower,price,upper)=(sqrt_lowerasu256,sqrt_priceasu256,sqrt_upperasu256);letliquidity_a=(amount_aasu256)*((price*upper)>>constants::q64_shift!())/(upper-price);letliquidity_b=((amount_basu256)<<constants::q64_shift!())/(price-lower);liquidity_a.min(liquidity_b).min(std::u128::max_value!()asu256)asu128'
+auto_lp_margins='letamount_a=amount_a-amount_a.min(constants::auto_lp_margin!());letamount_b=amount_b-amount_b.min(constants::auto_lp_margin!());'
+auto_lp_sizing() {
+    move_facts "$1" | awk -F'\t' '$1 == "FN" && $2 == "auto_lp_liquidity" && $6 == 0 { print $3 ":" $10 }' \
         | tr -d '[:space:]'
 }
-[[ "$(move_facts "$BLUEFIN_SOURCE" | awk -F'\t' '$1 == "FN" && $6 == 0 && ($2 == "auto_lp_fixed_side" || $2 == "can_fix_a" || $2 == "can_fix_b") { print $2 ":" $3 }' | LC_ALL=C sort | tr '\n' ' ')" \
-    == 'auto_lp_fixed_side:private can_fix_a:private can_fix_b:private ' ]] || \
-    fail "Bluefin's auto-LP side selection must be private to bluefin"
 [[ "$(constant_body auto_lp_margin)" == '2' ]] \
-    && [[ "$(math_body auto_lp_fixed_side)" == 'if(sqrt_price<=sqrt_lower||sqrt_price>=sqrt_upper)return(true,0);let(lower,price,upper)=(sqrt_lowerasu256,sqrt_priceasu256,sqrt_upperasu256);if(can_fix_a(lower,price,upper,amount_a,amount_b))return(true,amount_a);if(can_fix_b(lower,price,upper,amount_a,amount_b))return(false,amount_b);(true,0)' ]] \
-    && [[ "$(math_body can_fix_a)" == 'letone=1u256<<constants::q64_shift!();letliquidity=(amount_aasu256)*(price*upper/one)/(upper-price);if(liquidity==0||liquidity>=(1u256<<constants::q128_shift!()))returnfalse;letneeded_b=(liquidity*(price-lower)).div_ceil(one);needed_b+constants::auto_lp_margin!()<=(amount_basu256)' ]] \
-    && [[ "$(math_body can_fix_b)" == 'letliquidity=((amount_basu256)<<constants::q64_shift!())/(price-lower);if(liquidity==0)returnfalse;letneeded_a=(liquidity<<constants::q64_shift!()).div_ceil(price)-(liquidity<<constants::q64_shift!())/upper;needed_a+constants::auto_lp_margin!()<=(amount_aasu256)' ]] || \
-    fail "auto-LP side selection must first skip out-of-range prices, prefer coin A, and keep a two-atom margin"
+    && [[ "$(auto_lp_sizing "$BLUEFIN_SOURCE")" == "private:${auto_lp_range}${auto_lp_margins}${auto_lp_math}" ]] \
+    && [[ "$(auto_lp_sizing "$CETUS_SOURCE")" == "private:${auto_lp_range}${auto_lp_math}" ]] || \
+    fail "auto-LP sizing must be private, skip out-of-range prices first, and take the smaller funded liquidity, with a two-atom margin on Bluefin"
 
 # === Events ===
 #
@@ -535,7 +535,9 @@ bluefin_migrate_body="$(bluefin_body migrate)"
     fail "Bluefin collection must split the collected position's fees through the vault and never add liquidity"
 # Compounding is its own admin entry: it checks the live role, bounds, and vault pool, then
 # adds the waiting auto-LP share, so a venue refusal of the add never blocks collection.
-[[ "$(bluefin_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,bluefin_config,&mutpool,clock);transfer::public_share_object(pool);' ]] || \
+[[ "$(bluefin_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,bluefin_config,pool,min_sqrt_price,max_sqrt_price,clock);' ]] \
+    && [[ "$(bluefin_body compound_auto_lp_restricted)" == 'migrators_version.assert_current(constants::version!());acl.sign_in_restricted<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,bluefin_config,pool,min_sqrt_price,max_sqrt_price,clock);' ]] \
+    && [[ "$(bluefin_body compound_within_bounds)" == 'assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,bluefin_config,&mutpool,clock);transfer::public_share_object(pool);' ]] || \
     fail "Bluefin compounding must check the version, live role, bounds, and vault pool, then add the waiting auto-LP share apart from collection"
 [[ "$(bluefin_body settle_and_apply_fee_split)" == 'migrators_version.assert_current(constants::version!());self.assert_fee_split_ready(clock);self.settle_fees(vault_version,treasury,currency,bluefin_config,pool,clock,ctx);self.apply_fee_split(&Venue(),vault_version,clock);' ]] || \
     fail "Bluefin settled application must check stored proposal readiness before collecting, then split the accrued fees under the current split before committing a new one"
@@ -548,21 +550,21 @@ in_order \
     '(meme_fee,quote_fee)' \
     <<<"$(bluefin_body collect_position_fees)" || \
     fail "Bluefin collection must check the custodied position's pool once, before the venue call"
-# Auto-LP adds the waiting balances to the custodied position, fixing the side the shared
-# selection chooses from the pool's price and the position's own tick bounds, and keeps the rest.
-[[ "$(bluefin_body compound)" == 'let(meme,quote,receipt)=self.take_auto_lp(&Venue(),vault_version);letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);let(fix_meme,fixed_amount)=pool.fixed_side(position,meme.value(),quote.value());let(_,_,meme,quote)=if(fixed_amount>0){pool::add_liquidity_with_fixed_amount(clock,bluefin_config,pool,position,meme,quote,fixed_amount,fix_meme)}else{(0,0,meme,quote)};self.keep_auto_lp(&Venue(),vault_version,receipt,meme,quote);' ]] \
-    && [[ "$(bluefin_body fixed_side)" == 'letticks=pool.get_tick_manager();letsqrt_lower=ticks.get_tick_from_manager(position.lower_tick()).sqrt_price();letsqrt_upper=ticks.get_tick_from_manager(position.upper_tick()).sqrt_price();auto_lp_fixed_side(sqrt_lower,pool.current_sqrt_price(),sqrt_upper,meme_amount,quote_amount)' ]] || \
-    fail "Bluefin auto-LP must add to the custodied position on the side the shared selection fixes and keep the rest"
+# Quote once, reserve using the pool fee, and pass exactly the reservation to the venue.
+[[ "$(bluefin_body compound)" == 'let(meme,quote,receipt)=self.take_auto_lp(&Venue(),vault_version);letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);letrequested=pool.available_liquidity(position,meme.value(),quote.value());letseed_liquidity=position.liquidity();if(!self.has_auto_lp_limits()){self.record_auto_lp_seed(&Venue(),vault_version,seed_liquidity);};letliquidity=self.reserve_auto_lp_liquidity(&Venue(),vault_version,&receipt,pool.get_fee_rate(),requested,clock);let(_,_,meme,quote)=if(liquidity>0){letposition=self.position_mut<_,_,_,Position>(&Venue(),vault_version);pool::add_liquidity(clock,bluefin_config,pool,position,meme,quote,liquidity)}else{(0,0,meme,quote)};self.keep_auto_lp(&Venue(),vault_version,receipt,meme,quote);' ]] \
+    && [[ "$(bluefin_body available_liquidity)" == 'letticks=pool.get_tick_manager();auto_lp_liquidity(ticks.get_tick_from_manager(position.lower_tick()).sqrt_price(),pool.current_sqrt_price(),ticks.get_tick_from_manager(position.upper_tick()).sqrt_price(),meme_amount,quote_amount)' ]] || \
+    fail "Bluefin must add exactly the reserved liquidity and keep the rest"
 # Bluefin's public routes share one parameter order: preparation takes this package's version
 # and the venue config first; migration takes the product's hand-off, this package's version,
 # then the venue config; every vault route takes the vault, this package's version,
 # then the vault version. Split application consumes only the stored ready proposal.
-for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp buyback_and_burn; do
+for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp compound_auto_lp_restricted buyback_and_burn; do
     case "$entry" in
         prepare) expected="( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig," ;;
         migrate) expected="( migration: Migration<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &VenueConfig," ;;
         collect_fees|settle_and_apply_fee_split) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>," ;;
         compound_auto_lp) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, bluefin_config: &GlobalConfig," ;;
+        compound_auto_lp_restricted) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, bluefin_config: &GlobalConfig," ;;
         buyback_and_burn) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>," ;;
         *) fail "unhandled venue entry ${entry}" ;;
     esac
@@ -666,12 +668,14 @@ pair_proof='letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();'
     fail "cetus::collect_fees must check the version and the pair, then split the collected fees through the vault and never add liquidity"
 [[ "$(cetus_body settle_and_apply_fee_split)" == "migrators_version.assert_current(constants::version!());${pair_proof}self.assert_fee_split_ready(clock);self.settle_fees(vault_version,treasury,currency,cetus_config,burn_manager,pool,meme_is_a,ctx);self.apply_fee_split(&Venue(),vault_version,clock);" ]] || \
     fail "cetus::settle_and_apply_fee_split must check the pair and stored proposal readiness before collecting, then split the accrued fees under the current split before committing a new one"
-[[ "$(cetus_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,cetus_config,&mutpool,meme_is_a,clock,ctx);transfer::public_share_object(pool);' ]] || \
+[[ "$(cetus_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,cetus_config,pool,min_sqrt_price,max_sqrt_price,clock,ctx);' ]] \
+    && [[ "$(cetus_body compound_auto_lp_restricted)" == 'migrators_version.assert_current(constants::version!());acl.sign_in_restricted<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,cetus_config,pool,min_sqrt_price,max_sqrt_price,clock,ctx);' ]] \
+    && [[ "$(cetus_body compound_within_bounds)" == 'assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,cetus_config,&mutpool,meme_is_a,clock,ctx);transfer::public_share_object(pool);' ]] || \
     fail "cetus::compound_auto_lp must check the version, live role, bounds, pair, and vault pool, then add the waiting auto-LP share apart from collection"
 [[ "$(cetus_body buyback_and_burn)" == "migrators_version.assert_current(constants::version!());${pair_proof}assert!(self.pool_id()==object::id(pool),blast_migrators::errors::position_pool_mismatch!());let(quote,receipt)=self.take_buyback_quote(&Venue(),admin_witness,vault_version,quote_in);let(meme,quote)=pool.swap_quote_for_meme(cetus_config,quote,meme_is_a,clock,ctx);self.burn_buyback(&Venue(),vault_version,receipt,currency,meme,quote,min_meme_out,ctx);" ]] \
     && [[ "$(cetus_body swap_quote_for_meme)" == 'let(a,b)=reorder(balance::zero<Meme>(),quote,meme_is_a,ctx);let(a,b)=pool.swap(cetus_config,a,b,!meme_is_a,clock);reorder(a,b,meme_is_a,ctx)' ]] || \
     fail "cetus::buyback_and_burn must check the pair and the vault's pool, take the admin's quote_in of the burn Quote under the buyback admin, swap all of it Quote-to-Meme, and let the vault check and burn"
-[[ "$(cetus_body compound)" == 'let(meme,quote,receipt)=self.take_auto_lp(&Venue(),vault_version);let(a,b)=reorder(meme,quote,meme_is_a,ctx);let(a,b)=self.add_liquidity(vault_version,cetus_config,pool,a,b,clock,ctx);let(meme,quote)=reorder(a,b,meme_is_a,ctx);self.keep_auto_lp(&Venue(),vault_version,receipt,meme,quote);' ]] || \
+[[ "$(cetus_body compound)" == 'let(meme,quote,receipt)=self.take_auto_lp(&Venue(),vault_version);let(a,b)=reorder(meme,quote,meme_is_a,ctx);let(a,b)=self.add_liquidity(vault_version,cetus_config,pool,&receipt,a,b,clock,ctx);let(meme,quote)=reorder(a,b,meme_is_a,ctx);self.keep_auto_lp(&Venue(),vault_version,receipt,meme,quote);' ]] || \
     fail "Cetus auto-LP must take the waiting balances in its pool's coin order and keep what the pool did not take"
 # The pair proof is pure and total: `(CoinA, CoinB)` must be exactly `{Meme, Quote}` by original
 # type name, in either order, and Meme's side is the answer. Every retype goes through one
@@ -695,24 +699,26 @@ pair_proof='letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();'
 [[ "$(cetus_body collect_position_fees)" == 'assert!(self.pool_id()==object::id(pool),blast_migrators::errors::position_pool_mismatch!());let(fee_a,fee_b)=lp_burn::collect_fee(burn_manager,cetus_config,pool,self.position_mut<_,_,_,CetusLPBurnProof>(&Venue(),vault_version),ctx);letmutfee_a=fee_a.into_balance();letmutfee_b=fee_b.into_balance();if(self.has_auto_lp_position(&Venue())){letposition=self.auto_lp_position<_,_,_,Position>(&Venue());let(auto_lp_a,auto_lp_b)=pool::collect_fee(cetus_config,pool,position,true);fee_a.join(auto_lp_a);fee_b.join(auto_lp_b);};reorder(fee_a,fee_b,meme_is_a,ctx)' ]] || \
     fail "Cetus collection must check the vault's pool first, collect the burn proof through LP Burn, and the auto-LP position only once it exists"
 # The burn proof leaves LP Burn only for the vault, and is borrowed only to collect its fees and
-# rewards: the
+# rewards, and once to serialize it for a first-release vault's seed: the
 # vault's main slot is never read under another type or for any other call.
-[[ "$(move_norm "$CETUS_SOURCE" | grep -o 'CetusLPBurnProof' | wc -l)" -eq 3 ]] \
+[[ "$(move_norm "$CETUS_SOURCE" | grep -o 'CetusLPBurnProof' | wc -l)" -eq 4 ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $6 == 0 { print $10 }' <<<"$cetus_facts" | tr -d '[:space:]' \
-        | grep -o '\.position\(_mut\)\?<[^>]*>' | tr '\n' ' ')" == '.position_mut<_,_,_,CetusLPBurnProof> .position_mut<_,_,_,CetusLPBurnProof> ' ]] \
+        | grep -o '\.position\(_mut\)\?<[^>]*>' | tr '\n' ' ')" == '.position_mut<_,_,_,CetusLPBurnProof> .position_mut<_,_,_,CetusLPBurnProof> .position_mut<_,_,_,CetusLPBurnProof> ' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $6 == 0 { print $10 }' <<<"$cetus_facts" | tr -d '[:space:]' \
         | grep -o 'burn_proof[^A-Za-z_]' | tr '\n' ' ')" == 'burn_proof= burn_proof, ' ]] \
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'lp_burn::collect_fee' | wc -l)" -eq 1 ]] \
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'lp_burn::collect_reward' | wc -l)" -eq 1 ]] || \
-    fail "the burn proof must be borrowed only to collect its fees and rewards through LP Burn"
-# Auto-LP opens at most one full-range position in the vault's pool, on first use, then adds with
-# Cetus's own fixed-coin math, fixing coin A first when coin B covers it, and repays exactly what
-# the receipt asks.
-[[ "$(cetus_body add_liquidity)" == 'if(a.value()==0||b.value()==0)return(a,b);if(!self.has_auto_lp_position(&Venue())){let(tick_lower,tick_upper)=pool_creator::full_range_tick_range(pool.tick_spacing());letposition=pool::open_position(cetus_config,pool,tick_lower,tick_upper,ctx);self.attach_auto_lp_position(&Venue(),vault_version,position);};letposition=self.auto_lp_position_mut<_,_,_,Position>(&Venue(),vault_version);let(fix_a,fixed_amount)=pool.fixed_side(position,a.value(),b.value());if(fixed_amount==0)return(a,b);letreceipt=pool::add_liquidity_fix_coin(cetus_config,pool,position,fixed_amount,fix_a,clock);let(paid_a,paid_b)=receipt.add_liquidity_pay_amount();pool::repay_add_liquidity(cetus_config,pool,a.split(paid_a),b.split(paid_b),receipt);(a,b)' ]] \
-    && [[ "$(cetus_body fixed_side)" == 'let(lower,upper)=position.tick_range();lettick=pool.current_tick_index();letprice=pool.current_sqrt_price();let(liquidity_a,_,needed_b)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_a,true);let(liquidity_b,needed_a,_)=clmm_math::get_liquidity_by_amount(lower,upper,tick,price,amount_b,false);if(liquidity_a>0&&needed_b<=amount_b)return(true,amount_a);if(liquidity_b>0&&needed_a<=amount_a)return(false,amount_b);(true,0)' ]] \
+    fail "the burn proof must be borrowed only to collect its fees and rewards through LP Burn, or to read its seed"
+# The seed is the `liquidity` field at its fixed offset in the serialized proof, read nowhere else.
+[[ "$(cetus_body burned_liquidity)" == 'letmutbytes=bcs::new(proof);bytes.peel_address();3u8.do!(|_|{bytes.peel_vec_u8();});bytes.peel_address();bytes.peel_address();bytes.peel_u64();5u8.do!(|_|{bytes.peel_vec_u8();});bytes.peel_u32();bytes.peel_u32();bytes.peel_u128()' ]] \
+    && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'bcs::to_bytes' | wc -l)" -eq 1 ]] || \
+    fail "the first-release seed must be read from the vault's own burn proof"
+# Auto-LP opens at most one full-range position in the vault's pool, on first use, then adds
+# what both balances fund, capped by the vault, and repays the receipt exactly.
+[[ "$(cetus_body add_liquidity)" == 'let(tick_lower,tick_upper)=pool_creator::full_range_tick_range(pool.tick_spacing());letrequested=auto_lp_liquidity(tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_lower)),pool.current_sqrt_price(),tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_upper)),a.value(),b.value());if(requested==0)return(a,b);if(!self.has_auto_lp_position(&Venue())){letposition=pool::open_position(cetus_config,pool,tick_lower,tick_upper,ctx);self.attach_auto_lp_position(&Venue(),vault_version,position);};if(!self.has_auto_lp_limits()){letproof=self.position_mut<_,_,_,CetusLPBurnProof>(&Venue(),vault_version);letseed_liquidity=burned_liquidity(bcs::to_bytes(proof));self.record_auto_lp_seed(&Venue(),vault_version,seed_liquidity);};letliquidity=self.reserve_auto_lp_liquidity(&Venue(),vault_version,receipt,pool.fee_rate(),requested,clock);if(liquidity==0)return(a,b);letposition=self.auto_lp_position_mut<_,_,_,Position>(&Venue(),vault_version);letdebt=pool::add_liquidity(cetus_config,pool,position,liquidity,clock);let(paid_a,paid_b)=debt.add_liquidity_pay_amount();pool::repay_add_liquidity(cetus_config,pool,a.split(paid_a),b.split(paid_b),debt);(a,b)' ]] \
     && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'open_position' | wc -l)" -eq 1 ]] \
-    && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'add_liquidity_fix_coin' | wc -l)" -eq 1 ]] || \
-    fail "Cetus auto-LP must open at most one full-range auto-LP position, then add with the fixed-coin receipt and repay it exactly"
+    && [[ "$(move_norm "$CETUS_SOURCE" | grep -o 'pool::add_liquidity(' | wc -l)" -eq 1 ]] || \
+    fail "Cetus auto-LP must open at most one full-range auto-LP position, then add the reserved liquidity and repay it exactly"
 # A swap runs all of its input to the widest price limit, since the admin's minimum is the
 # protection, and repays exactly what the receipt asks.
 in_order \
@@ -729,12 +735,13 @@ in_order \
     fail "Cetus buybacks must swap through one flash swap at the widest limit and repay exactly the receipt"
 # Cetus's public routes share Bluefin's parameter order, with the LP Burn manager among the venue
 # inputs.
-for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp buyback_and_burn; do
+for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp compound_auto_lp_restricted buyback_and_burn; do
     case "$entry" in
         prepare) expected="( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig," ;;
         migrate) expected="( migration: Migration<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &VenueConfig," ;;
         collect_fees|settle_and_apply_fee_split) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>," ;;
         compound_auto_lp) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, cetus_config: &GlobalConfig," ;;
+        compound_auto_lp_restricted) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, cetus_config: &GlobalConfig," ;;
         buyback_and_burn) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>," ;;
         *) fail "unhandled venue entry ${entry}" ;;
     esac
@@ -846,7 +853,7 @@ fi
 # === Shared administration boundary ===
 #
 # Migrators adopts `blast_admin`'s generic administration: `init` hands the one-time witness to
-# `package_version::new_publication` with no pause bits and keeps the publication for the
+# `package_version::new_publication_with_witness` with no pause bits and keeps the publication for the
 # publisher, who wraps it with the package's UpgradeCap through `package_admin::wrap`. The package
 # declares no local custody, version, pause, or upgrade copy, no role of its own, and no
 # unpause; the vault checks the core domain's `BuybackAdmin` witness, and private compounding
@@ -877,13 +884,13 @@ otw_facts="$(move_facts "$SOURCE_DIR/blast_migrators.move")"
     == 'struct BLAST_MIGRATORS() has drop;;struct PackageWitness() has drop;;' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $6 == 0 { print $2 ":" $3 }' <<<"$otw_facts" | tr '\n' ' ')" == 'init:private activate_upgrade:public ' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $2 == "init" { print $10 }' <<<"$otw_facts" | tr -d '[:space:]')" \
-        == 'package_version::new_publication<_,PackageWitness>(otw,0,ctx).keep(ctx);' ]] \
+        == 'package_version::new_publication_with_witness(otw,PackageWitness(),0,ctx).keep(ctx);' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $2 == "activate_upgrade" { print $10 }' <<<"$otw_facts" | tr -d '[:space:]')" \
         == 'package_admin.activate_upgrade(upgrade_admin,PackageWitness(),package_version,blast_migrators::constants::version!(),);' ]] || \
     fail "blast_migrators must declare only its one-time witness (OTW) and package witness, init must keep a zero-bit publication, and activate_upgrade must pass its own compiled version"
 if rg -q 'PackageWitness\(\)' "$SOURCE_DIR" --glob '!blast_migrators.move' \
-    || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 2 ]]; then
-    fail "only activate_upgrade may construct the package witness; the package defines no pause bits"
+    || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 3 ]]; then
+    fail "only init and activate_upgrade may construct the package witness; the package defines no pause bits"
 fi
 [[ "$(constant_body version)" == '2' ]] || fail "Migrators must compile version two"
 
