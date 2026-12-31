@@ -1721,6 +1721,9 @@ fun return_fun_draw(
 }
 
 /// Unwinds fun stake before another native rounding loss could consume its 1:1 backing.
+///
+/// Leaves the stake alone once backing is already below the supply. The unwind's own rounding could
+/// deepen that shortfall, while the stake's rewards can close it.
 fun protect_fun_exit_liquidity(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
@@ -1729,7 +1732,8 @@ fun protect_fun_exit_liquidity(
     self.refill_fun_buffer();
     let fun_supply = self.treasury_cap<FUN_SUI>().total_supply();
     if (fun_supply == 0 || !self.fun_custody.has_active_stake()) return;
-    if (self.fun_backing_buffer() > constants::fun_exit_low_water_mist!()) return;
+    let assets = self.fun_custody.assets();
+    if (assets < fun_supply || assets - fun_supply > constants::fun_exit_low_water_mist!()) return;
 
     // A departed pool can require an isolated native redemption. Never
     // invoke that redemption from a global low-water refresh.

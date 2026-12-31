@@ -315,7 +315,9 @@ Minting, requesting or claiming a deposit, redeeming and calling
    `A_f - F` is at most 900 MIST, the active pool tokens of every live, current-rate fun
    position unwind to liquid SUI to protect exact redemptions. A pending receipt is
    withdrawn only after its activation epoch, so it keeps that epoch's reward.
-   A refresh does not check that `A_f >= F`. Minting and redeeming funSUI abort with
+   With `A_f` below `F` the stake stays, because unwinding could deepen the
+   shortfall while its rewards can close it.
+   A refresh does not abort when `A_f < F`. Minting and redeeming funSUI abort with
    code 12 below that. Recovery of a departed pool aborts with it only if it would itself
    cause or deepen the shortfall. `top_up_fun_reserve` with a few MIST covers that.
 

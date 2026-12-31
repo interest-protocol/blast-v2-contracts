@@ -1353,6 +1353,26 @@ fun a_sync_goes_through_when_the_unwind_leaves_fun_short() {
     fixture.end();
 }
 
+/// Backing is already below the supply, so a settlement leaves the active stake alone instead of
+/// losing more to rounding. Its next rewards close the gap and reopen redemption.
+#[test]
+fun a_shortfall_keeps_fun_stake_earning_until_rewards_close_it() {
+    let mut fixture = start_vault_one_mist_below_fun_supply();
+    let short;
+    fixture.next_tx!(USER, |f| {
+        short = f.vault!().fun_custody_for_testing();
+    });
+    let custody = fixture.sync();
+    assert_eq!(custody.fun_totals(), short);
+
+    fixture.advance_epoch_with_rewards(77);
+    let custody = fixture.sync();
+    let (fun_custody, _, _, supply, _) = custody.vault_custody_fields();
+    assert!(fun_custody.pool_assets() >= supply);
+    fixture.redeem_fun(MIST_PER_SUI);
+    fixture.end();
+}
+
 /// A top-up of exactly the gap leaves the buffer at the low-water mark or below, so the next
 /// refresh unwinds active stake and the unwind's rounding closes funSUI redemption again.
 #[test]
