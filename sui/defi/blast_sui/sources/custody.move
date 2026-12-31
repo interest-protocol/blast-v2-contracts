@@ -372,6 +372,20 @@ public(package) fun realize_oldest_pending(
     self.liquid_sui.join(system_state.request_withdraw_stake_non_entry(pending, ctx));
 }
 
+/// Withdraws all of a pool's pending receipts into liquid SUI, whatever their activation epoch.
+///
+/// A receipt always pays its principal, because the framework caps its reward at what the pool holds.
+public(package) fun realize_every_pending(
+    self: &mut Custody,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    ctx: &mut TxContext,
+) {
+    while (!self.positions[pool_id].pending_stakes.is_empty()) {
+        self.realize_oldest_pending(system_state, pool_id, ctx);
+    };
+}
+
 /// Joins externally activated pool tokens and revalues the pool's combined position.
 public(package) fun join_active_at_rate(
     self: &mut Custody,
@@ -564,18 +578,6 @@ fun redeem_active_largest_first(
             );
             self.redeem_active(system_state, &pool_id, pool_tokens, pool_rates[&pool_id], ctx);
         };
-    };
-}
-
-/// Withdraws all of a pool's pending receipts into liquid SUI, whatever their activation epoch.
-fun realize_every_pending(
-    self: &mut Custody,
-    system_state: &mut SuiSystemState,
-    pool_id: &ID,
-    ctx: &mut TxContext,
-) {
-    while (!self.positions[pool_id].pending_stakes.is_empty()) {
-        self.realize_oldest_pending(system_state, pool_id, ctx);
     };
 }
 

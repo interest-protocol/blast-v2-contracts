@@ -557,10 +557,10 @@ public fun top_up_blast_reserve(
 /// affect redemption. Pricing waits for live pools' rates to be checked and for
 /// their pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
 ///
-/// A departed pool counts in the price and pays only when liquid SUI and live stake
-/// fall short. It never delays an exit, so rewards it has not settled yet are left to the
-/// remaining holders. To share them, call `withdraw_departed_stake` or
-/// `retire_departed_validator` first in the same transaction.
+/// Pending receipts of departed pools on both ledgers settle first, so the price includes their
+/// rewards. A receipt always pays at least its principal, so this cannot block an exit. A departed
+/// pool's active stake pays only when liquid SUI and live stake fall short. If the search for its
+/// final rate is incomplete, that stake counts at the last rate found, which can only understate it.
 public fun redeem_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -573,7 +573,9 @@ public fun redeem_blast_sui(
 
     let shares = blast_in.value();
     assert!(shares > 0, blast_sui::errors::zero_amount!());
-    self.refresh(system_state, ctx);
+    self.refresh_pools(system_state, ctx);
+    self.settle_departed_receipts(system_state, ctx);
+    self.settle_ledgers(system_state, 0, ctx);
 
     assert!(self.has_redemption_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
@@ -1183,6 +1185,21 @@ fun refresh_pool(
     self.blast_custody.revalue(&pool_id, rate);
 }
 
+/// Books the rewards that departed pools' pending principal hides. Runs before the sweep, so fun
+/// rewards reach blastSUI in the same settlement.
+fun settle_departed_receipts(
+    self: &mut Vault,
+    system_state: &mut SuiSystemState,
+    ctx: &mut TxContext,
+) {
+    self.pool_rates.keys().do!(|pool_id| {
+        if (self.pool_rates[&pool_id].is_departed()) {
+            self.fun_custody.realize_every_pending(system_state, &pool_id, ctx);
+            self.blast_custody.realize_every_pending(system_state, &pool_id, ctx);
+        };
+    });
+}
+
 /// Budget conversions only after all existing positions have been revalued.
 fun resolve_receipts(
     self: &mut Vault,
@@ -1730,8 +1747,8 @@ fun has_pending_before(self: &Vault, pool_id: &ID, epoch: u64): bool {
 /// A completed search bounds rewards by the latest usable rate, even in safe mode.
 /// Until then, only pools without active stake or potentially earned rewards are safe.
 ///
-/// A departed pool never refuses an exit, because it can stay that way for good. Its position
-/// counts at principal and at the last rate found, which can only understate it.
+/// A departed pool never refuses an exit, because it can stay that way for good. Its receipts are
+/// already settled, and its active stake counts at the last rate found, which can only understate it.
 fun has_redemption_rates(self: &Vault, epoch: u64): bool {
     self.pool_rates.keys().all!(|id| {
         let rate = self.pool_rates[id];

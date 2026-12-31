@@ -1097,10 +1097,10 @@ fun departure_prices_the_final_reward_without_activating_or_delegating_stake() {
     fixture.end();
 }
 
-/// Rewards hidden behind a departed pool's pending principal never block an exit. The price
-/// leaves them out, and settling the receipt first shares them.
+/// A departed pool's pending principal hides rewards from the valuation. A redemption settles the
+/// receipt first, so the holder who leaves shares in them.
 #[test]
-fun hidden_fun_rewards_at_a_departed_pool_are_paid_only_once_settled() {
+fun a_redemption_shares_fun_rewards_hidden_at_a_departed_pool() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
@@ -1109,19 +1109,20 @@ fun hidden_fun_rewards_at_a_departed_pool_are_paid_only_once_settled() {
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(240);
     fixture.sync();
-    fixture.sync();
-    let (unsettled_net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    let (_, unsettled, _, _, supply) = fixture.sync().vault_custody_fields();
+    let unsettled_gross = MIST_PER_SUI.mul_div(unsettled.pool_assets(), supply);
 
-    let custody = fixture.withdraw_departed(pools[0], 0);
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
     assert_position(&custody.fun_position(pools[0]), 0, 0, 0);
-    let (settled_net, _) = fixture.redeem_blast(MIST_PER_SUI);
-    // The redemption fee alone moves the price by less than this.
-    assert!(settled_net > unsettled_net + MIST_PER_SUI / 100);
+    assert!(net > unsettled_gross + MIST_PER_SUI / 100);
+    // Nothing was left behind for the next holder, beyond the first one's fee.
+    let (next_net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(next_net >= net && next_net < net + MIST_PER_SUI / 1_000);
     fixture.end();
 }
 
 #[test]
-fun hidden_blast_rewards_at_a_departed_pool_do_not_block_redemption() {
+fun a_redemption_shares_blast_rewards_hidden_at_a_departed_pool() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
@@ -1129,10 +1130,13 @@ fun hidden_blast_rewards_at_a_departed_pool_do_not_block_redemption() {
     fixture.advance_epoch();
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(240);
+    let (_, unsettled, _, _, supply) = fixture.sync().vault_custody_fields();
+    let unsettled_gross = MIST_PER_SUI.mul_div(unsettled.pool_assets(), supply);
+
     let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
-    assert!(net >= MIST_PER_SUI);
     let (pending, _, _) = custody.blast_position(pools[0]).position_custody_fields();
-    assert!(pending > 0);
+    assert_eq!(pending, 0);
+    assert!(net > unsettled_gross);
     fixture.end();
 }
 
@@ -1161,6 +1165,42 @@ fun redemption_checks_a_rate_gap_even_with_only_pending_stake() {
     fixture.remove(pools[0]);
     (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch_safe_mode());
     fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+/// Nobody synced after the departure, and the search for the final rate is still incomplete. The
+/// redemption finds the departure, settles the receipt and keeps the active stake at its last rate.
+#[test]
+fun the_first_redemption_after_a_departure_settles_its_receipts() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[1];
+    fixture.mint_blast(pool, 10 * MIST_PER_SUI);
+    fixture.mint(pool, 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.mint(pool, 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(240);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch());
+
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
+    let (pending, active, _) = custody.fun_position(pool).position_custody_fields();
+    assert_eq!(pending, 0);
+    assert!(active > 0);
+    // The payout is the exact share of everything that blast custody holds once rewards are booked.
+    let (_, blast, _, _, supply) = custody.vault_custody_fields();
+    let (_, _, quoted_net) = math::blast_redemption_quote(
+        MIST_PER_SUI,
+        blast.pool_assets() + net,
+        supply + MIST_PER_SUI,
+        constants::default_redeem_fee_bps!(),
+    );
+    assert!(net.diff(quoted_net) <= constants::native_redemption_rounding_margin!());
+    assert_eq!(
+        custody.fun_totals().pool_assets(),
+        8 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!(),
+    );
     fixture.end();
 }
 
@@ -1775,14 +1815,14 @@ fun redemption_waits_for_pending_rewards_found_during_safe_mode() {
 }
 
 #[test]
-fun redemption_allows_pending_principal_activated_at_the_final_rate() {
+fun redemption_settles_pending_principal_activated_at_the_final_rate() {
     let mut fixture = start_with_pending_rate_gap();
     let pool = fixture.pools()[1];
     // The sync and redemption together cover the gap. No rate followed activation.
     fixture.sync();
     let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
     assert_eq!(net, 999_800_000);
-    assert_position(&custody.fun_position(pool), 4 * MIST_PER_SUI, 0, 0);
+    assert_position(&custody.fun_position(pool), 0, 0, 0);
     fixture.end();
 }
 

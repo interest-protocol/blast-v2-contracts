@@ -24,10 +24,15 @@ no such proof.
 Keep all departed positions in backing. Skip them during protective unwinds,
 delegation and activation. Refresh never withdraws from or retires a departed pool.
 
+A blastSUI redemption first withdraws the pending receipts of every departed pool on both
+ledgers, then sweeps and prices. A receipt always pays at least its principal, because the
+framework caps its reward at what the pool holds, and an inactive pool's withdrawal skips the
+bookkeeping that could fail. So this cannot block the exit, unlike redeeming active stake.
+
 Pay exits from every position that the price counts. Draw on departed
 positions last, only when liquid SUI and all listed live stake fall short. An
-exit that live backing covers never touches a departed pool, so its native
-failure cannot block that exit. An exit that needs departed stake would
+exit that live backing covers never redeems a departed pool's active stake, so its
+native failure cannot block that exit. An exit that needs departed stake would
 otherwise abort for lack of funds. A common price cannot guarantee the same
 liquidity for every exit. Earlier exits can consume healthy backing and leave a
 later holder waiting for recovery of the departed stake.
@@ -75,10 +80,10 @@ A final rate recorded at departure still values active stake. Claims require
 current rates for live pools and complete rate searches for departed pools.
 Pending stake booked at principal can hide rewards on either ledger. If it
 activated before a departed pool's final rate, claims and instant mints wait
-until it is settled, because an understated price would over-mint. BlastSUI
-redemptions do not wait for a departed pool: an understated price only leaves
-value with the holders who stay, and an exiting holder can settle the receipts
-first in the same transaction. During safe mode a completed search can also
+until it is settled, because an understated price would over-mint. A blastSUI
+redemption settles it. A departed pool with more than 32 unchecked epochs can still
+understate its active stake. Redemption does not wait for that search, because the
+understatement only leaves value with the holders who stay. During safe mode a completed search can also
 reveal a rate later than a pending activation at a live pool. Delay blastSUI
 redemption until those rewards settle. Stake activating at the latest verified rate has earned no
 later rewards. Round the retained pool tokens up to cover fun backing and
@@ -93,8 +98,7 @@ delays claims and instant mints until its receipts settle, never redemptions.
 
 An exit that needs departed stake still aborts if that one native redemption
 fails. The holder then draws the pool in parts in the same or an earlier
-transaction. A redeemer who skips settlement can receive less than one who settles
-first. Wallets should settle departed pools before quoting an exit.
+transaction.
 Operators should monitor pool membership and rates, retry retirements
 separately and keep the cancellation route visible.
 
