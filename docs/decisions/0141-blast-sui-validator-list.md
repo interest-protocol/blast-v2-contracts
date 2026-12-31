@@ -48,7 +48,8 @@ pools come last, as specified in [ADR 0150](0150-blast-sui-isolated-retirement.m
 no raw entry this epoch while another listed pool has one. Only safe mode leaves every pool
 without an entry, so a lone gap means the address now runs a different pool. This closes ADR
 0053's address-reuse residual whenever a second pool exists. With one listed pool the pool stays
-stale, and `remove_validator` is the way out.
+stale until anyone calls `record_departure` (ADR 0150). `remove_validator_and_forfeit_rewards`
+is the administrator's way out.
 
 **Claims** need every listed pool at the current epoch, because a stale pool understates blast
 assets and would over-mint. A removed pool's receipt cannot be claimed; native cancel stays open.

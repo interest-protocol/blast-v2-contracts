@@ -437,14 +437,80 @@ fun removal_of_a_departed_member_leaves_other_positions_untouched() {
 
 #[test]
 #[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
-fun removal_during_safe_mode_runs_but_readmission_waits_for_a_current_rate() {
+fun removal_during_safe_mode_is_rejected_while_rewards_are_deferred() {
+    let mut fixture = start(2, 2);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch_safe_mode();
+    fixture.remove(pool);
+    fixture.end();
+}
+
+/// A sync completes the rate search without giving the pool a rate for this epoch.
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_sync_during_safe_mode_does_not_reopen_removal() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch();
+    let (_, active, _) = fixture.sync().blast_position(pool).position_custody_fields();
+    assert!(active > 0);
+    fixture.advance_epoch_safe_mode();
+    fixture.sync();
+    fixture.remove(pool);
+    fixture.end();
+}
+
+/// Safe mode defers no reward for a pool that already left or was never admitted.
+#[test]
+fun a_departed_or_pending_pool_can_be_removed_during_safe_mode() {
+    let mut fixture = start(4, 2);
+    let pools = fixture.pools();
+    let pending = fixture.pool_of(2);
+    fixture.schedule(pending);
+    fixture.depart(0);
+    fixture.advance_epoch();
+    fixture.advance_epoch_safe_mode();
+
+    fixture.remove(pending);
+    fixture.remove(pools[0]);
+    assert_eq!(fixture.pools(), vector[pools[1]]);
+    fixture.end();
+}
+
+/// Urgent removal keeps the principal and gives up what the epoch would have paid.
+#[test]
+fun urgent_removal_during_safe_mode_keeps_only_the_principal() {
+    let assets = backing_after_safe_mode_removal(true);
+    assert!(assets <= BOOTSTRAP);
+    assert!(assets + constants::native_redemption_rounding_margin!() >= BOOTSTRAP);
+}
+
+/// Waiting for the normal epoch reopens removal and keeps the posted rewards.
+#[test]
+fun removal_after_safe_mode_keeps_the_posted_rewards() {
+    assert!(backing_after_safe_mode_removal(false) > BOOTSTRAP + MIST_PER_SUI / 100);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EValidatorNotAccepted, location = blast_sui::vault)]
+fun urgent_removal_of_a_pending_admission_is_rejected() {
+    let mut fixture = start(2, 1);
+    let pending = fixture.pool_of(1);
+    fixture.schedule(pending);
+    fixture.remove_and_forfeit(pending);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun urgent_removal_during_safe_mode_runs_but_readmission_waits_for_a_current_rate() {
     let mut fixture = start(2, 2);
     let pools = fixture.pools();
     fixture.advance_epoch();
     fixture.sync();
     fixture.advance_epoch_safe_mode();
 
-    fixture.remove(pools[0]);
+    fixture.remove_and_forfeit(pools[0]);
     assert_eq!(fixture.pools(), vector[pools[1]]);
     fixture.admit(pools[0]);
 
@@ -458,7 +524,7 @@ fun a_pool_removed_during_safe_mode_returns_after_a_normal_epoch() {
     fixture.advance_epoch();
     fixture.sync();
     fixture.advance_epoch_safe_mode();
-    fixture.remove(pools[0]);
+    fixture.remove_and_forfeit(pools[0]);
 
     fixture.advance_epoch();
     fixture.admit(pools[0]);
@@ -475,7 +541,7 @@ fun removal_of_a_stale_pool_at_a_reused_address_unwinds_it() {
     fixture.sync();
     fixture.rejoin_at_same_address(0);
 
-    let custody = fixture.remove(pools[0]);
+    let custody = fixture.remove_and_forfeit(pools[0]);
     assert!(custody.vault_custody_pools().is_empty());
     let (_, blast_liquid) = custody.vault_custody_liquid();
     assert_eq!(blast_liquid, BOOTSTRAP);
@@ -839,7 +905,7 @@ fun an_unseen_departure_of_the_only_pool_ends_with_its_removal() {
     fixture.advance_epoch();
     fixture.rejoin_at_same_address(0);
 
-    fixture.remove(pool);
+    fixture.remove_and_forfeit(pool);
     let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
     assert!(net > 0);
     fixture.end();
@@ -1031,10 +1097,10 @@ fun departure_prices_the_final_reward_without_activating_or_delegating_stake() {
     fixture.end();
 }
 
-/// Rewards hidden behind a departed pool's pending principal never block an exit. The price
-/// leaves them out, and settling the receipt first shares them.
+/// A departed pool's pending principal hides rewards from the valuation. A redemption settles the
+/// receipt first, so the holder who leaves shares in them.
 #[test]
-fun hidden_fun_rewards_at_a_departed_pool_are_paid_only_once_settled() {
+fun a_redemption_shares_fun_rewards_hidden_at_a_departed_pool() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
@@ -1043,19 +1109,20 @@ fun hidden_fun_rewards_at_a_departed_pool_are_paid_only_once_settled() {
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(240);
     fixture.sync();
-    fixture.sync();
-    let (unsettled_net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    let (_, unsettled, _, _, supply) = fixture.sync().vault_custody_fields();
+    let unsettled_gross = MIST_PER_SUI.mul_div(unsettled.pool_assets(), supply);
 
-    let custody = fixture.withdraw_departed(pools[0], 0);
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
     assert_position(&custody.fun_position(pools[0]), 0, 0, 0);
-    let (settled_net, _) = fixture.redeem_blast(MIST_PER_SUI);
-    // The redemption fee alone moves the price by less than this.
-    assert!(settled_net > unsettled_net + MIST_PER_SUI / 100);
+    assert!(net > unsettled_gross + MIST_PER_SUI / 100);
+    // Nothing was left behind for the next holder, beyond the first one's fee.
+    let (next_net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(next_net >= net && next_net < net + MIST_PER_SUI / 1_000);
     fixture.end();
 }
 
 #[test]
-fun hidden_blast_rewards_at_a_departed_pool_do_not_block_redemption() {
+fun a_redemption_shares_blast_rewards_hidden_at_a_departed_pool() {
     let mut fixture = start(3, 2);
     let pools = fixture.pools();
     fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
@@ -1063,10 +1130,13 @@ fun hidden_blast_rewards_at_a_departed_pool_do_not_block_redemption() {
     fixture.advance_epoch();
     fixture.depart(0);
     fixture.advance_epoch_with_rewards(240);
+    let (_, unsettled, _, _, supply) = fixture.sync().vault_custody_fields();
+    let unsettled_gross = MIST_PER_SUI.mul_div(unsettled.pool_assets(), supply);
+
     let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
-    assert!(net >= MIST_PER_SUI);
     let (pending, _, _) = custody.blast_position(pools[0]).position_custody_fields();
-    assert!(pending > 0);
+    assert_eq!(pending, 0);
+    assert!(net > unsettled_gross);
     fixture.end();
 }
 
@@ -1128,36 +1198,39 @@ fun a_native_loss_does_not_reach_into_departed_stake() {
     fixture.end();
 }
 
-/// A departed receipt can hold rewards that were not booked. They must not lift the payout above
-/// what was funded after the loss from live stake had lowered it.
+/// Nobody synced after the departure, and the search for the final rate is still incomplete. The
+/// redemption finds the departure, settles the receipt and keeps the active stake at its last rate.
 #[test]
-fun hidden_departed_rewards_do_not_raise_a_lowered_payout() {
-    let mut fixture = start(4, 2);
-    let pools = fixture.pools();
-    fixture.waive_redeem_fee();
-    fixture.advance_epoch_with_rewards(13);
-    fixture.mint_blast(pools[0], 3_000_000_007);
-    fixture.mint_blast(pools[1], 30_000_000_007);
-    fixture.mint(pools[0], 5_000_000_003);
-    fixture.sync_with_idle_blast(2 * MIST_PER_SUI);
-    fixture.advance_epoch_with_rewards(13);
+fun the_first_redemption_after_a_departure_settles_its_receipts() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[1];
+    fixture.mint_blast(pool, 10 * MIST_PER_SUI);
+    fixture.mint(pool, 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.mint(pool, 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
     fixture.depart(1);
-    fixture.advance_epoch_with_rewards(13);
-    let before = fixture.sync();
-    let (_, blast, _, _, supply) = before.vault_custody_fields();
-    let assets = blast.pool_assets();
-    let (pending, _, active_sui) = before.blast_position(pools[1]).position_custody_fields();
-    assert!(pending > 0);
-    // What live stake is booked at plus what the departed receipt pays, its rewards included.
-    let gross = assets - active_sui + 23_636_362;
-    let shares = gross.mul_div_ceil(supply, assets);
-    assert_eq!(math::blast_gross_sui_out_down(shares, assets, supply), gross);
+    fixture.advance_epoch_with_rewards(240);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch());
 
-    let (net, after) = fixture.redeem_blast(shares);
-    assert!(net < gross);
-    let (pending, _, active_after) = after.blast_position(pools[1]).position_custody_fields();
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
+    let (pending, active, _) = custody.fun_position(pool).position_custody_fields();
     assert_eq!(pending, 0);
-    assert_eq!(active_after, active_sui);
+    assert!(active > 0);
+    // The payout is the exact share of everything that blast custody holds once rewards are booked.
+    let (_, blast, _, _, supply) = custody.vault_custody_fields();
+    let (_, _, quoted_net) = math::blast_redemption_quote(
+        MIST_PER_SUI,
+        blast.pool_assets() + net,
+        supply + MIST_PER_SUI,
+        constants::default_redeem_fee_bps!(),
+    );
+    assert!(net.diff(quoted_net) <= constants::native_redemption_rounding_margin!());
+    assert_eq!(
+        custody.fun_totals().pool_assets(),
+        8 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!(),
+    );
     fixture.end();
 }
 
@@ -1208,6 +1281,27 @@ fun recovery_redelegates_both_ledgers_and_prices_the_settled_yield_once() {
     let (net, _) = fixture.redeem_blast(shares);
     let gross = backing.mul_div(shares, blast_supply);
     assert_eq!(net, gross - (gross + 4_999) / 5_000);
+    fixture.end();
+}
+
+/// Retirement draws on the standby, and the live pool's rewards then replace that draw.
+#[test]
+fun recovery_returns_a_standby_draw_that_live_rewards_replace() {
+    let mut fixture = start(4, 2);
+    let pools = fixture.pools();
+    let standby = constants::fun_exit_low_water_mist!() / 2;
+    fixture.mint(pools[1], 40 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().consume_fun_buffer_for_testing(constants::fun_rounding_reserve_mist!());
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(standby, f.ctx!()));
+    });
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    let custody = fixture.recover(pools[0], std::u64::max_value!());
+    assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
+    assert_eq!(custody.fun_standby_sui(), standby);
     fixture.end();
 }
 
@@ -1751,14 +1845,14 @@ fun redemption_waits_for_pending_rewards_found_during_safe_mode() {
 }
 
 #[test]
-fun redemption_allows_pending_principal_activated_at_the_final_rate() {
+fun redemption_settles_pending_principal_activated_at_the_final_rate() {
     let mut fixture = start_with_pending_rate_gap();
     let pool = fixture.pools()[1];
     // The sync and redemption together cover the gap. No rate followed activation.
     fixture.sync();
     let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
     assert_eq!(net, 999_800_000);
-    assert_position(&custody.fun_position(pool), 4 * MIST_PER_SUI, 0, 0);
+    assert_position(&custody.fun_position(pool), 0, 0, 0);
     fixture.end();
 }
 
@@ -2479,11 +2573,11 @@ fun random_sequences_across_pools_reconcile_every_ledger_and_supply() {
                 };
             },
             _ => {
+                // Removal and admission need a current rate, which a safe-mode epoch lacks.
+                fixture.advance_epoch();
                 if (fixture.pools().contains(&spare)) {
                     fixture.remove(spare);
                 } else {
-                    // Admission needs a current rate, which a safe-mode epoch lacks.
-                    fixture.advance_epoch();
                     fixture.admit(spare);
                 };
             },
@@ -2717,6 +2811,21 @@ fun stale_package_version_rejects_validator_removal_before_its_membership_check(
             f.ctx!(),
         );
     });
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(
+    abort_code = blast_admin::errors::EVersionMismatch,
+    location = blast_admin::package_version,
+)]
+fun stale_package_version_rejects_urgent_removal_before_its_membership_check() {
+    let mut fixture = start(2, 1);
+    let unlisted = fixture.pool_of(1);
+
+    fixture.version.set_version_for_testing(2);
+    fixture.remove_and_forfeit(unlisted);
 
     fixture.end();
 }
@@ -3028,6 +3137,35 @@ fun remove(self: &mut Fixture, pool_id: ID): events::VaultCustody {
             f.system!(),
             pool_id,
             f.ctx!(),
+        );
+    });
+
+    events::collect_one<events::VaultSynced>(0).vault_synced_custody()
+}
+
+/// The blast backing once the only pool is removed, in safe mode or after the next epoch change.
+fun backing_after_safe_mode_removal(urgent: bool): u64 {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.advance_epoch_safe_mode();
+    let custody = if (urgent) {
+        fixture.remove_and_forfeit(pool)
+    } else {
+        fixture.advance_epoch_with_rewards(1_000);
+        fixture.remove(pool)
+    };
+    fixture.end();
+
+    custody.blast_totals().pool_assets()
+}
+
+/// `ValidatorAdmin` removes `pool_id` whatever it forfeits and returns the final snapshot.
+fun remove_and_forfeit(self: &mut Fixture, pool_id: ID): events::VaultCustody {
+    self.next_tx!(OWNER, |f| {
+        f.vault!().remove_validator_and_forfeit_rewards(
+            &f.version, &validator_admin(), f.system!(), pool_id, f.ctx!(),
         );
     });
 
