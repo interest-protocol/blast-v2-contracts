@@ -42,8 +42,9 @@ Publication transfers an owned `Publication<BLAST_MIGRATORS>`.
 `blast_admin::package_admin::wrap` consumes it with the matching fresh
 UpgradeCap and shares the version and the administration; the PackageAdmin
 starts with a 48-hour notice. The package defines no pause bits: migration
-stops with the product's migration pause bit, and buybacks with the vault's
-admin pause bit (ADR 0134).
+stops with the product's migration pause bit, and fee and reward collection,
+split settlement and buybacks with the vault's admin pause bit (ADR 0134,
+ADR 0143).
 
 ## LP fees after migration
 
@@ -55,7 +56,7 @@ sale's partner) and splits the rest by the vault's `FeeSplit`:
 | Route | Where it goes |
 | --- | --- |
 | Owner | accrues in the vault; the sale's owner claims it with an owner proof from the sale's product and `blast_vault::vault::claim_owner_balances` |
-| Auto-LP | accrues in the vault until anyone calls the venue's `compound_auto_lp`, which adds it at the pool's current price (Cetus: to a second position, because the migration position is burned through Cetus LP Burn; Bluefin: to the migration position); what the pool does not take waits for the next call. Compounding is apart from collection, so a venue refusing the add never blocks collecting fees |
+| Auto-LP | Waits in the vault until an `AutoLpAdmin` compounds within its price bounds. Cetus uses a second position because the seed position is burned. Bluefin uses the migration position. Collection is independent. |
 | Holder rewards | accrues in the vault for holder-reward rounds |
 | Burn | the Meme is burned at once (paid to `@0x0` when the supply is fixed); the Quote waits for a buyback |
 | Address | paid directly to each address |
@@ -86,9 +87,15 @@ venue's `settle_and_apply_fee_split`, which settles accrued fees under the old
 split before activating the stored replacement. Blast's share starts from
 the product's LP-fee policy, sealed into the `Migration`'s vault terms, is capped
 at 30% per asset, and changes only per vault after the vault's fixed 48-hour notice.
-Because auto-LP adds at the current price, a caller can move the price around a
-compounding call and skim part of that call's auto-LP amount; frequent
-compounding keeps each slice small.
+Each vault can add liquidity once per hour, up to its recorded seed liquidity
+times the pool's current swap fee rate, rounded down. Excess stays in the vault.
+The seed is the migration liquidity. A vault shared by the first release has none
+stored: its first add that reaches the limit records it once and emits
+`AutoLpSeedRecorded`. On Bluefin that seed also counts any liquidity the first
+release added, so do not grant `AutoLpAdmin` until the vault and migrators
+upgrades are active. The keeper must still derive
+tight bounds from an independent price reference. Revoke its role in the ACL
+to stop compounding. Pausing the vault stops it on every venue too.
 
 ## Holder rewards
 

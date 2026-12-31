@@ -30,7 +30,7 @@ public struct GenerationActivated has copy, drop {
 
 fun init(otw: BLAST_BOOSTS_AFTERMATH, ctx: &mut TxContext) {
     transfer::share_object(new(ctx));
-    package_version::new_publication<_, PackageWitness>(otw, deposits!(), ctx).keep(ctx);
+    package_version::new_publication_with_witness(otw, package_witness(), deposits!(), ctx).keep(ctx);
 }
 
 // === Package Functions ===

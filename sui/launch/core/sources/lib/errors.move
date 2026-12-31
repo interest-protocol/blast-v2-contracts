@@ -75,6 +75,10 @@ const EDestinationNotAccepted: u64 = 15;
 /// The sender already holds an unused acceptance of the treasury role.
 const EAlreadyAccepted: u64 = 16;
 
+#[test_only]
+/// The two inputs to a Merkle node must have the same byte length.
+const EMerkleNodeLengthMismatch: u64 = 17;
+
 macro public(package) fun invalid_bps(): u64 { 0 }
 
 macro public(package) fun invalid_apportionment(): u64 { 1 }
@@ -108,3 +112,5 @@ macro public(package) fun venue_not_admitted(): u64 { 14 }
 macro public(package) fun destination_not_accepted(): u64 { 15 }
 
 macro public(package) fun already_accepted(): u64 { 16 }
+
+macro public(package) fun merkle_node_length_mismatch(): u64 { 17 }

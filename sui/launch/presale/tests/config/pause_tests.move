@@ -125,7 +125,7 @@ fun the_presale_activates_its_own_next_version() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::ENotNextVersion,
+    abort_code = blast_admin::errors::EVersionNotHigher,
     location = blast_admin::package_version,
 )]
 /// Bytecode that kept the live version cannot take over.
@@ -135,43 +135,6 @@ fun the_presale_cannot_activate_the_live_version() {
     let package_admin = otw::package_admin_for_testing(ctx);
 
     otw::activate_upgrade(&package_admin, &upgrade_admin(), &mut version);
-
-    abort
-}
-
-#[test]
-/// After its delay, the presale's own make_immutable on the live version destroys the cap.
-fun the_presale_makes_itself_immutable_after_the_delay() {
-    let ctx = &mut tx_context::dummy();
-    let version = otw::version_for_testing(ctx);
-    let mut package_admin = otw::package_admin_for_testing(ctx);
-    let mut clock = sui::clock::create_for_testing(ctx);
-    package_admin.schedule_make_immutable(&upgrade_admin(), &clock);
-    clock.increment_for_testing(package_admin.upgrade_delay_ms());
-
-    otw::make_immutable(&mut package_admin, &upgrade_admin(), &version, &clock);
-
-    assert!(!package_admin.has_upgrade_cap());
-    destroy(clock);
-    destroy(version);
-    destroy(package_admin);
-}
-
-#[test]
-#[expected_failure(
-    abort_code = blast_admin::errors::EVersionMismatch,
-    location = blast_admin::package_version,
-)]
-fun make_immutable_rejects_a_stale_version() {
-    let ctx = &mut tx_context::dummy();
-    let mut version = otw::version_for_testing(ctx);
-    let mut package_admin = otw::package_admin_for_testing(ctx);
-    let mut clock = sui::clock::create_for_testing(ctx);
-    package_admin.schedule_make_immutable(&upgrade_admin(), &clock);
-    clock.increment_for_testing(package_admin.upgrade_delay_ms());
-    version.set_version_for_testing(1);
-
-    otw::make_immutable(&mut package_admin, &upgrade_admin(), &version, &clock);
 
     abort
 }

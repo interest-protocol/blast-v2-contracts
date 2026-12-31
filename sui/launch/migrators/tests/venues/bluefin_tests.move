@@ -268,101 +268,51 @@ fun migration_cuts_a_symbol_above_32_bytes() {
 }
 
 #[test]
-fun balanced_amounts_with_room_for_the_margin_fix_coin_a() {
-    // Price 1 in [0.25, 4]: each unit of A pairs with exactly one unit of B.
-    assert_selects(ONE / 2, ONE, ONE * 2, 1_000_000, 1_000_010, true, 1_000_000);
-    assert_selects(
-        MIN_SQRT_PRICE,
-        ONE,
-        MAX_SQRT_PRICE,
-        1_000_000_000,
-        2_000_000_000,
-        true,
-        1_000_000_000,
-    );
+fun equal_balances_at_an_equal_price_add_all_but_the_margin() {
+    // Price 1 in [0.25, 4]: A funds a * 1 * 2 / (2 - 1) and B funds b / (1 - 0.5), both double.
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 1_000_002, 1_000_002), 2_000_000);
+    // Full range, where fixing either whole balance would need more of the other.
+    let full = liquidity(MIN_SQRT_PRICE, ONE, MAX_SQRT_PRICE, 1_000_000_000_002, 1_000_000_000_002);
+    assert_eq!(full, 1_000_000_000_232);
 }
 
 #[test]
-fun scarce_coin_b_is_fixed_instead() {
-    assert_selects(ONE / 2, ONE, ONE * 2, 1_000_010, 1_000_000, false, 1_000_000);
-    assert_selects(
-        MIN_SQRT_PRICE,
-        ONE,
-        MAX_SQRT_PRICE,
-        2_000_000_000,
-        1_000_000_000,
-        false,
-        1_000_000_000,
-    );
+fun the_scarcer_balance_limits_the_add() {
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 1_002, U64_MAX), 2_000);
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, U64_MAX, 1_002), 2_000);
 }
 
 #[test]
-fun amounts_without_room_for_the_margin_on_either_side_add_nothing() {
-    assert_selects(ONE / 2, ONE, ONE * 2, 1_000_000, 1_000_000, true, 0);
-    assert_selects(ONE / 2, ONE, ONE * 2, 1, 1, true, 0);
-    assert_selects(ONE / 2, ONE, ONE * 2, 2, 2, true, 0);
-    assert_selects(MIN_SQRT_PRICE, ONE, MAX_SQRT_PRICE, 1_000_000_000, 1_000_000_000, true, 0);
-}
-
-#[test]
-fun an_empty_side_adds_nothing() {
-    assert_selects(ONE / 2, ONE, ONE * 2, 0, 1_000_000, true, 0);
-    assert_selects(ONE / 2, ONE, ONE * 2, 1_000_000, 0, true, 0);
-    assert_selects(ONE / 2, ONE, ONE * 2, 0, 0, true, 0);
+fun a_balance_within_the_margin_adds_nothing() {
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 0, U64_MAX), 0);
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 2, U64_MAX), 0);
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, U64_MAX, 2), 0);
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 3, 3), 2);
 }
 
 #[test]
 fun a_price_on_or_outside_the_range_adds_nothing() {
-    assert_selects(ONE / 2, ONE / 2, ONE * 2, 1_000_000, 1_000_000, true, 0);
-    assert_selects(ONE / 2, ONE * 2, ONE * 2, 1_000_000, 1_000_000, true, 0);
-    assert_selects(ONE / 2, ONE / 4, ONE * 2, 1_000_000, 1_000_000, true, 0);
-    assert_selects(ONE / 2, ONE * 4, ONE * 2, 1_000_000, 1_000_000, true, 0);
+    vector[ONE / 4, ONE / 2, ONE * 2, ONE * 4].do!(|price| {
+        assert_eq!(liquidity(ONE / 2, price, ONE * 2, 1_000_000, 1_000_000), 0);
+    });
 }
 
 #[test]
-fun extreme_prices_and_u64_max_amounts_never_abort_and_the_other_side_always_fits() {
+fun extreme_prices_and_amounts_never_abort_and_always_fit() {
     let prices = vector[
         MIN_SQRT_PRICE + 1,
         MIN_SQRT_PRICE * 2,
+        ONE / 2 + 1,
+        ONE * 3 / 4,
         ONE,
+        ONE * 2 - 1,
         MAX_SQRT_PRICE / 2,
         MAX_SQRT_PRICE - 1,
     ];
-    let amounts = vector[1, 3, 12_345, 1_000_000_000_000, U64_MAX - 2, U64_MAX];
+    let amounts = vector[1, 2, 3, 5, 100, 12_345, 1_000_000_000_000, U64_MAX - 2, U64_MAX];
     prices.do!(|price| {
         amounts.do_ref!(|amount_a| amounts.do_ref!(|amount_b| {
             assert_fits(MIN_SQRT_PRICE, price, MAX_SQRT_PRICE, *amount_a, *amount_b);
-        }));
-    });
-    // Just below the upper bound nothing but coin B can be fixed, and all of it is used.
-    assert_selects(
-        MIN_SQRT_PRICE,
-        MAX_SQRT_PRICE - 1,
-        MAX_SQRT_PRICE,
-        U64_MAX,
-        U64_MAX,
-        false,
-        U64_MAX,
-    );
-    // Just above the lower bound coin A buys almost no B, so all of A is fixed.
-    assert_selects(
-        MIN_SQRT_PRICE,
-        MIN_SQRT_PRICE + 1,
-        MAX_SQRT_PRICE,
-        U64_MAX,
-        U64_MAX,
-        true,
-        U64_MAX,
-    );
-}
-
-#[test]
-fun every_selection_on_a_grid_fits_and_prefers_coin_a_whenever_it_fits() {
-    let prices = vector[ONE / 2 + 1, ONE * 3 / 4, ONE, ONE * 3 / 2, ONE * 2 - 1];
-    let amounts = vector[1, 2, 3, 5, 100, 1_000, 1_000_000, 1_000_000_000_000, U64_MAX];
-    prices.do!(|price| {
-        amounts.do_ref!(|amount_a| amounts.do_ref!(|amount_b| {
-            assert_fits(ONE / 2, price, ONE * 2, *amount_a, *amount_b);
         }));
     });
 }
@@ -435,59 +385,31 @@ fun symbol_of_length(length: u64): vector<u8> {
 
 // Auto-LP oracle
 
-/// Asserts the exact selection, then that it fits.
-fun assert_selects(
-    lower: u128,
-    price: u128,
-    upper: u128,
-    amount_a: u64,
-    amount_b: u64,
-    expected_fix_a: bool,
-    expected_amount: u64,
-) {
-    let (selected_fix_a, selected_amount) = bluefin::auto_lp_fixed_side_for_testing(
-        lower,
-        price,
-        upper,
-        amount_a,
-        amount_b,
-    );
-
-    assert_eq!(selected_fix_a, expected_fix_a);
-    assert_eq!(selected_amount, expected_amount);
-    assert_fits(lower, price, upper, amount_a, amount_b);
+fun liquidity(lower: u128, price: u128, upper: u128, amount_a: u64, amount_b: u64): u128 {
+    bluefin::auto_lp_liquidity_for_testing(lower, price, upper, amount_a, amount_b)
 }
 
-/// Recomputes the chosen side's liquidity and the other side's rounded-up requirement with the
-/// Uniswap v3 formulas and asserts the requirement plus the margin fits the other balance. Coin A
-/// must be chosen whenever it fits, and nothing when the price is outside or a side is empty.
+/// Asserts with the Uniswap v3 formulas that the sized liquidity is the smaller side's, that what it
+/// takes, rounded up as loosely as Bluefin may, fits both balances, and that a balance above the
+/// margin on both sides leaves nothing unfunded.
 fun assert_fits(lower: u128, price: u128, upper: u128, amount_a: u64, amount_b: u64) {
-    let (fix_a, fixed_amount) = bluefin::auto_lp_fixed_side_for_testing(
-        lower,
-        price,
-        upper,
-        amount_a,
-        amount_b,
-    );
+    let sized = liquidity(lower, price, upper, amount_a, amount_b) as u256;
     let (lower, price, upper) = (lower as u256, price as u256, upper as u256);
-    let (available_a, available_b) = (amount_a as u256, amount_b as u256);
-    let is_in_range = lower < price && price < upper && available_a > 0 && available_b > 0;
-    let liquidity_a = if (is_in_range) liquidity_for_a(price, upper, available_a) else 0;
-    let can_fix_a = liquidity_a > 0 && liquidity_a < (1 << 128)
-        && amount_b_up(lower, price, liquidity_a) + MARGIN <= available_b;
+    let (usable_a, usable_b) = (
+        (amount_a - amount_a.min(MARGIN)) as u256,
+        (amount_b - amount_b.min(MARGIN)) as u256,
+    );
 
-    if (can_fix_a) {
-        assert!(fix_a);
-        assert_eq!(fixed_amount, amount_a);
-    } else if (fixed_amount == 0) {
-        assert!(fix_a);
-    } else {
-        assert!(is_in_range && !fix_a);
-        assert_eq!(fixed_amount, amount_b);
-        let liquidity_b = liquidity_for_b(lower, price, available_b);
-        assert!(liquidity_b > 0);
-        assert!(amount_a_up(price, upper, liquidity_b) + MARGIN <= available_a);
-    };
+    assert_eq!(
+        sized,
+        liquidity_for_a(price, upper, usable_a).min(liquidity_for_b(lower, price, usable_b)),
+    );
+    if (sized == 0) return;
+
+    assert!(amount_a_up(price, upper, sized) <= usable_a);
+    assert!(amount_b_up(lower, price, sized) <= usable_b);
+    let loose_a = (sized << 64).div_ceil(price) - (sized << 64) / upper;
+    assert!(loose_a <= amount_a as u256);
 }
 
 /// `LiquidityAmounts.getLiquidityForAmount0` over [price, upper].
@@ -563,8 +485,8 @@ const MIN_SQRT_PRICE: u128 = 4_295_048_016;
 
 const MAX_SQRT_PRICE: u128 = 79_226_673_515_401_279_992_447_579_055;
 
-/// Atoms of the other asset the selection must leave unused beyond the exact requirement.
-const MARGIN: u256 = 2;
+/// Atoms of each balance an add must hold back.
+const MARGIN: u64 = 2;
 
 const U64_MAX: u64 = 18_446_744_073_709_551_615;
 

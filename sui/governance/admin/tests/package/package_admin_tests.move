@@ -129,11 +129,48 @@ fun another_sender_cannot_take_the_publication() {
 }
 
 #[test]
+#[allow(deprecated_usage)]
+#[expected_failure(abort_code = errors::EDeprecatedFunction, location = blast_admin::package_version)]
+fun deprecated_publication_aborts_even_with_a_reusable_witness_type() {
+    let mut ctx = tx_context::dummy();
+    destroy(package_version::new_publication<PACKAGE_MARKER, PackageWitness>(
+        package_marker::otw(),
+        VALID_PAUSE_BITS,
+        &mut ctx,
+    ));
+}
+
+#[test]
+#[allow(deprecated_usage)]
+#[expected_failure(abort_code = errors::EDeprecatedFunction, location = blast_admin::package_version)]
+fun deprecated_publication_aborts_before_witness_validation() {
+    let mut ctx = tx_context::dummy();
+    destroy(package_version::new_publication<PACKAGE_MARKER, PACKAGE_MARKER>(
+        package_marker::otw(),
+        VALID_PAUSE_BITS,
+        &mut ctx,
+    ));
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidPackageWitness, location = blast_admin::package_version)]
+fun a_publication_rejects_another_modules_one_time_witness() {
+    let mut ctx = tx_context::dummy();
+    destroy(package_version::new_publication_with_witness(
+        package_marker::otw(),
+        other_package_marker::otw(),
+        VALID_PAUSE_BITS,
+        &mut ctx,
+    ));
+}
+
+#[test]
 #[expected_failure(abort_code = sui::package::ENotOneTimeWitness, location = sui::package)]
 fun a_publication_requires_the_packages_one_time_witness() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PackageWitness, OTHER_PACKAGE_MARKER>(
+    let publication = package_version::new_publication_with_witness(
+        package_marker::invalid_otw(),
         package_marker::package_witness(),
         VALID_PAUSE_BITS,
         &mut ctx,
@@ -147,8 +184,9 @@ fun a_publication_requires_the_packages_one_time_witness() {
 fun a_publication_rejects_an_unpause_witness_from_another_package() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PACKAGE_MARKER, ForeignWitness>(
+    let publication = package_version::new_publication_with_witness(
         package_marker::otw(),
+        foreign_package_marker::witness(),
         VALID_PAUSE_BITS,
         &mut ctx,
     );
@@ -161,8 +199,9 @@ fun a_publication_rejects_an_unpause_witness_from_another_package() {
 fun a_publication_rejects_a_primitive_package_witness() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PACKAGE_MARKER, u8>(
+    let publication = package_version::new_publication_with_witness(
         package_marker::otw(),
+        1u8,
         VALID_PAUSE_BITS,
         &mut ctx,
     );
@@ -175,7 +214,8 @@ fun a_publication_rejects_a_primitive_package_witness() {
 fun a_publication_rejects_its_own_otw_as_the_package_witness() {
     let mut ctx = tx_context::dummy();
 
-    let publication = package_version::new_publication<PACKAGE_MARKER, PACKAGE_MARKER>(
+    let publication = package_version::new_publication_with_witness(
+        package_marker::otw(),
         package_marker::otw(),
         VALID_PAUSE_BITS,
         &mut ctx,
@@ -211,6 +251,32 @@ fun wrap_rejects_an_upgrade_cap_for_another_package() {
     let foreign_upgrade_cap = package::test_publish(OTHER_PACKAGE_ID.to_id(), fixture.scenario.ctx());
 
     package_admin::wrap(publication, foreign_upgrade_cap, fixture.scenario.ctx());
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidUpgradeCap, location = blast_admin::package_admin)]
+fun wrap_rejects_an_additive_only_cap() {
+    let mut fixture = start_published();
+    let publication = fixture.take_publication();
+    let mut upgrade_cap = package::test_publish(PACKAGE_ID.to_id(), fixture.scenario.ctx());
+    upgrade_cap.only_additive_upgrades();
+
+    package_admin::wrap(publication, upgrade_cap, fixture.scenario.ctx());
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidUpgradeCap, location = blast_admin::package_admin)]
+fun wrap_rejects_a_dependency_only_cap() {
+    let mut fixture = start_published();
+    let publication = fixture.take_publication();
+    let mut upgrade_cap = package::test_publish(PACKAGE_ID.to_id(), fixture.scenario.ctx());
+    upgrade_cap.only_dep_upgrades();
+
+    package_admin::wrap(publication, upgrade_cap, fixture.scenario.ctx());
 
     fixture.end();
 }
@@ -355,7 +421,7 @@ fun an_activated_upgrade_disables_the_old_bytecode() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
 /// A release that forgot its version bump cannot take over; the old bytecode keeps serving.
 fun activation_rejects_bytecode_that_kept_the_live_version() {
     let mut owned = start();
@@ -368,11 +434,25 @@ fun activation_rejects_bytecode_that_kept_the_live_version() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ENotNextVersion, location = blast_admin::package_version)]
-fun activation_rejects_bytecode_that_skips_a_version() {
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
+fun activation_rejects_a_lower_version() {
     let mut owned = start();
     let fixture = &mut owned;
     fixture.commit();
+    fixture.activate(3);
+
+    fixture.activate(2);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
+fun activation_cannot_repeat_a_version_jump() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+    fixture.activate(3);
 
     fixture.activate(3);
 
@@ -380,9 +460,8 @@ fun activation_rejects_bytecode_that_skips_a_version() {
 }
 
 #[test]
-/// A wrong build never closes the package: the live version serves through it and through the
-/// repair's whole notice, and the repair compiles the same next version.
-fun a_wrong_build_leaves_the_live_version_serving_until_a_repair_activates() {
+/// The old version serves through both notices. Only the repair activates.
+fun a_repair_skips_a_committed_version_and_emits_the_actual_jump() {
     let mut owned = start();
     let fixture = &mut owned;
     fixture.commit();
@@ -390,10 +469,29 @@ fun a_wrong_build_leaves_the_live_version_serving_until_a_repair_activates() {
 
     fixture.commit();
     fixture.package_version.assert_current(1);
-    fixture.activate(2);
+    assert!(event::events_by_type<VersionAdvanced<PACKAGE_MARKER>>().is_empty());
+    fixture.activate(3);
+
+    fixture.package_version.assert_current(3);
+    assert_eq!(fixture.package_admin.upgrade_cap_version().destroy_some(), 3);
+    let advanced = blast_admin_events::collect_one<VersionAdvanced<PACKAGE_MARKER>>(0);
+    let (_, _, previous, current) = advanced.version_advanced_fields();
+    assert_eq!(previous, 1);
+    assert_eq!(current, 3);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EVersionMismatch, location = blast_admin::package_version)]
+fun the_skipped_version_cannot_serve_after_a_repair() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.commit();
+    fixture.commit();
+    fixture.activate(3);
 
     fixture.package_version.assert_current(2);
-    assert_eq!(fixture.package_admin.upgrade_cap_version().destroy_some(), 3);
 
     owned.end();
 }
@@ -420,11 +518,12 @@ fun activation_rejects_a_foreign_witness() {
 
 #[test]
 #[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
-/// A committed upgrade that nobody activated cannot replace a package made immutable since.
+/// A waived upgrade that nobody activated cannot replace a package made immutable since.
 fun activation_is_rejected_after_immutability() {
     let mut owned = start();
     let fixture = &mut owned;
     fixture.commit();
+    fixture.waive();
     fixture.package_admin.make_immutable_for_testing(
         &upgrade_admin(),
         package_marker::package_witness(),
@@ -433,6 +532,109 @@ fun activation_is_rejected_after_immutability() {
     );
 
     fixture.activate(2);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun immutability_is_rejected_while_a_committed_release_awaits_activation() {
+    let mut owned = start();
+    owned.commit();
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun an_earlier_activation_does_not_cover_a_later_commit() {
+    let mut owned = start();
+    owned.commit();
+    owned.activate(2);
+    owned.commit();
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+/// The version number may skip, so only the cap version at activation counts.
+fun immutability_follows_the_activation_of_a_repair_that_skips_a_version() {
+    let mut owned = start();
+    owned.commit();
+    owned.commit();
+    owned.activate(9);
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+fun waiving_a_rejected_release_allows_immutability_and_keeps_the_live_version() {
+    let mut owned = start();
+    owned.commit();
+    owned.activate(2);
+    owned.commit();
+    owned.waive();
+    let waived = blast_admin_events::collect_one<ActivationWaived<PACKAGE_MARKER>>(0);
+    let (package_admin_id, upgrade_cap_id, original_package_id, upgrade_cap_version) =
+        waived.activation_waived_fields();
+    assert_eq!(package_admin_id, owned.package_admin.id_for_testing());
+    assert_eq!(upgrade_cap_id, owned.package_admin.upgrade_cap_id().destroy_some());
+    assert_eq!(original_package_id, PACKAGE_ID);
+    assert_eq!(upgrade_cap_version, 3);
+    owned.package_version.assert_current(2);
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+fun a_waived_release_can_still_activate() {
+    let mut owned = start();
+    owned.commit();
+    owned.waive();
+    owned.activate(2);
+    owned.package_version.assert_current(2);
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun a_waiver_does_not_cover_a_later_commit() {
+    let mut owned = start();
+    owned.commit();
+    owned.waive();
+    owned.commit();
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUnchanged, location = blast_admin::package_admin)]
+fun waiving_without_a_pending_release_is_rejected() {
+    let mut owned = start();
+    owned.commit();
+    owned.activate(2);
+
+    owned.waive();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun waiving_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+
+    owned.waive();
 
     owned.end();
 }
@@ -453,8 +655,8 @@ fun the_deprecated_commit_always_aborts() {
 }
 
 #[test]
-#[expected_failure(arithmetic_error, location = blast_admin::package_version)]
-/// Unreachable in practice; the activation aborts rather than wrap the version.
+#[expected_failure(abort_code = errors::EVersionNotHigher, location = blast_admin::package_version)]
+/// No compiled version can exceed the maximum stored value.
 fun activation_aborts_at_the_end_of_the_version_range() {
     let mut owned = start();
     let fixture = &mut owned;
@@ -680,6 +882,101 @@ fun cancelling_with_nothing_scheduled_aborts() {
     let fixture = &mut owned;
 
     fixture.package_admin.cancel_upgrade_action(&cancel_admin());
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun scheduling_a_zero_delay_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+
+    fixture.package_admin.schedule_upgrade_delay(&upgrade_admin(), 0, &fixture.clock);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun scheduling_a_positive_delay_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+
+    fixture.package_admin.schedule_upgrade_delay(&upgrade_admin(), 1, &fixture.clock);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun applying_a_ready_legacy_delay_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    fixture.package_admin.schedule_legacy_zero_delay_for_testing(&fixture.clock);
+    fixture.clock.increment_for_testing(DELAY_MS);
+
+    fixture.package_admin.apply_upgrade_delay(&fixture.clock);
+
+    owned.end();
+}
+
+#[test]
+fun unpause_ignores_a_pending_legacy_zero_delay_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    fixture.package_admin.schedule_legacy_zero_delay_for_testing(&fixture.clock);
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 3);
+
+    fixture.clear(package_marker::package_witness(), 1);
+
+    assert_eq!(fixture.package_version.paused_for_testing(), 2);
+    assert!(fixture.package_admin.is_upgrade_delay_guarded());
+    assert!(fixture.package_admin.pending_upgrade().is_some());
+    fixture.package_admin.cancel_upgrade_action(&cancel_admin());
+    assert!(fixture.package_admin.pending_upgrade().is_none());
+    owned.end();
+}
+
+#[test]
+fun unpause_ignores_an_applied_zero_delay_after_immutability() {
+    let mut owned = start();
+    let fixture = &mut owned;
+    fixture.package_admin.schedule_upgrade_delay(&upgrade_admin(), 0, &fixture.clock);
+    fixture.clock.increment_for_testing(DELAY_MS);
+    fixture.package_admin.apply_upgrade_delay(&fixture.clock);
+    assert!(!fixture.package_admin.is_upgrade_delay_guarded());
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 1);
+    fixture.make_immutable();
+
+    fixture.clear(package_marker::package_witness(), 1);
+
+    assert_eq!(fixture.package_version.paused_for_testing(), 0);
+    assert_eq!(fixture.package_admin.upgrade_delay_ms(), 0);
+    assert!(fixture.package_admin.is_upgrade_delay_guarded());
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EWrongUnpauseWitness, location = blast_admin::package_version)]
+fun unpause_still_requires_the_package_witness_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 1);
+
+    fixture.clear(foreign_package_marker::witness(), 1);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidPauseBits, location = blast_admin::package_version)]
+fun unpause_still_rejects_unknown_bits_after_immutability() {
+    let mut owned = start_immutable();
+    let fixture = &mut owned;
+    package_admin::pause(&mut fixture.package_version, &pause_admin(), 1);
+
+    fixture.clear(package_marker::package_witness(), 8);
 
     owned.end();
 }
@@ -1266,8 +1563,9 @@ fun start_published(): WrapFixture {
 
 fun start_published_with(valid_pause_bits: u8): WrapFixture {
     let mut scenario = test_scenario::begin(PUBLISHER);
-    package_version::new_publication<PACKAGE_MARKER, PackageWitness>(
+    package_version::new_publication_with_witness(
         package_marker::otw(),
+        package_marker::package_witness(),
         valid_pause_bits,
         scenario.ctx(),
     )
@@ -1297,6 +1595,24 @@ fun start(): AdminFixture {
     AdminFixture { package_admin, package_version, clock, ctx }
 }
 
+fun start_immutable(): AdminFixture {
+    let mut fixture = start();
+    fixture.make_immutable();
+    fixture
+}
+
+fun make_immutable(self: &mut AdminFixture) {
+    self.package_admin.schedule_make_immutable(&upgrade_admin(), &self.clock);
+    self.clock.increment_for_testing(self.package_admin.upgrade_delay_ms());
+    self.package_admin.make_immutable(
+        &upgrade_admin(),
+        package_marker::package_witness(),
+        &self.package_version,
+        &self.clock,
+    );
+    assert!(!self.package_admin.has_upgrade_cap());
+}
+
 fun authorize(self: &mut AdminFixture, digest: vector<u8>): UpgradeTicket {
     self.package_admin.authorize_upgrade_for_testing(&upgrade_admin(), digest, &mut self.ctx)
 }
@@ -1318,6 +1634,10 @@ fun activate(self: &mut AdminFixture, compiled_version: u64) {
             &mut self.package_version,
             compiled_version,
         );
+}
+
+fun waive(self: &mut AdminFixture) {
+    self.package_admin.waive_activation(&upgrade_admin(), &mut self.package_version);
 }
 
 fun clear<Witness: drop>(self: &mut AdminFixture, witness: Witness, bits: u8) {
@@ -1372,12 +1692,13 @@ use 0xa::{
     package_marker::{Self, PACKAGE_MARKER, PackageWitness, Receipt}
 };
 
-use 0xf::foreign_package_marker::{Self, ForeignWitness};
+use 0xf::foreign_package_marker;
 
 use blast_admin::{
     blast_acl::{Self, AdminCap, AdminWitness},
     blast_admin_events::{
         Self,
+        ActivationWaived,
         VersionAdvanced,
         PackageVersionCreated,
         Paused,

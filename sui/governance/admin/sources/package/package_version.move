@@ -46,16 +46,29 @@ public struct PackageVersion<phantom OTW: drop> has key {
     version: u64,
 }
 
+/// Names the `UpgradeCap` version at the package's last activation or waiver. A dynamic field keeps
+/// the published `PackageVersion` layout.
+public struct ActivatedCapVersion() has copy, drop, store;
+
 // === Public Functions ===
 
-/// Claims the Publisher from the package's one-time witness, so a publication can only come into
-/// existence inside that package's initializer; the framework rejects any other witness.
-/// `valid_pause_bits` fixes the bits the package defines, and zero defines none.
-/// `PackageWitness` pins the package witness, the one type that clears those bits and borrows the
-/// Publisher: a struct the package defines, other than its OTW, that only the package's own
-/// code constructs and that it never returns or stores.
+/// Deprecated: always aborts. The published signature requires both type parameters.
+#[allow(unused_type_parameter)]
+#[deprecated(note = b"Use new_publication_with_witness and supply a reusable package witness.")]
 public fun new_publication<OTW: drop, PackageWitness: drop>(
+    _: OTW,
+    _: u8,
+    _: &mut TxContext,
+): Publication<OTW> {
+    abort blast_admin::errors::deprecated_function!()
+}
+
+/// Claims the Publisher with the initializer's one-time witness. The package also supplies
+/// a witness it can construct again for activation, unpausing and other administration.
+/// Only its exact type is stored. Zero valid pause bits means the package cannot be paused.
+public fun new_publication_with_witness<OTW: drop, PackageWitness: drop>(
     otw: OTW,
+    witness: PackageWitness,
     valid_pause_bits: u8,
     ctx: &mut TxContext,
 ): Publication<OTW> {
@@ -63,7 +76,7 @@ public fun new_publication<OTW: drop, PackageWitness: drop>(
     assert!(
         !package_witness.is_primitive()
             && type_name::original_id<PackageWitness>() == type_name::original_id<OTW>()
-            && package_witness != type_name::with_defining_ids<OTW>(),
+            && !types::is_one_time_witness(&witness),
         blast_admin::errors::invalid_package_witness!(),
     );
 
@@ -228,16 +241,16 @@ public(package) fun clear_pause_bits<OTW: drop>(
     blast_admin_events::unpaused<OTW>(self.id.to_inner(), bits, self.paused);
 }
 
-/// Moves to the next version, which the calling bytecode must compile; bytecode compiling any
-/// other version then fails every `assert_current`. Aborts on overflow rather than wrap.
+/// Activates a strictly higher compiled version. A repair can skip an unactivated build.
+/// Ordinary calls still require exact equality with the stored version.
 public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_version: u64) {
     let previous_version = self.version;
     assert!(
-        compiled_version == previous_version + 1,
-        blast_admin::errors::not_next_version!(),
+        compiled_version > previous_version,
+        blast_admin::errors::version_not_higher!(),
     );
 
-    self.version = previous_version + 1;
+    self.version = compiled_version;
 
     blast_admin_events::version_advanced<OTW>(
         self.id.to_inner(),
@@ -245,6 +258,22 @@ public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_
         previous_version,
         self.version,
     );
+}
+
+/// Records the `UpgradeCap` version that no longer awaits an activation.
+public(package) fun record_activated_cap<OTW: drop>(
+    self: &mut PackageVersion<OTW>,
+    upgrade_cap_version: u64,
+) {
+    let _: Option<u64> = dynamic_field::remove_opt(&mut self.id, ActivatedCapVersion());
+    dynamic_field::add(&mut self.id, ActivatedCapVersion(), upgrade_cap_version);
+}
+
+/// The recorded `UpgradeCap` version, or none before the first record.
+public(package) fun cap_version_at_activation<OTW: drop>(self: &PackageVersion<OTW>): Option<u64> {
+    if (!dynamic_field::exists(&self.id, ActivatedCapVersion())) return option::none();
+
+    option::some(*dynamic_field::borrow(&self.id, ActivatedCapVersion()))
 }
 
 // === Private Functions ===
@@ -315,4 +344,4 @@ use blast_admin::blast_admin_events;
 
 use std::type_name::{Self, TypeName};
 
-use sui::package::Publisher;
+use sui::{dynamic_field, package::Publisher, types};

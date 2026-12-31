@@ -61,8 +61,8 @@ Aborts).
   Coin Registry, which makes the supply burn-only or fixed, so no one can mint Meme afterwards. The
   ticket and the sealed cap can be transferred before launch; whoever launches needs both.
 - `creator_authority::CurveFeeCap<Meme>` (`key, store`): authority over the launch's creator trade
-  fees, and over the launch's LP vault through `launch::prove_owner`. The launch honors only the cap
-  ID it records in `curve_fee_cap_id`.
+  fees, consent to a replacement venue and control of the launch's LP vault through
+  `launch::prove_owner`. The launch honors only the cap ID it records in `curve_fee_cap_id`.
 - `creator_authority::CreatorMetadataCap<Meme>` (`key, store`): authority to change the coin's name,
   description, and icon URL through the launch. The launch honors only the cap ID in
   `creator_metadata_cap_id`.
@@ -80,7 +80,9 @@ generated package and carried by the ticket into the launch. It may differ from 
 wallet that publishes and launches).
 
 - `Address(address)`: built by `creator_authority::new_address` (non-zero). That wallet claims by
-  sending the claim transaction itself.
+  sending the claim transaction itself. Confirm the wallet can sign before creating the ticket: the
+  address cannot be corrected afterwards. A wrong one loses no funds, but the creator caps are then
+  issued only by a CreatorAdmin reassignment of both, after its notice (48 hours by default).
 - `Account(vector<u8>)`: built by `creator_authority::new_account` from a 32-byte opaque Blast
   account commitment. Any wallet claims by presenting an expiring signature from the Blast backend
   that binds the commitment to that wallet (see Flows).
@@ -111,7 +113,9 @@ These have no abilities, so the PTB that creates one must consume it:
 - `blast_core::owner_proof::OwnerProof`: returned by `launch::prove_owner`, consumed by a vault
   owner call.
 
-`launch::Launch` has only `key`: the PTB that finalizes it must share it with `launch::share`.
+`launch::Launch` has only `key`. The PTB that finalizes it must call `launch::share`.
+The creator can reach the graduation target before sharing a launch. Share it while it is
+`MigrationReady`, then migrate it. Sharing after migration aborts with code 12.
 
 #### Admin roles
 
@@ -126,7 +130,7 @@ reference. A role authorizes only the functions that name it. The package roles 
 | --- | --- |
 | `blast_admin::package_admin::PauseAdmin<BLAST_FUN>` | `blast_admin::package_admin::pause` |
 | `blast_admin::package_admin::UnpauseAdmin<BLAST_FUN>` | `launch_config::unpause` |
-| `blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_fun::blast_fun::activate_upgrade`, `blast_fun::blast_fun::make_immutable` |
+| `blast_admin::package_admin::UpgradeAdmin<BLAST_FUN>` | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_fun::blast_fun::activate_upgrade` |
 | `blast_admin::package_admin::CancelAdmin<BLAST_FUN>` | `blast_admin::package_admin::cancel_upgrade_action` |
 | `blast_core::blast_domain::CancelAdmin` | each launchpad `cancel_*` call below |
 | `blast_core::blast_domain::CreatorAdmin` | `launch::schedule_curve_fee_cap_reassignment`, `launch::schedule_creator_metadata_cap_reassignment`, `launch::schedule_curve_fee_cap_delay`, `launch::schedule_creator_metadata_cap_delay` |
@@ -157,8 +161,8 @@ Separately, `public_start_ms` is set once by `launch::share`. In every state:
 creator cap claims (after share), `launch::claim_creator_fees`, `launch::prove_owner`,
 metadata updates, `launch::claim_protocol_fees` and `launch::claim_protocol_fees_with_partner`, and
 admin reassignments. `launch::deliver_opening_round` works in every state after `OpeningRound`,
-including `Migrated`. A launch that never reaches its target stays `Live` forever: there is no
-cancel, expiry, or refund path.
+including `Migrated`. A launch that never reaches its target stays `Live` indefinitely.
+Completed trades cannot be cancelled or refunded.
 
 The package is published with every pause bit set. `launch_config::unpause` clears bits only once
 every policy notice is guarded (see Emergency pause).
@@ -166,7 +170,8 @@ every policy notice is guarded (see Emergency pause).
 Finalization checks that the apportioned LP Meme and Quote imply a price in the common seedable
 venue range. A nonzero LP Quote share alone is insufficient. An extreme target or allocation
 aborts with `blast_fun::errors::EInvalidGraduationTarget` before consuming the ticket and fixing
-the supply; choose a seedable target, allocation and admitted coin precision.
+the supply. With an opening round enabled, the same error also rejects a target that buys
+less than one net Meme atom on the initial curve. This minimum applies to the whole round.
 
 ### Flows
 
@@ -308,15 +313,15 @@ the whole PTB, including the venue's preparation.
 1. Join: `launch::join_opening_round` with the shared launch, `PackageVersion`, a `Coin<Quote>`
    (non-zero), and `Clock`. It adds the coin to one pot and to the sender's bid, kept as a dynamic
    field `launch::OpeningRoundBidKey(sender)` on the launch. Repeated joins add up. Emits
-   `blast_fun::events::OpeningRoundJoined`. Allowed until `public_start_ms + opening_round_ms`.
+   `blast_fun::events::OpeningRoundJoined`. Bids can exceed the target. The timer closes bidding
+   at `public_start_ms + opening_round_ms` and settlement caps the combined purchase.
 2. Settle: from that time on, anyone calls `launch::settle_opening_round` with the launch,
-   `PackageVersion`, `RuntimeConfig`, and `Clock`. The lifecycle becomes `Live`, and the whole pot
-   buys from the curve once, with the usual fees, the graduation cap, and no minimum output. The Meme
-   bought and any Quote refunded stay in the launch for delivery. A pot too small to buy one Meme
-   atom is held whole for refund unless its net Quote reaches the target. Emits
-   `blast_fun::events::Bought` (when Quote enters the reserve) and
-   `blast_fun::events::OpeningRoundSettled`. If the pot reached the target, the launch is
-   `MigrationReady` at once.
+   `PackageVersion`, `RuntimeConfig`, and `Clock`. The launch quotes the whole pot once with the
+   usual fees and graduation cap. If net Meme is zero, the launch keeps every bid in full for
+   delivery, charges no fee and becomes `Live`, even if the pot could fill the target.
+   Otherwise it holds the Meme and any excess Quote for delivery and emits
+   `blast_fun::events::Bought`. The launch becomes `MigrationReady` if the purchase fills the
+   target and `Live` otherwise. Every settlement emits `blast_fun::events::OpeningRoundSettled`.
 3. Deliver: anyone calls `launch::deliver_opening_round` with the launch, `PackageVersion`, and the
    bidder's address. The bidder (not the caller) receives Meme as a coin and any Quote as a payout credit, and
    its bid record is removed. Emits `blast_fun::events::OpeningRoundDelivered`. One call per bidder;
@@ -384,7 +389,10 @@ reassignment can issue the missing cap.
   characters, no `0x`, then `::module::NAME`) and `claimant` is the sender. The signed bytes are:
   the tag (no length prefix), the type-name string's ULEB128 length and ASCII bytes, `0x20` and the
   32-byte commitment, the 32-byte claimant address, then `expiry_ms` as 8 little-endian bytes. There
-  is no Sui intent prefix or extra hash.
+  is no Sui intent prefix or extra hash. The chain sets no maximum on `expiry_ms`, so the backend must
+  keep attestation lifetimes short; revoking the signing key invalidates every attestation it signed.
+  Until an account launch is claimed, whoever controls an admitted signer key can claim its caps at
+  once, with no notice or pause in the way.
 
 #### Claim creator trade fees (cap holder: `CurveFeeCap<Meme>`)
 
@@ -487,7 +495,8 @@ inside `sui::vec_set` when the entry already has the requested state.
   Emits `blast_fun::events::MemeDecimalsAllowed`.
 - `launch_config::schedule_venue` (VenueAdmin, type argument the venue's witness, for example
   `blast_migrators::cetus::Venue`), with `Clock`: schedules admission after the applied venue
-  notice; rejects primitive types and types defined at `0x1` or `0x2`. Anyone applies it with
+  notice; rejects primitive types and types defined at `0x1` or `0x2`, and a new venue once 32 are
+  admitted or pending (40 `blast_fun::errors::ETooManyVenues`). Anyone applies it with
   `launch_config::apply_venue` once ready; CancelAdmin discards it with
   `launch_config::cancel_venue`, even when ready. `launch_config::remove_venue` (VenueAdmin)
   removes a venue for new launches at once and cancels its pending admission. Existing launches
@@ -527,10 +536,10 @@ inside `sui::vec_set` when the entry already has the requested state.
   `UpgradeTicket` for an exact, scheduled digest; after the Upgrade command,
   `blast_admin::package_admin::commit_upgrade` commits the receipt and the old package keeps serving.
   Then `blast_fun::blast_fun::activate_upgrade` in the new package advances `PackageVersion`, and aborts
-  unless that package compiles the next version. `blast_fun::blast_fun::make_immutable` ends upgrades for good
-  once `blast_admin::package_admin::schedule_make_immutable` has waited its notice; it takes the
-  `PackageAdmin<BLAST_FUN>` (mutable), the `UpgradeAdmin<BLAST_FUN>` witness, `PackageVersion`, and
-  `Clock`, and runs only on the current version. The admin guide documents the other calls.
+  unless that package compiles a higher version. Ending upgrades needs a launchpad wrapper around
+  `blast_admin::package_admin::make_immutable`, which takes the launchpad's package witness; the
+  launchpad has none, so it stays upgradeable under the upgrade notice. The admin guide documents
+  these calls.
 
 Each `schedule_*` setting has an `apply_*` that anyone calls once ready and a `cancel_*` for
 CancelAdmin, named after it (for example `launch_config::apply_protocol_lp_fees` and
@@ -581,7 +590,9 @@ The PackageAdmin is `blast_admin`'s generic administration and starts with a 48-
 `blast_admin::package_admin::schedule_upgrade` takes an exact 32-byte digest;
 `blast_admin::package_admin::authorize_upgrade` consumes only that ready digest.
 `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
-`blast_fun::blast_fun::make_immutable` executes. `blast_admin::package_admin::schedule_upgrade_delay` proposes only the notice,
+`blast_admin::package_admin::make_immutable` executes only from the launchpad's own code. The
+launchpad has no such call, so a scheduled end of upgrades can never be applied, only cancelled or
+replaced. `blast_admin::package_admin::schedule_upgrade_delay` proposes only the notice,
 replacing any pending action; anyone applies it with `blast_admin::package_admin::apply_upgrade_delay`.
 `blast_admin::package_admin::cancel_upgrade_action` (`CancelAdmin<BLAST_FUN>`) cancels any of these.
 
@@ -593,12 +604,25 @@ launch (mutable), `PackageVersion`, the witness, `LaunchConfig`, a `VenueReadine
 `blast_migrators::bluefin::readiness` or `blast_migrators::cetus::readiness`, which abort when the venue
 cannot take the coin (see the venues guide). An unadmitted venue aborts with 2
 `blast_fun::errors::EVenueNotAllowed`, and the launch's current venue with 19
-`blast_fun::errors::EUnchanged`. A new nomination restarts the fixed 48 hours.
+`blast_fun::errors::EUnchanged`. Nominating a different venue restarts the fixed 48 hours. Nominating
+the pending venue again aborts with the same `blast_fun::errors::EUnchanged`, even once its notice has
+passed; to restart that notice on purpose, cancel first.
 CancelAdmin can call `launch::cancel_venue_recovery`; that veto protects only when CancelAdmin belongs
 to a different signer set than VenueAdmin and the root. Watch the delayed action events keyed by
-`launch::VenueRecovery`. Anyone can then call `launch::migrate_to_replacement` with the same
-arguments as `migrate`, followed by the replacement venue call in that PTB. Admission is checked
-again. A failure rolls back the switch. Ordinary migration remains possible until success.
+`launch::VenueRecovery`.
+
+Once the notice expires, the current curve-fee cap holder consents by calling
+`launch::migrate_to_replacement<Meme, Quote>` with the mutable launch, `PackageVersion`,
+`&CurveFeeCap<Meme>`, `LaunchConfig`, mutable Meme currency and `Clock`. Pass the returned
+`Migration` to the nominated venue's `migrate` in the same PTB. The launch rechecks admission.
+A failed transaction preserves the original route and the proposal. Anyone can still migrate
+through the original venue until migration succeeds.
+
+An accepted fee cap reassignment gives the successor this choice even for a pending nomination.
+The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`. With no live cap, a
+reachable creator claims it without notice; otherwise CreatorAdmin schedules the reassignment
+together with the nomination, so both notices run at once.
+
 Cetus needs the reservation made for this coin before its launch, and a coin its deny list accepts.
 Bluefin can seed an unprepared pair at spacing 60 and fee rate 3,000. A symbol over 32 bytes is
 shortened in the Bluefin pool's name and never stops the migration.
@@ -621,6 +645,11 @@ claimed, reassign both caps. The old cap stops working: unclaimed curve fees
 and the vault's owner proofs follow the new curve-fee cap. Applying emits
 `delayed_action::ActionApplied`, then `blast_fun::events::CurveFeeCapReassigned` or
 `blast_fun::events::CreatorMetadataCapReassigned`.
+
+Until the nominee accepts, the current cap keeps every power, including for a thief: it claims fees,
+proves vault ownership and consents to a replacement venue. Keep caps in a multisig. If you still
+hold a cap you believe is exposed, transfer it to a safe address at once instead of waiting for a
+reassignment.
 
 ### Emergency pause
 
@@ -698,14 +727,15 @@ is `(V + Q) / M`.
 
 Buy with `q` Quote supplied:
 
-1. Cap: `R = T - Q`. If `q - ceil(q * fq / 10,000) <= R`, the gross input is `q` and the refund 0.
+1. Cap: `R = T - Q`. If `q - ceil(q * fq / 10,000) < R`, the gross input is `q` and the refund 0.
    Otherwise gross `g = ceil(R * 10,000 / (10,000 - fq))` and refund `q - g`.
 2. `quote_fee = ceil(g * fq / 10,000)`; `net = g - quote_fee`.
 3. `meme_out_gross = floor(M * net / (V + Q + net))`.
 4. `meme_fee = ceil(meme_out_gross * fm / 10,000)`; `meme_out_net = meme_out_gross - meme_fee`.
-5. If `meme_out_net` is 0 and `net` does not reach the target, nothing is bought: `launch::buy`
-   aborts with `blast_fun::errors::EZeroTradeOutput` (settlement instead keeps the pot for refund).
-   If it is below `min_meme_out`, abort `blast_fun::errors::ESlippageExceeded`.
+5. If `meme_out_net` is zero, opening-round settlement stops here and refunds the full pot
+   through delivery. A public `launch::buy` with zero output aborts with
+   `blast_fun::errors::EZeroTradeOutput` unless `net` fills the target. Any public buy below
+   `min_meme_out` then aborts with `blast_fun::errors::ESlippageExceeded`.
 6. `Q += net`, `M -= meme_out_gross`. If `Q >= T`, the launch becomes `MigrationReady`.
 
 Sell with `m` Meme:
@@ -901,7 +931,7 @@ fee-payout aborts from `blast_core`, and partner-list aborts from `blast_partner
 | prepare, start | 10 `blast_core::errors::EWrongPackageWitness`, 14 `blast_core::errors::EVenueNotAdmitted` (`blast_core::sealed_treasury_cap`) | borrow the sealed cap only with the launchpad's admission of the preparing venue; open it only through `launch::new` |
 | building values | 0 `blast_core::errors::EInvalidBps` (`blast_core::bps`); 3 `blast_core::errors::EInvalidRoute`, 4 `blast_core::errors::EInvalidFeeSplit` (`blast_core::fee_split`); 12 `blast_core::errors::EInvalidRecipient` (`blast_core::payout`); 2 `blast_core::errors::EInvalidVestingTerms` (`blast_core::payout`); 5 `blast_fun::errors::EInvalidShares` (`allocation`) | rates at most 10,000; positive route shares and non-zero addresses; at most 20 distinct routes summing to 10,000; positive vesting periods; curve Meme and pool Meme/Quote positive |
 | finalize | `std::option` `EOPTION_NOT_SET` | set the virtual Quote, target, plan, and LP-fee split |
-| finalize | 30 `blast_fun::errors::EInvalidCreationFee`, 28 `blast_fun::errors::EInvalidVirtualQuote`, 10 `blast_fun::errors::EInvalidOpeningRound`, 11 `blast_fun::errors::EInvalidGraduationTarget` (`launch`) | exact fee coin; virtual Quote above 0; round 0 or 60,000 to 300,000; positive LP Quote share and a seedable LP allocation price |
+| finalize | 30 `blast_fun::errors::EInvalidCreationFee`, 28 `blast_fun::errors::EInvalidVirtualQuote`, 10 `blast_fun::errors::EInvalidOpeningRound`, 11 `blast_fun::errors::EInvalidGraduationTarget` (`launch`) | exact fee coin, virtual Quote above 0, round 0 or 60,000 to 300,000, positive LP Quote share, seedable LP allocation price and at least one net Meme atom at the target for an enabled round |
 | finalize | 37 `blast_fun::errors::EMemeSymbolTooLong` (`launch`) | publish the coin with a symbol of at most 32 bytes |
 | finalize | 5 `blast_fun::errors::EInvalidShares`, 6 `blast_fun::errors::ERecipientCapacityReached` (`allocation`) | plan plus Blast's allocation must sum to 10,000 per asset; at most 16 recipients |
 | finalize | 8 `blast_fun::errors::EInvalidInitialMemeSupply`, 7 (`launch_ticket`) | an untouched supply (an admitted venue minted or burned nothing through the sealed `TreasuryCap`); sell-burn at most 5,000 |
@@ -927,8 +957,9 @@ Admin setters also abort with 0 `blast_fun::errors::EInvalidTradeFeeBps`, 3
 `blast_fun::errors::EInvalidLpFeeBps`, 33 `blast_fun::errors::EInvalidProtocolFeeShare`, 30
 (creation fee above 10 SUI), 20 (zero reassignment recipient), 38
 `blast_fun::errors::EQuoteSymbolTooLong`, 39 `blast_fun::errors::EQuoteCurrencyRequired`, 2 and 19
-(recovery to an unadmitted or to the current venue), 22
-`blast_fun::errors::EInvalidCreatorClaimPublicKey`, 31 `blast_fun::errors::ETooManyClaimSigners`;
+(recovery to an unadmitted venue, and to the current or the pending venue), 22
+`blast_fun::errors::EInvalidCreatorClaimPublicKey`, 31 `blast_fun::errors::ETooManyClaimSigners`, 40
+`blast_fun::errors::ETooManyVenues` (a 33rd venue, admitted and pending together);
 with `blast_partners::errors::EPartnerNotAccepted` (removing a partner not accepted now) or
 `blast_partners::errors::EUnchanged` (adding an accepted partner, or removing one already being
 removed) from `blast_partners::partner_list`; and in `blast_acl::sign_in` when the cap is not a
@@ -1002,10 +1033,10 @@ counts. Version 1 included unsold tokens in the disposal.
 and has no cancel cap. If a regulated Quote's issuer denies the beneficiary, claims of that schedule
 fail until the denial is lifted; the schedule keeps the funds.
 
-**Can the creator change the target, plan, fees, venue, tier, or LP-fee split after launch?** No; the
-launch fixes them. Only the metadata (name, description, icon) changes, with the metadata cap. After
-migration the curve-fee cap holder can propose a new split to the vault with an owner proof, after a
-48-hour notice.
+**What can the creator change after launch?** The target, plan and trade fees stay fixed. The
+metadata cap controls the name, description and icon. After graduation the curve-fee cap holder
+can accept a replacement venue proposed by VenueAdmin after the 48-hour notice. After migration
+the holder can use an owner proof to propose a new vault fee split with its own 48-hour notice.
 
 **How does the creator get paid?** The creator recipient claims a `CurveFeeCap<Meme>` once with
 `launch::claim_creator_caps` or, if only the metadata cap has been reassigned,
@@ -1023,5 +1054,7 @@ joins one pot that buys once at settlement, so all bidders pay the same average 
 receives Meme and refunded Quote in proportion to its bid, rounded down, with the last delivery
 taking the remainder.
 
-**Can a launch fail or be refunded?** No. There is no cancellation, expiry, or refund: a launch that
-never reaches its target stays `Live`, and holders exit by selling to the curve.
+**When do bidders get a refund?** If the whole opening round buys zero net Meme, each bidder
+receives their full bid as a Quote credit on delivery. A successful round refunds only excess
+Quote above the cap. A launch that never reaches its target stays `Live` and holders can sell
+to the curve.

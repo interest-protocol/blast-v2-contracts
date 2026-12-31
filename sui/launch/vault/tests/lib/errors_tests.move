@@ -26,7 +26,7 @@ fun error_registry_is_stable() {
         errors::budget_overflow!(),
         errors::gas_reserve_too_large!(),
         errors::zero_treasury!(),
-        errors::zero_claim_window!(),
+        errors::claim_window_too_short!(),
         errors::wrong_round!(),
         errors::overlapping_interval!(),
         errors::insufficient_budget!(),
@@ -47,10 +47,12 @@ fun error_registry_is_stable() {
         errors::returned_exceeds_taken!(),
         errors::unproven_round!(),
         errors::round_mismatch!(),
-        errors::issuers_separated!(),
-        errors::issuers_not_separated!(),
+        errors::claim_window_too_long!(),
+        errors::too_many_witnesses!(),
+        errors::reserved_not_added!(),
+        errors::future_checkpoint!(),
     ];
-    assert_eq!(codes.length(), 39);
+    assert_eq!(codes.length(), 41);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

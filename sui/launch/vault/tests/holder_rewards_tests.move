@@ -11,6 +11,10 @@ const BOB: address = @0xB0B;
 const RELAYER: address = @0x4E1A;
 const ROUND_DELAY_MS: u64 = 2 * 60 * 60 * 1_000;
 const CLAIM_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+const MIN_CLAIM_WINDOW_MS: u64 = 24 * 60 * 60 * 1_000;
+const MAX_CLAIM_WINDOW_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
+/// When every test starts, so real checkpoint numbers are in the past.
+const START_MS: u64 = 1_800_000_000_000;
 const MANIFEST: vector<u8> = x"0000000000000000000000000000000000000000000000000000000000000001";
 
 // === Tests ===
@@ -38,7 +42,7 @@ fun a_published_round_pays_each_leaf_once_and_returns_the_rest_at_close() {
     assert_eq!(event::events_by_type<RewardClaimed<VAULT_FIXTURE, QUOTE>>().length(), 1);
     scenario.next_tx(RELAYER);
     assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, ALICE), 100);
-    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, ALICE), 10);
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ALICE), 10);
 
     f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
     round.close_round(f.version(), &mut vault, f.clock(), scenario.ctx());
@@ -50,6 +54,43 @@ fun a_published_round_pays_each_leaf_once_and_returns_the_rest_at_close() {
     test_scenario::return_shared(vault);
     f.end();
     scenario.end();
+}
+
+#[test]
+fun restricted_quote_keeps_the_credit_redeemable_after_round_close() {
+    let (mut scenario, mut cap) = vault_fixture::begin_with_restricted_quote(ALICE);
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 10);
+    schedule(&mut vault, &f, 0, 0, 100, 100, 10, 0);
+    let mut f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    scenario.next_tx(RELAYER);
+    let list = scenario.take_shared<DenyList>();
+    assert!(coin::deny_list_v2_contains_current_epoch<QUOTE>(&list, ALICE, scenario.ctx()));
+    test_scenario::return_shared(list);
+    let mut round = take_round(&scenario);
+    round.claim(f.version(), 0, ALICE, 100, 10, vector[], f.clock(), scenario.ctx());
+    assert!(round.is_claimed_for_testing(0));
+
+    scenario.next_tx(vault_fixture::sender());
+    assert_eq!(vault_fixture::take_coin_value<VAULT_FIXTURE>(&scenario, ALICE), 100);
+    assert!(!vault_fixture::has_coin<QUOTE>(ALICE));
+    assert!(test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ALICE));
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(RELAYER));
+    f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
+    round.close_round(f.version(), &mut vault, f.clock(), scenario.ctx());
+    let (_, remaining) = vault.rewards_balances();
+    assert_eq!(remaining, 0);
+
+    let mut list = scenario.take_shared<DenyList>();
+    coin::deny_list_v2_remove(&mut list, &mut cap, ALICE, scenario.ctx());
+    test_scenario::return_shared(list);
+    scenario.next_epoch(ALICE);
+    let list = scenario.take_shared<DenyList>();
+    let credit = scenario.take_from_sender<PayoutCredit<QUOTE>>();
+    assert_eq!(credit.withdraw_credit(&list, scenario.ctx()).burn_for_testing(), 10);
+    test_scenario::return_shared(list);
+    destroy(cap);
+    finish_vault(scenario, f, vault);
 }
 
 #[test]
@@ -78,6 +119,8 @@ fun a_single_leaf_round_verifies_with_an_empty_proof() {
     let (round_meme, round_quote, gas_reserve) = round.round_balances_for_testing();
     assert_eq!(vector[round_meme, round_quote], vector[0, 0]);
     assert!(gas_reserve.is_none());
+    scenario.next_tx(RELAYER);
+    assert!(!test_scenario::has_most_recent_for_address<PayoutCredit<QUOTE>>(ALICE));
     finish(scenario, f, vault, round);
 }
 
@@ -183,7 +226,7 @@ fun a_round_cannot_close_before_its_deadline() {
 #[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::holder_rewards)]
 fun a_round_cannot_close_into_another_vault() {
     let (mut scenario, mut f, vault, round, _) = two_leaf_round();
-    f.admit_issuer<TestVenue>();
+    f.admit_terms_witness<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let mut other = f.new_vault(terms, scenario.ctx());
     f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
@@ -311,11 +354,21 @@ fun a_round_published_by_version_1_keeps_paying_and_closing() {
 
     round.claim(f.version(), 0, ALICE, 100, 10, vector[bob], f.clock(), scenario.ctx());
     round.claim(f.version(), 1, BOB, 50, 10, vector[alice], f.clock(), scenario.ctx());
+    // Such a leaf may name an object that cannot redeem a credit, so Quote arrives as a coin.
+    scenario.next_tx(RELAYER);
+    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, ALICE), 10);
+    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, BOB), 10);
+    round.settle_gas_reserve(&rewards_admin(), f.version(), &mut vault, 1, scenario.ctx());
+    scenario.next_tx(RELAYER);
+    assert_eq!(
+        vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::treasury_address()),
+        1,
+    );
     f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
     round.close_round(f.version(), &mut vault, f.clock(), scenario.ctx());
 
     let (unreserved_meme, unreserved_quote) = vault.rewards_balances();
-    assert_eq!(vector[unreserved_meme, unreserved_quote], vector[850, 980]);
+    assert_eq!(vector[unreserved_meme, unreserved_quote], vector[850, 979]);
     finish_vault(scenario, f, vault);
 }
 
@@ -335,7 +388,7 @@ fun every_leaf_of_a_proven_round_is_paid_in_full() {
 // Gas reserve
 
 #[test]
-fun settling_the_gas_reserve_pays_the_treasury_and_returns_the_rest_at_once() {
+fun settling_the_gas_reserve_credits_the_treasury_and_returns_the_rest_at_once() {
     let (mut scenario, f, mut vault, mut round, _) = two_leaf_round();
 
     round.settle_gas_reserve(&rewards_admin(), f.version(), &mut vault, 1, scenario.ctx());
@@ -347,9 +400,31 @@ fun settling_the_gas_reserve_pays_the_treasury_and_returns_the_rest_at_once() {
     assert_eq!(event::events_by_type<GasReserveSettled<VAULT_FIXTURE, QUOTE>>().length(), 1);
     scenario.next_tx(RELAYER);
     assert_eq!(
-        vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::treasury_address()),
+        vault_fixture::take_credit_value<QUOTE>(&scenario, vault_fixture::treasury_address()),
         1,
     );
+    finish(scenario, f, vault, round);
+}
+
+#[test]
+fun a_restricted_treasury_cannot_delay_the_unused_reserve_return() {
+    let treasury = vault_fixture::treasury_address();
+    let (mut scenario, cap) = vault_fixture::begin_with_restricted_quote(treasury);
+    let (f, mut vault) = start_with_rewards(&mut scenario, 0, 110);
+    schedule(&mut vault, &f, 0, 0, 100, 0, 100, 10);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+    let mut round = take_round(&scenario);
+    round.settle_gas_reserve(&rewards_admin(), f.version(), &mut vault, 4, scenario.ctx());
+
+    let (_, unreserved_quote) = vault.rewards_balances();
+    assert_eq!(unreserved_quote, 6);
+    round.claim(f.version(), 0, ALICE, 0, 100, vector[], f.clock(), scenario.ctx());
+    scenario.next_tx(RELAYER);
+    assert!(!vault_fixture::has_coin<QUOTE>(treasury));
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, treasury), 4);
+    assert!(!vault_fixture::has_coin<VAULT_FIXTURE>(ALICE));
+    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ALICE), 100);
+    destroy(cap);
     finish(scenario, f, vault, round);
 }
 
@@ -390,7 +465,7 @@ fun a_reimbursement_above_the_reserve_is_rejected() {
 #[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::holder_rewards)]
 fun the_gas_reserve_cannot_settle_into_another_vault() {
     let (mut scenario, mut f, vault, mut round, _) = two_leaf_round();
-    f.admit_issuer<TestVenue>();
+    f.admit_terms_witness<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let mut other = f.new_vault(terms, scenario.ctx());
 
@@ -498,7 +573,10 @@ fun a_round_cannot_publish_before_its_delay() {
 fun a_claim_window_past_the_end_of_time_is_rejected_at_publication() {
     let mut scenario = vault_fixture::begin();
     let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
-    schedule_with_window(&mut vault, &f, 100, std::u64::max_value!() - ROUND_DELAY_MS + 1);
+    // The first moment at which the longest window no longer fits.
+    let publishes_at_ms = std::u64::max_value!() - MAX_CLAIM_WINDOW_MS + 1;
+    f.clock_mut().set_for_testing(publishes_at_ms - ROUND_DELAY_MS);
+    schedule_with_window(&mut vault, &f, 100, MAX_CLAIM_WINDOW_MS);
     f.clock_mut().increment_for_testing(ROUND_DELAY_MS);
 
     holder_rewards::publish_round(&mut vault, f.version(), f.treasury(), f.clock(), scenario.ctx());
@@ -691,14 +769,122 @@ fun a_round_expecting_the_zero_treasury_is_rejected() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_vault::errors::EZeroClaimWindow, location = blast_vault::vault)]
-fun a_round_without_a_claim_window_is_rejected() {
+#[expected_failure(abort_code = blast_vault::errors::EClaimWindowTooShort, location = blast_vault::vault)]
+fun a_claim_window_below_one_day_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule_with_window(&mut vault, &f, 100, 0);
+    schedule_with_window(&mut vault, &f, 100, MIN_CLAIM_WINDOW_MS - 1);
 
     abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EClaimWindowTooLong, location = blast_vault::vault)]
+fun a_claim_window_above_one_year_is_rejected() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_with_window(&mut vault, &f, 100, MAX_CLAIM_WINDOW_MS + 1);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+fun a_claim_window_of_exactly_one_day_publishes() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_with_window(&mut vault, &f, 100, MIN_CLAIM_WINDOW_MS);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+fun a_round_ending_at_the_clocks_checkpoint_ceiling_publishes() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule(&mut vault, &f, 0, 0, START_MS / 100, 100, 0, 0);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.last_checkpoint(), option::some(START_MS / 100));
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EFutureCheckpoint, location = blast_vault::holder_rewards)]
+fun a_round_ending_above_the_clocks_checkpoint_ceiling_is_rejected() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule(&mut vault, &f, 0, 0, START_MS / 100 + 1, 100, 0, 0);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+fun a_claim_window_of_exactly_one_year_publishes() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_with_window(&mut vault, &f, 100, MAX_CLAIM_WINDOW_MS);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ETreasuryChanged, location = blast_vault::holder_rewards)]
+fun a_round_cannot_schedule_for_a_wrong_treasury() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_for_treasury(&mut vault, &f, 100, CLAIM_WINDOW_MS, RELAYER);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::ETreasuryChanged, location = blast_vault::holder_rewards)]
+fun a_pending_treasury_does_not_admit_another_address() {
+    let mut scenario = vault_fixture::begin();
+    let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    f.schedule_treasury(RELAYER);
+
+    schedule_for_treasury(&mut vault, &f, 100, CLAIM_WINDOW_MS, BOB);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+fun a_round_for_the_current_treasury_publishes_while_a_change_is_pending() {
+    let mut scenario = vault_fixture::begin();
+    let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    f.schedule_treasury(RELAYER);
+
+    schedule(&mut vault, &f, 0, 0, 100, 100, 0, 0);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+fun a_round_for_the_pending_treasury_publishes_once_the_change_applies() {
+    let mut scenario = vault_fixture::begin();
+    let (mut f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+    f.schedule_treasury(RELAYER);
+
+    schedule_for_treasury(&mut vault, &f, 100, CLAIM_WINDOW_MS, RELAYER);
+    f.apply_treasury();
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
 }
 
 #[test]
@@ -785,6 +971,7 @@ fun start_with_rewards(
     quote: u64,
 ): (VaultFixture, Vault<VAULT_FIXTURE, QUOTE>) {
     let mut f = vault_fixture::start(scenario);
+    f.clock_mut().set_for_testing(START_MS);
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
     f.share_vault(scenario, terms, 0, 0);
     let mut vault = vault_fixture::take_vault(scenario);
@@ -831,6 +1018,7 @@ fun schedule(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         number,
         start_checkpoint,
         end_checkpoint,
@@ -863,6 +1051,7 @@ fun schedule_two_leaves(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         0,
         0,
         100,
@@ -896,6 +1085,7 @@ fun schedule_tree(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         0,
         0,
         100,
@@ -945,6 +1135,7 @@ fun schedule_for_treasury(
         vault,
         &rewards_admin(),
         f.version(),
+        f.treasury(),
         0,
         0,
         100,
@@ -1080,6 +1271,8 @@ use blast_admin::{blast_acl::{Self, AdminWitness}, package_admin::{Self, PauseAd
 
 use blast_core::{blast_domain::{CancelAdmin, RewardsAdmin}, merkle};
 
+use blast_partners::blast_partners::PayoutCredit;
+
 use blast_vault::{
     blast_vault_events::{GasReserveSettled, RewardClaimed, RoundClosed, RoundPublished},
     blast_vault_package::BLAST_VAULT_PACKAGE,
@@ -1092,4 +1285,4 @@ use blast_vault::{
 
 use std::unit_test::{assert_eq, destroy};
 
-use sui::{balance, event, test_scenario::{Self, Scenario}};
+use sui::{balance, coin, deny_list::DenyList, event, test_scenario::{Self, Scenario}};

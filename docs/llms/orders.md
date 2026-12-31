@@ -34,7 +34,7 @@ Blast grants the `OrderKeeper` role and clears both pause bits.
   `blast_orders::unpause`, which waits until the treasury's delay is guarded.
 - After a committed upgrade, a Blast admin with the package's upgrade role calls
   `blast_orders::activate_upgrade` in the new package. It aborts unless the new
-  bytecode compiles the next version; until then the previous bytecode serves.
+  bytecode compiles a higher version. Until then the previous bytecode serves.
 
 ### Trust
 

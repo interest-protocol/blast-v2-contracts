@@ -20,8 +20,10 @@ fun error_registry_is_stable() {
         errors::not_nominated_cap!(),
         errors::not_nominated_holder!(),
         errors::deprecated_function!(),
+        errors::invalid_cap_id!(),
+        errors::invalid_holder!(),
     ];
-    assert_eq!(codes.length(), 10);
+    assert_eq!(codes.length(), 12);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

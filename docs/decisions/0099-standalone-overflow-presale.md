@@ -201,7 +201,8 @@ the same `vesting_terms` constructor, fixed at creation, and emitted in
 `PresaleCreated`. Under them, each claim after migration funds an irrevocable
 `blast_fun_linear_vesting` schedule for the participant with its pro-rata
 tokens instead of transferring them, shares it, and names it in the claim's
-`Claimed` event; the Quote refund is still paid at once. The schedule is
+`Claimed` event. Any Quote refund becomes a credit for separate withdrawal
+under [0143](0143-launch-recovery-and-payouts.md). The schedule is
 created when the participant claims, not at migration, because migration cannot
 iterate up to 65,536 participants and the vesting package rejects a start before
 the current clock, so each schedule starts at its own claim (owner,
@@ -263,9 +264,9 @@ only way a funded sale cannot migrate). Settlement cancels only an
 underfunded sale; a sale that met its raise and is first settled after the
 deadline becomes funded and may still migrate or be cancelled. Cancellation never
 releases Quote to the creator; participants receive full refunds, while the cap
-holder may destroy the now-useless `PresaleCap`. No minted SaleToken allocation of
-a cancelled sale ever circulates: it stays in the presale until anyone retires the
-whole supply (0143), and the consumed TreasuryCap is never recreated.
+holder may destroy the now-useless `PresaleCap`. Every minted SaleToken
+allocation remains permanently locked in the cancelled presale, and the consumed
+TreasuryCap is never recreated.
 
 After migration, participant `i` with commitment `c_i` receives:
 
@@ -412,7 +413,7 @@ generic positional Blake2b-256 module verifies eligibility and rewards. The
   end), reject vesting fee shares, and pin every `VestingTerms` bound.
 - Unit tests lock each participant's claimed tokens in a schedule from its own
   claim (its creation event's beneficiary, amount, start, and terms, the claim's
-  `vesting_id`, the Quote refund paid at once, the last claim's remainder), wait
+  `vesting_id`, the Quote refund credit, the last claim's remainder), wait
   for the cliff counted from the claim, create no schedule for a claim whose
   tokens round to zero or for a cancelled sale's refunds, and record the terms
   in `PresaleCreated`.

@@ -16,7 +16,8 @@ const EInvalidWitness: u64 = 0;
 const EUnadmittedVenue: u64 = 1;
 
 #[test_only]
-/// Unpause needs a nonzero witness admission delay and no pending admission.
+/// Unpause needs a nonzero delay on the venue list, on the terms-witness list, and on
+/// the core `Treasury`, with no pending admission and no pending change to zero.
 const EUnguardedDelay: u64 = 2;
 
 #[test_only]
@@ -72,8 +73,8 @@ const EGasReserveTooLarge: u64 = 14;
 const EZeroTreasury: u64 = 15;
 
 #[test_only]
-/// The claim window must be positive.
-const EZeroClaimWindow: u64 = 16;
+/// The claim window must be at least `constants::min_claim_window_duration_ms`.
+const EClaimWindowTooShort: u64 = 16;
 
 #[test_only]
 /// The round number must match the vault's next round.
@@ -92,7 +93,8 @@ const EInsufficientBudget: u64 = 19;
 const EWrongRoundProposal: u64 = 20;
 
 #[test_only]
-/// The expected treasury must match the treasury's destination.
+/// The expected treasury must match the treasury's destination. Scheduling also accepts its pending
+/// destination.
 const ETreasuryChanged: u64 = 21;
 
 #[test_only]
@@ -140,7 +142,7 @@ const EOverReserve: u64 = 31;
 const EClaimsStillOpen: u64 = 32;
 
 #[test_only]
-/// Only terms sealed by an admitted issuer may create vaults.
+/// Only terms sealed by an admitted terms witness may create vaults.
 const EUnadmittedPackageWitness: u64 = 33;
 
 #[test_only]
@@ -152,16 +154,24 @@ const EReturnedExceedsTaken: u64 = 34;
 const EUnprovenRound: u64 = 35;
 
 #[test_only]
-/// The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote.
+/// The last leaf must prove the declared leaf count and that the root adds up to the declared totals.
 const ERoundMismatch: u64 = 36;
 
 #[test_only]
-/// The registry already keeps issuers apart from venues.
-const EIssuersSeparated: u64 = 37;
+/// The claim window must not exceed `constants::max_claim_window_duration_ms`.
+const EClaimWindowTooLong: u64 = 37;
 
 #[test_only]
-/// The registry has no issuer list yet; `separate_issuers` creates it.
-const EIssuersNotSeparated: u64 = 38;
+/// An admission list already holds `constants::max_listed_witnesses` admitted and pending witnesses.
+const ETooManyWitnesses: u64 = 38;
+
+#[test_only]
+/// A cycle that reserved auto-LP liquidity must add some of what it took.
+const EReservedNotAdded: u64 = 39;
+
+#[test_only]
+/// A round cannot end above the highest checkpoint `constants::min_ms_per_checkpoint` allows now.
+const EFutureCheckpoint: u64 = 40;
 
 macro public(package) fun invalid_witness(): u64 { 0 }
 
@@ -195,7 +205,7 @@ macro public(package) fun gas_reserve_too_large(): u64 { 14 }
 
 macro public(package) fun zero_treasury(): u64 { 15 }
 
-macro public(package) fun zero_claim_window(): u64 { 16 }
+macro public(package) fun claim_window_too_short(): u64 { 16 }
 
 macro public(package) fun wrong_round(): u64 { 17 }
 
@@ -237,6 +247,10 @@ macro public(package) fun unproven_round(): u64 { 35 }
 
 macro public(package) fun round_mismatch(): u64 { 36 }
 
-macro public(package) fun issuers_separated(): u64 { 37 }
+macro public(package) fun claim_window_too_long(): u64 { 37 }
 
-macro public(package) fun issuers_not_separated(): u64 { 38 }
+macro public(package) fun too_many_witnesses(): u64 { 38 }
+
+macro public(package) fun reserved_not_added(): u64 { 39 }
+
+macro public(package) fun future_checkpoint(): u64 { 40 }

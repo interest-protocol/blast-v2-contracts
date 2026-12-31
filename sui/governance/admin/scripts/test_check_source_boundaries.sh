@@ -163,8 +163,8 @@ case_dir="$(new_case adds_activation_path)"
 } >> "$case_dir/sources/package/package_version.move"
 expect_rejected "$case_dir"
 
-case_dir="$(new_case skips_versions)"
-edit 's/self.version = previous_version + 1;/self.version = previous_version + 2;/' \
+case_dir="$(new_case ignores_compiled_version)"
+edit 's/self.version = compiled_version;/self.version = previous_version + 1;/' \
   "$case_dir/sources/package/package_version.move"
 expect_rejected "$case_dir"
 
@@ -275,6 +275,11 @@ edit 's/^public struct ACL has key {$/public struct ACL<phantom Domain> has key 
   "$case_dir/sources/blast_acl.move"
 expect_rejected "$case_dir"
 
+case_dir="$(new_case storable_restricted_admin)"
+edit 's/^public struct RestrictedAdminCap has key {$/public struct RestrictedAdminCap has key, store {/' \
+  "$case_dir/sources/blast_acl.move"
+expect_rejected "$case_dir"
+
 case_dir="$(new_case storable_root)"
 edit 's/^public struct SuperAdminCap has key {$/public struct SuperAdminCap has key, store {/' \
   "$case_dir/sources/blast_acl.move"
@@ -331,8 +336,13 @@ awk '/^public fun activate_upgrade</ { inside = 1 } inside && /assert_package_wi
 mv "$case_dir/next.move" "$case_dir/sources/package/package_admin.move"
 expect_rejected "$case_dir"
 
+case_dir="$(new_case immutability_drops_a_pending_release)"
+edit '/upgrade_cap.version() == activated_cap_version(package_version),/d' \
+  "$case_dir/sources/package/package_admin.move"
+expect_rejected "$case_dir"
+
 case_dir="$(new_case unchecked_activation_version)"
-edit 's/compiled_version == previous_version + 1,/compiled_version > 0,/' \
+edit 's/compiled_version > previous_version,/compiled_version >= previous_version,/' \
   "$case_dir/sources/package/package_version.move"
 expect_rejected "$case_dir"
 

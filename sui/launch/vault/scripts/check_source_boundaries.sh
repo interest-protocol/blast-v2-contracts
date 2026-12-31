@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Structural gates for blast_vault (ADR 0137): the one vault below every venue. It depends only on
 # the ACL, core, and partners; imports no product or venue; creates vaults only for an admitted
-# venue and an admitted issuer; keeps fee delays fixed; and keeps holder claims outside the admin
+# venue and an admitted terms witness; keeps fee delays fixed; and keeps holder claims outside the admin
 # pause.
 set -euo pipefail
 
@@ -21,8 +21,8 @@ fi
   || fail "only blast_vault_package may initialize state"
 rg -q 'registry.assert_venue<Venue>\(\);' sources/vault.move \
   || fail "vault::new must require an admitted venue witness"
-rg -q 'registry.assert_package_witness\(terms.package_witness\(\)\);' sources/vault.move \
-  || fail "vault::new must require an admitted issuer witness"
+rg -q 'registry.assert_terms_witness\(terms.package_witness\(\)\);' sources/vault.move \
+  || fail "vault::new must require an admitted terms witness"
 rg -q 'venue: type_name::with_original_ids<Venue>\(\),' sources/vault.move \
   || fail "vault::new must bind the constructing venue's original type"
 share="$(sed -n '/^public fun share_with_position</,/^}/p' sources/vault.move)"

@@ -107,7 +107,10 @@ on Boosts and 8% on another product.
   seven more days.
 - If you lose your cap, mint a new one and ask Blast to nominate it for your
   deals. Confirm each one; each move can be applied seven days after you confirm,
-  and until then the old cap still works.
+  and until then the old cap still works. Whoever holds it can point your payouts,
+  including fees already earned but not yet settled, at their own address. That
+  address stays after the new cap applies, so check your recipient then and call
+  `set_recipient` if it changed. Hold the cap in a multisig.
 - Every payment emits `PartnerPaid` with your partner ID and the amount you
   received, and the product records the trade in its own event (for Boosts,
   `PartnerFeePaid`), so you can reconcile your income from events alone.
@@ -169,7 +172,10 @@ on Boosts and 8% on another product.
   holder, one call per deal. The holder calls `confirm_cap`, and `apply_cap` moves
   the deal once seven days have passed from that confirmation. A thief holding the old cap can redirect
   payouts until then, so have the company confirm the same day and tell
-  integrators to stop naming those deals meanwhile. `cancel_cap` discards a
+  integrators to stop naming those deals meanwhile. Launches, presales and vaults already bound to
+  the deal keep paying it, and anyone can settle their held fees, so settle them often to keep that
+  exposure small. A redirect survives the new cap: its holder must check the recipient, and reset it with
+  `set_recipient`, right after `apply_cap`. `cancel_cap` discards a
   nomination or a confirmed cap that has not been applied.
 - **At launch,** bind the canonical `blast_partners` and `blast_admin`
   publication records. Their immutability is deferred until final audit; native

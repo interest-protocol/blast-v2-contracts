@@ -46,7 +46,8 @@ public enum UncappedAccess has copy, drop, store {
     /// Any wallet, bounded like an open policy: `min_commitment` over the slots held to it must
     /// reach the raise so dust cannot lock buyers out. Every slot counts under an open policy;
     /// under an allowlist only the slots beyond its leaves do, since allowlisted wallets may
-    /// commit any positive amount.
+    /// commit any positive amount. The bound is shared first come, first served, so once the phase
+    /// starts public wallets can take the last slots before a listed wallet commits.
     Anyone { max_participants: u64, min_commitment: u64 },
 }
 
@@ -77,7 +78,8 @@ public enum Lifecycle has copy, drop, store {
     Cancelled,
 }
 
-/// One creator's authority over one presale.
+/// One creator's authority over one presale. No call reissues it, so whoever loses it loses the owner's
+/// calls on the sale's vault: hold it where it can be recovered, such as a multisig.
 public struct PresaleCap has key, store {
     id: UID,
     presale_id: ID,
@@ -110,7 +112,7 @@ public struct Commitment has copy, drop, store {
 /// consumes it, so every sale is finalized in the transaction whose `new` checked the creation
 /// policy and snapshotted Blast's rates. `finalize` validates the settings together; the supply,
 /// token allocations, raise, windows, eligibility policy, and the vault's LP-fee split must all be
-/// set. `new` sets the split itself for a venue that creates no vault.
+/// set.
 public struct PresaleInitializer<phantom SaleToken, phantom Quote> {
     treasury_cap: TreasuryCap<SaleToken>,
     venue: TypeName,
@@ -144,9 +146,9 @@ public struct PresaleInitializer<phantom SaleToken, phantom Quote> {
 /// If the raise is missed, every commitment
 /// is refunded. Anyone may migrate a funded sale until it is cancelled; once LP
 /// is still unmigrated at its deadline, anyone may cancel it so every
-/// commitment becomes refundable. A cancelled sale's tokens never reach circulation: anyone may
-/// then retire all of them with `retire_cancelled_supply`. Under participant vesting, each claim
-/// locks the participant's tokens in its own schedule instead of paying them out.
+/// commitment becomes refundable. A cancelled sale's tokens stay locked in the presale for good.
+/// Under participant vesting, each claim locks the participant's tokens in its own schedule
+/// instead of paying them out.
 public struct Presale<phantom SaleToken, phantom Quote> has key {
     id: UID,
     presale_cap_id: ID,
@@ -210,7 +212,8 @@ public fun open_eligibility(
 }
 
 /// Creates one allowlist policy whose leaves are `(index, wallet, wallet_cap)`. `prove_allowlist`
-/// must prove that `root` commits exactly `leaf_count` leaves before the sale is shared.
+/// must prove that `root` commits exactly `leaf_count` leaves before the sale is shared. List each
+/// wallet once: the proof does not check that, and a wallet listed twice can use either leaf's cap.
 public fun allowlisted_eligibility(root: vector<u8>, leaf_count: u64): EligibilityPolicy {
     let policy = EligibilityPolicy::Allowlisted { root, leaf_count };
     policy.assert_valid_eligibility();
@@ -224,7 +227,8 @@ public fun uncapped_for_eligible(start_delay_ms: u64): UncappedPhase {
 }
 
 /// Opens the sale to any wallet without caps `start_delay_ms` into the window, admitting
-/// at most `max_participants` wallets in total, each committing at least `min_commitment`.
+/// at most `max_participants` wallets in total, each committing at least `min_commitment`. No slot
+/// is reserved for a listed wallet.
 public fun uncapped_for_anyone(
     start_delay_ms: u64,
     max_participants: u64,
@@ -257,10 +261,6 @@ public fun recipient_share(recipient: Recipient, bps: Bps): RecipientShare {
 /// A venue in this or any other package issues tickets sealed by its own witness, which only its
 /// defining module can construct. The `CreationPolicy` must admit that venue, so Blast decides
 /// which venues may open sales; the sale's migration hand-off is then redeemable only by it.
-///
-/// A venue Blast marked as creating no vault routes no LP fee and pays no partner from one, so its
-/// sales start with no Blast LP-fee rate and their whole LP fee compounding into the locked
-/// liquidity, and they may name neither their own split nor a partner.
 public fun new<SaleToken, Quote>(
     sealed_treasury_cap: SealedTreasuryCap<SaleToken>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -283,14 +283,10 @@ public fun new<SaleToken, Quote>(
     // supply fixed or burn-only consumes the cap, so holding it proves the supply is still unknown.
     assert!(treasury_cap.total_supply() == 0, blast_presale::errors::initial_supply_not_zero!());
 
-    let creates_vault = creation_policy.creates_vault(venue);
-    let protocol_fees = if (creates_vault) fee_policy.fees() else fee_policy.fees().without_lp_fees();
-    let fee_split = if (creates_vault) option::none() else option::some(locked_liquidity_split());
-
     PresaleInitializer {
         treasury_cap,
         venue,
-        protocol_fees,
+        protocol_fees: fee_policy.fees(),
         token_supply: 0,
         burnable: false,
         token_allocation_bps: bps::new(0),
@@ -304,7 +300,7 @@ public fun new<SaleToken, Quote>(
         eligibility: option::none(),
         uncapped: option::none(),
         hard_cap: option::none(),
-        fee_split,
+        fee_split: option::none(),
         partner_id: option::none(),
     }
 }
@@ -418,8 +414,7 @@ public fun set_hard_cap<SaleToken, Quote>(
 }
 
 /// Sets how the sale's vault splits every collected LP fee after Blast's share: any of the core
-/// routes, including the sale owner, auto-LP, holder rewards, and burn. It is set once; a sale
-/// whose venue creates no vault already has its split and aborts here.
+/// routes, including the sale owner, auto-LP, holder rewards, and burn.
 public fun set_fee_split<SaleToken, Quote>(
     self: &mut PresaleInitializer<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -427,16 +422,13 @@ public fun set_fee_split<SaleToken, Quote>(
 ) {
     package_version.assert_current(constants::version!());
 
-    assert!(self.fee_split.is_none(), blast_presale::errors::fee_split_already_set!());
-
     self.fee_split = option::some(fee_split);
 }
 
 /// Names the sale's Blast partner, one the `CreationPolicy` lets new presales name; from
 /// `finalize` on it is the sale's partner for good. The partner earns its cut of Blast's raise and
 /// token fees, which migration holds until `pay_protocol_fees_with_partner` pays them, and its
-/// vault inherits the partner, which then earns its cut of Blast's LP fees (ADR 0137). A sale
-/// whose venue creates no vault cannot name one.
+/// vault inherits the partner, which then earns its cut of Blast's LP fees (ADR 0137).
 public fun set_partner<SaleToken, Quote>(
     self: &mut PresaleInitializer<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -446,10 +438,6 @@ public fun set_partner<SaleToken, Quote>(
 ) {
     package_version.assert_current(constants::version!());
 
-    assert!(
-        creation_policy.creates_vault(self.venue),
-        blast_presale::errors::venue_creates_no_vault!(),
-    );
     let partner_id = object::id(partner);
     creation_policy.assert_partner(partner_id, clock);
 
@@ -995,38 +983,10 @@ public fun cancel_unlaunched<SaleToken, Quote>(
     self.cancel();
 }
 
-/// Retires the complete token supply a cancelled sale still holds: burned when the supply is
-/// burn-only, or, when it is fixed and so cannot be burned, sent to `@0x0`, where nobody can ever
-/// use it. Anyone may call it once, before or after the refunds, which it never touches.
-public fun retire_cancelled_supply<SaleToken, Quote>(
-    self: &mut Presale<SaleToken, Quote>,
-    package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
-    currency: &mut Currency<SaleToken>,
-    ctx: &mut TxContext,
-) {
-    package_version.assert_current(constants::version!());
-
-    assert!(self.lifecycle == Lifecycle::Cancelled, blast_presale::errors::invalid_lifecycle!());
-    let amount = self.token_supply();
-    assert!(amount > 0, blast_presale::errors::supply_already_retired!());
-
-    let mut tokens = self.sale_tokens.withdraw_all();
-    tokens.join(self.liquidity_tokens.withdraw_all());
-    tokens.join(self.recipient_tokens.withdraw_all());
-    tokens.join(self.protocol_tokens.withdraw_all());
-
-    let burned = currency.is_supply_burn_only();
-    if (burned) currency.burn_balance(tokens)
-    else payout::pay_all(tokens, @0x0, ctx);
-
-    events::cancelled_supply_retired<SaleToken, Quote>(self.id.to_inner(), amount, burned);
-}
-
-/// Delivers one participant's pro-rata tokens and overflow Quote after migration,
-/// or its full Quote after cancellation. Under participant vesting, the tokens are
-/// locked in a shared irrevocable linear schedule starting at this claim instead of
-/// paid out; the Quote refund is always paid at once. Anyone may relay; the final
-/// claim receives the bounded integer-rounding remainder.
+/// After migration, pays or vests the participant's tokens and credits any overflow Quote
+/// for separate withdrawal. Participant vesting starts at this claim. Cancellation returns
+/// the full commitment directly as a coin. Anyone may relay. The final claim receives the
+/// bounded integer-rounding remainder.
 public fun claim<SaleToken, Quote>(
     self: &mut Presale<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -1057,7 +1017,11 @@ public fun claim<SaleToken, Quote>(
         clock,
         ctx,
     );
-    payout::pay(&mut self.quote, quote_refund, participant, ctx);
+    if (self.lifecycle == Lifecycle::Cancelled) {
+        payout::pay(&mut self.quote, quote_refund, participant, ctx);
+    } else {
+        blast_partners::blast_partners::credit(self.quote.split(quote_refund), participant, ctx);
+    };
 
     events::claimed<SaleToken, Quote>(
         self.id.to_inner(),
@@ -1145,8 +1109,9 @@ public fun prove_owner<SaleToken, Quote>(
 
 /// Pays a migrated sale's Blast partner its cut of each of Blast's fees the migration held, rounded
 /// down so Blast keeps the remainder, and `treasury` the rest. The cut is the partner's
-/// `blast_partners` applied rate. Anyone may call it: both recipients are fixed, and a ledger with
-/// nothing held, before migration or once paid, sends nothing.
+/// `blast_partners` applied rate. Anyone may call it: the caller chooses neither recipient, though the
+/// partner's cap holder can change where that partner is paid. A ledger with nothing held, before
+/// migration or once paid, sends nothing.
 public fun pay_protocol_fees_with_partner<SaleToken, Quote>(
     self: &mut Presale<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
@@ -1159,8 +1124,8 @@ public fun pay_protocol_fees_with_partner<SaleToken, Quote>(
     self.fee_ledger.pay_with_partner(treasury, partner, ctx);
 }
 
-/// Destroys the creator capability after cancellation. It guards nothing by then: refunds and
-/// `retire_cancelled_supply` need no capability.
+/// Destroys the creator capability after cancellation. All minted SaleToken
+/// allocations remain permanently locked in the cancelled presale.
 public fun destroy_cap<SaleToken, Quote>(self: &Presale<SaleToken, Quote>, cap: PresaleCap) {
     self.assert_cap(&cap);
     assert!(self.lifecycle == Lifecycle::Cancelled, blast_presale::errors::invalid_lifecycle!());
@@ -1261,17 +1226,6 @@ fun remove_notice<SaleToken, Quote>(self: &mut Presale<SaleToken, Quote>) {
 }
 
 // Presale creation
-
-/// The LP-fee split of a sale whose venue creates no vault: all of it compounds into the locked
-/// liquidity.
-fun locked_liquidity_split(): FeeSplit {
-    fee_split::new(vector[
-        fee_split::route(
-            fee_split::auto_lp_destination(),
-            bps::new(blast_core::constants::basis_points_denominator!()),
-        ),
-    ])
-}
 
 fun is_allowlisted(self: &EligibilityPolicy): bool {
     match (self) {
@@ -1734,10 +1688,14 @@ fun add_within_cap(self: Commitment, quote: u64, wallet_cap: u64, uncapped: bool
         blast_presale::errors::invalid_eligibility_proof!(),
     );
 
+    // The sale total includes this wallet's commitment, so it overflows too.
     let wallet_commitment = self
         .quote
         .checked_add(quote)
-        .destroy_or!(abort blast_presale::errors::wallet_cap_exceeded!());
+        .destroy_or!(
+            if (uncapped) abort blast_presale::errors::total_commitment_overflow!()
+            else abort blast_presale::errors::wallet_cap_exceeded!(),
+        );
     assert!(
         uncapped || wallet_commitment <= wallet_cap,
         blast_presale::errors::wallet_cap_exceeded!(),
@@ -2050,6 +2008,13 @@ public fun hard_cap_for_testing(start_delay_ms: u64, closes_when_filled: bool): 
 }
 
 #[test_only]
+public(package) fun created_uncapped<SaleToken, Quote>(
+    event: &PresaleCreated<SaleToken, Quote>,
+): Option<UncappedPhase> {
+    event.uncapped
+}
+
+#[test_only]
 public fun created_hard_cap<SaleToken, Quote>(
     event: &PresaleCreated<SaleToken, Quote>,
 ): Option<HardCap> {
@@ -2067,6 +2032,11 @@ public fun protocol_fee_balances_for_testing<SaleToken, Quote>(
 #[test_only]
 public fun recipient_for_testing(share: &RecipientShare): Recipient {
     share.recipient
+}
+
+#[test_only]
+public(package) fun bps_for_testing(share: &RecipientShare): u64 {
+    share.bps.value()
 }
 
 #[test_only]
@@ -2134,7 +2104,7 @@ use blast_core::{
     blast_domain::FeeAdmin,
     blast_treasury::Treasury,
     bps::{Self, Bps},
-    fee_split::{Self, FeeSplit},
+    fee_split::FeeSplit,
     merkle,
     migration::{Self, Migration, VenueTicket},
     owner_proof::{Self, OwnerProof},

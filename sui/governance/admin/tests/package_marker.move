@@ -9,6 +9,9 @@ module 0xa::package_marker;
 
 public struct PACKAGE_MARKER has drop {}
 
+/// Same package as the reusable witness, but cannot claim the Publisher.
+public struct InvalidOtw() has drop;
+
 /// A key type from the OTW's package, for provenance-gated feature tests such as Display.
 public struct Receipt has key {
     id: UID,
@@ -21,6 +24,10 @@ public struct PackageWitness() has drop;
 
 public fun otw(): PACKAGE_MARKER {
     PACKAGE_MARKER {}
+}
+
+public fun invalid_otw(): InvalidOtw {
+    InvalidOtw()
 }
 
 public fun package_witness(): PackageWitness {

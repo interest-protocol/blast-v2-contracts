@@ -291,6 +291,9 @@ delayed values and events to it:
   so the map grows without bound and a read costs one entry. Each entry change,
   setting or clearing, snapshots its deadline from the applied notice; a notice
   change never moves accepted deadlines. Clearing is a delayed change like setting.
+  The map limits pending entry changes to 32 distinct keys to bound inline storage
+  growth and lookup work. Replacing a proposal reuses its slot. Applying or
+  cancelling frees it. A change to the shared notice has its own slot.
 
 Only the module that defines `K` can pack it, so only that module can create a
 value keyed by it. Each type's module emits every lifecycle fact of that type,

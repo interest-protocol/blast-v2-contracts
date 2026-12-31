@@ -35,6 +35,11 @@ dependency package IDs, and `sui --version`. Resolve dependency publication
 before starting; do not bypass dependency verification or publish missing
 dependencies as an improvised recovery step.
 
+A new lineage starts its stored version at 1, so it must compile `constants::version!()` = 1; the source
+compiles 2 today, for the upgrade of the live package. Set it to 1 and require
+`python3 scripts/check_release_version.py publish launchpad` to pass before publishing. A package already
+wrapped with a higher compiled version refuses gated calls until one governed `activate_upgrade` call.
+
 From the repository root, set `LAUNCHPAD_EVIDENCE_DIR` to a new local output
 directory and `LAUNCHPAD_GAS_BUDGET` to the approved budget in MIST. Preserve
 command output there; inspect transaction status, not just the CLI exit code.
@@ -160,9 +165,11 @@ nonempty approved Quote/adapter allowlists, consumer bindings and ACL/key custod
 from the deployment-record guidance. Keep root, cancellation and unpause powers
 under the approved independent multisig arrangement: grant `blast_domain::CancelAdmin`,
 `CancelAdmin<BLAST_FUN>` and PauseAdmin to a signer set other than the one holding VenueAdmin and the
-root, record its address, threshold and signers, and re-read the ACL to confirm it. The only veto of a
-venue recovery is CancelAdmin, so one signer set holding both has no check on it. Do this before
-release so incident response can cancel pending proposals and pause. Grant `UnpauseAdmin<BLAST_FUN>` through the shared Blast ACL, sign in
+root, record its address, threshold and signers, and re-read the ACL to confirm it. Separate signers
+let CancelAdmin independently veto a venue nomination. After the 48-hour notice, the current
+`CurveFeeCap` holder must still consent by executing the switch. Anyone can use the original venue.
+Complete this setup before release so incident response can cancel pending proposals and pause.
+Grant `UnpauseAdmin<BLAST_FUN>` through the shared Blast ACL, sign in
 with its AdminCap, and call `launch_config::unpause` with the LaunchConfig, the
 RuntimeConfig, the core Treasury, the witness, the shared `PackageAdmin<BLAST_FUN>`,
 the mutable `PackageVersion<BLAST_FUN>` and the selected bits (all = 7). It refuses
@@ -173,6 +180,37 @@ changes wait the operation's applied notice; changing that notice waits its old
 notice. Persist the final configuration and release evidence in the deployment
 record.
 
+## Incident procedures
+
+### The venue cannot take a graduated launch
+
+Replacing the venue needs a VenueAdmin nomination and the live `CurveFeeCap`, so prepare both together:
+
+1. Confirm which admin holds `blast_domain::CreatorAdmin`. If none does, the root grants it first.
+2. Nominate the venue with `launch::schedule_venue_recovery`. The 48-hour notice also runs during a
+   migration pause; the migration itself needs that pause cleared.
+3. If the creator's cap is unclaimed and the creator is reachable, have them claim it: a claim has no
+   notice. If the creator is absent, schedule the curve-fee cap reassignment in the same session, so
+   the two notices overlap instead of adding up. While it is pending do not schedule a change of that
+   cap's notice, which would replace it.
+4. The nominated recipient accepts the cap, then calls `launch::migrate_to_replacement`. A new cap
+   keeps the pending venue. Do not nominate that venue again (it aborts with `EUnchanged`, 19), and do
+   not cancel it, which would start a new 48 hours.
+5. The successor also controls the creator's fees. Leave them unclaimed and reassign the cap back once
+   the creator is reachable.
+
+### A creator cap is stolen
+
+Schedule the reassignment to a safe address at once: the stolen cap works until the recipient accepts.
+Meanwhile `CancelAdmin` vetoes any pending venue replacement that the thief could execute. Pausing the
+vault's fee collection stops every vault, so use it only when the exposed fees justify that.
+
+### A claim-signer key is exposed
+
+Revoke it at once with `runtime_config::revoke_creator_claim_signer`; revocation has no notice. The
+key can claim the caps of any account launch not yet claimed, so review the claims made since the
+exposure and reassign wrongly claimed caps. Keep the admitted set small and rotate keys on a schedule.
+
 ## Subsequent upgrades and local verification
 
 Schedule the exact reviewed digest with UpgradeAdmin and wait the stored deadline
@@ -182,7 +220,7 @@ witness, execute the native Upgrade command, then commit the matching receipt
 through `blast_admin::package_admin::commit_upgrade` in the same PTB. The old
 version keeps serving. In a second transaction call `blast_fun::activate_upgrade`
 in the new package. It aborts, and changes nothing, unless the new bytecode
-compiles `constants::version!()` one higher than the stored version. There is no
+compiles `constants::version!()` strictly above the stored version. There is no
 raw-cap escape path.
 
 The upgrade to version 2 also needs these operator steps:

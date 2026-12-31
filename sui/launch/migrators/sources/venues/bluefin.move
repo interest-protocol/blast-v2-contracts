@@ -219,6 +219,8 @@ public fun collect_reward<Meme, Quote, Reward>(
 }
 
 /// Anyone may settle accrued fees under the current split, then apply the stored ready proposal.
+/// Emissions are not settled: call `collect_reward` for every reward token first, in the same
+/// transaction or before the split is ready, or they follow the new split.
 public fun settle_and_apply_fee_split<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
@@ -292,7 +294,7 @@ entry fun compound_auto_lp<Meme, Quote>(
     acl: &ACL,
     admin_cap: &AdminCap,
     bluefin_config: &GlobalConfig,
-    mut pool: Pool<Meme, Quote>,
+    pool: Pool<Meme, Quote>,
     min_sqrt_price: u128,
     max_sqrt_price: u128,
     clock: &Clock,
@@ -300,6 +302,55 @@ entry fun compound_auto_lp<Meme, Quote>(
 ) {
     migrators_version.assert_current(constants::version!());
     acl.sign_in<AutoLpAdmin>(admin_cap);
+
+    self.compound_within_bounds(
+        vault_version,
+        bluefin_config,
+        pool,
+        min_sqrt_price,
+        max_sqrt_price,
+        clock,
+    );
+}
+
+/// `compound_auto_lp` for a keeper that holds the soulbound `RestrictedAdminCap`.
+entry fun compound_auto_lp_restricted<Meme, Quote>(
+    self: &mut Vault<Meme, Quote>,
+    migrators_version: &PackageVersion<BLAST_MIGRATORS>,
+    vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    acl: &ACL,
+    admin_cap: &RestrictedAdminCap,
+    bluefin_config: &GlobalConfig,
+    pool: Pool<Meme, Quote>,
+    min_sqrt_price: u128,
+    max_sqrt_price: u128,
+    clock: &Clock,
+    _: &mut TxContext,
+) {
+    migrators_version.assert_current(constants::version!());
+    acl.sign_in_restricted<AutoLpAdmin>(admin_cap);
+
+    self.compound_within_bounds(
+        vault_version,
+        bluefin_config,
+        pool,
+        min_sqrt_price,
+        max_sqrt_price,
+        clock,
+    );
+}
+
+/// Checks the keeper's bounds and the vault's pool, compounds, and re-shares the pool. Both entries
+/// check the version and the live role first.
+fun compound_within_bounds<Meme, Quote>(
+    self: &mut Vault<Meme, Quote>,
+    vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    bluefin_config: &GlobalConfig,
+    mut pool: Pool<Meme, Quote>,
+    min_sqrt_price: u128,
+    max_sqrt_price: u128,
+    clock: &Clock,
+) {
     assert!(
         min_sqrt_price > 0 && min_sqrt_price <= max_sqrt_price,
         blast_migrators::errors::invalid_auto_lp_price!(),
@@ -337,7 +388,8 @@ fun pool_symbol<CoinType>(currency: &Currency<CoinType>): vector<u8> {
     symbol.take(length)
 }
 
-/// Names the pool by the two coin symbols around a one-byte separator.
+/// Names the pool by the two coin symbols around a one-byte separator. The name is a display label:
+/// symbols are not unique, so identify a pool by its object ID or coin types.
 fun pool_name(mut meme_symbol: vector<u8>, quote_symbol: vector<u8>): vector<u8> {
     meme_symbol.append(b"-");
     meme_symbol.append(quote_symbol);
@@ -438,9 +490,7 @@ fun collect_position_fees<Meme, Quote>(
     (meme_fee, quote_fee)
 }
 
-/// Adds as much of the waiting auto-LP balances as the position takes at the pool's current price,
-/// fixing the side the other can cover from the pool's and the position's bound sqrt prices, and
-/// keeps the rest for the next call. `pool` is already matched to the vault.
+/// Adds the permitted liquidity to the migration position and returns all unused fees.
 fun compound<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
@@ -450,19 +500,24 @@ fun compound<Meme, Quote>(
 ) {
     let (meme, quote, receipt) = self.take_auto_lp(&Venue(), vault_version);
     let position = self.position_mut<_, _, _, Position>(&Venue(), vault_version);
-    let (fix_meme, fixed_amount) = pool.fixed_side(position, meme.value(), quote.value());
+    let requested = pool.available_liquidity(position, meme.value(), quote.value());
+    let seed_liquidity = position.liquidity();
+    // A first-release vault has no stored seed. Its position holds the seed plus any earlier adds.
+    if (!self.has_auto_lp_limits()) {
+        self.record_auto_lp_seed(&Venue(), vault_version, seed_liquidity);
+    };
+    let liquidity = self.reserve_auto_lp_liquidity(
+        &Venue(),
+        vault_version,
+        &receipt,
+        pool.get_fee_rate(),
+        requested,
+        clock,
+    );
 
-    let (_, _, meme, quote) = if (fixed_amount > 0) {
-        pool::add_liquidity_with_fixed_amount(
-            clock,
-            bluefin_config,
-            pool,
-            position,
-            meme,
-            quote,
-            fixed_amount,
-            fix_meme,
-        )
+    let (_, _, meme, quote) = if (liquidity > 0) {
+        let position = self.position_mut<_, _, _, Position>(&Venue(), vault_version);
+        pool::add_liquidity(clock, bluefin_config, pool, position, meme, quote, liquidity)
     } else {
         (0, 0, meme, quote)
     };
@@ -470,69 +525,45 @@ fun compound<Meme, Quote>(
     self.keep_auto_lp(&Venue(), vault_version, receipt, meme, quote);
 }
 
-/// Chooses the side an auto-LP add fixes, and how much, from the pool's price and the position's
-/// bound sqrt prices; a zero amount means nothing can be added now.
-fun fixed_side<Meme, Quote>(
+/// The most liquidity both balances can fund at the pool's price.
+fun available_liquidity<Meme, Quote>(
     pool: &Pool<Meme, Quote>,
     position: &Position,
     meme_amount: u64,
     quote_amount: u64,
-): (bool, u64) {
+): u128 {
     let ticks = pool.get_tick_manager();
-    let sqrt_lower = ticks.get_tick_from_manager(position.lower_tick()).sqrt_price();
-    let sqrt_upper = ticks.get_tick_from_manager(position.upper_tick()).sqrt_price();
 
-    auto_lp_fixed_side(
-        sqrt_lower,
+    auto_lp_liquidity(
+        ticks.get_tick_from_manager(position.lower_tick()).sqrt_price(),
         pool.current_sqrt_price(),
-        sqrt_upper,
+        ticks.get_tick_from_manager(position.upper_tick()).sqrt_price(),
         meme_amount,
         quote_amount,
     )
 }
 
-/// Chooses the side a fixed-amount liquidity add fixes so the venue never needs more of the other
-/// asset than is available, from the pool's and the position's bound sqrt prices (Q64.64).
-///
-/// Returns `(fix_a, amount)`; a zero amount means nothing can be added now (an empty side, a price
-/// outside the range, or too little for positive liquidity), and the balances wait for later.
-fun auto_lp_fixed_side(
+/// The smaller of the liquidity each balance funds, less a rounding margin, between Q64.64 sqrt
+/// prices: `a * P * U / (U - P)` and `b / (P - L)`, both rounded down. Bluefin rounds what it takes
+/// up, so the margin of each balance covers it. Zero means nothing can be added now: a price at or
+/// outside the range, or a balance too small for positive liquidity.
+fun auto_lp_liquidity(
     sqrt_lower: u128,
     sqrt_price: u128,
     sqrt_upper: u128,
     amount_a: u64,
     amount_b: u64,
-): (bool, u64) {
-    if (sqrt_price <= sqrt_lower || sqrt_price >= sqrt_upper) return (true, 0);
+): u128 {
+    if (sqrt_price <= sqrt_lower || sqrt_price >= sqrt_upper) return 0;
 
+    let amount_a = amount_a - amount_a.min(constants::auto_lp_margin!());
+    let amount_b = amount_b - amount_b.min(constants::auto_lp_margin!());
     let (lower, price, upper) = (sqrt_lower as u256, sqrt_price as u256, sqrt_upper as u256);
-    if (can_fix_a(lower, price, upper, amount_a, amount_b)) return (true, amount_a);
-    if (can_fix_b(lower, price, upper, amount_a, amount_b)) return (false, amount_b);
+    let liquidity_a =
+        (amount_a as u256) * ((price * upper) >> constants::q64_shift!()) / (upper - price);
+    let liquidity_b = ((amount_b as u256) << constants::q64_shift!()) / (price - lower);
 
-    (true, 0)
-}
-
-/// Whether fixing all of `amount_a` gives positive liquidity whose B need, plus the margin,
-/// `amount_b` covers: L = a * P * U / (U - P), then B = ceil(L * (P - lower)).
-fun can_fix_a(lower: u256, price: u256, upper: u256, amount_a: u64, amount_b: u64): bool {
-    let one = 1u256 << constants::q64_shift!();
-    let liquidity = (amount_a as u256) * (price * upper / one) / (upper - price);
-    if (liquidity == 0 || liquidity >= (1u256 << constants::q128_shift!())) return false;
-
-    let needed_b = (liquidity * (price - lower)).div_ceil(one);
-    needed_b + constants::auto_lp_margin!() <= (amount_b as u256)
-}
-
-/// Whether fixing all of `amount_b` gives positive liquidity whose A need, plus the margin,
-/// `amount_a` covers: L = b / (P - lower), then A = ceil(L / P) - floor(L / U).
-fun can_fix_b(lower: u256, price: u256, upper: u256, amount_a: u64, amount_b: u64): bool {
-    let liquidity = ((amount_b as u256) << constants::q64_shift!()) / (price - lower);
-    if (liquidity == 0) return false;
-
-    let needed_a =
-        (liquidity << constants::q64_shift!()).div_ceil(price)
-            - (liquidity << constants::q64_shift!()) / upper;
-    needed_a + constants::auto_lp_margin!() <= (amount_a as u256)
+    liquidity_a.min(liquidity_b).min(std::u128::max_value!() as u256) as u128
 }
 
 // === Test-Only Functions ===
@@ -556,20 +587,23 @@ public fun seed_fixed_side_for_testing(
 }
 
 #[test_only]
-/// Runs the auto-LP side selection on explicit sqrt prices and balances.
-public fun auto_lp_fixed_side_for_testing(
+/// Runs the auto-LP sizing on explicit sqrt prices and balances.
+public fun auto_lp_liquidity_for_testing(
     sqrt_lower: u128,
     sqrt_price: u128,
     sqrt_upper: u128,
     amount_a: u64,
     amount_b: u64,
-): (bool, u64) {
-    auto_lp_fixed_side(sqrt_lower, sqrt_price, sqrt_upper, amount_a, amount_b)
+): u128 {
+    auto_lp_liquidity(sqrt_lower, sqrt_price, sqrt_upper, amount_a, amount_b)
 }
 
 // === Imports ===
 
-use blast_admin::{blast_acl::{ACL, AdminCap, AdminWitness}, package_version::PackageVersion};
+use blast_admin::{
+    blast_acl::{ACL, AdminCap, AdminWitness, RestrictedAdminCap},
+    package_version::PackageVersion
+};
 
 use blast_core::{
     blast_domain::{AutoLpAdmin, BuybackAdmin},
@@ -605,9 +639,10 @@ use sui::{
 
 use fun collect_position_fees as Vault.collect_position_fees;
 use fun compound as Vault.compound;
+use fun compound_within_bounds as Vault.compound_within_bounds;
 use fun settle_fees as Vault.settle_fees;
 
-use fun fixed_side as Pool.fixed_side;
+use fun available_liquidity as Pool.available_liquidity;
 
 use fun full_range_tick_range as GlobalConfig.full_range_tick_range;
 

@@ -33,7 +33,7 @@ def ceil_div(numerator, denominator):
 
 def buy(meme_reserve, real_quote, quote_supplied, quote_fee_bps=QUOTE_FEE_BPS, meme_fee_bps=MEME_FEE_BPS, virtual_quote=V, terminal_threshold=T):
     """curve::cap_buy_quote_input, then curve::quote_buy and the reserve movement launch.move applies."""
-    if quote_supplied - ceil_div(quote_supplied * quote_fee_bps, BPS) <= terminal_threshold - real_quote:
+    if quote_supplied - ceil_div(quote_supplied * quote_fee_bps, BPS) < terminal_threshold - real_quote:
         quote_in_gross = quote_supplied
     else:
         quote_in_gross = ceil_div((terminal_threshold - real_quote) * BPS, BPS - quote_fee_bps)
@@ -249,7 +249,7 @@ curve = {
         "migration_fee_ceiling_bps": MIGRATION_FEE_CEILING_BPS,
     },
     "formulas": {
-        "buy": "q=quote_supplied; q_gross=q if q-ceil(q*quote_fee_bps/10000)<=T-Q else ceil((T-Q)*10000/(10000-quote_fee_bps)); quote_refund=q-q_gross; quote_fee=ceil(q_gross*quote_fee_bps/10000); q_net=q_gross-quote_fee; meme_gross=floor(M*q_net/(V+Q+q_net)); meme_fee=ceil(meme_gross*meme_fee_bps/10000); meme_net=meme_gross-meme_fee; M'=M-meme_gross; Q'=Q+q_net; crossed_threshold=Q'>=T",
+        "buy": "q=quote_supplied; q_gross=q if q-ceil(q*quote_fee_bps/10000)<T-Q else ceil((T-Q)*10000/(10000-quote_fee_bps)); quote_refund=q-q_gross; quote_fee=ceil(q_gross*quote_fee_bps/10000); q_net=q_gross-quote_fee; meme_gross=floor(M*q_net/(V+Q+q_net)); meme_fee=ceil(meme_gross*meme_fee_bps/10000); meme_net=meme_gross-meme_fee; M'=M-meme_gross; Q'=Q+q_net; crossed_threshold=Q'>=T",
         "sell": "meme_fee=ceil(m*meme_fee_bps/10000); m_after_fee=m-meme_fee; progress_bps=min(floor(Q*10000/T),10000) as telemetry; burn_bps=sell_burn_bps; burned=ceil(m_after_fee*burn_bps/10000); eff=m_after_fee-burned; gross=floor((V+Q)*eff/(M+eff)); quote_fee=ceil(gross*quote_fee_bps/10000); net=gross-quote_fee; M'=M+eff; Q'=Q-gross",
         "migration": "migration_fee=ceil(Q*migration_fee_bps/10000); quote_to_liquidity=Q-migration_fee",
     },

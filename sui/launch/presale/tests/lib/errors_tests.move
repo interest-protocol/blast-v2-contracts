@@ -53,12 +53,10 @@ fun error_registry_is_stable() {
         errors::unproven_allowlist!(),
         errors::no_cancellation_notice!(),
         errors::migration_reopening_required!(),
-        errors::fee_split_already_set!(),
-        errors::venue_creates_no_vault!(),
-        errors::supply_already_retired!(),
         errors::quote_symbol_too_long!(),
+        errors::too_many_venues!(),
     ];
-    assert_eq!(codes.length(), 47);
+    assert_eq!(codes.length(), 45);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

@@ -65,7 +65,8 @@ vaults), which must also list each product's package witness, for launches
 | `blast_migrators::cetus::collect_reward`, `blast_migrators::bluefin::collect_reward` | anyone |
 | `blast_migrators::cetus::readiness`, `blast_migrators::bluefin::readiness` | anyone; only a product's delayed venue recovery uses the result |
 | `blast_migrators::cetus::settle_and_apply_fee_split`, `blast_migrators::bluefin::settle_and_apply_fee_split` | anyone, once the vault's proposed split is ready |
-| `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin` |
+| `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin`, with an `AdminCap` |
+| `blast_migrators::cetus::compound_auto_lp_restricted`, `blast_migrators::bluefin::compound_auto_lp_restricted` | Blast admin: `AutoLpAdmin`, with a `RestrictedAdminCap` |
 | `blast_migrators::cetus::buyback_and_burn`, `blast_migrators::bluefin::buyback_and_burn` | Blast admin: `blast_core::blast_domain::BuybackAdmin` |
 | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_migrators::blast_migrators::activate_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::cancel_upgrade_action<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::CancelAdmin<BLAST_MIGRATORS>` |
@@ -87,10 +88,9 @@ admin signs in with `blast_acl::sign_in` on the shared `blast_acl::ACL` to get t
   coin's `PoolCreationCap`. If it does so first, Cetus migration aborts, and a launch can use delayed
   venue recovery. A funded presale retains its bounded refund exit. If Cetus stops registering the sale's tick spacing, migration
   aborts and the sale stays ready to migrate.
-- **Auto-LP price-move skim.** Auto-LP adds at the pool's current price. A caller can move the price
-  in the same transaction, compound, and move it back, skimming part of that call's auto-LP amount.
-  Frequent compounding keeps each slice small. Buybacks are admin-only with a minimum output for
-  the same reason.
+- **Auto-LP price risk.** The keeper chooses when to add and supplies the price bounds. Overly
+  broad bounds can allow an unfavorable price. The on-chain cap and cooldown limit how much
+  liquidity can be added while a price is distorted. They cannot guarantee price recovery.
 - **Buyback timing.** The burn route's Quote waits until a `BuybackAdmin` acts; nothing forces a
   buyback.
 
@@ -209,7 +209,8 @@ Bluefin pools always have Meme as coin A: `Pool<Meme, Quote>`.
 
 The call redeems the hand-off and uses the prepared tier. When a recovered launch has no
 Bluefin record, the tier is spacing 60 and fee rate 3,000.
-The pool uses the first 32 bytes of each symbol and empty icons, so a long symbol never blocks a
+The pool's name is a display label, not an identifier: symbols are not unique, so identify a pool by
+its object ID or coin types. The pool uses the first 32 bytes of each symbol and empty icons, so a long symbol never blocks a
 migration. Before opening the full-range position, Blast
 sets the pool manager to `0x0`. The caller retains no manager authority. The position and
 residuals follow the vault terms.
@@ -278,24 +279,28 @@ It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMi
 and divides the whole amount with `blast_vault::vault::split_emission` (vault guide). Blast takes no
 share. A reward in the Meme or the Quote follows every route of the fee split. Of another token,
 address routes receive their parts and the owner claims the rest with
-`blast_vault::vault::claim_owner_emission`. The vault's current split applies when the call runs.
+`blast_vault::vault::claim_owner_emission`. The vault's current split applies when the call runs, and
+`settle_and_apply_fee_split` does not collect rewards. Collect every reward token before it, or
+earlier in the same transaction.
 
 #### Compound auto-LP (Blast admin: `AutoLpAdmin`)
 
-A keeper supplies its owned `AdminCap` and the shared `ACL`. Each private `entry` checks the
-live `AutoLpAdmin` role internally. The keeper supplies positive, ordered, inclusive minimum and
-maximum Q64.64 sqrt prices in the pool's coin order, derived from a trusted off-chain quote and
-its maximum slippage. A spot read from the same pool alone is not a trusted reference. Convert
-price slippage to sqrt-price bounds with outward rounding; do not apply price BPS directly to
-the sqrt price. A call that finds nothing the pool takes is valid and adds nothing.
+A keeper supplies its owned `AdminCap` and the shared `ACL`. A keeper that holds the soulbound
+`RestrictedAdminCap` calls `compound_auto_lp_restricted` instead, with the same other arguments.
+Each private `entry` checks the live `AutoLpAdmin` role internally. The keeper supplies positive,
+ordered, inclusive minimum and maximum Q64.64 sqrt prices in the pool's coin order, derived from a
+trusted off-chain quote and its maximum slippage. A spot read from the same pool alone is not a
+trusted reference. Convert price slippage to sqrt-price bounds with outward rounding; do not apply
+price BPS directly to the sqrt price. A call that finds nothing the pool takes is valid and adds nothing.
 
 Each endpoint takes the shared pool by value and re-shares it as its final operation. The input
 cannot be used by later PTB commands; the same pool remains available to later transactions.
 Private entry prevents cross-package Move wrappers and restricts compositions involving live hot
 potatoes. It does not isolate preceding completed swaps in a PTB. The live role and bounds
-remain the economic guard. Revoking the role stops compounding immediately. Fee collection and
-settled split application remain permissionless; keeper downtime leaves auto-LP balances waiting.
-Sui supplies `TxContext` for both entries; PTB callers omit it.
+remain the economic guard. Revoking the role stops compounding immediately, and so does the
+vault's admin pause. Fee collection and settled split application remain permissionless; keeper
+downtime leaves auto-LP balances waiting.
+Sui supplies `TxContext` for every entry; PTB callers omit it.
 
 - Cetus: `blast_migrators::cetus::compound_auto_lp`, type arguments `<Meme, Quote, CoinA, CoinB>`,
   with the `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`,
@@ -305,23 +310,27 @@ Sui supplies `TxContext` for both entries; PTB callers omit it.
   `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`, the `ACL`, `AdminCap`, Bluefin
   `GlobalConfig`, the vault's `Pool<Meme, Quote>` (by value), sqrt-price bounds, and `Clock`.
 
-It rejects malformed bounds or an out-of-range spot price with
-`blast_migrators::errors::EInvalidAutoLpPrice` before taking vault balances. It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMismatch`), takes every
-waiting auto-LP Meme and Quote (every collection's part plus anything left from earlier calls), adds
-what the pool takes at its current price, and keeps the rest in the vault
-(`blast_vault_events::AutoLiquidityAdded`).
+Malformed bounds or a spot price outside them abort with `blast_migrators::errors::EInvalidAutoLpPrice`.
+A foreign pool aborts with `blast_migrators::errors::EPositionPoolMismatch`.
 
-Auto-LP per venue:
+Each vault can add liquidity at most once per hour, starting with an immediate first add.
+The vault caps each add at its recorded seed, the migration liquidity, multiplied by the pool's current
+swap fee rate, rounded down. At a 0.30% fee, a seed of 1,000,000 liquidity units permits 3,000
+units per add. Fees left over stay in the vault. Only a successful positive addition starts
+the cooldown and emits `blast_vault_events::AutoLiquidityAdded`. Empty or insufficient balances,
+or a running cooldown leave the balances pending. A vault shared by the first release has no
+stored seed. The first add that reaches the limit records it once from the vault's own migration
+position and emits `blast_vault_events::AutoLpSeedRecorded`: the burned position's liquidity on Cetus,
+the live position's on Bluefin. The live position includes anything the first release's
+`compound_auto_lp` added, which would raise that vault's cap for good, so do not grant
+`blast_core::blast_domain::AutoLpAdmin` until the vault and migrators upgrades are active.
 
-- Cetus burned the migration position, so it cannot take liquidity. The first time both auto-LP
-  balances are nonzero, the vault opens a second full-range position in the same pool (emitting
-  `blast_vault_events::AutoLpPositionOpened`) and keeps it with no removal path. Each add fixes all
-  of coin A if Cetus's liquidity math says the coin B balance covers it, else all of coin B if the
-  coin A balance covers that, else adds nothing.
-- Bluefin adds to the migration position. The venue picks the fixed side from the pool price and the
-  position's bound prices, keeping a 2-atom margin on the other side (see Economics).
-- Both add nothing while either side is empty, so a one-sided auto-LP balance waits until the other
-  asset arrives.
+- Cetus burns the migration position. When both balances are available, the vault opens a
+  second full-range position in the same pool (`blast_vault_events::AutoLpPositionOpened`)
+  and keeps it with no removal path. No position opens while the price is at or outside the
+  full range.
+- Bluefin adds to the migration position and holds back two atoms of each balance as a rounding
+  margin. On both venues the scarcer balance limits the addition (see Economics).
 
 #### Settle and apply a new fee split (anyone)
 
@@ -356,7 +365,7 @@ The package uses Blast's generic package administration, typed by
 announces an exact 32-byte digest. After the notice, `blast_admin::package_admin::authorize_upgrade`
 returns its upgrade ticket, and `blast_admin::package_admin::commit_upgrade` commits the
 receipt while the old package keeps serving. `blast_migrators::blast_migrators::activate_upgrade` in the
-new package then moves `PackageVersion<BLAST_MIGRATORS>` to the next version. From then on every call to the old package's code aborts the version check, so integrators must
+new package then moves `PackageVersion<BLAST_MIGRATORS>` to the higher compiled version. From then on every call to the old package's code aborts the version check, so integrators must
 call the current package address; type names keep the original address. Upgrading this package
 leaves the products and the vault on their own versions; an upgrade of the vault requires a
 relink of this package, activated in the same transaction. `blast_admin::package_admin::schedule_make_immutable` schedules the end of upgrades, which
@@ -393,14 +402,13 @@ including partner payouts.
 
 #### Auto-LP math
 
-Auto-LP never swaps. It fixes all of one side and pays what the venue asks of the other at the
-current price; the rest of the other side waits. Bluefin's side choice, with `P`, `L`, `U` the
-current, lower, and upper sqrt prices (Q64.64), `a` the Meme balance, `b` the Quote balance, and a
-2-atom margin: fix Meme when `liquidity = a × (P × U / 2^64) / (U − P)` is positive and below 2^128
-and `ceil(liquidity × (P − L) / 2^64) + 2 ≤ b`; otherwise fix Quote when
-`liquidity = b × 2^64 / (P − L)` is positive and `ceil(liquidity × 2^64 / P) − floor(liquidity ×
-2^64 / U) + 2 ≤ a`; otherwise wait. A price at or outside the range adds nothing. Cetus uses Cetus's
-own liquidity math with no margin.
+Auto-LP never swaps. Both venues add the exact smaller value of the affordable liquidity and
+`floor(seed_liquidity × fee_rate_ppm / 1,000,000)`. They pay only the coins required at the
+current price. With `P`, `L`, `U` the current, lower, and upper sqrt prices (Q64.64) and `a`, `b`
+the balances in the pool's coin order, the affordable liquidity is the smaller of
+`a × (P × U / 2^64) / (U − P)` and `b × 2^64 / (P − L)`, each rounded down. Bluefin first takes 2
+atoms off each balance as a rounding margin; Cetus needs none. A price at or outside the range adds
+nothing, and on Cetus opens no position.
 
 #### Buybacks
 
@@ -444,6 +452,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 | `blast_vault_events::VaultCreated` | `migrate` | `vault_id`, `pool_id`, `position_id`, `liquidity`, the sealed `terms`, residual amounts; type arguments `<Meme, Quote, Venue>` |
 | `blast_vault_events::FeesCollected` | `collect_fees`, `settle_and_apply_fee_split` | gross amounts, Blast's cut, each route's amounts in route order |
 | `blast_vault_events::EmissionCollected` | `collect_reward` | type arguments `<Meme, Quote, Reward>`; the amount and each route's part in route order |
+| `blast_vault_events::AutoLpSeedRecorded` | `compound_auto_lp`, `compound_auto_lp_restricted` | once per vault shared by the first release: `vault_id` and the `seed_liquidity` that caps its adds. Other vaults use `VaultCreated.liquidity` |
 | `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded` | `compound_auto_lp` | Cetus's auto-LP position; liquidity added and what still waits |
 | `blast_vault_events::BuybackBurned` | `buyback_and_burn` | `quote_spent`, `meme_burned`, burn Quote still waiting |
 | `blast_core::blast_core_events::ProtocolFeesPaid` | migration and collections on a vault without a partner | Blast's residuals and LP-fee cut paid to the treasury |

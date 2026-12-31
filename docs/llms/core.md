@@ -94,7 +94,8 @@ once its notice has passed (48 hours from publication); a Blast admin with
 `blast_domain::CancelAdmin` cancels it with `blast_treasury::cancel_destination`. Read the current
 address with `blast_treasury::destination`, the notice the next change waits with
 `blast_treasury::delay_ms`, and a scheduled change, as a `delayed::Proposal<address>`, with
-`blast_treasury::pending_destination`. `blast_treasury::is_destination_ready` takes the `Clock` and
+`blast_treasury::pending_destination`. The notice has no floor, so CancelAdmin should veto any
+unannounced proposal whose next notice is zero. `blast_treasury::is_destination_ready` takes the `Clock` and
 returns whether `blast_treasury::apply_destination` would succeed now: a change is scheduled, the
 clock reads its `ready_at_ms` or later, and the clock plus its next notice still fits in a `u64`;
 it returns false with nothing scheduled, before `ready_at_ms`, and after a cancel or an apply. The
@@ -180,9 +181,14 @@ refuse a sale that is outside this range in either coin order. Both are pure rea
 
 `blast_core::merkle::verify` checks a positional Blake2b-256 proof of a leaf digest at an index. Leaves hash
 as `blake2b256(0x00 || domain || payload)` with `blast_core::merkle::leaf`, where each tree's
-purpose names its own domain string; internal nodes hash as `blake2b256(0x01 || left || right)`;
-an odd node at any level is its own sibling. Malformed roots, digests, or siblings,
-an empty tree, an index outside it, or a proof of the wrong depth return false instead of aborting.
+purpose names its own domain string. An odd node at any level is its own sibling.
+Malformed roots, digests, or siblings, an empty tree, an index outside it, or a proof of
+the wrong depth make `verify` return false.
+
+Anyone can call `blast_core::merkle::node` to hash `blake2b256(0x01 || left || right)`.
+Both inputs must have the same byte length or the call aborts with
+`blast_core::errors::EMerkleNodeLengthMismatch` (code 17). Core pairs two 32-byte digests.
+Vault reward trees pair two 48-byte entries.
 
 `blast_core::merkle::commits_to_width` proves that a root has exactly a claimed number of leaves.
 It takes the last leaf's digest and proof, and returns true only when that leaf really is the last

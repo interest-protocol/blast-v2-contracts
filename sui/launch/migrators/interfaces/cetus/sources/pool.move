@@ -29,12 +29,13 @@ public fun current_sqrt_price<CoinTypeA, CoinTypeB>(pool: &Pool<CoinTypeA, CoinT
 
 public fun current_tick_index<CoinTypeA, CoinTypeB>(pool: &Pool<CoinTypeA, CoinTypeB>): I32 { abort 0 }
 
-public fun add_liquidity_fix_coin<CoinTypeA, CoinTypeB>(
+public fun fee_rate<CoinTypeA, CoinTypeB>(pool: &Pool<CoinTypeA, CoinTypeB>): u64 { abort 0 }
+
+public fun add_liquidity<CoinTypeA, CoinTypeB>(
     config: &GlobalConfig,
     pool: &mut Pool<CoinTypeA, CoinTypeB>,
     position: &mut Position,
-    amount: u64,
-    fix_amount_a: bool,
+    liquidity: u128,
     clock: &Clock,
 ): AddLiquidityReceipt<CoinTypeA, CoinTypeB> { abort 0 }
 

@@ -317,9 +317,9 @@ if [[ ! -f sources/blast_fun.move ]] \
   || [[ "$(move_production_type BLAST_FUN <<<"$blast_facts")" != 'struct BLAST_FUN() has drop;' ]] \
   || [[ "$(move_production_type PackageWitness <<<"$blast_facts")" != 'struct PackageWitness() has drop;' ]] \
   || [[ "$(awk -F'\t' '$1 == "TYPE" && $5 == 0 { print $2 }' <<<"$blast_facts" | LC_ALL=C sort | tr '\n' ' ')" != 'BLAST_FUN PackageWitness ' ]] \
-  || [[ "$(move_production_functions <<<"$blast_facts")" != 'activate_upgrade:public:0 init:private:0 make_immutable:public:0 package_witness:package:0 ' ]] \
+  || [[ "$(move_production_functions <<<"$blast_facts")" != 'activate_upgrade:public:0 init:private:0 package_witness:package:0 ' ]] \
   || [[ "$(move_production_body init <<<"$blast_facts")" \
-    != 'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
+    != 'package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx).keep(ctx);' ]] \
   || [[ "$(move_production_function_contract package_witness <<<"$blast_facts")" \
     != 'package:0:0:fun package_witness(): PackageWitness' ]] \
   || [[ "$(move_production_body package_witness <<<"$blast_facts")" != 'PackageWitness()' ]] \
@@ -327,13 +327,9 @@ if [[ ! -f sources/blast_fun.move ]] \
     != 'public:0:0:fun activate_upgrade( package_admin: &PackageAdmin<BLAST_FUN>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>, package_version: &mut PackageVersion<BLAST_FUN>, )' ]] \
   || [[ "$(move_production_body activate_upgrade <<<"$blast_facts")" \
     != 'package_admin.activate_upgrade( upgrade_admin, package_witness(), package_version, constants::version!(), );' ]] \
-  || [[ "$(move_production_function_contract make_immutable <<<"$blast_facts")" \
-    != 'public:0:0:fun make_immutable( package_admin: &mut PackageAdmin<BLAST_FUN>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_FUN>>, package_version: &PackageVersion<BLAST_FUN>, clock: &Clock, )' ]] \
-  || [[ "$(move_production_body make_immutable <<<"$blast_facts")" \
-    != 'package_version.assert_current(constants::version!()); package_admin.make_immutable(upgrade_admin, package_witness(), package_version, clock);' ]] \
   || rg -n '\b(OperationalVersion|operational_version|upgrade_custody|UpgradeCustody|UnpauseWitness|Publication \{)\b' sources --glob '*.move' \
   || rg -n '^public struct (Publication|PackageVersion|PackageAdmin)\b' sources --glob '*.move'; then
-  echo 'blast_fun.move must own the package witness, its one package-only constructor, and the version-gated end of upgrades over the generic publication, version, and administration.' >&2
+  echo 'blast_fun.move must own the package witness, its one package-only constructor, and its upgrade activation over the generic publication, version, and administration.' >&2
   failures=$((failures + 1))
 fi
 
@@ -417,7 +413,7 @@ admin_roles="$(for file in "${source_files[@]}"; do
 done | LC_ALL=C sort | tr '\n' ' ')"
 
 if [[ "$admin_roles" != \
-  'blast_fun:activate_upgrade:UpgradeAdmin<BLAST_FUN> blast_fun:make_immutable:UpgradeAdmin<BLAST_FUN> launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:cancel_venue_recovery:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch:schedule_venue_recovery:VenueAdmin launch_config:add_partner:FeeAdmin launch_config:allow_quote:ListingAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
+  'blast_fun:activate_upgrade:UpgradeAdmin<BLAST_FUN> launch:cancel_creator_metadata_cap_reassignment:CancelAdmin launch:cancel_curve_fee_cap_reassignment:CancelAdmin launch:cancel_venue_recovery:CancelAdmin launch:schedule_creator_metadata_cap_delay:CreatorAdmin launch:schedule_creator_metadata_cap_reassignment:CreatorAdmin launch:schedule_curve_fee_cap_delay:CreatorAdmin launch:schedule_curve_fee_cap_reassignment:CreatorAdmin launch:schedule_venue_recovery:VenueAdmin launch_config:add_partner:FeeAdmin launch_config:allow_quote:ListingAdmin launch_config:cancel_creation_fee:CancelAdmin launch_config:cancel_protocol_allocation:CancelAdmin launch_config:cancel_protocol_lp_fees:CancelAdmin launch_config:cancel_trade_fees:CancelAdmin launch_config:cancel_venue:CancelAdmin launch_config:cancel_venue_delay:CancelAdmin launch_config:remove_partner:FeeAdmin launch_config:remove_venue:VenueAdmin launch_config:schedule_creation_fee:FeeAdmin launch_config:schedule_protocol_allocation:TreasuryAdmin launch_config:schedule_protocol_lp_fees:FeeAdmin launch_config:schedule_trade_fees:FeeAdmin launch_config:schedule_venue:VenueAdmin launch_config:schedule_venue_delay:VenueAdmin launch_config:set_meme_decimals_allowed:ListingAdmin launch_config:set_quote_allowed:ListingAdmin launch_config:unpause:UnpauseAdmin<BLAST_FUN> runtime_config:cancel_creator_claim_signer:CancelAdmin runtime_config:cancel_creator_claim_signer_delay:CancelAdmin runtime_config:cancel_protocol_fee_share:CancelAdmin runtime_config:revoke_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer:ClaimSignerAdmin runtime_config:schedule_creator_claim_signer_delay:ClaimSignerAdmin runtime_config:schedule_protocol_fee_share:FeeAdmin ' ]]; then
   printf '  %s\n' $admin_roles
   echo 'Every administrator action must take exactly its pinned role witness.' >&2
   failures=$((failures + 1))
@@ -642,7 +638,7 @@ fi
 if rg -n '\b(Coin|Balance|UID|TxContext|transfer::|event::|object::)\b' sources/math/curve.move \
   || rg -n '^(public|entry) fun ' sources/math/curve.move \
   || [[ "$(move_facts sources/math/curve.move | move_production_functions)" \
-    != 'amount_out:private:0 cap_buy_quote_input:package:0 quote_buy:package:0 quote_sell:package:0 ' ]]; then
+    != 'amount_out:private:0 cap_buy_quote_input:package:0 opening_round_output_at_target:package:0 quote_buy:package:0 quote_sell:package:0 ' ]]; then
   echo 'curve.move must remain a pure package-only numeric curve module.' >&2
   failures=$((failures + 1))
 fi
@@ -655,7 +651,7 @@ if [[ "$(rg -c '\bamount_out\(' sources/math/curve.move)" != 3 ]]; then
 fi
 
 if [[ "$(rg -c '^[[:space:]]+quote_fee_bps: Bps,' sources/math/curve.move)" != 3 ]] \
-  || [[ "$(rg -c '^[[:space:]]+meme_fee_bps: Bps,' sources/math/curve.move)" != 2 ]] \
+  || [[ "$(rg -c '^[[:space:]]+meme_fee_bps: Bps,' sources/math/curve.move)" != 3 ]] \
   || [[ "$(rg -c '^[[:space:]]+sell_burn_bps: Bps,' sources/math/curve.move)" != 1 ]] \
   || rg -n 'trade_fee_bps|fee_asset|fee_mode' sources/math/curve.move; then
   echo 'Each curve quote must use independent quote/meme rates; zero rates encode fee-asset choice.' >&2
@@ -996,6 +992,7 @@ if [[ ! -f sources/launch/launch.move ]] \
     'let atomic_supply = launch_ticket::atomic_supply(ticket.decimals());' \
     'allocation_plan.apportion_meme(atomic_supply)' \
     'assert!( migration::is_seedable_price(migration::sqrt_price_x64(lp_meme, lp_quote, true)), blast_fun::errors::invalid_graduation_target!(), );' \
+    'curve::opening_round_output_at_target(' \
     'ticket.destroy(treasury_cap, currency, atomic_supply);' \
     'Launch {' \
     'lp_fee_split: lp_fee_split.destroy_some(),' \
@@ -1052,7 +1049,7 @@ for authority_spec in \
   'self.protocol_fees.pay(|claim_protocol_fees ' \
   'self.protocol_fees.pay_with_partner(|claim_protocol_fees_with_partner ' \
   'self.partner_id = |set_partner ' \
-  'self.assert_curve_fee_cap(|claim_creator_fees prove_owner ' \
+  'self.assert_curve_fee_cap(|claim_creator_fees migrate_to_replacement prove_owner ' \
   'owner_proof::new(|prove_owner ' \
   'package_witness()|finalize migrate new prove_owner ' \
   'self.assert_metadata_update(|set_description set_icon_url set_name ' \
@@ -1092,7 +1089,7 @@ if [[ "$(move_production_function_contract prove_owner <<<"$launch_facts")" \
   || [[ "$(rg -l '\bPackageWitness\b' sources --glob '*.move' | tr '\n' ' ')" != 'sources/blast_fun.move ' ]] \
   || [[ "$(rg -l '\bpackage_witness\(\)' sources --glob '*.move' | LC_ALL=C sort | tr '\n' ' ')" != 'sources/blast_fun.move sources/config/launch_config.move sources/launch/launch.move sources/launch/launch_ticket.move ' ]] \
   || [[ "$(rg -l '\bowner_proof::' sources --glob '*.move' | tr '\n' ' ')" != 'sources/launch/launch.move ' ]]; then
-  launch_authority_violations+='  the owner proof must check the version and the live curve-fee cap, and the package witness must be obtained only by new, finalize, migrate, prove_owner, the ticket constructor, unpause, and venue_admission'$'\n'
+  launch_authority_violations+='  the owner proof must check the version and the live curve-fee cap, and the package witness must be obtained only by init, activate_upgrade, new, finalize, migrate, prove_owner, the ticket constructor, unpause, and venue_admission'$'\n'
 fi
 # Each creator-cap reassignment stores the primitive's one-shot action slot, whose action is the
 # recipient; only the ready action reaches the reassignment that records new authority.
@@ -1154,6 +1151,7 @@ check_launch_needles T-004 \
   'creator_authority::new_creator_metadata_cap<|apply_creator_metadata_cap_reassignment claim_remaining_creator_metadata_cap ' \
   'clock.timestamp_ms()|has_opening_round_ended share ' \
   'curve::cap_buy_quote_input(|buy_from_curve ' \
+  'curve::opening_round_output_at_target(|finalize ' \
   'curve::quote_buy(|buy_from_curve ' \
   'transfer::share_object(self)|share ' \
   'events::launch_shared<Meme, Quote>(|share ' \
