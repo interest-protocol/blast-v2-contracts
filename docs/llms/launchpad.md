@@ -714,7 +714,7 @@ is `(V + Q) / M`.
 
 Buy with `q` Quote supplied:
 
-1. Cap: `R = T - Q`. If `q - ceil(q * fq / 10,000) <= R`, the gross input is `q` and the refund 0.
+1. Cap: `R = T - Q`. If `q - ceil(q * fq / 10,000) < R`, the gross input is `q` and the refund 0.
    Otherwise gross `g = ceil(R * 10,000 / (10,000 - fq))` and refund `q - g`.
 2. `quote_fee = ceil(g * fq / 10,000)`; `net = g - quote_fee`.
 3. `meme_out_gross = floor(M * net / (V + Q + net))`.

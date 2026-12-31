@@ -109,6 +109,21 @@ fun buy_input_cap_accepts_a_total_fee_without_dividing_by_its_complement() {
 }
 
 #[test]
+/// 2b966e9d: at 1%, 1,000,000,000 and 1,000,000,001 both leave 990,000,000 after the fee.
+fun buy_input_cap_refunds_the_unit_a_supply_that_exactly_reaches_the_target_does_not_need() {
+    let remaining = 990_000_000;
+    let supplies = vector[999_999_999, 1_000_000_000, 1_000_000_001, 1_000_000_002];
+    let refunds = vector[0, 0, 1, 2];
+
+    supplies.zip_do!(refunds, |supplied, expected_refund| {
+        let (quote_in_gross, quote_refund) = cap_buy_quote_input(0, remaining, supplied, 100);
+
+        assert_eq!(quote_in_gross, supplied - expected_refund);
+        assert_eq!(quote_refund, expected_refund);
+    });
+}
+
+#[test]
 fun buy_input_cap_is_exact_and_minimal_for_every_admitted_fee() {
     let max = std::u64::max_value!();
     let reals = vector[0u64, 1, 7, 24_999_999, 12_345_678, max - 1_000_000_001, 0];
@@ -123,7 +138,7 @@ fun buy_input_cap_is_exact_and_minimal_for_every_admitted_fee() {
             let (gross, refund) = curve::cap_buy_quote_input(real, target, supplied, fee);
 
             assert_eq!(gross + refund, supplied);
-            if (supplied - fee.apply_up(supplied) <= remaining) {
+            if (supplied - fee.apply_up(supplied) < remaining) {
                 assert_eq!(gross, supplied);
             } else {
                 assert_eq!(gross - fee.apply_up(gross), remaining);

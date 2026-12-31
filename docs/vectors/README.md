@@ -71,7 +71,7 @@ sqrt_price_x64 = isqrt( (numerator_atomic << 128) / denominator_atomic )
 where the numerator is the asset that is coin B and the denominator the asset that is coin A.
 
 Regenerate `curve.json` and `quote-decimals.json` together with `python3 docs/vectors/generate_curve.py`
-from the repository root. Its buys apply the graduation cap first: a buy whose post-fee Quote would pass
+from the repository root. Its buys apply the graduation cap first: a buy whose post-fee Quote would reach
 `T` is charged `ceil((T - Q) * 10_000 / (10_000 - quote_fee_bps))` and refunds the rest
 (`curve::cap_buy_quote_input`).
 The migration prices start from the terminal state that the capped crossing buy reaches.
