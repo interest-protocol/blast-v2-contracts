@@ -1277,6 +1277,24 @@ fun the_standby_covers_only_what_realized_rewards_leave_missing() {
     fixture.end();
 }
 
+/// The standby funds the buffer before receipts resolve, so arrived stake still converts at once.
+#[test]
+fun the_standby_still_lets_an_arrived_receipt_convert() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(reserve);
+
+    let custody = fixture.sync();
+    let (_, pending, tokens, _) = custody.fun_totals().ledger_totals_fields();
+    assert_eq!(pending, 0);
+    assert_eq!(tokens, 20 * MIST_PER_SUI);
+    assert_eq!(custody.fun_standby_sui(), 0);
+    fixture.end();
+}
+
 /// A top-up needs no refresh. The next sync uses it to restore backing and reopen exits.
 #[test]
 fun a_fun_reserve_top_up_recovers_a_vault_frozen_by_a_native_loss() {

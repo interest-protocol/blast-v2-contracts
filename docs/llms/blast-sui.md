@@ -70,11 +70,11 @@ The vault keeps two separate ledgers, each a `custody::Custody`:
 
 The separate `fun_standby` balance starts at zero. It holds public top-ups.
 When fun custody is below `F + R`, the vault draws the smaller of the gap
-and the available standby balance. It checks after processing receipts and sweeping
-yield, before the protective unwind check (including on redemption), and
-when settling withdrawals from departed pools or retiring a pool. Rewards that a
-refresh or recovery realizes fill the gap first. Unused SUI stays outside both ledgers. Only
-earnings above the target can be swept.
+and the available standby balance. It checks after revaluation before processing
+receipts, before the protective unwind check (including on redemption), and
+when settling withdrawals from departed pools or retiring a pool. If rewards realized
+by the receipts then lift fun custody above the target, the draw goes back to standby
+first. Unused SUI stays outside both ledgers. Only earnings above the target can be swept.
 
 The owner also supplies 10 SUI (10,000,000,000 MIST) for blast conversion
 rounding. The vault keeps this balance outside both ledgers until needed.
@@ -112,7 +112,8 @@ Minting, requesting or claiming a deposit, redeeming and calling
    the current rate is missing or unusable, each sync checks up to 32 further
    epochs for the newest usable rate. A backfill preserves the rate epoch.
    A completed search can still leave pending rewards to settle.
-3. The vault revalues both ledgers at each pool's cached rate. Live pools with
+3. The vault revalues both ledgers at each pool's cached rate and draws any
+   missing fun buffer from standby up to the available balance. Live pools with
    a current rate process arrived receipts oldest first. Each conversion needs
    a budget of `L = ceil(rate_sui / rate_pool_tokens)` MIST.
    - Blast custody converts only if `A_b >= B` and
@@ -124,14 +125,14 @@ Minting, requesting or claiming a deposit, redeeming and calling
    - Either ledger keeps a receipt with insufficient budget through the
      activation epoch. If the budget is still insufficient in a later live
      epoch with a current rate, it withdraws principal and rewards to liquid SUI.
-4. **Fun yield sweep**: fun assets above `F + R` move to blast custody, liquid
+4. **Fun yield sweep**: SUI drawn in step 3 that is now above `F + R` returns to
+   standby. Remaining fun assets above `F + R` move to blast custody, liquid
    SUI first (keeping `R` liquid), then active pool tokens, pool by pool in list
    order. Round retained tokens up to cover backing. The swept active amount
    measures the debit to fun custody. The blast credit may differ by one MIST per pool
    (emits `FunYieldSwept`). Fun principal never moves, and nothing ever moves from
    blast to fun.
-5. The vault draws any missing fun buffer from standby up to the available balance.
-   If funSUI exists, fun custody holds active pool tokens, and the fun buffer
+5. If funSUI exists, fun custody holds active pool tokens, and the fun buffer
    `A_f - F` is at most 900 MIST, the active pool tokens of every live, current-rate fun
    position unwind to liquid SUI to protect exact redemptions. A pending receipt is
    withdrawn only after its activation epoch, so it keeps that epoch's reward.

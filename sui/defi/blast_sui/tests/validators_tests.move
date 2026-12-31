@@ -1148,9 +1148,9 @@ fun recovery_redelegates_both_ledgers_and_prices_the_settled_yield_once() {
     fixture.end();
 }
 
-/// The live pool's rewards refill the buffer before retirement can draw on the standby.
+/// Retirement draws on the standby, and the live pool's rewards then replace that draw.
 #[test]
-fun recovery_books_live_rewards_before_it_draws_on_the_standby() {
+fun recovery_returns_a_standby_draw_that_live_rewards_replace() {
     let mut fixture = start(4, 2);
     let pools = fixture.pools();
     let standby = constants::fun_exit_low_water_mist!() / 2;

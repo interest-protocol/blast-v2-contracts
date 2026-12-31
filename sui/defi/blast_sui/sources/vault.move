@@ -861,8 +861,6 @@ public fun recover_departed_validator(
     self.refresh_pools(system_state, ctx);
     let rate = self.pool_rates[&pool_id];
     assert!(rate.checked_through_epoch() == ctx.epoch(), blast_sui::errors::stale_exchange_rate!());
-    // Retirement can draw on the standby, so book the live pools' rewards first.
-    self.resolve_receipts(system_state, ctx);
 
     let fun_done = self.fun_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
@@ -870,9 +868,9 @@ public fun recover_departed_validator(
     let blast_done = self.blast_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
     );
-    if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx);
+    let drawn = if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx) else 0;
 
-    self.settle_ledgers(system_state, ctx);
+    self.settle_ledgers(system_state, drawn, ctx);
     self.stake_idle(system_state, ctx);
 
     events::vault_synced(self.custody());
@@ -1041,13 +1039,13 @@ fun admit_pool(
 }
 
 /// Unwinds a pool's positions into ledger liquid and stops tracking it, in one step: a pool
-/// is either a member with positions or gone.
+/// is either a member with positions or gone. Returns what it drew from the standby.
 fun retire_pool(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     pool_id: ID,
     ctx: &mut TxContext,
-) {
+): u64 {
     self.reward_history.capture_retiring_pool(
         system_state.pool_exchange_rates(&pool_id), pool_id, ctx.epoch(),
     );
@@ -1063,21 +1061,33 @@ fun retire_pool(
     if (history.gaps.contains(&pool_id)) {
         history.gaps.remove(&pool_id);
     };
-    self.refill_fun_buffer();
+    let drawn = self.refill_fun_buffer();
     self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
+
+    drawn
 }
 
 /// Brings both ledgers to the current epoch, then settles fun yield and exit liquidity.
 fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.refresh_pools(system_state, ctx);
-    self.settle_ledgers(system_state, ctx);
+    self.settle_ledgers(system_state, 0, ctx);
 }
 
 /// Settle against the revalued positions and any proceeds recovered from a departed pool.
-fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
+///
+/// The standby funds the buffer first, because conversions need it. The rewards that receipts then
+/// realize replace that draw, and `drawn` from an earlier step, before anything is swept.
+fun settle_ledgers(
+    self: &mut Vault,
+    system_state: &mut SuiSystemState,
+    drawn: u64,
+    ctx: &mut TxContext,
+) {
+    let drawn = drawn + self.refill_fun_buffer();
     self.resolve_receipts(system_state, ctx);
+    self.return_fun_draw(system_state, drawn, ctx);
 
     self.sweep_fun_yield(ctx);
     self.protect_fun_exit_liquidity(system_state, ctx);
@@ -1595,15 +1605,34 @@ fun stake_idle(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut Tx
     self.blast_custody.stake_idle(system_state, &self.pool_rates, 0, ctx);
 }
 
-/// Restore only the missing backing and rounding buffer. Settlement and recovery book the rewards
-/// they realize first, so those fill the gap before the standby does and a draw is not swept with
-/// them. An exit that later reaches a departed pool's receipt can still realize more.
-fun refill_fun_buffer(self: &mut Vault) {
+/// Restore only the missing backing and rounding buffer, and return the amount drawn.
+fun refill_fun_buffer(self: &mut Vault): u64 {
     let supply = self.treasury_cap<FUN_SUI>().total_supply();
     let target = supply + constants::fun_rounding_reserve_mist!();
     let gap = target.saturating_sub(self.fun_custody.assets());
     let draw = gap.min(self.fun_standby.value());
     if (draw > 0) self.fun_custody.deposit(self.fun_standby.split(draw));
+
+    draw
+}
+
+/// Gives back what a draw left above the buffer target, so it never becomes sweepable yield. The
+/// draw is still liquid, because nothing between the two spends fun custody's liquid SUI.
+fun return_fun_draw(
+    self: &mut Vault,
+    system_state: &mut SuiSystemState,
+    drawn: u64,
+    ctx: &mut TxContext,
+) {
+    let supply = self.treasury_cap<FUN_SUI>().total_supply();
+    let target = supply + constants::fun_rounding_reserve_mist!();
+    let unused = drawn.min(self.fun_custody.assets().saturating_sub(target));
+    if (unused == 0) return;
+
+    let returned = self
+        .fun_custody
+        .withdraw_exact(system_state, unused, &self.pool_rates, ctx);
+    self.fun_standby.join(returned);
 }
 
 /// Unwinds fun stake before another native rounding loss could consume its 1:1 backing.
