@@ -74,8 +74,10 @@ the 0.1 SUI fun reserve and a minimum 1 SUI bootstrap. The blast reserve
 mints no shares and stays outside both ledgers until drawn. Unused funds
 earn no staking rewards and cannot be withdrawn. Indexers read the
 remaining balance separately in custody snapshots. Staking rewards
-can cover future conversions even after the reserve runs out. Native
-redemption losses and changes in pool value can still affect the share price.
+can cover future conversions even after the reserve runs out. A blastSUI
+redeemer bears what native rounding takes from its own exit: the retained fee
+is never smaller than that loss. Rounding at retirement and changes in pool
+value can still affect the share price.
 
 Corrections take effect immediately, including while deposits are paused.
 Coin symbols remain fixed. A compromised metadata signer could change

@@ -166,8 +166,9 @@ revalues the position. Each conversion can cost up to
 `ceil(rate_sui / rate_pool_tokens)` MIST. Redeeming a full active position at
 the same rate can return up to 3 MIST less than its booked value. Fun custody
 uses its rounding buffer and rechecks backing. The blast reserve covers
-conversion shortfalls only. Native redemption losses can still reduce
-the blastSUI share price below one SUI.
+conversion shortfalls only. A blastSUI redeemer bears the native
+loss of its own exit. Losses at retirement can still reduce the blastSUI share
+price below one SUI.
 
 ### Lifecycle
 
@@ -580,20 +581,24 @@ blastSUI). BPS are out of 10,000.
   SUI deposit pays `fee` = 2 SUI and `charge` = 1.901987477 SUI for 995.709487927
   blastSUI. Redeeming right after the 20 SUI post returns 997.709517997 SUI.
 - **Redemption** of `s` blastSUI: `gross = floor(s * A_b / B)`,
-  `fee = ceil(gross * redeem_fee_bps / 10,000)`, `net = gross - fee`. `net`
-  must be positive and at least `min_sui_out`. The fee stays in blast custody.
+  `fee = max(ceil(gross * redeem_fee_bps / 10,000), loss)`, `net = gross - fee`. `net`
+  must be positive and at least `min_sui_out`. The fee stays in blast custody,
+  where it first covers `loss`; the rest raises the share price.
+  `loss` is what native rounding takes when active stake pays: up to 46 MIST
+  across 15 positions, and zero otherwise. At 2 BPS it can matter only below about
+  230,000 MIST. Leave that room in `min_sui_out` when the applied fee is zero.
   Because the seed shares are never presented, every redemption is partial and
   pays the fee.
 - **Redemption fee**: default 2 BPS, maximum 100 BPS (1%), changed by `FeeAdmin`
-  after its delay. Zero is the only fee-free setting.
+  after its delay. At zero, only native rounding losses are charged.
 - **Dust**: share minting and gross redemption round down and fees round up.
   These remainders favor existing holders. Native conversion and redemption
   can reduce backing as described under **Custody model**. Over-withdrawn SUI
   stays liquid in the ledger.
 - **Picks**: a pick directs stake only. Yield from every pool is shared by every
   blastSUI holder, and a pick pays no one.
-- **Yield**: blast custody keeps its own staking rewards, every redemption fee,
-  and fun custody's yield above `F + R`. The locked
+- **Yield**: blast custody keeps its own staking rewards, what is left of every
+  redemption fee after native rounding, and fun custody's yield above `F + R`. The locked
   seed shares earn their pro-rata part forever.
 - Example: `A_b` = 1,050 SUI, `B` = 1,000 blastSUI, fee 2 BPS. Redeeming 10
   blastSUI gives `gross` = 10,500,000,000 MIST, `fee` = 2,100,000 MIST, `net` =
@@ -781,8 +786,9 @@ returns your full principal and any rewards the pool can pay, without touching
 the vault.
 
 **What does redeeming blastSUI cost?** `ceil(gross * redeem_fee_bps / 10,000)`
-MIST, where the fee starts at 2 BPS and can never exceed 100 BPS. The fee stays
-in the vault for the remaining holders.
+MIST, or the native rounding loss of at most 46 MIST when that is larger. The rate
+starts at 2 BPS and can never exceed 100 BPS. What native rounding does not take
+stays in the vault for the remaining holders.
 
 **Is funSUI always redeemable one-to-one?** A successful redemption returns
 exactly one MIST per unit with no fee. Stake at a departed pool also pays, after

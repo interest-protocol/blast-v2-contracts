@@ -557,6 +557,10 @@ public fun top_up_blast_reserve(
 /// affect redemption. Pricing waits for live pools' rates to be checked and for
 /// their pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
 ///
+/// When active stake pays, native rounding costs a few MIST per position. The redeemer bears that
+/// loss: the fee covers it, and rises to it when the quoted fee is smaller. What is left of the
+/// fee stays with the remaining holders.
+///
 /// Pending receipts of departed pools on both ledgers settle first, so the price includes their
 /// rewards. A receipt always pays at least its principal, so this cannot block an exit. A departed
 /// pool's active stake pays only when liquid SUI and live stake fall short. If the search for its
@@ -579,22 +583,26 @@ public fun redeem_blast_sui(
 
     assert!(self.has_redemption_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
-    let (gross_sui, fee_sui, net_sui) = math::blast_redemption_quote(
+    let (gross_sui, quoted_fee, quoted_net) = math::blast_redemption_quote(
         shares,
         self.blast_custody.assets(),
         self.treasury_cap<BLAST_SUI>().total_supply(),
         self.redeem_fee.value(),
     );
-    assert!(net_sui > 0, blast_sui::errors::zero_sui_after_fee!());
-    assert!(net_sui >= min_sui_out, blast_sui::errors::slippage_exceeded!());
+    assert!(quoted_net > 0, blast_sui::errors::zero_sui_after_fee!());
+    assert!(quoted_net >= min_sui_out, blast_sui::errors::slippage_exceeded!());
 
     let sui_out = self
         .blast_custody
-        .withdraw_exact(system_state, net_sui, &self.pool_rates, ctx);
+        .withdraw_after_loss(system_state, gross_sui, quoted_fee, &self.pool_rates, ctx);
+    let net_sui = sui_out.value();
+    assert!(net_sui > 0, blast_sui::errors::zero_sui_after_fee!());
+    assert!(net_sui >= min_sui_out, blast_sui::errors::slippage_exceeded!());
+
     self.treasury_cap_mut<BLAST_SUI>().burn(blast_in);
     self.stake_idle(system_state, ctx);
 
-    events::blast_sui_redeemed(shares, gross_sui, fee_sui, net_sui, self.custody());
+    events::blast_sui_redeemed(shares, gross_sui, gross_sui - net_sui, net_sui, self.custody());
 
     sui_out.into_coin(ctx)
 }
