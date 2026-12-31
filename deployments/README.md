@@ -356,9 +356,10 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   live lineage. Set them to 1 before publishing a new lineage.
 - **Use a fresh number.** Normally increment by one. If 1 is active and 2 was committed but rejected,
   give the repair version 3 and activate it directly. The old version serves through the notice.
-- **Activate only the reviewed package ID.** Record every committed ID and compiled number. Check for
-  prior use manually because the script compares against the live counter. Reusing the live number
-  makes a build callable immediately. Reusing a rejected number lets both builds serve at activation.
+- **Activate only the reviewed package ID.** Record every committed ID and compiled number. The script
+  refuses a number that any committed build compiles, or one that skips past the next unused number.
+  Reusing the live number makes a build callable immediately. Reusing a rejected number lets both builds
+  serve at activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate. It aborts with code 35 in that case. Activate the
   release, or give up a rejected one with `package_admin::waive_activation`.
