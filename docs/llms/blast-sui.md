@@ -104,7 +104,8 @@ Minting, requesting or claiming a deposit, redeeming and calling
    set or the pool has no exchange-rate entry this epoch while another listed
    pool has one. The mark persists if the address rejoins with a different pool.
    Refresh keeps pending principal and active stake in backing and never
-   withdraws them. Withdrawals reach a departed pool last.
+   withdraws them. A blastSUI redemption then withdraws every pending receipt at a
+   departed pool. Its active stake is reached last.
 2. The vault caches each usable current rate (both components positive).
    A departed pool's final rate can value active stake. Only live pools with
    current rates convert arrived blast receipts or receive new stake. When
@@ -337,11 +338,11 @@ the 10 new shares receive 10/11 of the posting.
    separate transactions to advance the search. Once complete, code 13 still
    applies if a live pool's pending stake activated before its latest usable
    rate. Wait for a live rate.
-3. A departed pool never causes code 13 here. Its unsettled rewards are left out
-   of the price and stay with remaining holders. To share in them, call
-   `blast_sui::vault::withdraw_departed_stake` with zero pool tokens, or
-   `blast_sui::vault::retire_departed_validator`, earlier in the same PTB. The
-   redemption then refreshes and sweeps the settled yield before pricing.
+3. A departed pool never causes code 13 here. The redemption settles its pending
+   receipts on both ledgers and sweeps their yield before pricing, so the payout
+   includes them. Its active stake counts at the last rate found. If more than 32
+   epochs of its rates are unchecked, that can understate the payout. Call `sync`
+   first to advance the search.
 
 #### Sync (anyone)
 
@@ -598,8 +599,8 @@ blastSUI). BPS are out of 10,000.
   a normal epoch. A departed pool can use its final rate once the vault has
   checked through the current epoch. If either ledger has pending stake that
   activated before that final rate, it may have unbooked rewards. Claims and
-  instant mints wait until `blast_sui::vault::withdraw_departed_stake` or
-  retirement settles them. Redemptions do not wait. Stake activating at the final
+  instant mints wait until `blast_sui::vault::withdraw_departed_stake`,
+  retirement or a blastSUI redemption settles them. Stake activating at the final
   rate has earned no later rewards and is already counted at principal.
 - `blast_sui::vault::create` requires the pool to have a usable current-epoch
   rate entry.
