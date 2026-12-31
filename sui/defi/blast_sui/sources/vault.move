@@ -575,7 +575,7 @@ public fun redeem_blast_sui(
     assert!(shares > 0, blast_sui::errors::zero_amount!());
     self.refresh_pools(system_state, ctx);
     self.settle_departed_receipts(system_state, ctx);
-    self.settle_ledgers(system_state, ctx);
+    self.settle_ledgers(system_state, 0, ctx);
 
     assert!(self.has_redemption_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
@@ -759,9 +759,12 @@ public fun cancel_validator(
 ///
 /// The unwind gives up the reward this pool's stake is earning in the current epoch, on every
 /// pending receipt and active token of both ledgers: native stake withdrawn in an epoch is paid
-/// at that epoch's rate. blastSUI holders bear at most one epoch of yield on one pool's stake,
-/// and principal is untouched. Removal during safe mode can also forfeit rewards deferred from
-/// earlier epochs. Weigh that cost against the urgency of removal.
+/// at that epoch's rate. blastSUI holders bear at most one epoch of yield on one pool's stake.
+/// Principal comes back, less native rounding and a write-off of at most 30 MIST per ledger.
+///
+/// A pool with no rate for the current epoch is rejected unless it has departed, because safe mode
+/// defers rewards that only stake still in the pool will receive. Wait for a normal epoch or use
+/// `remove_validator_and_forfeit_rewards`.
 public fun remove_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -776,8 +779,35 @@ public fun remove_validator(
         self.validators.remove(pool_id);
     } else {
         self.assert_accepted(&pool_id);
+        let epoch = ctx.epoch();
+        assert!(
+            system_state.exchange_rate_at(&pool_id, epoch).is_some()
+                || self.has_departed(system_state, &pool_id, epoch),
+            blast_sui::errors::stale_exchange_rate!(),
+        );
         self.retire_pool(system_state, pool_id, ctx);
     };
+
+    events::vault_synced(self.custody());
+}
+
+/// Removes an admitted validator at once in any epoch, safe mode included, for urgent cases.
+///
+/// Gives up every reward the pool has not posted yet. Beyond the current epoch's reward, that is
+/// everything safe mode has deferred on this pool's stake. Principal comes back as it does from
+/// `remove_validator`.
+public fun remove_validator_and_forfeit_rewards(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    _: &AdminWitness<ValidatorAdmin>,
+    system_state: &mut SuiSystemState,
+    pool_id: ID,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+
+    self.assert_accepted(&pool_id);
+    self.retire_pool(system_state, pool_id, ctx);
 
     events::vault_synced(self.custody());
 }
@@ -870,9 +900,9 @@ public fun recover_departed_validator(
     let blast_done = self.blast_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
     );
-    if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx);
+    let drawn = if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx) else 0;
 
-    self.settle_ledgers(system_state, ctx);
+    self.settle_ledgers(system_state, drawn, ctx);
     self.stake_idle(system_state, ctx);
 
     events::vault_synced(self.custody());
@@ -1041,13 +1071,13 @@ fun admit_pool(
 }
 
 /// Unwinds a pool's positions into ledger liquid and stops tracking it, in one step: a pool
-/// is either a member with positions or gone.
+/// is either a member with positions or gone. Returns what it drew from the standby.
 fun retire_pool(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     pool_id: ID,
     ctx: &mut TxContext,
-) {
+): u64 {
     self.reward_history.capture_retiring_pool(
         system_state.pool_exchange_rates(&pool_id), pool_id, ctx.epoch(),
     );
@@ -1063,22 +1093,33 @@ fun retire_pool(
     if (history.gaps.contains(&pool_id)) {
         history.gaps.remove(&pool_id);
     };
-    self.refill_fun_buffer();
+    let drawn = self.refill_fun_buffer();
     self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
+
+    drawn
 }
 
 /// Brings both ledgers to the current epoch, then settles fun yield and exit liquidity.
 fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.refresh_pools(system_state, ctx);
-    self.settle_ledgers(system_state, ctx);
+    self.settle_ledgers(system_state, 0, ctx);
 }
 
 /// Settle against the revalued positions and any proceeds recovered from a departed pool.
-fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
-    self.refill_fun_buffer();
+///
+/// The standby funds the buffer first, because conversions need it. The rewards that receipts then
+/// realize replace that draw, and `drawn` from an earlier step, before anything is swept.
+fun settle_ledgers(
+    self: &mut Vault,
+    system_state: &mut SuiSystemState,
+    drawn: u64,
+    ctx: &mut TxContext,
+) {
+    let drawn = drawn + self.refill_fun_buffer();
     self.resolve_receipts(system_state, ctx);
+    self.return_fun_draw(system_state, drawn, ctx);
 
     self.sweep_fun_yield(ctx);
     self.protect_fun_exit_liquidity(system_state, ctx);
@@ -1611,13 +1652,34 @@ fun stake_idle(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut Tx
     self.blast_custody.stake_idle(system_state, &self.pool_rates, 0, ctx);
 }
 
-/// Restore only the missing backing and rounding buffer. A draw can never create sweepable yield.
-fun refill_fun_buffer(self: &mut Vault) {
+/// Restore only the missing backing and rounding buffer, and return the amount drawn.
+fun refill_fun_buffer(self: &mut Vault): u64 {
     let supply = self.treasury_cap<FUN_SUI>().total_supply();
     let target = supply + constants::fun_rounding_reserve_mist!();
     let gap = target.saturating_sub(self.fun_custody.assets());
     let draw = gap.min(self.fun_standby.value());
     if (draw > 0) self.fun_custody.deposit(self.fun_standby.split(draw));
+
+    draw
+}
+
+/// Gives back what a draw left above the buffer target, so it never becomes sweepable yield. The
+/// draw is still liquid, because nothing between the two spends fun custody's liquid SUI.
+fun return_fun_draw(
+    self: &mut Vault,
+    system_state: &mut SuiSystemState,
+    drawn: u64,
+    ctx: &mut TxContext,
+) {
+    let supply = self.treasury_cap<FUN_SUI>().total_supply();
+    let target = supply + constants::fun_rounding_reserve_mist!();
+    let unused = drawn.min(self.fun_custody.assets().saturating_sub(target));
+    if (unused == 0) return;
+
+    let returned = self
+        .fun_custody
+        .withdraw_exact(system_state, unused, &self.pool_rates, ctx);
+    self.fun_standby.join(returned);
 }
 
 /// Unwinds fun stake before another native rounding loss could consume its 1:1 backing.
@@ -1646,8 +1708,7 @@ fun assert_deposit_pool(self: &Vault, pool_id: &ID) {
     assert!(!self.pool_rates[pool_id].is_departed(), blast_sui::errors::validator_not_accepted!());
 }
 
-/// Requires a listed pool that refresh marked as departed, or whose departure the active set or
-/// the rate tables show now. A missing rate alone proves nothing, because safe mode hides all.
+/// Requires a listed pool that has departed.
 fun assert_departed(
     self: &Vault,
     system_state: &mut SuiSystemState,
@@ -1655,16 +1716,26 @@ fun assert_departed(
     ctx: &TxContext,
 ) {
     self.assert_accepted(pool_id);
-
-    let validator = system_state.validator_address_by_pool_id(pool_id);
-    let epoch = ctx.epoch();
     assert!(
-        self.pool_rates[pool_id].is_departed()
-            || !system_state.active_validator_addresses_ref().contains(&validator)
-            || (system_state.exchange_rate_at(pool_id, epoch).is_none()
-                && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some())),
+        self.has_departed(system_state, pool_id, ctx.epoch()),
         blast_sui::errors::validator_still_active!(),
     );
+}
+
+/// Whether refresh marked a listed pool as departed, or the active set or the rate tables show its
+/// departure now. A missing rate alone proves nothing, because safe mode hides all.
+fun has_departed(
+    self: &Vault,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    epoch: u64,
+): bool {
+    let validator = system_state.validator_address_by_pool_id(pool_id);
+
+    self.pool_rates[pool_id].is_departed()
+        || !system_state.active_validator_addresses_ref().contains(&validator)
+        || (system_state.exchange_rate_at(pool_id, epoch).is_none()
+            && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some()))
 }
 
 /// Pending principal can hide rewards earned after activation on either ledger.

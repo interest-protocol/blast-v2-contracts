@@ -58,8 +58,9 @@ Withdrawal pays at the current epoch's rate, so retirement and admin removal giv
 up the reward that the pool's stake is earning in that epoch. Removal of a live
 pool in a normal epoch costs blastSUI holders at most one epoch of yield on that pool's
 stake, pending and active. In safe mode the latest usable rate is older, and the rewards of
-every epoch since then are held back, so removal gives those up too. Wait for a normal epoch
-unless the removal is urgent. A departed pool earns nothing more.
+every epoch since then are held back, so removal would give those up too. `remove_validator`
+therefore rejects a pool without a rate for the current epoch, unless it has departed and earns
+nothing more. An urgent removal uses `remove_validator_and_forfeit_rewards`, under the same role.
 
 The framework aborts a full redemption when the pool holds a few MIST less
 than its last rewards claim. Move cannot catch that abort, and a package cannot
