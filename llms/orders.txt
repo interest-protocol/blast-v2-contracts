@@ -758,6 +758,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 33 | `EInvalidRecoveryAuthority` |  |
 | 34 | `EPendingEntryCapacityReached` |  |
 | 35 | `EUpgradeNotActivated` |  |
+| 36 | `ERestrictedAdminCap` |  |
+| 37 | `ENotRestrictedAdminHolder` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -802,6 +804,9 @@ public struct RestrictedAdminTransfer has drop, store {
     deposited_roles: VecSet<TypeName>,
 }
 
+/// Keys the wallet that holds one restricted cap, or none while the ACL holds it.
+public struct RestrictedHolderKey(ID) has copy, drop, store;
+
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
 
@@ -835,9 +840,18 @@ public fun grant_admin(
 /// Revokes one live administrator and all its roles without requiring possession of its cap.
 public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
-/// Adds `Role` to a live administrator. A role added while the ACL holds a restricted cap reaches
-/// only the nominee: cancelling the handover removes it.
+/// Adds `Role` to the live administrator of an `AdminCap`. A restricted cap takes its roles from
+/// `grant_restricted_role`, which names the holder.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
+
+/// Adds `Role` to a live restricted administrator only while `holder`'s wallet holds its cap, so a
+/// cancelled handover cannot redirect the role. Aborts while the ACL holds the cap.
+public fun grant_restricted_role<Role>(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    admin_cap_id: ID,
+    holder: address,
+)
 
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
 public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
@@ -897,7 +911,8 @@ public fun accept_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut 
 /// Deletes a root capability only after an accepted replacement made it inert.
 public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap)
 
-/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant.
+/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant, and root
+/// adds roles only after that.
 public fun grant_restricted_admin(
     self: &mut ACL,
     root: &SuperAdminCap,

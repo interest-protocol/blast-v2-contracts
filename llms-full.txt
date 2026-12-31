@@ -3030,13 +3030,16 @@ Malformed bounds or a spot price outside them abort with `blast_migrators::error
 A foreign pool aborts with `blast_migrators::errors::EPositionPoolMismatch`.
 
 Each vault can add liquidity at most once per hour, starting with an immediate first add.
-The vault caps each add at the original migration liquidity multiplied by the pool's current
+The vault caps each add at its recorded seed, the migration liquidity, multiplied by the pool's current
 swap fee rate, rounded down. At a 0.30% fee, a seed of 1,000,000 liquidity units permits 3,000
 units per add. Fees left over stay in the vault. Only a successful positive addition starts
 the cooldown and emits `blast_vault_events::AutoLiquidityAdded`. Empty or insufficient balances,
 or a running cooldown leave the balances pending. A vault shared by the first release has no
 stored seed. The first add that reaches the limit records it once from the vault's own migration
-position: the burned position's liquidity on Cetus, the live position's on Bluefin.
+position and emits `blast_vault_events::AutoLpSeedRecorded`: the burned position's liquidity on Cetus,
+the live position's on Bluefin. The live position includes anything the first release's
+`compound_auto_lp` added, which would raise that vault's cap for good, so do not grant
+`blast_core::blast_domain::AutoLpAdmin` until the vault and migrators upgrades are active.
 
 - Cetus burns the migration position. When both balances are available, the vault opens a
   second full-range position in the same pool (`blast_vault_events::AutoLpPositionOpened`)
@@ -3165,6 +3168,7 @@ burn Quote. Every Meme bought is burned, or sent to `@0x0` under a fixed supply.
 | `blast_vault_events::VaultCreated` | `migrate` | `vault_id`, `pool_id`, `position_id`, `liquidity`, the sealed `terms`, residual amounts; type arguments `<Meme, Quote, Venue>` |
 | `blast_vault_events::FeesCollected` | `collect_fees`, `settle_and_apply_fee_split` | gross amounts, Blast's cut, each route's amounts in route order |
 | `blast_vault_events::EmissionCollected` | `collect_reward` | type arguments `<Meme, Quote, Reward>`; the amount and each route's part in route order |
+| `blast_vault_events::AutoLpSeedRecorded` | `compound_auto_lp`, `compound_auto_lp_restricted` | once per vault shared by the first release: `vault_id` and the `seed_liquidity` that caps its adds. Other vaults use `VaultCreated.liquidity` |
 | `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded` | `compound_auto_lp` | Cetus's auto-LP position; liquidity added and what still waits |
 | `blast_vault_events::BuybackBurned` | `buyback_and_burn` | `quote_spent`, `meme_burned`, burn Quote still waiting |
 | `blast_core::blast_core_events::ProtocolFeesPaid` | migration and collections on a vault without a partner | Blast's residuals and LP-fee cut paid to the treasury |
@@ -5907,8 +5911,12 @@ role, package witness, admission, treasury and pause bit checks still apply.
   this vault's `take_auto_lp`, and `keep_auto_lp` aborts with `reserved_not_added` when liquidity
   was reserved but nothing was added. Failed transactions roll back the reservation. A vault shared by the first release lacks the field, which
   `has_auto_lp_limits` reports. Its bound venue records the seed once from the vault's own
-  migration position with `record_auto_lp_seed`, inside the same compounding call.
+  migration position with `record_auto_lp_seed`, inside the same compounding call, and the vault
+  emits `blast_vault_events::AutoLpSeedRecorded`. On Bluefin that seed also counts liquidity the
+  first release added to the position.
   Fee collection and other payout routes continue.
+- `blast_vault_events::AutoLpSeedRecorded`: the vault and the `seed_liquidity` that caps its
+  auto-LP, once, for a vault shared by the first release. Other vaults use `VaultCreated.liquidity`.
 - `blast_vault_events::AutoLpPositionOpened`, `blast_vault_events::AutoLiquidityAdded`: auto-LP.
 - `blast_vault_events::BuybackBurned`: Quote spent and Meme burned. The vault measures both from
   the buyback receipt, as it measures `AutoLiquidityAdded` from the auto-LP receipt.
@@ -6064,7 +6072,8 @@ vault's delayed values.
 
 **Administrator.** `blast_acl::grant_admin` mints a roleless `AdminCap` to a
 recipient. `blast_acl::grant_role` and `blast_acl::revoke_role` add or remove
-one role at a time. `blast_acl::revoke_admin` removes the cap's entry and all
+one role at a time; a restricted cap takes roles from
+`blast_acl::grant_restricted_role` instead. `blast_acl::revoke_admin` removes the cap's entry and all
 its roles without needing the cap; the object remains but signs in to nothing.
 `blast_acl::destroy_admin_cap` lets the holder delete its cap, live or revoked.
 Transferring an `AdminCap` moves its roles with it, because the ACL tracks caps
@@ -6142,9 +6151,13 @@ what each transaction leaves on chain.
    the ACL, root cap and intended recipient. It immediately deposits the new
    roleless cap at the ACL address and nominates that recipient in one call.
    Both grants emit `AdminGranted` with the cap ID and first custody address.
-2. `blast_acl::grant_role` with type argument `Role` and the cap ID. Emits
-   `AdminRoleGranted`. Repeat per role. A role granted while the ACL holds a
-   restricted cap reaches only the nominee: cancelling removes it.
+2. For an `AdminCap`, `blast_acl::grant_role` with type argument `Role` and the
+   cap ID. For a restricted cap, `blast_acl::grant_restricted_role` with the same
+   arguments and the address you expect to hold it. It aborts with code 37 unless
+   that wallet holds the cap now, so grant only after the nominee accepts.
+   `grant_role` aborts with code 36 for a restricted cap. Both emit
+   `AdminRoleGranted`. Repeat per role. Version 1 of `grant_role` stays callable
+   without these checks: always call the latest package.
 3. To remove: `blast_acl::revoke_role` (one role, emits `AdminRoleRevoked`) or
    `blast_acl::revoke_admin` (the whole cap, emits `AdminRevoked` with the roles
    it held).
@@ -6169,8 +6182,8 @@ what each transaction leaves on chain.
    role that was not registered at deposit and emits `AdminRoleRevoked` for each.
    Roles revoked during custody stay revoked. An initial grant is deposited
    without roles, so cancelling it returns a roleless cap to the root signer.
-   Roles follow the cap ID, so after a cancellation confirm the cap's owner
-   before granting again.
+   Roles follow the cap ID, so `grant_restricted_role` names the wallet meant to
+   receive a role and aborts if a cancellation returned the cap to another one.
 4. To withdraw access entirely, root calls `revoke_admin` by ID. This blocks
    acceptance, cancellation and future sign-ins. Anyone can delete a revoked
    cap in ACL custody with `destroy_revoked_restricted_admin_cap` and its
@@ -6578,7 +6591,7 @@ The separate `blast_admin_events::SuperAdminTransferred` event has no
 | Event | Emitted by | Use |
 | --- | --- | --- |
 | `blast_admin_events::AdminGranted` | `grant_admin`, `grant_restricted_admin` | cap ID and initial custody address (the ACL for a restricted grant) |
-| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role` / `revoke_role`, and `cancel_restricted_admin_transfer` for each role added since deposit | role added or removed (`role` is the type name) |
+| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role`, `grant_restricted_role` / `revoke_role`, and `cancel_restricted_admin_transfer` for each role added since deposit | role added or removed (`role` is the type name) |
 | `blast_admin_events::AdminRevoked` | `revoke_admin` | cap removed with the roles it held |
 | `blast_admin_events::AdminDestroyed` | `destroy_admin_cap`, `destroy_restricted_admin_cap`, `destroy_revoked_restricted_admin_cap` | cap deleted; `was_active` and the roles it still held |
 | `blast_admin_events::RestrictedAdminNominated` | `grant_restricted_admin`, `begin_restricted_admin_transfer` | cap ID, depositor and nominee while the ACL holds the cap |
@@ -6669,6 +6682,8 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 33 | `EInvalidRecoveryAuthority` | `blast_acl` | the nomination names zero or the root signer, or the caller is not the nominated signer (accept) or the enrolled signer (propose, withdraw) |
 | 34 | `EPendingEntryCapacityReached` | `delayed_map` | scheduling a new key with 32 or more pending entries. Cancel or apply pending changes to free a slot |
 | 35 | `EUpgradeNotActivated` | `blast_admin::package_admin` | `make_immutable` while a committed release awaits activation; activate it or call `waive_activation` |
+| 36 | `ERestrictedAdminCap` | `blast_acl` | `grant_role` for a restricted cap; use `grant_restricted_role` |
+| 37 | `ENotRestrictedAdminHolder` | `blast_acl` | `grant_restricted_role` for a wallet that does not hold the cap now, while the ACL holds it, or for an `AdminCap` |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication_with_witness`.
@@ -14481,6 +14496,13 @@ public struct FeesCollected<phantom Meme, phantom Quote> has copy, drop {
     route_quote_amounts: vector<u64>,
 }
 
+/// The venue recorded, once, the seed that caps auto-LP for a vault the first release shared. Later
+/// vaults report theirs as `VaultCreated.liquidity`.
+public struct AutoLpSeedRecorded<phantom Meme, phantom Quote> has copy, drop {
+    vault_id: ID,
+    seed_liquidity: u128,
+}
+
 /// The venue attached the vault's auto-LP position.
 public struct AutoLpPositionOpened<phantom Meme, phantom Quote> has copy, drop {
     vault_id: ID,
@@ -14999,8 +15021,9 @@ public struct AutoLpPositionKey<phantom Venue>() has copy, drop, store;
 /// Keys the vault's auto-LP limits independently of its published layout.
 public struct AutoLpLimitsKey() has copy, drop, store;
 
-/// The immutable migration seed, the time of the last positive addition, and whether the add that
-/// time was recorded for is still to be proven by `keep_auto_lp`.
+/// The immutable seed, the time of the last positive addition, and whether the add that time was
+/// recorded for is still to be proven by `keep_auto_lp`. The seed is the migration liquidity; on a
+/// first-release Bluefin vault it also counts liquidity added before the seed was recorded.
 public struct AutoLpLimits has store {
     seed_liquidity: u128,
     last_add_ms: Option<u64>,
@@ -15212,8 +15235,9 @@ public fun apply_fee_split<Meme, Quote, Venue>(
 public fun has_auto_lp_limits<Meme, Quote>(self: &Vault<Meme, Quote>): bool
 
 /// Records, once, the seed of a vault shared by the first release. The bound venue must read
-/// `seed_liquidity` from the vault's own migration position, never from a caller. A recorded seed
-/// cannot be replaced: the second add aborts in `dynamic_field`.
+/// `seed_liquidity` from the vault's own migration position, never from a caller. On Bluefin that
+/// includes any liquidity the first release added. A recorded seed cannot be replaced: the second
+/// add aborts in `dynamic_field`.
 public fun record_auto_lp_seed<Meme, Quote, Venue>(
     self: &mut Vault<Meme, Quote>,
     _: &Venue,
@@ -15221,7 +15245,7 @@ public fun record_auto_lp_seed<Meme, Quote, Venue>(
     seed_liquidity: u128,
 )
 
-/// Reserves up to the pool fee rate times the original liquidity for one addition.
+/// Reserves up to the pool fee rate times the recorded seed for one addition.
 /// Only the bound venue supplies the pool's fee in ppm and the liquidity its balances cover.
 /// `receipt` proves this vault's waiting balances were taken in this transaction, and
 /// `keep_auto_lp` aborts when they all come back after a positive reservation, so a reservation
@@ -15409,6 +15433,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 33 | `EInvalidRecoveryAuthority` |  |
 | 34 | `EPendingEntryCapacityReached` |  |
 | 35 | `EUpgradeNotActivated` |  |
+| 36 | `ERestrictedAdminCap` |  |
+| 37 | `ENotRestrictedAdminHolder` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -15453,6 +15479,9 @@ public struct RestrictedAdminTransfer has drop, store {
     deposited_roles: VecSet<TypeName>,
 }
 
+/// Keys the wallet that holds one restricted cap, or none while the ACL holds it.
+public struct RestrictedHolderKey(ID) has copy, drop, store;
+
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
 
@@ -15486,9 +15515,18 @@ public fun grant_admin(
 /// Revokes one live administrator and all its roles without requiring possession of its cap.
 public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
-/// Adds `Role` to a live administrator. A role added while the ACL holds a restricted cap reaches
-/// only the nominee: cancelling the handover removes it.
+/// Adds `Role` to the live administrator of an `AdminCap`. A restricted cap takes its roles from
+/// `grant_restricted_role`, which names the holder.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
+
+/// Adds `Role` to a live restricted administrator only while `holder`'s wallet holds its cap, so a
+/// cancelled handover cannot redirect the role. Aborts while the ACL holds the cap.
+public fun grant_restricted_role<Role>(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    admin_cap_id: ID,
+    holder: address,
+)
 
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
 public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
@@ -15548,7 +15586,8 @@ public fun accept_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut 
 /// Deletes a root capability only after an accepted replacement made it inert.
 public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap)
 
-/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant.
+/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant, and root
+/// adds roles only after that.
 public fun grant_restricted_admin(
     self: &mut ACL,
     root: &SuperAdminCap,

@@ -249,8 +249,9 @@ on.
    `blast_presale_package::BLAST_PRESALE_PACKAGE` and `blast_migrators::BLAST_MIGRATORS`, each under
    its original package ID. Confirm in `ACL.admins` that a live cap holds `PauseAdmin<OTW>` and
    `UnpauseAdmin<OTW>` for the vault, launchpad and presale, grant what is missing, and record each
-   holder. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
-   holder first (see [Moving an authority](#moving-an-authority)).
+   holder. Do not grant `blast_core::blast_domain::AutoLpAdmin` before step 6: a first-release compound
+   on a Bluefin vault would raise that vault's auto-LP cap for good. Check `ACL.admins` afterwards. Grants
+   take effect at once, so confirm each holder first (see [Moving an authority](#moving-an-authority)).
 1. **Admin.** Build, and call `blast_upgrade_cap_manager::request_upgrade` with its UpgradeCap ID and the
    exact digest. After 48 hours execute `authorize_upgrade`, the native upgrade and `commit_upgrade` in
    one transaction. Put the new ID in `published-at` of `sui/governance/admin/Published.toml`, keep
@@ -395,8 +396,9 @@ vendor. Root and `RestrictedAdminCap` use two steps. Ordinary root transfer take
 takes 30 days. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
 Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
 it while pending. Cancellation returns it without any role added since the deposit, so an initial
-grant returns to the root signer with no role. A role granted after a cancellation reaches the depositor,
-so confirm the cap's owner before granting.
+grant returns to the root signer with no role. Grant its roles with `blast_acl::grant_restricted_role`
+after the nominee accepts: it names the expected holder and aborts for any other wallet. Never use
+version 1 of `grant_role` for a restricted cap, because it checks neither.
 To retire a pending grant, revoke the ID and call `destroy_revoked_restricted_admin_cap` with
 the receiving input.
 
