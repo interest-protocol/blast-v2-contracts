@@ -46,7 +46,8 @@ public enum UncappedAccess has copy, drop, store {
     /// Any wallet, bounded like an open policy: `min_commitment` over the slots held to it must
     /// reach the raise so dust cannot lock buyers out. Every slot counts under an open policy;
     /// under an allowlist only the slots beyond its leaves do, since allowlisted wallets may
-    /// commit any positive amount.
+    /// commit any positive amount. The bound is shared first come, first served, so once the phase
+    /// starts public wallets can take the last slots before a listed wallet commits.
     Anyone { max_participants: u64, min_commitment: u64 },
 }
 
@@ -77,7 +78,8 @@ public enum Lifecycle has copy, drop, store {
     Cancelled,
 }
 
-/// One creator's authority over one presale.
+/// One creator's authority over one presale. No call reissues it, so whoever loses it loses the owner's
+/// calls on the sale's vault: hold it where it can be recovered, such as a multisig.
 public struct PresaleCap has key, store {
     id: UID,
     presale_id: ID,
@@ -210,7 +212,8 @@ public fun open_eligibility(
 }
 
 /// Creates one allowlist policy whose leaves are `(index, wallet, wallet_cap)`. `prove_allowlist`
-/// must prove that `root` commits exactly `leaf_count` leaves before the sale is shared.
+/// must prove that `root` commits exactly `leaf_count` leaves before the sale is shared. List each
+/// wallet once: the proof does not check that, and a wallet listed twice can use either leaf's cap.
 public fun allowlisted_eligibility(root: vector<u8>, leaf_count: u64): EligibilityPolicy {
     let policy = EligibilityPolicy::Allowlisted { root, leaf_count };
     policy.assert_valid_eligibility();
@@ -224,7 +227,8 @@ public fun uncapped_for_eligible(start_delay_ms: u64): UncappedPhase {
 }
 
 /// Opens the sale to any wallet without caps `start_delay_ms` into the window, admitting
-/// at most `max_participants` wallets in total, each committing at least `min_commitment`.
+/// at most `max_participants` wallets in total, each committing at least `min_commitment`. No slot
+/// is reserved for a listed wallet.
 public fun uncapped_for_anyone(
     start_delay_ms: u64,
     max_participants: u64,

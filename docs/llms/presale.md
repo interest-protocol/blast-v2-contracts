@@ -354,7 +354,11 @@ Whether the sale then overflows or stops at its raise is the hard cap's job.
 - `uncapped_for_anyone`: any wallet through `blast_presale::blast_presale::commit_uncapped`. `max_participants`
   must be at least the policy's bound (its `max_participants`, or the allowlist's `leaf_count`)
   and at most 65,536. `min_commitment` times the slots held to it must reach the raise: all slots
-  under an open policy, only the slots beyond `leaf_count` under an allowlist.
+  under an open policy, only the slots beyond `leaf_count` under an allowlist. No slot is reserved:
+  once the phase starts, listed and public wallets share `max_participants` first come, first
+  served, and a listed wallet that has not committed can be shut out. Start the phase late enough
+  for the allowlist to commit first (a zero delay gives it no exclusive time), and leave slack in
+  `max_participants`.
 
 Hard cap (`blast_presale::blast_presale::HardCap`): from `starts_after_ms` into the window (must be below
 `duration_ms`, `blast_presale::errors::EInvalidHardCap`), a commitment takes only what is left of the raise and returns
@@ -430,7 +434,8 @@ order, `digest = node(digest, sibling)` when `i` is even, else `node(sibling, di
 bytes, and `index < leaf_count`. The verifier takes each sibling as given, so the tree builder
 picks one rule for an unpaired node at an odd-width level (for example, pairing it with itself)
 and puts that sibling in the proof. The `wallet` in the leaf must be the transaction sender, and
-`wallet_cap` must be positive.
+`wallet_cap` must be positive. List each wallet once and have the tree builder reject repeats: the
+chain does not check for them, and a wallet listed twice can commit under either leaf's cap.
 
 #### Settling
 
@@ -551,6 +556,12 @@ All minted tokens stay locked in the cancelled sale forever. No call burns or re
 the coin's total supply keeps counting them.
 `blast_presale::blast_presale::destroy_cap(presale, presale_cap)` (*cap holder*) then deletes the
 `PresaleCap`; a migrated sale's cap cannot be destroyed.
+
+#### Keeping the presale cap
+
+No call reissues a `PresaleCap`, for the creator or for Blast. A lost cap leaves the vault's owner
+balances and owner calls out of reach, and a stolen one passes them to the thief. Hold it where it
+can be recovered, such as a multisig.
 
 #### Owner calls on the vault
 
