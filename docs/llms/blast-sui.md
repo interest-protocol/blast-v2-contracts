@@ -410,7 +410,7 @@ the 10 new shares receive 10/11 of the posting.
 3. For recovery, run `blast_sui::vault::sync` after funding and check the new
    custody snapshot. With active stake, cover the backing gap plus at least
    901 MIST to stay above the protective unwind threshold. Partial top-ups
-   accumulate. If a sync would abort, fund in a separate transaction first.
+   accumulate. A shortfall closes only funSUI minting and redemption.
 
 #### Top up the blast conversion reserve (anyone)
 
@@ -710,7 +710,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 9 | `EBlastAssetsDepleted` | claim, instant mint, redeem blastSUI | blast custody holds nothing to price shares |
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
-| 12 | `EFunBackingBelowSupply` | refresh, funSUI mint or redeem, pool retirement or removal | fun custody fell below supply; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 901 MIST |
+| 12 | `EFunBackingBelowSupply` | funSUI mint or redeem | fun custody fell below supply. Other calls stay open; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 901 MIST |
 | 13 | `EStaleExchangeRate` | claim, instant mint, create, apply validator, redeem blastSUI, recovery | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request, instant mint | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |

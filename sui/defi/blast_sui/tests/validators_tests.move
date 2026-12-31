@@ -483,6 +483,30 @@ fun removal_of_a_stale_pool_at_a_reused_address_unwinds_it() {
     fixture.end();
 }
 
+/// A funSUI shortfall blocks neither the removal of a live pool nor any way out of a departed one.
+#[test]
+fun a_fun_shortfall_leaves_removal_and_recovery_open() {
+    let mut fixture = start(6, 5);
+    let pools = fixture.pools();
+    fixture.mint(pools[0], MIST_PER_SUI / 2);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(constants::fun_rounding_reserve_mist!() + 1);
+    });
+    let short = fixture.sync().fun_totals();
+    assert_eq!(short.pool_assets(), MIST_PER_SUI / 2 - 1);
+
+    fixture.remove(pools[0]);
+    fixture.depart(1);
+    fixture.depart(2);
+    fixture.advance_epoch();
+    fixture.withdraw_departed(pools[1], 0);
+    fixture.retire_departed(pools[1]);
+    let custody = fixture.recover(pools[2], std::u64::max_value!());
+    assert_eq!(custody.fun_totals(), short);
+    assert_eq!(fixture.pools().length(), 2);
+    fixture.end();
+}
+
 #[test]
 fun after_the_last_validator_leaves_exits_and_recovery_still_work() {
     let mut fixture = start(2, 1);

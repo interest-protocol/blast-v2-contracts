@@ -329,6 +329,7 @@ public fun redeem_fun_sui(
     let amount = fun_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
+    self.assert_fun_backed();
 
     let sui_out = self
         .fun_custody
@@ -920,7 +921,6 @@ public fun withdraw_departed_stake(
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.refill_fun_buffer();
-    self.assert_fun_backed();
 
     events::vault_synced(self.custody());
 }
@@ -1062,7 +1062,6 @@ fun retire_pool(
         history.gaps.remove(&pool_id);
     };
     self.refill_fun_buffer();
-    self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
 }
@@ -1074,13 +1073,15 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
 }
 
 /// Settle against the revalued positions and any proceeds recovered from a departed pool.
+///
+/// A funSUI shortfall does not abort here. Only assets above the funSUI supply and its reserve ever
+/// reach blast custody, and blastSUI exits and validator removal must not depend on that ledger.
 fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.refill_fun_buffer();
     self.resolve_receipts(system_state, ctx);
 
     self.sweep_fun_yield(ctx);
     self.protect_fun_exit_liquidity(system_state, ctx);
-    self.assert_fun_backed();
 }
 
 /// Record departures without attempting a native withdrawal. A validator can rejoin
@@ -1691,7 +1692,8 @@ fun has_claim_rates(self: &Vault, epoch: u64): bool {
     })
 }
 
-/// Fun custody's conservative assets must cover the exact 1:1 funSUI claim.
+/// Fun custody's conservative assets must cover the exact 1:1 funSUI claim. Guards funSUI mints
+/// and redemptions, the only calls that create or pay that claim.
 fun assert_fun_backed(self: &Vault) {
     assert!(
         self.fun_custody.assets() >= self.treasury_cap<FUN_SUI>().total_supply(),

@@ -1164,21 +1164,40 @@ fun zero_buffer_retains_the_receipt_through_its_activation_epoch() {
     fixture.end();
 }
 
-/// A native loss beyond every buffer freezes the vault closed instead of
-/// underpaying: the impossible-under-monotonic-rates state aborts everywhere.
+/// A native loss beyond every buffer closes funSUI redemption instead of underpaying the last
+/// holder. Monotonic exchange rates make this state unreachable.
 #[test]
 #[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
-fun a_native_loss_beyond_every_buffer_freezes_the_vault_closed() {
-    let mut fixture = start_vault();
-    fixture.mint_fun(MIST_PER_SUI / 2);
+fun a_native_loss_beyond_every_buffer_closes_fun_redemption() {
+    let mut fixture = start_vault_below_fun_supply();
+    fixture.redeem_fun(1);
+    fixture.end();
+}
 
-    fixture.next_tx!(USER, |f| {
-        f.vault!().simulate_native_loss_for_testing(
-            constants::fun_rounding_reserve_mist!() + 1,
-        );
-        f.vault!().sync(&f.version, f.system!(), f.ctx!());
-    });
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_native_loss_beyond_every_buffer_closes_fun_minting() {
+    let mut fixture = start_vault_below_fun_supply();
+    fixture.mint_fun(MIST_PER_SUI);
+    fixture.end();
+}
 
+/// The two ledgers share no backing, so a funSUI shortfall leaves every blastSUI path open.
+#[test]
+fun a_fun_shortfall_leaves_blast_deposits_and_redemption_open() {
+    let mut fixture = start_vault_below_fun_supply();
+    let before = fixture.sync();
+    let gap = MIST_PER_SUI / 2 - before.fun_totals().pool_assets();
+    assert_eq!(gap, 1);
+
+    let (shares, _) = fixture.mint_blast(2 * MIST_PER_SUI);
+    fixture.instant(MIST_PER_SUI, 0);
+    let (net, after) = fixture.redeem_blast(shares);
+    assert!(net > 0);
+    assert_eq!(after.fun_totals(), before.fun_totals());
+
+    fixture.top_up_fun(gap);
+    fixture.redeem_fun(MIST_PER_SUI / 2);
     fixture.end();
 }
 
@@ -1262,7 +1281,7 @@ fun a_fun_reserve_top_up_recovers_a_vault_frozen_by_a_native_loss() {
 }
 
 /// A top-up of exactly the gap leaves the buffer at the low-water mark or below, so the next
-/// refresh unwinds active stake and the unwind's rounding freezes the vault again.
+/// refresh unwinds active stake and the unwind's rounding closes funSUI redemption again.
 #[test]
 #[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
 fun an_exact_gap_top_up_leaves_a_vault_with_active_stake_frozen() {
@@ -1272,6 +1291,7 @@ fun an_exact_gap_top_up_leaves_a_vault_with_active_stake_frozen() {
         f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
     });
     fixture.sync();
+    fixture.redeem_fun(1);
 
     fixture.end();
 }
@@ -4595,6 +4615,17 @@ fun start_vault_one_mist_below_fun_supply(): VaultFixture {
 
         let (_, _, tokens, _) = f.vault!().fun_custody_for_testing().ledger_totals_fields();
         assert!(tokens > 0);
+    });
+
+    fixture
+}
+
+/// Half a SUI of funSUI, all liquid, with fun custody one MIST below the supply.
+fun start_vault_below_fun_supply(): VaultFixture {
+    let mut fixture = start_deep_vault();
+    fixture.mint_fun(MIST_PER_SUI / 2);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(constants::fun_rounding_reserve_mist!() + 1);
     });
 
     fixture
