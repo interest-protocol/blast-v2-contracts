@@ -65,7 +65,8 @@ vaults), which must also list each product's package witness, for launches
 | `blast_migrators::cetus::collect_reward`, `blast_migrators::bluefin::collect_reward` | anyone |
 | `blast_migrators::cetus::readiness`, `blast_migrators::bluefin::readiness` | anyone; only a product's delayed venue recovery uses the result |
 | `blast_migrators::cetus::settle_and_apply_fee_split`, `blast_migrators::bluefin::settle_and_apply_fee_split` | anyone, once the vault's proposed split is ready |
-| `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin` |
+| `blast_migrators::cetus::compound_auto_lp`, `blast_migrators::bluefin::compound_auto_lp` | Blast admin: `AutoLpAdmin`, with an `AdminCap` |
+| `blast_migrators::cetus::compound_auto_lp_restricted`, `blast_migrators::bluefin::compound_auto_lp_restricted` | Blast admin: `AutoLpAdmin`, with a `RestrictedAdminCap` |
 | `blast_migrators::cetus::buyback_and_burn`, `blast_migrators::bluefin::buyback_and_burn` | Blast admin: `blast_core::blast_domain::BuybackAdmin` |
 | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_migrators::blast_migrators::activate_upgrade`, `blast_admin::package_admin::schedule_make_immutable`, `blast_admin::package_admin::make_immutable`, `blast_admin::package_admin::schedule_upgrade_delay`, typed `<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::UpgradeAdmin<BLAST_MIGRATORS>` |
 | `blast_admin::package_admin::cancel_upgrade_action<BLAST_MIGRATORS>` | Blast admin: `blast_admin::package_admin::CancelAdmin<BLAST_MIGRATORS>` |
@@ -281,8 +282,9 @@ address routes receive their parts and the owner claims the rest with
 
 #### Compound auto-LP (Blast admin: `AutoLpAdmin`)
 
-A keeper supplies its owned `AdminCap` and the shared `ACL`. Each private `entry` checks the
-live `AutoLpAdmin` role internally. The keeper supplies positive, ordered, inclusive minimum and
+A keeper supplies its owned `AdminCap` and the shared `ACL`. A keeper that holds the soulbound
+`RestrictedAdminCap` calls `compound_auto_lp_restricted` instead, with the same other arguments.
+Each private `entry` checks the live `AutoLpAdmin` role internally. The keeper supplies positive, ordered, inclusive minimum and
 maximum Q64.64 sqrt prices in the pool's coin order, derived from a trusted off-chain quote and
 its maximum slippage. A spot read from the same pool alone is not a trusted reference. Convert
 price slippage to sqrt-price bounds with outward rounding; do not apply price BPS directly to
@@ -295,7 +297,7 @@ potatoes. It does not isolate preceding completed swaps in a PTB. The live role 
 remain the economic guard. Revoking the role stops compounding immediately, and so does the
 vault's admin pause. Fee collection and settled split application remain permissionless; keeper
 downtime leaves auto-LP balances waiting.
-Sui supplies `TxContext` for both entries; PTB callers omit it.
+Sui supplies `TxContext` for every entry; PTB callers omit it.
 
 - Cetus: `blast_migrators::cetus::compound_auto_lp`, type arguments `<Meme, Quote, CoinA, CoinB>`,
   with the `Vault<Meme, Quote>` (mutable), migrators `PackageVersion`, vault `PackageVersion`,

@@ -283,7 +283,8 @@ role, package witness, admission, treasury and pause bit checks still apply.
   before `zero_liquidity`. Re-sharing with the bound venue aborts with the Sui dynamic-field
   `EFieldAlreadyExists` error. Use the existing vault through its venue's calls.
 - A venue's buyback or auto-LP return: `wrong_vault` for another vault's receipt,
-  `returned_exceeds_taken` when it returns more than it took.
+  `returned_exceeds_taken` when it returns more than it took, `reserved_not_added` when an auto-LP
+  cycle reserved liquidity and returned everything.
 - Owner claim with nothing accrued, of fees or of one venue reward: `nothing_to_claim`. A proof for another sale or package
   aborts in `blast_core::owner_proof`.
 - Holder claim: `claims_closed` past the deadline, `invalid_index`, `already_claimed`,

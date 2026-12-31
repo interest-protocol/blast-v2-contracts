@@ -135,7 +135,7 @@ for source in "${source_files[@]}"; do
         fail "${module}.move must declare exactly its own module"
     entries="$(awk -F'\t' '$1 == "FN" && $4 == 1 { print $2 ":" $3 }' <<<"$facts")"
     case "$module" in
-        bluefin|cetus) [[ "$entries" == 'compound_auto_lp:private' ]] || fail "${module} must have only the private compounding entry" ;;
+        bluefin|cetus) [[ "$entries" == $'compound_auto_lp:private\ncompound_auto_lp_restricted:private' ]] || fail "${module} must have only the two private compounding entries" ;;
         *) [[ -z "$entries" ]] || fail "${module} must not declare an entry function" ;;
     esac
     # Production checks skip `#[test_only]` declarations, so the attribute and the test-only
@@ -157,7 +157,8 @@ done | LC_ALL=C sort)"
 require_text "$package_surface" \
     "the package's public, package and entry functions must have exactly the pinned signatures" <<'EOF'
 blast_migrators:public:fun activate_upgrade( package_admin: &PackageAdmin<BLAST_MIGRATORS>, upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_MIGRATORS>>, package_version: &mut PackageVersion<BLAST_MIGRATORS>, )
-bluefin:private:fun compound_auto_lp<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, bluefin_config: &GlobalConfig, mut pool: Pool<Meme, Quote>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, _: &mut TxContext, )
+bluefin:private:fun compound_auto_lp<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, bluefin_config: &GlobalConfig, pool: Pool<Meme, Quote>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, _: &mut TxContext, )
+bluefin:private:fun compound_auto_lp_restricted<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, bluefin_config: &GlobalConfig, pool: Pool<Meme, Quote>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, _: &mut TxContext, )
 bluefin:public:fun buyback_and_burn<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, quote_in: u64, min_meme_out: u64, clock: &Clock, ctx: &mut TxContext, )
 bluefin:public:fun collect_fees<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, clock: &Clock, ctx: &mut TxContext, )
 bluefin:public:fun collect_reward<Meme, Quote, Reward>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, clock: &Clock, ctx: &mut TxContext, )
@@ -165,7 +166,8 @@ bluefin:public:fun migrate<Meme, Quote>( migration: Migration<Meme, Quote>, migr
 bluefin:public:fun prepare<Meme, Quote>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig, _: &SealedTreasuryCap<Meme>, currency: &Currency<Meme>, tick_spacing: u32, fee_rate: u64, _: &mut TxContext, ): VenueTicket<Meme, Quote>
 bluefin:public:fun readiness<Meme, Quote>( migrators_version: &PackageVersion<BLAST_MIGRATORS>, ): VenueReadiness<Meme, Quote>
 bluefin:public:fun settle_and_apply_fee_split<Meme, Quote>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, bluefin_config: &GlobalConfig, pool: &mut Pool<Meme, Quote>, clock: &Clock, ctx: &mut TxContext, )
-cetus:private:fun compound_auto_lp<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, cetus_config: &GlobalConfig, mut pool: Pool<CoinA, CoinB>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, ctx: &mut TxContext, )
+cetus:private:fun compound_auto_lp<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, cetus_config: &GlobalConfig, pool: Pool<CoinA, CoinB>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, ctx: &mut TxContext, )
+cetus:private:fun compound_auto_lp_restricted<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, cetus_config: &GlobalConfig, pool: Pool<CoinA, CoinB>, min_sqrt_price: u128, max_sqrt_price: u128, clock: &Clock, ctx: &mut TxContext, )
 cetus:public:fun buyback_and_burn<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, pool: &mut Pool<CoinA, CoinB>, quote_in: u64, min_meme_out: u64, clock: &Clock, ctx: &mut TxContext, )
 cetus:public:fun collect_fees<Meme, Quote, CoinA, CoinB>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, burn_manager: &BurnManager, pool: &mut Pool<CoinA, CoinB>, ctx: &mut TxContext, )
 cetus:public:fun collect_reward<Meme, Quote, CoinA, CoinB, Reward>( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, currency: &mut Currency<Meme>, cetus_config: &GlobalConfig, burn_manager: &BurnManager, reward_vault: &mut RewarderGlobalVault, pool: &mut Pool<CoinA, CoinB>, clock: &Clock, ctx: &mut TxContext, )
@@ -210,6 +212,7 @@ require_text "$package_aliases" \
 bluefin: available_liquidity as Pool.available_liquidity
 bluefin: collect_position_fees as Vault.collect_position_fees
 bluefin: compound as Vault.compound
+bluefin: compound_within_bounds as Vault.compound_within_bounds
 bluefin: full_range_tick_range as GlobalConfig.full_range_tick_range
 bluefin: is_meme_seed_side as Pool.is_meme_seed_side
 bluefin: pool_symbol as Currency.pool_symbol
@@ -220,6 +223,7 @@ cetus: available_liquidity as Pool.available_liquidity
 cetus: cast as UID.cast
 cetus: collect_position_fees as Vault.collect_position_fees
 cetus: compound as Vault.compound
+cetus: compound_within_bounds as Vault.compound_within_bounds
 cetus: pool_creation_cap as VenueConfig.pool_creation_cap
 cetus: prepared_tick_spacing as VenueConfig.prepared_tick_spacing
 cetus: settle_fees as Vault.settle_fees
@@ -234,7 +238,7 @@ EOF
 # of the package each route checks: this package's own for the guard, the vault package's for the vault calls.
 for module in bluefin cetus; do
     [[ "$(move_norm "$SOURCE_DIR/venues/${module}.move" | rg -o 'use blast_admin::[^;]*;')" \
-        == 'use blast_admin::{blast_acl::{ACL, AdminCap, AdminWitness}, package_version::PackageVersion};' ]] || \
+        == 'use blast_admin::{ blast_acl::{ACL, AdminCap, AdminWitness, RestrictedAdminCap}, package_version::PackageVersion };' ]] || \
         fail "${module}.move must import blast_admin's generic PackageVersion once, unaliased"
 done
 # Every abort the package raises is a numeric code of the one registry, renumbered from zero, and
@@ -535,7 +539,9 @@ bluefin_migrate_body="$(bluefin_body migrate)"
     fail "Bluefin collection must split the collected position's fees through the vault and never add liquidity"
 # Compounding is its own admin entry: it checks the live role, bounds, and vault pool, then
 # adds the waiting auto-LP share, so a venue refusal of the add never blocks collection.
-[[ "$(bluefin_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,bluefin_config,&mutpool,clock);transfer::public_share_object(pool);' ]] || \
+[[ "$(bluefin_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,bluefin_config,pool,min_sqrt_price,max_sqrt_price,clock);' ]] \
+    && [[ "$(bluefin_body compound_auto_lp_restricted)" == 'migrators_version.assert_current(constants::version!());acl.sign_in_restricted<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,bluefin_config,pool,min_sqrt_price,max_sqrt_price,clock);' ]] \
+    && [[ "$(bluefin_body compound_within_bounds)" == 'assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,bluefin_config,&mutpool,clock);transfer::public_share_object(pool);' ]] || \
     fail "Bluefin compounding must check the version, live role, bounds, and vault pool, then add the waiting auto-LP share apart from collection"
 [[ "$(bluefin_body settle_and_apply_fee_split)" == 'migrators_version.assert_current(constants::version!());self.assert_fee_split_ready(clock);self.settle_fees(vault_version,treasury,currency,bluefin_config,pool,clock,ctx);self.apply_fee_split(&Venue(),vault_version,clock);' ]] || \
     fail "Bluefin settled application must check stored proposal readiness before collecting, then split the accrued fees under the current split before committing a new one"
@@ -556,12 +562,13 @@ in_order \
 # and the venue config first; migration takes the product's hand-off, this package's version,
 # then the venue config; every vault route takes the vault, this package's version,
 # then the vault version. Split application consumes only the stored ready proposal.
-for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp buyback_and_burn; do
+for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp compound_auto_lp_restricted buyback_and_burn; do
     case "$entry" in
         prepare) expected="( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig," ;;
         migrate) expected="( migration: Migration<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &VenueConfig," ;;
         collect_fees|settle_and_apply_fee_split) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>," ;;
         compound_auto_lp) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, bluefin_config: &GlobalConfig," ;;
+        compound_auto_lp_restricted) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, bluefin_config: &GlobalConfig," ;;
         buyback_and_burn) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>," ;;
         *) fail "unhandled venue entry ${entry}" ;;
     esac
@@ -665,7 +672,9 @@ pair_proof='letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();'
     fail "cetus::collect_fees must check the version and the pair, then split the collected fees through the vault and never add liquidity"
 [[ "$(cetus_body settle_and_apply_fee_split)" == "migrators_version.assert_current(constants::version!());${pair_proof}self.assert_fee_split_ready(clock);self.settle_fees(vault_version,treasury,currency,cetus_config,burn_manager,pool,meme_is_a,ctx);self.apply_fee_split(&Venue(),vault_version,clock);" ]] || \
     fail "cetus::settle_and_apply_fee_split must check the pair and stored proposal readiness before collecting, then split the accrued fees under the current split before committing a new one"
-[[ "$(cetus_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,cetus_config,&mutpool,meme_is_a,clock,ctx);transfer::public_share_object(pool);' ]] || \
+[[ "$(cetus_body compound_auto_lp)" == 'migrators_version.assert_current(constants::version!());acl.sign_in<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,cetus_config,pool,min_sqrt_price,max_sqrt_price,clock,ctx);' ]] \
+    && [[ "$(cetus_body compound_auto_lp_restricted)" == 'migrators_version.assert_current(constants::version!());acl.sign_in_restricted<AutoLpAdmin>(admin_cap);self.compound_within_bounds(vault_version,cetus_config,pool,min_sqrt_price,max_sqrt_price,clock,ctx);' ]] \
+    && [[ "$(cetus_body compound_within_bounds)" == 'assert!(min_sqrt_price>0&&min_sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());letmeme_is_a=is_meme_coin_a<Meme,Quote,CoinA,CoinB>();assert!(self.pool_id()==object::id(&pool),blast_migrators::errors::position_pool_mismatch!());letsqrt_price=pool.current_sqrt_price();assert!(min_sqrt_price<=sqrt_price&&sqrt_price<=max_sqrt_price,blast_migrators::errors::invalid_auto_lp_price!());self.compound(vault_version,cetus_config,&mutpool,meme_is_a,clock,ctx);transfer::public_share_object(pool);' ]] || \
     fail "cetus::compound_auto_lp must check the version, live role, bounds, pair, and vault pool, then add the waiting auto-LP share apart from collection"
 [[ "$(cetus_body buyback_and_burn)" == "migrators_version.assert_current(constants::version!());${pair_proof}assert!(self.pool_id()==object::id(pool),blast_migrators::errors::position_pool_mismatch!());let(quote,receipt)=self.take_buyback_quote(&Venue(),admin_witness,vault_version,quote_in);let(meme,quote)=pool.swap_quote_for_meme(cetus_config,quote,meme_is_a,clock,ctx);self.burn_buyback(&Venue(),vault_version,receipt,currency,meme,quote,min_meme_out,ctx);" ]] \
     && [[ "$(cetus_body swap_quote_for_meme)" == 'let(a,b)=reorder(balance::zero<Meme>(),quote,meme_is_a,ctx);let(a,b)=pool.swap(cetus_config,a,b,!meme_is_a,clock);reorder(a,b,meme_is_a,ctx)' ]] || \
@@ -731,12 +740,13 @@ in_order \
     fail "Cetus buybacks must swap through one flash swap at the widest limit and repay exactly the receipt"
 # Cetus's public routes share Bluefin's parameter order, with the LP Burn manager among the venue
 # inputs.
-for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp buyback_and_burn; do
+for entry in prepare migrate collect_fees settle_and_apply_fee_split compound_auto_lp compound_auto_lp_restricted buyback_and_burn; do
     case "$entry" in
         prepare) expected="( migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &mut VenueConfig," ;;
         migrate) expected="( migration: Migration<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, venue_config: &VenueConfig," ;;
         collect_fees|settle_and_apply_fee_split) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, treasury: &Treasury, currency: &mut Currency<Meme>," ;;
         compound_auto_lp) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &AdminCap, cetus_config: &GlobalConfig," ;;
+        compound_auto_lp_restricted) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, acl: &ACL, admin_cap: &RestrictedAdminCap, cetus_config: &GlobalConfig," ;;
         buyback_and_burn) expected="( self: &mut Vault<Meme, Quote>, migrators_version: &PackageVersion<BLAST_MIGRATORS>, vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>, admin_witness: &AdminWitness<BuybackAdmin>, currency: &mut Currency<Meme>," ;;
         *) fail "unhandled venue entry ${entry}" ;;
     esac

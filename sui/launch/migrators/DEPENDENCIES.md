@@ -458,7 +458,7 @@ disassemble`); the dev-inspect fixtures re-confirm it end to end:
 | `migrate` | Permissionless; takes the product's `Migration` first; type arguments `<Meme, Quote, CoinA, CoinB>` with the pool's coins in Cetus order (ADR 0100); burns the position through the shared `BurnManager` |
 | `collect_fees` | Permissionless; splits the collection, burns the burn part's Meme, and leaves the auto-LP share in the vault for `compound_auto_lp` |
 | `collect_reward` | Permissionless; collects one reward token from the burned position through LP Burn and from the auto-LP position, once it exists, and divides the whole amount over the vault's fee split, with no Blast share |
-| `compound_auto_lp` | Private entry requiring live `AutoLpAdmin` and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; creates the separate auto-LP position on Cetus's first add |
+| `compound_auto_lp`, `compound_auto_lp_restricted` | Private entries requiring live `AutoLpAdmin`, from an `AdminCap` or a soulbound `RestrictedAdminCap`, and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; creates the separate auto-LP position on Cetus's first add |
 | `settle_and_apply_fee_split` | Permissionless ready stored proposal; settles under the applied split, then activates the accepted split and notice |
 | `buyback_and_burn` | Under the core `BuybackAdmin` role (ADR 0091); swaps the administrator's `quote_in` of the vault's burn Quote for Meme in its own pool through `flash_swap` / `swap_pay_amount` / `repay_flash_swap` at the widest sqrt-price limit, then burns the Meme if it reaches the administrator's minimum |
 
@@ -501,7 +501,7 @@ Each Cetus fixture must show:
 | `migrate` | Permissionless; takes the product's `Migration` first; creates `Pool<Meme, Quote>` with Meme as coin A |
 | `collect_fees` | Permissionless; splits the collection, burns the burn part's Meme, and leaves the auto-LP share in the vault for `compound_auto_lp` |
 | `collect_reward` | Permissionless; collects one reward token from the position and divides the whole amount over the vault's fee split, with no Blast share |
-| `compound_auto_lp` | Private entry requiring live `AutoLpAdmin` and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; adds to the existing migration position |
+| `compound_auto_lp`, `compound_auto_lp_restricted` | Private entries requiring live `AutoLpAdmin`, from an `AdminCap` or a soulbound `RestrictedAdminCap`, and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; adds to the existing migration position |
 | `settle_and_apply_fee_split` | Permissionless ready stored proposal; settles under the applied split, then activates the accepted split and notice |
 | `buyback_and_burn` | Under the core `BuybackAdmin` role (ADR 0091); swaps the administrator's `quote_in` of the vault's burn Quote for Meme in its own pool through `swap` at the widest sqrt-price limit, then burns the Meme if it reaches the administrator's minimum |
 

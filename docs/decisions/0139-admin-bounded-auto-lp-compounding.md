@@ -65,6 +65,11 @@ compounding after re-sharing, and runtime rejection of a getter after consuming 
 liquidity, residual and event conservation remain asserted by the lifecycle tests. Structural gates
 pin the only private entries, their complete signatures and guarded execution order.
 
+Amended on 2026-12-31 (Asymptotic finding 442d9786): each venue has a second private entry,
+`compound_auto_lp_restricted`, for a keeper that holds the soulbound `RestrictedAdminCap`. It checks
+the same live role and shares every later check and the re-share with `compound_auto_lp`, so a keeper
+key can be restricted without losing the job.
+
 ## 2026-11-07: Compounding stops by role revocation, not the vault pause bit
 
 Compounding is an administrator-driven economic operation like buybacks, protocol-share changes
@@ -101,7 +106,8 @@ This interval is an operating choice. It cannot guarantee the price will recover
 still need an independent price reference, narrow bounds and a revocable role. The first add
 can happen immediately. Unspent fees wait, zero additions leave the timer alone, and a
 venue abort rolls back the reservation. A reservation needs the vault's own auto-LP receipt, and
-returning everything taken after one aborts, so no call spends the cooldown without an add. Fee collection remains independent of this limit.
+returning everything taken after one aborts, so no call spends the cooldown without an add. Fee
+collection remains independent of this limit.
 
 ## Sources
 

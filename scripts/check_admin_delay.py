@@ -606,7 +606,7 @@ for path in migrators_sources.rglob('*.move'):
 for venue in ('bluefin', 'cetus'):
     routes = [row for row in facts('migrators', venue) if row[0] == 'FN' and (row[2] == 'public' or row[3] == '1') and row[5] == '0']
     assert sorted(row[1] for row in routes) == [
-        'buyback_and_burn', 'collect_fees', 'collect_reward', 'compound_auto_lp', 'migrate', 'prepare', 'readiness',
+        'buyback_and_burn', 'collect_fees', 'collect_reward', 'compound_auto_lp', 'compound_auto_lp_restricted', 'migrate', 'prepare', 'readiness',
         'settle_and_apply_fee_split',
     ], (venue, routes)
     for row in routes:

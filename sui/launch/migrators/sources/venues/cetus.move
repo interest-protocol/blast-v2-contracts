@@ -393,7 +393,7 @@ entry fun compound_auto_lp<Meme, Quote, CoinA, CoinB>(
     acl: &ACL,
     admin_cap: &AdminCap,
     cetus_config: &GlobalConfig,
-    mut pool: Pool<CoinA, CoinB>,
+    pool: Pool<CoinA, CoinB>,
     min_sqrt_price: u128,
     max_sqrt_price: u128,
     clock: &Clock,
@@ -401,6 +401,58 @@ entry fun compound_auto_lp<Meme, Quote, CoinA, CoinB>(
 ) {
     migrators_version.assert_current(constants::version!());
     acl.sign_in<AutoLpAdmin>(admin_cap);
+
+    self.compound_within_bounds(
+        vault_version,
+        cetus_config,
+        pool,
+        min_sqrt_price,
+        max_sqrt_price,
+        clock,
+        ctx,
+    );
+}
+
+/// `compound_auto_lp` for a keeper that holds the soulbound `RestrictedAdminCap`.
+entry fun compound_auto_lp_restricted<Meme, Quote, CoinA, CoinB>(
+    self: &mut Vault<Meme, Quote>,
+    migrators_version: &PackageVersion<BLAST_MIGRATORS>,
+    vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    acl: &ACL,
+    admin_cap: &RestrictedAdminCap,
+    cetus_config: &GlobalConfig,
+    pool: Pool<CoinA, CoinB>,
+    min_sqrt_price: u128,
+    max_sqrt_price: u128,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    migrators_version.assert_current(constants::version!());
+    acl.sign_in_restricted<AutoLpAdmin>(admin_cap);
+
+    self.compound_within_bounds(
+        vault_version,
+        cetus_config,
+        pool,
+        min_sqrt_price,
+        max_sqrt_price,
+        clock,
+        ctx,
+    );
+}
+
+/// Checks the keeper's bounds and the vault's pool, compounds, and re-shares the pool. Both entries
+/// check the version and the live role first.
+fun compound_within_bounds<Meme, Quote, CoinA, CoinB>(
+    self: &mut Vault<Meme, Quote>,
+    vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    cetus_config: &GlobalConfig,
+    mut pool: Pool<CoinA, CoinB>,
+    min_sqrt_price: u128,
+    max_sqrt_price: u128,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
     assert!(
         min_sqrt_price > 0 && min_sqrt_price <= max_sqrt_price,
         blast_migrators::errors::invalid_auto_lp_price!(),
@@ -804,7 +856,10 @@ public fun reorder_for_testing<X: store, Y: store, First: store, Second: store>(
 
 // === Imports ===
 
-use blast_admin::{blast_acl::{ACL, AdminCap, AdminWitness}, package_version::PackageVersion};
+use blast_admin::{
+    blast_acl::{ACL, AdminCap, AdminWitness, RestrictedAdminCap},
+    package_version::PackageVersion
+};
 
 use blast_core::{
     blast_domain::{AutoLpAdmin, BuybackAdmin},
@@ -854,6 +909,7 @@ use sui::{
 use fun add_liquidity as Vault.add_liquidity;
 use fun collect_position_fees as Vault.collect_position_fees;
 use fun compound as Vault.compound;
+use fun compound_within_bounds as Vault.compound_within_bounds;
 use fun settle_fees as Vault.settle_fees;
 
 use fun pool_creation_cap as VenueConfig.pool_creation_cap;
