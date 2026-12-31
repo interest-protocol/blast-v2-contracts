@@ -294,11 +294,11 @@ public fun mint_fun_sui(
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
+    self.assert_fun_backed();
     self.assert_deposit_pool(&pool_id);
 
     self.fun_custody.deposit(sui_in.into_balance());
     let fun_coin = self.treasury_cap_mut<FUN_SUI>().mint(amount, ctx);
-    self.assert_fun_backed();
     let delegated_sui = self
         .fun_custody
         .stake_pick(
@@ -862,6 +862,7 @@ public fun recover_departed_validator(
     self.refresh_pools(system_state, ctx);
     let rate = self.pool_rates[&pool_id];
     assert!(rate.checked_through_epoch() == ctx.epoch(), blast_sui::errors::stale_exchange_rate!());
+    let was_backed = self.is_fun_backed();
 
     let fun_done = self.fun_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
@@ -872,6 +873,7 @@ public fun recover_departed_validator(
     if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx);
 
     self.settle_ledgers(system_state, ctx);
+    if (was_backed) self.assert_fun_backed();
     self.stake_idle(system_state, ctx);
 
     events::vault_synced(self.custody());
@@ -893,7 +895,9 @@ public fun retire_departed_validator(
     package_version.assert_current(constants::version!());
 
     self.assert_departed(system_state, &pool_id, ctx);
+    let was_backed = self.is_fun_backed();
     self.retire_pool(system_state, pool_id, ctx);
+    if (was_backed) self.assert_fun_backed();
 }
 
 /// Anyone may move part of a departed pool's stake to liquid SUI while it stays listed.
@@ -918,9 +922,11 @@ public fun withdraw_departed_stake(
     let entry = system_state.exchange_rate_at(&pool_id, epoch);
     self.refresh_pool(system_state, pool_id, entry, true, epoch);
     let rate = self.pool_rates[&pool_id];
+    let was_backed = self.is_fun_backed();
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.refill_fun_buffer();
+    if (was_backed) self.assert_fun_backed();
 
     events::vault_synced(self.custody());
 }
@@ -1692,13 +1698,16 @@ fun has_claim_rates(self: &Vault, epoch: u64): bool {
     })
 }
 
-/// Fun custody's conservative assets must cover the exact 1:1 funSUI claim. Guards funSUI mints
-/// and redemptions, the only calls that create or pay that claim.
+/// Whether fun custody's conservative assets cover the exact 1:1 funSUI claim.
+fun is_fun_backed(self: &Vault): bool {
+    self.fun_custody.assets() >= self.treasury_cap<FUN_SUI>().total_supply()
+}
+
+/// Guards funSUI mints and redemptions, which create or pay that claim. Permissionless recovery of a
+/// departed pool also checks it, but only if the claim was covered before. A caller can then never
+/// round a covered claim into a shortfall, and an existing shortfall does not stop recovery.
 fun assert_fun_backed(self: &Vault) {
-    assert!(
-        self.fun_custody.assets() >= self.treasury_cap<FUN_SUI>().total_supply(),
-        blast_sui::errors::fun_backing_below_supply!(),
-    );
+    assert!(self.is_fun_backed(), blast_sui::errors::fun_backing_below_supply!());
 }
 
 fun fun_backing_buffer(self: &Vault): u64 {

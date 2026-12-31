@@ -67,6 +67,9 @@ needs neither the vault nor the version.
 `vault::top_up_fun_reserve` funds a separate balance without refreshing, minting
 or delegating. Anyone may add funds before or after a loss. A shortfall closes only funSUI minting and
 redemption. blastSUI and validator removal draw on nothing in fun custody, so they stay open.
+Anyone can recover a departed pool during a shortfall, but recovery that would itself cause
+one aborts, because a caller could otherwise repeat small withdrawals and spend the buffer on
+native rounding.
 The next settlement covers missing backing and restores the rounding buffer as
 far as funds allow. With active stake, cover the gap plus the low-water mark
 and one additional MIST to avoid a protective unwind. Unused SUI stays in reserve.

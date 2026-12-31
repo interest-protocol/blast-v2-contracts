@@ -483,6 +483,50 @@ fun removal_of_a_stale_pool_at_a_reused_address_unwinds_it() {
     fixture.end();
 }
 
+/// Every small withdrawal can lose a MIST to native rounding. With the buffer spent, the caller
+/// cannot push that loss into the funSUI claim.
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_withdrawal_cannot_create_a_fun_shortfall() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(0);
+    fixture.withdraw_departed(pool, 7);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_retirement_cannot_create_a_fun_shortfall() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, tokens, _) = fixture.sync().fun_position(pool).position_custody_fields();
+    // Retirement writes this remainder off.
+    fixture.withdraw_departed(pool, tokens - 10);
+    fixture.spend_fun_buffer(0);
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_recovery_cannot_create_a_fun_shortfall() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(0);
+    fixture.recover(pool, 7);
+    fixture.end();
+}
+
+/// With active stake at the departed pool, an existing shortfall stops none of the three.
+#[test]
+fun an_existing_fun_shortfall_does_not_stop_recovery_of_active_stake() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
+    fixture.withdraw_departed(pool, MIST_PER_SUI);
+    fixture.recover(pool, MIST_PER_SUI);
+    fixture.retire_departed(pool);
+    assert!(!fixture.pools().contains(&pool));
+    fixture.end();
+}
+
 /// A funSUI shortfall blocks neither the removal of a live pool nor any way out of a departed one.
 #[test]
 fun a_fun_shortfall_leaves_removal_and_recovery_open() {
@@ -2868,6 +2912,31 @@ fun start_with_active_fun(count: u64): Fixture {
     fixture.sync();
 
     fixture
+}
+
+/// Three pools with active fun stake at a rate above one, the second departed. Fun custody holds
+/// exactly the funSUI supply less `shortfall`.
+fun start_departed_with_spent_fun_buffer(shortfall: u64): (Fixture, ID) {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    fixture.sync();
+    fixture.spend_fun_buffer(shortfall);
+
+    (fixture, pool)
+}
+
+/// Leaves fun custody with the funSUI supply less `shortfall`. The deposit is below the delegation
+/// minimum, so it stays liquid and the shortfall can come out of it.
+fun spend_fun_buffer(self: &mut Fixture, shortfall: u64) {
+    let live = self.pools()[0];
+    let (_, custody) = self.mint(live, MIST_PER_SUI / 2);
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    let buffer = custody.fun_totals().pool_assets() - supply;
+    self.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(buffer + shortfall);
+    });
 }
 
 fun start_from(builders: vector<ValidatorBuilder>, members: u64): Fixture {

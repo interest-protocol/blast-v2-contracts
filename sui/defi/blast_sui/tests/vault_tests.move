@@ -1170,7 +1170,7 @@ fun zero_buffer_retains_the_receipt_through_its_activation_epoch() {
 #[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
 fun a_native_loss_beyond_every_buffer_closes_fun_redemption() {
     let mut fixture = start_vault_below_fun_supply();
-    fixture.redeem_fun(1);
+    fixture.redeem_fun(MIST_PER_SUI / 2);
     fixture.end();
 }
 
