@@ -101,8 +101,15 @@ mask without a history of pauses.
   their own proofs until they close. A round it left scheduled must be scheduled again.
 - Check a holder-reward round's expected treasury and claim window when it is scheduled, so a mistake
   does not surface only after its notice. The treasury must be the current or pending destination, and
-  the window at most 365 days, which fits under any real clock. Publication keeps its own checks,
-  because the treasury can change during the notice.
+  the window between one day and 365 days: anyone may close a round at its deadline, so a shorter one
+  could end before holders claim. Publication keeps its own checks, because the treasury can change
+  during the notice.
+- Bound a round's end checkpoint at scheduling by the Clock, one checkpoint per 100 ms since the Unix
+  epoch. The end becomes the vault's cursor and nothing lowers it, so an end at the u64 limit would
+  stop every later round until an upgrade. Move cannot read the real checkpoint; a ceiling that rises
+  with time never becomes final, while a fixed one would.
+- Pay Quote of a round the first release published as a coin, to its beneficiaries and its treasury.
+  Its leaves were built when any address could receive the coin, and an object cannot redeem a credit.
 - Keep vault venues and terms witnesses (the products whose witness seals a vault's terms) on two
   independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
   applied after the notice, cancelled or removed. No call moves a witness between the lists, and a

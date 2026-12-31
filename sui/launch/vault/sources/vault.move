@@ -91,7 +91,7 @@ public struct ProtocolBps has copy, drop, store {
 /// The committed terms of one holder-reward round, checked when built: two 32-byte commitments, 1
 /// to 65,536 leaves, a nonempty checkpoint interval and budget, a holder Quote and gas reserve that
 /// sum within u64 with the reserve at most 10% of the holder Quote, a nonzero expected treasury,
-/// and a positive claim window. The claim window is a duration; publication starts it.
+/// and a claim window of one to 365 days. The claim window is a duration; publication starts it.
 public struct RoundTerms has copy, drop, store {
     number: u64,
     start_checkpoint: u64,
@@ -715,7 +715,8 @@ public fun cancel_protocol_bps<Meme, Quote>(
 }
 
 /// Pays the Blast fees held for the sale's partner: the partner its cut of each asset, then the
-/// treasury the rest. Anyone may call it, since both payees are fixed; holding nothing moves and
+/// treasury the rest. Anyone may call it: the payees come from the partner's and the treasury's own
+/// records, never from the caller; holding nothing moves and
 /// emits nothing.
 public fun pay_protocol_fees_with_partner<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
@@ -775,7 +776,10 @@ public(package) fun new_round_terms(
     );
 
     assert!(expected_treasury != @0x0, blast_vault::errors::zero_treasury!());
-    assert!(claim_window_duration_ms > 0, blast_vault::errors::zero_claim_window!());
+    assert!(
+        claim_window_duration_ms >= constants::min_claim_window_duration_ms!(),
+        blast_vault::errors::claim_window_too_short!(),
+    );
     assert!(
         claim_window_duration_ms <= constants::max_claim_window_duration_ms!(),
         blast_vault::errors::claim_window_too_long!(),

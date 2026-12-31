@@ -518,7 +518,9 @@ if True:
         assert body.index(error('EWrongRoundProposal')) < body.index('self.round_publication.cancel()'), name
     require(slot['new_round_terms'][1], error('EInvalidCommitment'), error('EInvalidLeafCount'), error('EEmptyBudget'),
             'start_checkpoint < end_checkpoint', 'quote_amount.checked_add(gas_reserve_amount).is_some()',
-            'expected_treasury != @0x0', 'claim_window_duration_ms > 0')
+            'expected_treasury != @0x0',
+            'claim_window_duration_ms >= constants::min_claim_window_duration_ms!()',
+            'claim_window_duration_ms <= constants::max_claim_window_duration_ms!()')
     visibility = {row[1]: row[2] for row in facts(package, module) if row[0] == 'FN' and row[5] == '0'}
     for name in ('new_round_terms', 'schedule_round_publication', 'take_round_publication', 'cancel_round_publication',
                  'schedule_round_publication_delay', 'apply_round_publication_delay', 'cancel_round_publication_delay'):
@@ -540,7 +542,9 @@ if True:
     signature, body = flows['schedule_proven_round']
     require(signature, 'treasury: &Treasury', 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
     assert 'delay_ms: u64,' not in signature.replace('claim_window_duration_ms: u64,', '')
-    steps = [f'{module}::new_round_terms(', 'expected_treasury == treasury.destination()', 'treasury.pending_destination()',
+    steps = [f'{module}::new_round_terms(',
+             'end_checkpoint <= clock.timestamp_ms() / constants::min_ms_per_checkpoint!()', error('EFutureCheckpoint'),
+             'expected_treasury == treasury.destination()', 'treasury.pending_destination()',
              error('ETreasuryChanged'), 'assert_fundable(vault, &terms);', 'reward_tree::open(',
              'totals.meme_amount() == meme_amount && totals.quote_amount() == quote_amount', error('ERoundMismatch'),
              'vault.set_proven_root(root);', 'vault.schedule_round_publication(terms, clock);']

@@ -11,7 +11,10 @@ const BOB: address = @0xB0B;
 const RELAYER: address = @0x4E1A;
 const ROUND_DELAY_MS: u64 = 2 * 60 * 60 * 1_000;
 const CLAIM_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+const MIN_CLAIM_WINDOW_MS: u64 = 24 * 60 * 60 * 1_000;
 const MAX_CLAIM_WINDOW_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
+/// When every test starts, so real checkpoint numbers are in the past.
+const START_MS: u64 = 1_800_000_000_000;
 const MANIFEST: vector<u8> = x"0000000000000000000000000000000000000000000000000000000000000001";
 
 // === Tests ===
@@ -351,14 +354,21 @@ fun a_round_published_by_version_1_keeps_paying_and_closing() {
 
     round.claim(f.version(), 0, ALICE, 100, 10, vector[bob], f.clock(), scenario.ctx());
     round.claim(f.version(), 1, BOB, 50, 10, vector[alice], f.clock(), scenario.ctx());
+    // Such a leaf may name an object that cannot redeem a credit, so Quote arrives as a coin.
+    scenario.next_tx(RELAYER);
+    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, ALICE), 10);
+    assert_eq!(vault_fixture::take_coin_value<QUOTE>(&scenario, BOB), 10);
+    round.settle_gas_reserve(&rewards_admin(), f.version(), &mut vault, 1, scenario.ctx());
+    scenario.next_tx(RELAYER);
+    assert_eq!(
+        vault_fixture::take_coin_value<QUOTE>(&scenario, vault_fixture::treasury_address()),
+        1,
+    );
     f.clock_mut().increment_for_testing(CLAIM_WINDOW_MS);
     round.close_round(f.version(), &mut vault, f.clock(), scenario.ctx());
 
     let (unreserved_meme, unreserved_quote) = vault.rewards_balances();
-    assert_eq!(vector[unreserved_meme, unreserved_quote], vector[850, 980]);
-    scenario.next_tx(RELAYER);
-    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, ALICE), 10);
-    assert_eq!(vault_fixture::take_credit_value<QUOTE>(&scenario, BOB), 10);
+    assert_eq!(vector[unreserved_meme, unreserved_quote], vector[850, 979]);
     finish_vault(scenario, f, vault);
 }
 
@@ -759,12 +769,12 @@ fun a_round_expecting_the_zero_treasury_is_rejected() {
 }
 
 #[test]
-#[expected_failure(abort_code = blast_vault::errors::EZeroClaimWindow, location = blast_vault::vault)]
-fun a_round_without_a_claim_window_is_rejected() {
+#[expected_failure(abort_code = blast_vault::errors::EClaimWindowTooShort, location = blast_vault::vault)]
+fun a_claim_window_below_one_day_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
-    schedule_with_window(&mut vault, &f, 100, 0);
+    schedule_with_window(&mut vault, &f, 100, MIN_CLAIM_WINDOW_MS - 1);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -776,6 +786,41 @@ fun a_claim_window_above_one_year_is_rejected() {
     let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
 
     schedule_with_window(&mut vault, &f, 100, MAX_CLAIM_WINDOW_MS + 1);
+
+    abort_with_vault(scenario, f, vault)
+}
+
+#[test]
+fun a_claim_window_of_exactly_one_day_publishes() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule_with_window(&mut vault, &f, 100, MIN_CLAIM_WINDOW_MS);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.next_round(), 1);
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+fun a_round_ending_at_the_clocks_checkpoint_ceiling_publishes() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule(&mut vault, &f, 0, 0, START_MS / 100, 100, 0, 0);
+    let f = publish_after_delay(&mut scenario, f, &mut vault);
+
+    assert_eq!(vault.last_checkpoint(), option::some(START_MS / 100));
+    finish_vault(scenario, f, vault);
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EFutureCheckpoint, location = blast_vault::holder_rewards)]
+fun a_round_ending_above_the_clocks_checkpoint_ceiling_is_rejected() {
+    let mut scenario = vault_fixture::begin();
+    let (f, mut vault) = start_with_rewards(&mut scenario, 100, 0);
+
+    schedule(&mut vault, &f, 0, 0, START_MS / 100 + 1, 100, 0, 0);
 
     abort_with_vault(scenario, f, vault)
 }
@@ -926,6 +971,7 @@ fun start_with_rewards(
     quote: u64,
 ): (VaultFixture, Vault<VAULT_FIXTURE, QUOTE>) {
     let mut f = vault_fixture::start(scenario);
+    f.clock_mut().set_for_testing(START_MS);
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
     f.share_vault(scenario, terms, 0, 0);
     let mut vault = vault_fixture::take_vault(scenario);

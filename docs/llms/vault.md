@@ -110,7 +110,8 @@ cut is paid to the treasury during each collection.
    32-byte siblings instead.
 2. Call `blast_vault::holder_rewards::claim` with the round (shared), the package version, those
    values, and the `Clock`. Anyone may relay. The committed beneficiary receives Meme as a coin
-   and Quote as a `PayoutCredit<Quote>`, including when Quote is SUI. Zero amounts create no object.
+   and Quote as a `PayoutCredit<Quote>`, including when Quote is SUI. A round version 1 published
+   pays Quote as a coin instead, so skip step 3 for it. Zero amounts create no object.
    `blast_vault_events::RewardClaimed` records this allocation. The leaf cannot be claimed again.
 3. The beneficiary redeems the credit in a separate transaction with
    `blast_partners::blast_partners::withdraw_credit` and the shared Sui `DenyList` at `0x403`,
@@ -136,7 +137,9 @@ they add up to. `docs/vectors/holder-rewards.json` is a worked example.
    48 zero bytes. The root is the top node's 32-byte digest.
 3. Call `blast_vault::holder_rewards::schedule_proven_round` with the treasury, the round's terms and
    the last leaf: its beneficiary, its two amounts, and its proof. The expected treasury must be the
-   treasury's current or pending destination, and the claim window at most 365 days. It aborts with
+   treasury's current or pending destination, and the claim window one to 365 days. The end
+   checkpoint must be at most the clock's milliseconds divided by 100, else `future_checkpoint`:
+   later rounds must start at or after it, and nothing lowers it. The call aborts with
    `round_mismatch` unless the root commits exactly the stated leaf count, Meme, and Quote, so a
    published round can always pay every leaf.
 
@@ -166,7 +169,7 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 - Migration residuals go to Blast or the owner, as the sale's terms say.
 - A round's gas reserve is at most 10% of its Quote budget. `RewardsAdmin` calls
   `blast_vault::holder_rewards::settle_gas_reserve` once. The treasury receives a Quote credit
-  for the measured reimbursement. The unused balance returns to the vault immediately.
+  for the measured reimbursement, or a coin for a round version 1 published. The unused balance returns to the vault immediately.
   `GasReserveSettled` records the credit allocation. Withdrawal is a separate transaction.
 
 ### Time rules
@@ -292,8 +295,8 @@ role, package witness, admission, treasury and pause bit checks still apply.
   leaf value or the proof is wrong.
 - Closing a round early: `claims_still_open`; with another vault: `wrong_vault`.
 - Scheduling: `zero_treasury` for `0x0`, `treasury_changed` for any other expected treasury that is
-  neither the current nor the pending destination, `zero_claim_window` or `claim_window_too_long`
-  for a window outside 1 ms to 365 days, `round_mismatch` when the last leaf does not prove the
+  neither the current nor the pending destination, `claim_window_too_short` or
+  `claim_window_too_long` for a window outside one to 365 days, `future_checkpoint`, `round_mismatch` when the last leaf does not prove the
   root's leaf count and totals,
   `unproven_round` from the retired `blast_vault::holder_rewards::schedule_round`.
 - Publishing: the scheduled round's notice must have passed, the treasury must still be the one it

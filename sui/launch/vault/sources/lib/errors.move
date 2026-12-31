@@ -73,8 +73,8 @@ const EGasReserveTooLarge: u64 = 14;
 const EZeroTreasury: u64 = 15;
 
 #[test_only]
-/// The claim window must be positive.
-const EZeroClaimWindow: u64 = 16;
+/// The claim window must be at least `constants::min_claim_window_duration_ms`.
+const EClaimWindowTooShort: u64 = 16;
 
 #[test_only]
 /// The round number must match the vault's next round.
@@ -173,6 +173,10 @@ const ENoTermsWitness: u64 = 39;
 /// A cycle that reserved auto-LP liquidity must add some of what it took.
 const EReservedNotAdded: u64 = 40;
 
+#[test_only]
+/// A round cannot end above the highest checkpoint `constants::min_ms_per_checkpoint` allows now.
+const EFutureCheckpoint: u64 = 41;
+
 macro public(package) fun invalid_witness(): u64 { 0 }
 
 macro public(package) fun unadmitted_venue(): u64 { 1 }
@@ -205,7 +209,7 @@ macro public(package) fun gas_reserve_too_large(): u64 { 14 }
 
 macro public(package) fun zero_treasury(): u64 { 15 }
 
-macro public(package) fun zero_claim_window(): u64 { 16 }
+macro public(package) fun claim_window_too_short(): u64 { 16 }
 
 macro public(package) fun wrong_round(): u64 { 17 }
 
@@ -254,3 +258,5 @@ macro public(package) fun too_many_witnesses(): u64 { 38 }
 macro public(package) fun no_terms_witness(): u64 { 39 }
 
 macro public(package) fun reserved_not_added(): u64 { 40 }
+
+macro public(package) fun future_checkpoint(): u64 { 41 }
