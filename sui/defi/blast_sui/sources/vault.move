@@ -925,6 +925,35 @@ public fun withdraw_departed_stake(
     events::vault_synced(self.custody());
 }
 
+/// Anyone may record a departure that refresh cannot see, because the validator rejoined at the
+/// same address and no other listed pool has an entry this epoch.
+///
+/// `witness_pool_id` is any staking pool, listed or not, with an entry for the current epoch. It
+/// proves that the epoch change wrote rates. Every active pool gets one then, except in its first
+/// epoch, when it cannot be listed yet. So a listed pool without an entry has departed. Safe mode
+/// writes no entry for any pool. The mark lasts until retirement and moves no stake.
+public fun record_departure(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    system_state: &mut SuiSystemState,
+    pool_id: ID,
+    witness_pool_id: ID,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+    self.assert_accepted(&pool_id);
+
+    let epoch = ctx.epoch();
+    let entry = system_state.exchange_rate_at(&pool_id, epoch);
+    assert!(
+        entry.is_none() && system_state.exchange_rate_at(&witness_pool_id, epoch).is_some(),
+        blast_sui::errors::validator_still_active!(),
+    );
+    self.refresh_pool(system_state, pool_id, entry, true, epoch);
+
+    events::vault_synced(self.custody());
+}
+
 /// Marks departures without redeeming those positions, refreshes both ledgers, sweeps fun yield
 /// and delegates idle SUI to eligible pools. Anyone can call this function.
 public fun sync(

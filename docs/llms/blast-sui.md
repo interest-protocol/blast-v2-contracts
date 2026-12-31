@@ -375,7 +375,13 @@ the 10 new shares receive 10/11 of the posting.
    a recorded departure or establish it from current validator and rate data.
    Any vault refresh or departed withdrawal records it. If a validator leaves and rejoins
    before either, and no other listed pool has a current entry, the address alone cannot
-   establish departure. A validator admin can then remove the old pool directly.
+   establish departure. Anyone can then call `blast_sui::vault::record_departure` with
+   the old pool ID and, as `witness_pool_id`, any other staking pool on Sui that has an
+   entry for the current epoch. The witness does not have to be listed. A validator in
+   its first active epoch has no entry yet. Recording moves no stake and emits
+   `VaultSynced`. Run it in its own transaction, or earlier in the same PTB as the
+   withdrawal. If that PTB aborts, the record rolls back too, so repeat it with the next
+   attempt. A validator admin can also remove the old pool directly.
 2. A successful retirement withdraws both positions to their respective
    liquid balances, removes the pool and emits `PoolUnwound`. A later
    `blast_sui::vault::sync` can delegate the proceeds.
@@ -672,7 +678,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
 | `blast_sui::events::PoolUnwound` | completed `recover_departed_validator`, `retire_departed_validator` or removal of an admitted pool by `remove_validator` | `pool_id`, `custody` after it left |
 | `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, on a batch or search advance | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
-| `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `withdraw_departed_stake` (selected pool only), `remove_validator` and `apply_validator` (without refresh) | `custody` |
+| `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `withdraw_departed_stake` and `record_departure` (selected pool only), `remove_validator` and `apply_validator` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 | `blast_sui::events::BlastReserveToppedUp` | `top_up_blast_reserve` | `sui_in`, `custody` |
 
@@ -695,7 +701,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 1 | `EInvalidShareAmount` | redeem blastSUI | cannot exceed supply (unreachable in practice) |
 | 2 | `EZeroBlastShares` | claim, instant mint | the deposit rounded to zero shares |
 | 3 | `EZeroSuiRedemption` | redeem blastSUI | redeem more shares |
-| 4 | `EValidatorNotAccepted` | mint funSUI, request, claim, instant mint, remove, recover or retire validator | pick a live listed pool for deposits or cancel a receipt for a departed pool |
+| 4 | `EValidatorNotAccepted` | mint funSUI, request, claim, instant mint, record a departure, remove, recover or retire validator | pick a live listed pool for deposits or cancel a receipt for a departed pool |
 | 5 | `EValidatorNotActive` | create, apply validator | choose an active validator |
 | 6 | `ENonzeroInitialSupply` | create | treasury caps must have zero supply |
 | 7 | `ESlippageExceeded` | claim, instant mint, redeem blastSUI | refresh the quote and review the minimum |
@@ -712,7 +718,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 18 | `EWrongDelegationPool` | request, or any call that stakes | the validator address now runs a different pool than the listed one; pick another pool, redeem, or cancel |
 | 19 | `EUnguardedDelay` | `blast_sui::vault::unpause` | raise both delays above zero and clear pending admissions first |
 | 20 | `EMaxValidatorsReached` | schedule validator | remove or cancel one first |
-| 21 | `EValidatorStillActive` | withdraw departed stake, recover or retire departed validator | check membership and current pool entries |
+| 21 | `EValidatorStillActive` | withdraw departed stake, record a departure, recover or retire departed validator | check membership and current pool entries. To record a departure, the listed pool must have no entry this epoch and the witness must have one |
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
 | 23 | `EInvalidInstantTerms` | schedule instant terms | keep every term within its range |
 | 24 | `EEmptyMetadataField` | update coin metadata, update receipt display | pass a non-empty name and description |

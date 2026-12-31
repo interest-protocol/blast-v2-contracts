@@ -123,7 +123,8 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    `vault::remove_validator` on a live pool gives up that pool's current epoch of
    rewards and can also forfeit deferred rewards in safe mode. Use it only
    when removal is urgent. If the sole validator rejoins under the same address
-   before the vault observes its departure, a validator admin may need to remove
+   before the vault observes its departure, call `vault::record_departure` with
+   any staking pool that has a rate for the current epoch, then recover or retire
    the old pool. Keep at least two healthy validators listed.
 11. Run the complete `scripts/verify.sh` gate and record publication, source
    verification, object IDs, transaction digests, and post-deploy checks.
