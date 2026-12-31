@@ -37,6 +37,7 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::instant_deposit_limit_exceeded!(), 26);
     assert_eq!(errors::missing_reward_history!(), 27);
     assert_eq!(errors::posting_estimate_too_large!(), 28);
+    assert_eq!(errors::redeem_fee_delay_below_minimum!(), 29);
 }
 
 // === Imports ===

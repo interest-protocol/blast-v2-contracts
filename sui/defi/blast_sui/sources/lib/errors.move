@@ -121,6 +121,10 @@ const EMissingRewardHistory: u64 = 27;
 /// The estimated next reward posting is too large to price an instant deposit.
 const EPostingEstimateTooLarge: u64 = 28;
 
+#[test_only]
+/// The next redemption-fee delay is shorter than the immutable minimum.
+const ERedeemFeeDelayBelowMinimum: u64 = 29;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -178,3 +182,5 @@ macro public(package) fun instant_deposit_limit_exceeded(): u64 { 26 }
 macro public(package) fun missing_reward_history(): u64 { 27 }
 
 macro public(package) fun posting_estimate_too_large(): u64 { 28 }
+
+macro public(package) fun redeem_fee_delay_below_minimum(): u64 { 29 }
