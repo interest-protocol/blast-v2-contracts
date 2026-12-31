@@ -1809,8 +1809,8 @@ public fun cancel_validator(
 ///
 /// The unwind gives up the reward this pool's stake is earning in the current epoch, on every
 /// pending receipt and active token of both ledgers: native stake withdrawn in an epoch is paid
-/// at that epoch's rate. blastSUI holders bear at most one epoch of yield on one pool's stake,
-/// and principal is untouched.
+/// at that epoch's rate. blastSUI holders bear at most one epoch of yield on one pool's stake.
+/// Principal comes back, less native rounding and a write-off of at most 30 MIST per ledger.
 ///
 /// A pool with no rate for the current epoch is rejected unless it has departed, because safe mode
 /// defers rewards that only stake still in the pool will receive. Wait for a normal epoch or use
@@ -1827,7 +1827,8 @@ public fun remove_validator(
 /// Removes an admitted validator at once in any epoch, safe mode included, for urgent cases.
 ///
 /// Gives up every reward the pool has not posted yet. Beyond the current epoch's reward, that is
-/// everything safe mode has deferred on this pool's stake. Principal is untouched.
+/// everything safe mode has deferred on this pool's stake. Principal comes back as it does from
+/// `remove_validator`.
 public fun remove_validator_and_forfeit_rewards(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,

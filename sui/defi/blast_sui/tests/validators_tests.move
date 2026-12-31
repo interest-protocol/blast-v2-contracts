@@ -445,6 +445,21 @@ fun removal_during_safe_mode_is_rejected_while_rewards_are_deferred() {
     fixture.end();
 }
 
+/// A sync completes the rate search without giving the pool a rate for this epoch.
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_sync_during_safe_mode_does_not_reopen_removal() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch();
+    let (_, active, _) = fixture.sync().blast_position(pool).position_custody_fields();
+    assert!(active > 0);
+    fixture.advance_epoch_safe_mode();
+    fixture.sync();
+    fixture.remove(pool);
+    fixture.end();
+}
+
 /// Safe mode defers no reward for a pool that already left or was never admitted.
 #[test]
 fun a_departed_or_pending_pool_can_be_removed_during_safe_mode() {
