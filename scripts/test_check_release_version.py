@@ -128,6 +128,7 @@ class BlastSuiUpgradeTests(unittest.TestCase):
             patch.object(release, "read_objects", return_value=[{"version": "2"}, admin]),
             patch.object(release, "build", return_value=([], [], digest)),
             patch.object(release, "disassemble", return_value=[listing(compiled), activation]),
+            patch.object(release, "committed_versions", return_value={"0x1": 1, "0x4": 2}),
             patch("builtins.print"),
         ):
             release.upgrade(args)
@@ -137,7 +138,7 @@ class BlastSuiUpgradeTests(unittest.TestCase):
             with self.subTest(scheduled=scheduled):
                 self.preflight(3, scheduled)
                 for compiled in (1, 2):
-                    with self.assertRaisesRegex(ValueError, "live counter is 2"):
+                    with self.assertRaisesRegex(ValueError, "higher unused version"):
                         self.preflight(compiled, scheduled)
 
     def test_a_bump_does_not_replace_the_scheduled_digest_check(self):
