@@ -169,6 +169,10 @@ const ETooManyWitnesses: u64 = 38;
 /// The terms-witness list must hold an admitted witness before it answers the terms check.
 const ENoTermsWitness: u64 = 39;
 
+#[test_only]
+/// A cycle that reserved auto-LP liquidity must add some of what it took.
+const EReservedNotAdded: u64 = 40;
+
 macro public(package) fun invalid_witness(): u64 { 0 }
 
 macro public(package) fun unadmitted_venue(): u64 { 1 }
@@ -248,3 +252,5 @@ macro public(package) fun claim_window_too_long(): u64 { 37 }
 macro public(package) fun too_many_witnesses(): u64 { 38 }
 
 macro public(package) fun no_terms_witness(): u64 { 39 }
+
+macro public(package) fun reserved_not_added(): u64 { 40 }

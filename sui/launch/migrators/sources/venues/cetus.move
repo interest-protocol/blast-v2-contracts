@@ -553,6 +553,7 @@ fun compound<Meme, Quote, CoinA, CoinB>(
         vault_version,
         cetus_config,
         pool,
+        &receipt,
         a,
         b,
         clock,
@@ -572,6 +573,7 @@ fun add_liquidity<A, B, Meme, Quote>(
     vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
     cetus_config: &GlobalConfig,
     pool: &mut Pool<A, B>,
+    receipt: &AutoLpReceipt,
     mut a: Balance<A>,
     mut b: Balance<B>,
     clock: &Clock,
@@ -597,6 +599,7 @@ fun add_liquidity<A, B, Meme, Quote>(
     let liquidity = self.reserve_auto_lp_liquidity(
         &Venue(),
         vault_version,
+        receipt,
         pool.fee_rate(),
         requested,
         clock,
@@ -604,9 +607,9 @@ fun add_liquidity<A, B, Meme, Quote>(
     if (liquidity == 0) return (a, b);
 
     let position = self.auto_lp_position_mut<_, _, _, Position>(&Venue(), vault_version);
-    let receipt = pool::add_liquidity(cetus_config, pool, position, liquidity, clock);
-    let (paid_a, paid_b) = receipt.add_liquidity_pay_amount();
-    pool::repay_add_liquidity(cetus_config, pool, a.split(paid_a), b.split(paid_b), receipt);
+    let debt = pool::add_liquidity(cetus_config, pool, position, liquidity, clock);
+    let (paid_a, paid_b) = debt.add_liquidity_pay_amount();
+    pool::repay_add_liquidity(cetus_config, pool, a.split(paid_a), b.split(paid_b), debt);
 
     (a, b)
 }
@@ -819,7 +822,7 @@ use blast_migrators::{
 
 use blast_vault::{
     blast_vault_package::{BLAST_VAULT_PACKAGE, VaultRegistry},
-    vault::{Self, Vault}
+    vault::{Self, AutoLpReceipt, Vault}
 };
 
 use cetus_clmm::{

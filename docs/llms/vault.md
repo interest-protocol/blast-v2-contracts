@@ -254,8 +254,9 @@ role, package witness, admission, treasury and pause bit checks still apply.
   last-add timestamp under `AutoLpLimitsKey`. The bound venue calls
   `reserve_auto_lp_liquidity` with its pool's live fee rate in parts per million and the
   liquidity its balances can fund. It adds at most the seed times that rate, rounded down.
-  Only a positive addition starts the one-hour cooldown. Failed transactions roll back the
-  reservation. A vault shared by the first release lacks the field, which
+  Only a positive addition starts the one-hour cooldown: the call takes the `AutoLpReceipt` of
+  this vault's `take_auto_lp`, and `keep_auto_lp` aborts with `reserved_not_added` when liquidity
+  was reserved but nothing was added. Failed transactions roll back the reservation. A vault shared by the first release lacks the field, which
   `has_auto_lp_limits` reports. Its bound venue records the seed once from the vault's own
   migration position with `record_auto_lp_seed`, inside the same compounding call.
   Fee collection and other payout routes continue.

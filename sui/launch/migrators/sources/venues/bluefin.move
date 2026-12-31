@@ -457,6 +457,7 @@ fun compound<Meme, Quote>(
     let liquidity = self.reserve_auto_lp_liquidity(
         &Venue(),
         vault_version,
+        &receipt,
         pool.get_fee_rate(),
         requested,
         clock,

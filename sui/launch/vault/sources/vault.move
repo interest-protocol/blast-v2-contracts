@@ -37,10 +37,12 @@ public struct AutoLpPositionKey<phantom Venue>() has copy, drop, store;
 /// Keys the vault's auto-LP limits independently of its published layout.
 public struct AutoLpLimitsKey() has copy, drop, store;
 
-/// The immutable migration seed and the time of the last positive addition.
+/// The immutable migration seed, the time of the last positive addition, and whether the add that
+/// time was recorded for is still to be proven by `keep_auto_lp`.
 public struct AutoLpLimits has store {
     seed_liquidity: u128,
     last_add_ms: Option<u64>,
+    is_reserved: bool,
 }
 
 /// Keys the fee split's delayed lifecycle.
@@ -426,18 +428,22 @@ public fun record_auto_lp_seed<Meme, Quote, Venue>(
 
 /// Reserves up to the pool fee rate times the original liquidity for one addition.
 /// Only the bound venue supplies the pool's fee in ppm and the liquidity its balances cover.
-/// It must add the returned amount in this transaction. A failed addition rolls back the
-/// reservation. Missing seed data, a running cooldown or a zero allocation returns zero.
+/// `receipt` proves this vault's waiting balances were taken in this transaction, and
+/// `keep_auto_lp` aborts when they all come back after a positive reservation, so a reservation
+/// cannot spend the cooldown without an add. Aborts unless the receipt is this vault's. Missing
+/// seed data, a running cooldown or a zero allocation returns zero.
 public fun reserve_auto_lp_liquidity<Meme, Quote, Venue>(
     self: &mut Vault<Meme, Quote>,
     _: &Venue,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    receipt: &AutoLpReceipt,
     fee_rate_ppm: u64,
     requested: u128,
     clock: &Clock,
 ): u128 {
     package_version.assert_current(constants::version!());
     self.assert_position<_, _, Venue>();
+    assert!(receipt.vault_id == self.id.to_inner(), blast_vault::errors::wrong_vault!());
     let key = AutoLpLimitsKey();
     if (!self.id.has_dynamic_field(key)) return 0;
 
@@ -451,7 +457,10 @@ public fun reserve_auto_lp_liquidity<Meme, Quote, Venue>(
     let cap = (limits.seed_liquidity as u256) * (fee_rate_ppm as u256)
         / constants::fee_rate_denominator!();
     let liquidity = cap.min(requested as u256) as u128;
-    if (liquidity > 0) limits.last_add_ms = option::some(now);
+    if (liquidity > 0) {
+        limits.last_add_ms = option::some(now);
+        limits.is_reserved = true;
+    };
     liquidity
 }
 
@@ -480,7 +489,8 @@ public fun take_auto_lp<Meme, Quote, Venue>(
 
 /// Consumes the auto-LP receipt, keeps what the pool did not take for the next call, and records
 /// what it added: the receipt's amounts less what returns. Aborts unless the receipt is this
-/// vault's and each return is at most what was taken.
+/// vault's and each return is at most what was taken, and when liquidity was reserved but nothing
+/// was added.
 public fun keep_auto_lp<Meme, Quote, Venue>(
     self: &mut Vault<Meme, Quote>,
     _: &Venue,
@@ -500,11 +510,16 @@ public fun keep_auto_lp<Meme, Quote, Venue>(
 
     let added_meme = taken_meme - meme.value();
     let added_quote = taken_quote - quote.value();
+    let is_added = added_meme > 0 || added_quote > 0;
+    assert!(
+        !self.take_auto_lp_reservation() || is_added,
+        blast_vault::errors::reserved_not_added!(),
+    );
 
     self.auto_lp_meme.join(meme);
     self.auto_lp_quote.join(quote);
 
-    if (added_meme == 0 && added_quote == 0) return;
+    if (!is_added) return;
     blast_vault_events::auto_liquidity_added<Meme, Quote>(
         self.id.to_inner(),
         added_meme,
@@ -1010,8 +1025,19 @@ fun new_protocol_bps(meme_bps: Bps, quote_bps: Bps): ProtocolBps {
 fun add_auto_lp_limits<Meme, Quote>(self: &mut Vault<Meme, Quote>, seed_liquidity: u128) {
     self.id.add_dynamic_field(
         AutoLpLimitsKey(),
-        AutoLpLimits { seed_liquidity, last_add_ms: option::none() },
+        AutoLpLimits { seed_liquidity, last_add_ms: option::none(), is_reserved: false },
     );
+}
+
+/// Clears the reservation, if any, and returns whether there was one.
+fun take_auto_lp_reservation<Meme, Quote>(self: &mut Vault<Meme, Quote>): bool {
+    let key = AutoLpLimitsKey();
+    if (!self.id.has_dynamic_field(key)) return false;
+
+    let limits: &mut AutoLpLimits = self.id.dynamic_field_mut(key);
+    let is_reserved = limits.is_reserved;
+    limits.is_reserved = false;
+    is_reserved
 }
 
 /// Aborts unless `Venue` holds the vault's migration position.
@@ -1065,7 +1091,7 @@ fun burn<Meme>(currency: &mut Currency<Meme>, meme: Balance<Meme>, ctx: &mut TxC
 #[test_only]
 /// Reproduces a vault shared before the migration seed was stored.
 public fun remove_auto_lp_limits_for_testing<Meme, Quote>(self: &mut Vault<Meme, Quote>) {
-    let AutoLpLimits { seed_liquidity: _, last_add_ms: _ } =
+    let AutoLpLimits { seed_liquidity: _, last_add_ms: _, is_reserved: _ } =
         self.id.remove_dynamic_field(AutoLpLimitsKey());
 }
 
@@ -1148,6 +1174,15 @@ public fun fund_burn_quote_for_testing<Meme, Quote>(
     quote: Balance<Quote>,
 ) {
     self.burn_quote.join(quote);
+}
+
+#[test_only]
+/// Adds auto-LP Quote directly, as a collection's auto-LP route would.
+public fun fund_auto_lp_quote_for_testing<Meme, Quote>(
+    self: &mut Vault<Meme, Quote>,
+    quote: Balance<Quote>,
+) {
+    self.auto_lp_quote.join(quote);
 }
 
 #[test_only]

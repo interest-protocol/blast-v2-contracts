@@ -100,7 +100,8 @@ Require one hour between successful adds to give other traders time to correct a
 This interval is an operating choice. It cannot guarantee the price will recover. Keepers
 still need an independent price reference, narrow bounds and a revocable role. The first add
 can happen immediately. Unspent fees wait, zero additions leave the timer alone, and a
-venue abort rolls back the reservation. Fee collection remains independent of this limit.
+venue abort rolls back the reservation. A reservation needs the vault's own auto-LP receipt, and
+returning everything taken after one aborts, so no call spends the cooldown without an add. Fee collection remains independent of this limit.
 
 ## Sources
 

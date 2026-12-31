@@ -1182,16 +1182,16 @@ fun auto_lp_caps_liquidity_and_spaces_only_positive_adds() {
     let mut vault = vault_fixture::take_vault(&scenario);
 
     // At 3,000 ppm the cap rounds down to 3,000. A zero add consumes no time.
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 0, f.clock()), 0);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 0, 1, f.clock()), 0);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 3_001, f.clock()), 3_000);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 1, f.clock()), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 0), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 0, 1), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 3_001), 3_000);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 1), 0);
     f.clock_mut().increment_for_testing(3_599_999);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 1, f.clock()), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 1), 0);
     f.clock_mut().increment_for_testing(1);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 2_999, f.clock()), 2_999);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 2_999), 2_999);
     f.clock_mut().increment_for_testing(3_600_000);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 10_000, 10_003, f.clock()), 10_003);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 10_000, 10_003), 10_003);
 
     test_scenario::return_shared(vault);
     f.end();
@@ -1203,14 +1203,13 @@ fun auto_lp_never_spends_without_a_positive_seed_based_limit() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let (mut vault, mut other) = share_two_vaults(&mut f, &mut scenario);
-    let venue = vault_fixture::venue();
     // Both vaults were seeded with a single liquidity unit.
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 10, f.clock()), 0);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 1_000_000, 10, f.clock()), 1);
-    assert_eq!(other.reserve_auto_lp_liquidity(&venue, f.version(), 1_000_000, 10, f.clock()), 1);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 10), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 1_000_000, 10), 1);
+    assert_eq!(f.reserve_auto_lp(&mut other, 1_000_000, 10), 1);
     vault.remove_auto_lp_limits_for_testing();
     f.clock_mut().increment_for_testing(3_600_000);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 1_000_000, 10, f.clock()), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 1_000_000, 10), 0);
     test_scenario::return_shared(vault);
     test_scenario::return_shared(other);
     f.end();
@@ -1231,8 +1230,8 @@ fun a_first_release_vault_compounds_once_its_venue_records_the_seed() {
 
     vault.record_auto_lp_seed(&venue, f.version(), 1_000_333);
     assert!(vault.has_auto_lp_limits());
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 3_001, f.clock()), 3_000);
-    assert_eq!(vault.reserve_auto_lp_liquidity(&venue, f.version(), 3_000, 1, f.clock()), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 3_001), 3_000);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 1), 0);
 
     test_scenario::return_shared(vault);
     f.end();
@@ -1285,7 +1284,62 @@ fun another_venue_cannot_consume_the_auto_lp_cooldown() {
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
     f.share_vault(&mut scenario, terms, 0, 0);
     let mut vault = vault_fixture::take_vault(&scenario);
-    vault.reserve_auto_lp_liquidity(&vault_fixture::other_venue(), f.version(), 3_000, 1, f.clock());
+    let (_meme, _quote, receipt) = vault.take_auto_lp(&vault_fixture::venue(), f.version());
+    vault.reserve_auto_lp_liquidity(
+        &vault_fixture::other_venue(),
+        f.version(),
+        &receipt,
+        3_000,
+        1,
+        f.clock(),
+    );
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::vault)]
+fun another_vaults_receipt_cannot_consume_the_auto_lp_cooldown() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let (mut vault, mut other_vault) = share_two_vaults(&mut f, &mut scenario);
+    let (_meme, _quote, receipt) = vault.take_auto_lp(&vault_fixture::venue(), f.version());
+    other_vault.reserve_auto_lp_liquidity(
+        &vault_fixture::venue(),
+        f.version(),
+        &receipt,
+        1_000_000,
+        1,
+        f.clock(),
+    );
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EReservedNotAdded, location = blast_vault::vault)]
+fun a_reservation_that_adds_nothing_is_rejected() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let auto_lp_split = fee_split::new(vector[
+        fee_split::route(fee_split::auto_lp_destination(), bps::new(10_000)),
+    ]);
+    let terms = f.terms_for(auto_lp_split, 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    f.collect(&mut vault, 30, 40, scenario.ctx());
+    let venue = vault_fixture::venue();
+    let (meme, quote, receipt) = vault.take_auto_lp(&venue, f.version());
+    let liquidity = vault.reserve_auto_lp_liquidity(
+        &venue,
+        f.version(),
+        &receipt,
+        1_000_000,
+        1,
+        f.clock(),
+    );
+    assert_eq!(liquidity, 1);
+
+    vault.keep_auto_lp(&venue, f.version(), receipt, meme, quote);
+
     abort
 }
 
