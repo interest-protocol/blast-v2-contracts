@@ -508,6 +508,24 @@ fun a_departed_retirement_cannot_create_a_fun_shortfall() {
     fixture.end();
 }
 
+/// Admin removal writes the same remainder off without being blocked.
+#[test]
+fun admin_removal_goes_through_when_it_leaves_fun_short() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, tokens, _) = fixture.sync().fun_position(pool).position_custody_fields();
+    fixture.withdraw_departed(pool, tokens - 10);
+    fixture.spend_fun_buffer(0);
+
+    let custody = fixture.remove(pool);
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    let assets = custody.fun_totals().pool_assets();
+    assert!(assets < supply && assets + 30 >= supply);
+    fixture.end();
+}
+
 #[test]
 #[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
 fun a_departed_recovery_cannot_create_a_fun_shortfall() {

@@ -135,7 +135,7 @@ Minting, requesting or claiming a deposit, redeeming and calling
    position unwind to liquid SUI to protect exact redemptions. A pending receipt is
    withdrawn only after its activation epoch, so it keeps that epoch's reward.
    A refresh does not check that `A_f >= F`. Minting and redeeming funSUI abort with
-   code 12 below that. Recovery of a departed pool aborts only if it would itself
+   code 12 below that. Recovery of a departed pool aborts with it only if it would itself
    cause or deepen the shortfall. `top_up_fun_reserve` with a few MIST covers that.
 
 After these operations, idle SUI is delegated across the live pools that have a

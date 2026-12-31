@@ -1280,6 +1280,21 @@ fun a_fun_reserve_top_up_recovers_a_vault_frozen_by_a_native_loss() {
     fixture.end();
 }
 
+/// The same unwind does not stop a sync, which records the shortfall for all to see.
+#[test]
+fun a_sync_goes_through_when_the_unwind_leaves_fun_short() {
+    let mut fixture = start_vault_one_mist_below_fun_supply();
+
+    fixture.next_tx!(OWNER, |f| {
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
+    });
+    let custody = fixture.sync();
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    assert!(custody.fun_totals().pool_assets() < supply);
+
+    fixture.end();
+}
+
 /// A top-up of exactly the gap leaves the buffer at the low-water mark or below, so the next
 /// refresh unwinds active stake and the unwind's rounding closes funSUI redemption again.
 #[test]
@@ -1290,7 +1305,6 @@ fun an_exact_gap_top_up_leaves_a_vault_with_active_stake_frozen() {
     fixture.next_tx!(OWNER, |f| {
         f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
     });
-    fixture.sync();
     fixture.redeem_fun(1);
 
     fixture.end();

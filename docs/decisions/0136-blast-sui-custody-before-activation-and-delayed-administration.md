@@ -70,8 +70,8 @@ redemption. blastSUI and validator removal draw on nothing in fun custody, so th
 Anyone can recover a departed pool during a shortfall, but recovery that would itself cause
 or deepen one aborts, because a caller could otherwise repeat small withdrawals and turn native
 rounding into a deficit. A donation of a few MIST pays for that rounding. Removal by a
-`ValidatorAdmin` has no such check, so it can never be blocked. With an exhausted buffer it can
-leave a shortfall of a few MIST, which a donation also closes.
+`ValidatorAdmin` has no such check, so funSUI backing never blocks it. With an exhausted buffer it
+can leave a shortfall of a few MIST, and so can a protective unwind. A donation closes both.
 The next settlement covers missing backing and restores the rounding buffer as
 far as funds allow. With active stake, cover the gap plus the low-water mark
 and one additional MIST to avoid a protective unwind. Unused SUI stays in reserve.
