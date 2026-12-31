@@ -87,12 +87,14 @@ for pair in mint_fun_sui:fun_mint_pause_bit request_blast_sui:blast_request_paus
     || fail "${pair%%:*} must check ${pair##*:} directly after its version check."
 done
 
-# 7. Only vault::unpause clears pause bits, and only once the delay is guarded.
+# 7. Only vault::unpause clears pause bits, and only once the validator delay is guarded. The fee
+# delay never drops below its minimum.
+function_text "$vault" schedule_redeem_fee | grep -Fq 'delay_ms >= constants::min_delay_ms!()' \
+  || fail "schedule_redeem_fee must enforce the minimum delay."
 [ "$(rg -l 'clear_pause_bits\(' "$sources")" == "$vault" ] || fail "Only the vault may clear pause bits."
 [ "$(rg -c 'clear_pause_bits\(' "$vault")" -eq 1 ] || fail "The vault must clear pause bits once."
 unpause_body="$(function_text "$vault" unpause)"
 grep -Fq 'package_admin.upgrade_policy()' <<<"$unpause_body" || fail "unpause must check upgrade policy."
-grep -Fq 'self.redeem_fee.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded fee delay."
 grep -Fq 'self.validators.is_guarded()' <<<"$unpause_body" || fail "unpause must require a guarded validator delay."
 grep -Fq 'clear_pause_bits(' <<<"$unpause_body" || fail "unpause must clear through the package admin."
 

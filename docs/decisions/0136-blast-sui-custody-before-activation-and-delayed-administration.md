@@ -56,7 +56,7 @@ removed. `blast_admin` emits the lifecycle facts, keyed by the vault ID.
 **A guarded delay at creation.** The 48-hour initial delay applies to the first fee or delay
 change and is also the minimum: `schedule_redeem_fee` rejects a shorter next delay, so one
 `FeeAdmin` cannot remove the notice holders get. The fee delay therefore needs no setup before
-release. `vault::unpause` still checks that it is guarded.
+release, and `vault::unpause` checks only the validator delay.
 
 **Deposit-only pause.** `PackageVersion` carries three pause bits, one each for `mint_fun_sui`,
 `request_blast_sui`, and `claim_blast_sui`. `PauseAdmin<BLAST_SUI_PACKAGE>` sets them

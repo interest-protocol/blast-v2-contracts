@@ -865,7 +865,8 @@ public fun cancel_validator_delay(
     self.validators.cancel_delay();
 }
 
-/// Releases selected deposit paths once every delay is guarded. Exits have no pause bit.
+/// Releases selected deposit paths once the validator delay is guarded. The fee delay always is,
+/// because `schedule_redeem_fee` enforces its minimum. Exits have no pause bit.
 public fun unpause(
     self: &Vault,
     package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>,
@@ -875,10 +876,7 @@ public fun unpause(
 ) {
     package_version.assert_current(constants::version!());
 
-    assert!(
-        self.redeem_fee.is_guarded() && self.validators.is_guarded(),
-        blast_sui::errors::unguarded_delay!(),
-    );
+    assert!(self.validators.is_guarded(), blast_sui::errors::unguarded_delay!());
 
     let policy = package_admin.upgrade_policy();
     assert!(
