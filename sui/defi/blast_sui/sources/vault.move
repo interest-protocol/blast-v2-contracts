@@ -580,7 +580,7 @@ public fun redeem_blast_sui(
     assert!(shares > 0, blast_sui::errors::zero_amount!());
     self.refresh_pools(system_state, ctx);
     self.settle_departed_receipts(system_state, ctx);
-    self.settle_ledgers(system_state, 0, ctx);
+    self.settle_ledgers(system_state, ctx);
 
     assert!(self.has_redemption_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
 
@@ -912,9 +912,9 @@ public fun recover_departed_validator(
     let blast_done = self.blast_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
     );
-    let drawn = if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx) else 0;
+    if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx);
 
-    self.settle_ledgers(system_state, drawn, ctx);
+    self.settle_ledgers(system_state, ctx);
     self.assert_fun_shortfall_within(shortfall);
     self.stake_idle(system_state, ctx);
 
@@ -939,7 +939,7 @@ public fun retire_departed_validator(
     self.assert_departed(system_state, &pool_id, ctx);
     let shortfall = self.fun_shortfall();
     self.retire_pool(system_state, pool_id, ctx);
-    self.assert_fun_shortfall_within(shortfall);
+    self.restore_fun_shortfall(shortfall);
 }
 
 /// Anyone may move part of a departed pool's stake to liquid SUI while it stays listed.
@@ -968,8 +968,7 @@ public fun withdraw_departed_stake(
     let shortfall = self.fun_shortfall();
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
-    self.refill_fun_buffer();
-    self.assert_fun_shortfall_within(shortfall);
+    self.restore_fun_shortfall(shortfall);
 
     events::vault_synced(self.custody());
 }
@@ -1088,13 +1087,13 @@ fun admit_pool(
 }
 
 /// Unwinds a pool's positions into ledger liquid and stops tracking it, in one step: a pool
-/// is either a member with positions or gone. Returns what it drew from the standby.
+/// is either a member with positions or gone. The next settlement refills the fun buffer.
 fun retire_pool(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     pool_id: ID,
     ctx: &mut TxContext,
-): u64 {
+) {
     self.reward_history.capture_retiring_pool(
         system_state.pool_exchange_rates(&pool_id), pool_id, ctx.epoch(),
     );
@@ -1110,33 +1109,25 @@ fun retire_pool(
     if (history.gaps.contains(&pool_id)) {
         history.gaps.remove(&pool_id);
     };
-    let drawn = self.refill_fun_buffer();
 
     events::pool_unwound(pool_id, self.custody());
-
-    drawn
 }
 
 /// Brings both ledgers to the current epoch, then settles fun yield and exit liquidity.
 fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
     self.refresh_pools(system_state, ctx);
-    self.settle_ledgers(system_state, 0, ctx);
+    self.settle_ledgers(system_state, ctx);
 }
 
 /// Settle against the revalued positions and any proceeds recovered from a departed pool.
 ///
 /// The standby funds the buffer first, because conversions need it. The rewards that receipts then
-/// realize replace that draw, and `drawn` from an earlier step, before anything is swept.
+/// realize replace that draw before anything is swept.
 ///
 /// A funSUI shortfall does not abort here. Only assets above the funSUI supply and its reserve ever
 /// reach blast custody, and blastSUI exits and validator removal must not depend on that ledger.
-fun settle_ledgers(
-    self: &mut Vault,
-    system_state: &mut SuiSystemState,
-    drawn: u64,
-    ctx: &mut TxContext,
-) {
-    let drawn = drawn + self.refill_fun_buffer();
+fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
+    let drawn = self.refill_fun_buffer();
     self.resolve_receipts(system_state, ctx);
     self.return_fun_draw(system_state, drawn, ctx);
 
@@ -1204,7 +1195,7 @@ fun refresh_pool(
 }
 
 /// Books the rewards that departed pools' pending principal hides. Runs before the sweep, so fun
-/// rewards reach blastSUI in the same settlement.
+/// rewards beyond the buffer reach blastSUI in the same settlement.
 fun settle_departed_receipts(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
@@ -1679,6 +1670,17 @@ fun refill_fun_buffer(self: &mut Vault): u64 {
     if (draw > 0) self.fun_custody.deposit(self.fun_standby.split(draw));
 
     draw
+}
+
+/// Covers what a permissionless recovery took from funSUI backing, then requires the shortfall to be
+/// no deeper than `limit`. It draws no more than that, because later rewards could refill the buffer
+/// and sweep the draw to blastSUI. The next settlement tops up the rest and can give it back.
+fun restore_fun_shortfall(self: &mut Vault, limit: u64) {
+    let loss = self.fun_shortfall().saturating_sub(limit);
+    let draw = loss.min(self.fun_standby.value());
+    if (draw > 0) self.fun_custody.deposit(self.fun_standby.split(draw));
+
+    self.assert_fun_shortfall_within(limit);
 }
 
 /// Gives back what a draw left above the buffer target, so it never becomes sweepable yield. The

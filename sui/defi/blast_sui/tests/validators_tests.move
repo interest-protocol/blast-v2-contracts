@@ -1404,9 +1404,63 @@ fun recovery_redelegates_both_ledgers_and_prices_the_settled_yield_once() {
     fixture.end();
 }
 
-/// Retirement draws on the standby, and the live pool's rewards then replace that draw.
+/// Settlement after retirement draws on the standby, and the live pool's rewards replace that draw.
 #[test]
 fun recovery_returns_a_standby_draw_that_live_rewards_replace() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    let custody = fixture.recover(pools[0], std::u64::max_value!());
+    assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
+    assert_eq!(custody.fun_standby_sui(), standby);
+    fixture.end();
+}
+
+/// Taking a pool out draws nothing for an empty buffer, so the live pool's rewards, booked by the
+/// next sync, cannot sweep the donation to blastSUI.
+#[test]
+fun a_removal_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.advance_epoch_with_rewards(240);
+
+    assert_eq!(fixture.remove(pools[0]).fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+#[test]
+fun an_urgent_removal_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.advance_epoch_with_rewards(240);
+
+    assert_eq!(fixture.remove_and_forfeit(pools[0]).fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+#[test]
+fun a_departed_retirement_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    fixture.retire_departed(pools[0]);
+    assert_eq!(fixture.snapshot().fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+#[test]
+fun a_departed_withdrawal_leaves_the_standby_for_the_next_settlement() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    fixture.withdraw_departed(pools[0], 0);
+    assert_eq!(fixture.snapshot().fun_standby_sui(), standby);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+/// Active funSUI at the second pool, an empty buffer, and a standby that covers part of it.
+fun start_with_funded_standby(): (Fixture, vector<ID>, u64) {
     let mut fixture = start(4, 2);
     let pools = fixture.pools();
     let standby = constants::fun_exit_low_water_mist!() / 2;
@@ -1416,10 +1470,12 @@ fun recovery_returns_a_standby_draw_that_live_rewards_replace() {
         f.vault!().consume_fun_buffer_for_testing(constants::fun_rounding_reserve_mist!());
         f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(standby, f.ctx!()));
     });
-    fixture.depart(0);
-    fixture.advance_epoch_with_rewards(240);
 
-    let custody = fixture.recover(pools[0], std::u64::max_value!());
+    (fixture, pools, standby)
+}
+
+fun assert_standby_survives_a_sweep(mut fixture: Fixture, standby: u64) {
+    let custody = fixture.sync();
     assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
     assert_eq!(custody.fun_standby_sui(), standby);
     fixture.end();

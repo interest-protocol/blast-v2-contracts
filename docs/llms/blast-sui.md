@@ -71,8 +71,9 @@ The vault keeps two separate ledgers, each a `custody::Custody`:
 The separate `fun_standby` balance starts at zero. It holds public top-ups.
 When fun custody is below `F + R`, the vault draws the smaller of the gap
 and the available standby balance. It checks after revaluation before processing
-receipts, before the protective unwind check (including on redemption), and
-when settling withdrawals from departed pools or retiring a pool. If rewards realized
+receipts and before the protective unwind check (including on redemption). Removing or retiring a
+pool and withdrawing departed stake leave the buffer to the next settlement. The permissionless
+ones draw only what their own rounding took from funSUI backing. If rewards realized
 by the receipts then lift fun custody above the target, the draw goes back to standby
 first. Unused SUI stays outside both ledgers. Only earnings above the target can be swept.
 
