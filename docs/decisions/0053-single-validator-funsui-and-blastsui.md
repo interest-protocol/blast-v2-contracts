@@ -120,7 +120,8 @@ claim activated receipt worth y':  mint floor(y' * B / A_b), then add its pool t
                                     to blast custody
 blastSUI redemption s < B:          gross = floor(s * A_b / B)
                                     fee = ceil(gross * redeem_fee_bps / 10_000)
-                                    user receives gross - fee; fee stays in blast custody
+                                    user receives gross - fee, or gross - loss if native
+                                    rounding takes more; the rest stays in blast custody
                                     (always partial: the locked shares are never presented)
 ```
 

@@ -124,8 +124,8 @@ public(package) fun blast_gross_sui_out_down(
 
 /// Returns the redemption fee at `redeem_fee_bps`, rounding up to the next MIST.
 ///
-/// `redeem_fee_bps` is at most `max_redeem_fee_bps` (100), so the fee never
-/// exceeds one percent of `gross_sui`; a zero rate yields a zero fee. A redemption
+/// `redeem_fee_bps` is at most `max_redeem_fee_bps` (100), so the fee is at most
+/// one percent of `gross_sui`, rounded up; a zero rate yields a zero fee. A redemption
 /// deducts its native rounding loss instead when that is larger.
 public(package) fun blast_redeem_fee_up(gross_sui: u64, redeem_fee_bps: u64): u64 {
     assert!(gross_sui > 0, blast_sui::errors::zero_amount!());

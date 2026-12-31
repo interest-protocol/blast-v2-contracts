@@ -436,9 +436,10 @@ public(package) fun withdraw_after_loss(
     let quoted_sui = gross_sui - fee_sui;
 
     self.withdraw_from_listed(system_state, quoted_sui, pool_rates, ctx);
-    let net_sui = quoted_sui.min(gross_sui.saturating_sub(before.saturating_sub(self.assets())));
-    self.withdraw_from_departed(system_state, net_sui, pool_rates, ctx);
-    let net_sui = quoted_sui.min(gross_sui.saturating_sub(before.saturating_sub(self.assets())));
+    let funded_sui = quoted_sui.min(gross_sui.saturating_sub(before.saturating_sub(self.assets())));
+    self.withdraw_from_departed(system_state, funded_sui, pool_rates, ctx);
+    // Rewards that a departed receipt hid can offset the loss, but only `funded_sui` is liquid.
+    let net_sui = funded_sui.min(gross_sui.saturating_sub(before.saturating_sub(self.assets())));
 
     self.take_liquid(net_sui)
 }

@@ -5448,8 +5448,8 @@ blastSUI). BPS are out of 10,000.
   stays liquid in the ledger.
 - **Picks**: a pick directs stake only. Yield from every pool is shared by every
   blastSUI holder, and a pick pays no one.
-- **Yield**: blast custody keeps its own staking rewards, every redemption fee,
-  and fun custody's yield above `F + R`. The locked
+- **Yield**: blast custody keeps its own staking rewards, what is left of every
+  redemption fee after native rounding, and fun custody's yield above `F + R`. The locked
   seed shares earn their pro-rata part forever.
 - Example: `A_b` = 1,050 SUI, `B` = 1,000 blastSUI, fee 2 BPS. Redeeming 10
   blastSUI gives `gross` = 10,500,000,000 MIST, `fee` = 2,100,000 MIST, `net` =
@@ -5638,8 +5638,8 @@ the vault.
 
 **What does redeeming blastSUI cost?** `ceil(gross * redeem_fee_bps / 10,000)`
 MIST, or the native rounding loss of at most 46 MIST when that is larger. The rate
-starts at 2 BPS and can never exceed 100 BPS. The fee stays
-in the vault for the remaining holders.
+starts at 2 BPS and can never exceed 100 BPS. What native rounding does not take
+stays in the vault for the remaining holders.
 
 **Is funSUI always redeemable one-to-one?** A successful redemption returns
 exactly one MIST per unit with no fee. Stake at a departed pool also pays, after
