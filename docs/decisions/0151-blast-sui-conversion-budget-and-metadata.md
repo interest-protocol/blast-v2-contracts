@@ -43,8 +43,11 @@ liquid, earn no yield and never enter share pricing.
 
 Keep public funSUI contributions in a separate balance, initially empty.
 After revaluation, draw at most the missing amount to reach funSUI supply
-plus the 0.1 SUI rounding buffer. Recheck before a protective unwind and
-when settling a departed withdrawal or retiring a pool. This lets a team
+plus the 0.1 SUI rounding buffer. Recheck before a protective unwind.
+After receipts settle, return what their rewards replaced. Removing or retiring
+a pool and withdrawing departed stake leave the buffer to the next settlement,
+because a draw there could later be swept to blastSUI. The permissionless ones
+draw only the backing that their own rounding took. This lets a team
 pre-fund recovery without immediately increasing priced blast backing.
 Custody snapshots record both unspent balances. Only the buffer funded
 at creation counts in the initial fun ledger.

@@ -698,7 +698,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::BlastSuiDepositCancelled` | `deposit_receipt::cancel` | `receipt_id`, `vault_id`, `principal_sui`, `returned_sui` (no snapshot: the vault is untouched) |
 | `blast_sui::events::BlastSuiRedeemed` | `redeem_blast_sui` | `blast_in`, `gross_sui`, `fee_sui`, `net_sui`, `custody` |
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
-| `blast_sui::events::PoolUnwound` | completed `recover_departed_validator`, `retire_departed_validator` or removal of an admitted pool by `remove_validator` or `remove_validator_and_forfeit_rewards` | `pool_id`, `custody` after it left |
+| `blast_sui::events::PoolUnwound` | completed `recover_departed_validator`, `retire_departed_validator` or removal of an admitted pool by `remove_validator` or `remove_validator_and_forfeit_rewards` | `pool_id`, `custody` after it left. The next settlement refills the fun buffer, so read reserves from `VaultSynced` |
 | `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, on a batch or search advance | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
 | `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `withdraw_departed_stake` and `record_departure` (selected pool only), `remove_validator`, `remove_validator_and_forfeit_rewards` and `apply_validator` (without refresh) | `custody` |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |

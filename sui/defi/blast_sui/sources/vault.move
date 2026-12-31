@@ -797,6 +797,7 @@ public fun remove_validator(
             blast_sui::errors::stale_exchange_rate!(),
         );
         self.retire_pool(system_state, pool_id, ctx);
+        events::pool_unwound(pool_id, self.custody());
     };
 
     events::vault_synced(self.custody());
@@ -820,6 +821,7 @@ public fun remove_validator_and_forfeit_rewards(
     self.assert_accepted(&pool_id);
     self.retire_pool(system_state, pool_id, ctx);
 
+    events::pool_unwound(pool_id, self.custody());
     events::vault_synced(self.custody());
 }
 
@@ -912,7 +914,10 @@ public fun recover_departed_validator(
     let blast_done = self.blast_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
     );
-    if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx);
+    if (fun_done && blast_done) {
+        self.retire_pool(system_state, pool_id, ctx);
+        events::pool_unwound(pool_id, self.custody());
+    };
 
     self.settle_ledgers(system_state, ctx);
     self.assert_fun_shortfall_within(shortfall);
@@ -940,6 +945,8 @@ public fun retire_departed_validator(
     let shortfall = self.fun_shortfall();
     self.retire_pool(system_state, pool_id, ctx);
     self.restore_fun_shortfall(shortfall);
+
+    events::pool_unwound(pool_id, self.custody());
 }
 
 /// Anyone may move part of a departed pool's stake to liquid SUI while it stays listed.
@@ -1109,8 +1116,6 @@ fun retire_pool(
     if (history.gaps.contains(&pool_id)) {
         history.gaps.remove(&pool_id);
     };
-
-    events::pool_unwound(pool_id, self.custody());
 }
 
 /// Brings both ledgers to the current epoch, then settles fun yield and exit liquidity.
