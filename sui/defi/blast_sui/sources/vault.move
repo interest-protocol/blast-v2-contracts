@@ -1595,8 +1595,9 @@ fun stake_idle(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut Tx
     self.blast_custody.stake_idle(system_state, &self.pool_rates, 0, ctx);
 }
 
-/// Restore only the missing backing and rounding buffer. Every caller first books the rewards it
-/// realizes, so they fill the gap before the standby does and a draw never becomes yield.
+/// Restore only the missing backing and rounding buffer. Settlement and recovery book the rewards
+/// they realize first, so those fill the gap before the standby does and a draw is not swept with
+/// them. An exit that later reaches a departed pool's receipt can still realize more.
 fun refill_fun_buffer(self: &mut Vault) {
     let supply = self.treasury_cap<FUN_SUI>().total_supply();
     let target = supply + constants::fun_rounding_reserve_mist!();

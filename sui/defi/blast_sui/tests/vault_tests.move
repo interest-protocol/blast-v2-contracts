@@ -1258,6 +1258,25 @@ fun realized_rewards_fill_the_fun_buffer_before_the_standby() {
     fixture.end();
 }
 
+/// Rewards smaller than the gap leave the standby to cover exactly the rest, and nothing is swept.
+#[test]
+fun the_standby_covers_only_what_realized_rewards_leave_missing() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(1);
+
+    let custody = fixture.sync();
+    let drawn = MIST_PER_SUI - custody.fun_standby_sui();
+    assert!(drawn > 0 && drawn < reserve);
+    assert!(events::collect<events::FunYieldSwept>().is_empty());
+    assert_eq!(custody.fun_totals().pool_assets(), 20 * MIST_PER_SUI + reserve);
+    fixture.end();
+}
+
 /// A top-up needs no refresh. The next sync uses it to restore backing and reopen exits.
 #[test]
 fun a_fun_reserve_top_up_recovers_a_vault_frozen_by_a_native_loss() {
