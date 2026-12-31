@@ -18,8 +18,8 @@ mask without a history of pauses.
   Keep the original authenticated claim for an unissued sibling. A partial claim
   can never overwrite the new live ID.
 - Allow VenueAdmin to nominate a different admitted venue on a graduated launch.
-  A fixed 48-hour notice restarts on replacement. CancelAdmin can veto. Require the
-  launch's live curve-fee cap at execution so a nomination alone cannot redirect
+  A fixed 48-hour notice restarts when another venue is nominated; nominating the pending one
+  again aborts. CancelAdmin can veto. Require the launch's live curve-fee cap at execution so a nomination alone cannot redirect
   liquidity. This amends the `CurveFeeCap` row in [ADR 0088](0088-reusable-launch-accounting-and-atomic-migration.md)
   only for a venue change. If the creator is absent, the accepted successor gets this authority
   with the unclaimed fees. A pending reassignment leaves the current cap in force.

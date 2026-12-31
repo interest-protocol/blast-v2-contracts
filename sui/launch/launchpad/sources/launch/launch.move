@@ -979,7 +979,8 @@ public fun claim_protocol_fees_with_partner<Meme, Quote>(
 /// VenueAdmin may propose an alternate admitted venue only after graduation. The venue's own module
 /// states that it can take this coin now, so one that never can is refused before the notice starts
 /// instead of after it. The statement does not bind the venue later.
-/// A new proposal restarts the fixed 48-hour notice. The original route stays usable.
+/// Naming another venue restarts the fixed 48-hour notice; naming the pending one again aborts, so a
+/// repeated call cannot push a running or matured notice back. The original route stays usable.
 public fun schedule_venue_recovery<Meme, Quote>(
     self: &mut Launch<Meme, Quote>,
     package_version: &PackageVersion<BLAST_FUN>,
@@ -1008,6 +1009,7 @@ public fun schedule_venue_recovery<Meme, Quote>(
     };
 
     let slot = self.id.dynamic_field_mut<_, DelayedAction<VenueRecovery, TypeName>>(VenueRecovery());
+    assert!(slot.pending_action() != option::some(venue), blast_fun::errors::unchanged!());
 
     slot.schedule(venue, clock);
 }

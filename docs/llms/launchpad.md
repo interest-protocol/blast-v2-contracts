@@ -598,7 +598,9 @@ launch (mutable), `PackageVersion`, the witness, `LaunchConfig`, a `VenueReadine
 `blast_migrators::bluefin::readiness` or `blast_migrators::cetus::readiness`, which abort when the venue
 cannot take the coin (see the venues guide). An unadmitted venue aborts with 2
 `blast_fun::errors::EVenueNotAllowed`, and the launch's current venue with 19
-`blast_fun::errors::EUnchanged`. A new nomination restarts the fixed 48 hours.
+`blast_fun::errors::EUnchanged`. Nominating a different venue restarts the fixed 48 hours. Nominating
+the pending venue again aborts with the same `blast_fun::errors::EUnchanged`, even once its notice has
+passed; to restart that notice on purpose, cancel first.
 CancelAdmin can call `launch::cancel_venue_recovery`; that veto protects only when CancelAdmin belongs
 to a different signer set than VenueAdmin and the root. Watch the delayed action events keyed by
 `launch::VenueRecovery`.
@@ -942,7 +944,7 @@ Admin setters also abort with 0 `blast_fun::errors::EInvalidTradeFeeBps`, 3
 `blast_fun::errors::EInvalidLpFeeBps`, 33 `blast_fun::errors::EInvalidProtocolFeeShare`, 30
 (creation fee above 10 SUI), 20 (zero reassignment recipient), 38
 `blast_fun::errors::EQuoteSymbolTooLong`, 39 `blast_fun::errors::EQuoteCurrencyRequired`, 2 and 19
-(recovery to an unadmitted or to the current venue), 22
+(recovery to an unadmitted venue, and to the current or the pending venue), 22
 `blast_fun::errors::EInvalidCreatorClaimPublicKey`, 31 `blast_fun::errors::ETooManyClaimSigners`;
 with `blast_partners::errors::EPartnerNotAccepted` (removing a partner not accepted now) or
 `blast_partners::errors::EUnchanged` (adding an accepted partner, or removing one already being
