@@ -5014,7 +5014,8 @@ pools come last, pending receipts before active pool tokens. Ties
 go by list order. Any excess withdrawn stays liquid in the same ledger.
 
 Departed stake counts in the price, so it also pays exits once everything else is
-used up. An exit that other stake covers never touches it. If the framework cannot
+used up. An exit that other stake covers never redeems a departed pool's active
+stake. A blastSUI redemption still settles its pending receipts, which cannot fail. If the framework cannot
 pay a departed pool's last rewards, an exit that needs that stake aborts. Draw the
 pool in parts with `blast_sui::vault::withdraw_departed_stake` first.
 
@@ -5646,7 +5647,7 @@ parts with `blast_sui::vault::withdraw_departed_stake` and redeem again.
 Each deposit picks one of them, and all holders share the yield.
 
 **What happens if a validator leaves the active set?** The vault keeps that
-pool in backing and pays exits from it last, after liquid SUI and live stake.
+pool in backing and pays exits from its active stake last, after liquid SUI and live stake.
 Anyone can recover the stake and redelegate it. An exit that needs the departed
 stake can still require partial recovery first. blastSUI claims and instant mints
 may have to wait until it settles pending rewards.

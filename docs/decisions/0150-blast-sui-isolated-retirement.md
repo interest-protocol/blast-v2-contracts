@@ -31,8 +31,8 @@ bookkeeping that could fail. So this cannot block the exit, unlike redeeming act
 
 Pay exits from every position that the price counts. Draw on departed
 positions last, only when liquid SUI and all listed live stake fall short. An
-exit that live backing covers never touches a departed pool, so its native
-failure cannot block that exit. An exit that needs departed stake would
+exit that live backing covers never redeems a departed pool's active stake, so its
+native failure cannot block that exit. An exit that needs departed stake would
 otherwise abort for lack of funds. A common price cannot guarantee the same
 liquidity for every exit. Earlier exits can consume healthy backing and leave a
 later holder waiting for recovery of the departed stake.

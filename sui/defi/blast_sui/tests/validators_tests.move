@@ -1102,6 +1102,35 @@ fun redemption_checks_a_rate_gap_even_with_only_pending_stake() {
     fixture.end();
 }
 
+/// Nobody synced after the departure, and the search for the final rate is still incomplete. The
+/// redemption finds the departure, settles the receipt and keeps the active stake at its last rate.
+#[test]
+fun the_first_redemption_after_a_departure_settles_its_receipts() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[1];
+    fixture.mint_blast(pool, 10 * MIST_PER_SUI);
+    fixture.mint(pool, 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    let before = fixture.sync();
+    fixture.mint(pool, 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(240);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch());
+
+    let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
+    let (pending, active, _) = custody.fun_position(pool).position_custody_fields();
+    assert_eq!(pending, 0);
+    assert!(active > 0);
+    let (_, old, _, _, supply) = before.vault_custody_fields();
+    assert!(net > MIST_PER_SUI.mul_div(old.pool_assets(), supply) + MIST_PER_SUI / 100);
+    assert_eq!(
+        custody.fun_totals().pool_assets(),
+        8 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!(),
+    );
+    fixture.end();
+}
+
 /// The search for a departed pool's final rate is one epoch short, yet the exit goes through.
 #[test]
 fun a_departed_pools_rate_gap_does_not_block_redemption() {
