@@ -3975,7 +3975,7 @@ fun unpause_releases_only_the_requested_bits() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ERedeemFeeDelayBelowMinimum, location = blast_sui::vault)]
+#[expected_failure(abort_code = errors::EDelayBelowMinimum, location = blast_sui::vault)]
 fun a_zero_fee_delay_is_rejected() {
     let mut fixture = start_vault();
 
@@ -3985,7 +3985,7 @@ fun a_zero_fee_delay_is_rejected() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::ERedeemFeeDelayBelowMinimum, location = blast_sui::vault)]
+#[expected_failure(abort_code = errors::EDelayBelowMinimum, location = blast_sui::vault)]
 /// The minimum also binds after the applied delay was raised above it.
 fun a_fee_delay_one_millisecond_below_the_minimum_is_rejected() {
     let mut fixture = start_vault();

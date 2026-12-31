@@ -61,6 +61,7 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    must be active with a current exchange-rate entry.
 7. Raise the validator delay to 48 hours: `vault::schedule_validator_delay`, then
    `vault::apply_validator_delay`. Apply or cancel every scheduled admission first.
+   The delay can never go below 48 hours again.
 8. Recheck policy 0 and independent validator and cancellation authority.
    Verify the 2 basis point redemption fee and the instant terms with their fixed
    48-hour delay: a 20 basis point fee, a 1,000 basis point limit per epoch, a
@@ -80,8 +81,8 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    Bit 8 can stop and resume instant minting separately.
    See [proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md).
    Release refuses while
-   the validator delay is zero, a pending change would make it zero, or any
-   validator admission is still pending. The fee delay is never below 48 hours.
+   the validator delay is still zero or any validator admission is still pending.
+   The fee delay is never below 48 hours.
 9. Run a keeper that calls `vault::record_reward_growth` once after every epoch
    change, with `max_epochs` 10. It records only what is missing, so a normal day reads one
    rate per listed pool and a missed day is caught up. It works in safe mode and does not

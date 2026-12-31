@@ -204,7 +204,7 @@ impl BlastSui {
         Ok(())
     }
 
-    /// Raises the validator delay to one millisecond and releases all four deposit bits.
+    /// Raises the validator delay to 48 hours and releases all four deposit bits.
     fn release(&self, h: &mut Harness, unpause: TypeTag) -> Result<()> {
         let mut b = ProgrammableTransactionBuilder::new();
         let validator_admin = h.sign_in_as(&mut b, self.admin, &self.admin_publication, self.admin_cap, self.role("ValidatorAdmin")?)?;
@@ -213,7 +213,7 @@ impl BlastSui {
         let version = b.obj(h.shared(self.version, true))?;
         let package_admin = b.obj(h.shared(self.package_admin, false))?;
         let clock = b.obj(h.shared(SUI_CLOCK_OBJECT_ID, false))?;
-        let delay = b.pure(1u64)?;
+        let delay = b.pure(172_800_000u64)?;
         let bits = b.pure(15u8)?;
         call(&mut b, self.package, "vault", "schedule_validator_delay", vec![], vec![vault, version, validator_admin, delay, clock]);
         call(&mut b, self.package, "vault", "apply_validator_delay", vec![], vec![vault, version, clock]);

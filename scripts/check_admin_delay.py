@@ -419,6 +419,8 @@ for name, role, call in [('cancel_validator', 'CancelAdmin', 'self.validators.ca
     require(signature, f'&AdminWitness<{role}>')
     assert body.startswith(blast_sui_current), name
     require(body, call)
+body = blast_sui_vault['schedule_validator_delay'][1]
+assert body.index('delay_ms >= constants::min_delay_ms!()') < body.index('schedule_delay('), body
 signature, body = blast_sui_vault['apply_validator_delay']
 assert 'AdminWitness' not in signature and body.startswith(blast_sui_current), signature
 require(body, 'self.validators.apply_delay(clock)')

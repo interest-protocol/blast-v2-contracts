@@ -163,7 +163,7 @@ public fun create(
         RedeemFeeKey(),
         &id,
         constants::default_redeem_fee_bps!(),
-        constants::min_redeem_fee_delay_ms!(),
+        constants::min_delay_ms!(),
     );
     let validators = delayed_set::new(ValidatorKey(), &id, 0);
     let mut self = Vault {
@@ -669,7 +669,7 @@ public fun cancel_instant_terms(
 }
 
 /// Schedules a redemption fee of at most `max_redeem_fee_bps` and the delay in force once it
-/// applies, ready after the applied delay. The next delay is at least `min_redeem_fee_delay_ms`,
+/// applies, ready after the applied delay. The next delay is at least `min_delay_ms`,
 /// so holders always have notice. A pending change is replaced and its wait restarts.
 public fun schedule_redeem_fee(
     self: &mut Vault,
@@ -685,10 +685,7 @@ public fun schedule_redeem_fee(
         redeem_fee_bps <= constants::max_redeem_fee_bps!(),
         blast_sui::errors::redeem_fee_above_maximum!(),
     );
-    assert!(
-        delay_ms >= constants::min_redeem_fee_delay_ms!(),
-        blast_sui::errors::redeem_fee_delay_below_minimum!(),
-    );
+    assert!(delay_ms >= constants::min_delay_ms!(), blast_sui::errors::delay_below_minimum!());
 
     self.redeem_fee.schedule(redeem_fee_bps, delay_ms, clock);
 }
@@ -830,7 +827,8 @@ public fun remove_validator_and_forfeit_rewards(
     events::vault_synced(self.custody());
 }
 
-/// Schedules the delay for later validator admissions, ready after the applied one.
+/// Schedules the delay for later validator admissions, ready after the applied one. It is at
+/// least `min_delay_ms`, so the zero delay of the setup cannot come back once raised.
 public fun schedule_validator_delay(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -839,6 +837,8 @@ public fun schedule_validator_delay(
     clock: &Clock,
 ) {
     package_version.assert_current(constants::version!());
+
+    assert!(delay_ms >= constants::min_delay_ms!(), blast_sui::errors::delay_below_minimum!());
 
     self.validators.schedule_delay(delay_ms, clock);
 }

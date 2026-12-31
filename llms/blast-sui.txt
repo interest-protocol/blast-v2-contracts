@@ -669,7 +669,8 @@ The fee's lifecycle events come from `blast_admin::delayed`, typed by
    accepts only an admitted pool and gives up everything that is deferred.
 5. `blast_sui::vault::schedule_validator_delay`,
    `blast_sui::vault::apply_validator_delay`, and
-   `blast_sui::vault::cancel_validator_delay` change the delay.
+   `blast_sui::vault::cancel_validator_delay` change the delay. It is zero only
+   during setup. A new delay under 48 hours aborts with code 29.
 
 Admission lifecycle events come from `blast_admin::delayed_set`, typed by
 `blast_sui::vault::ValidatorKey`, with the vault's ID as their parent.
@@ -683,9 +684,8 @@ Admission lifecycle events come from `blast_admin::delayed_set`, typed by
   issuance. Both redemptions, top-ups, `sync` and cancellation stay open.
 - `blast_sui::vault::unpause` (`UnpauseAdmin<BLAST_SUI_PACKAGE>`) clears selected
   deposit bits, including bit 8. Mask 15 opens all paths at setup. The call
-  aborts with `EUnguardedDelay` while the validator delay is zero, a pending
-  change would make it zero, or an admission is pending. The fee delay is never
-  below 48 hours.
+  aborts with `EUnguardedDelay` while the validator delay is still zero or an
+  admission is pending. The fee delay is never below 48 hours.
 
 #### Package custody and upgrades (Blast admin)
 
@@ -924,7 +924,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
 | 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. Wait for two usable rates and for any `unverified_epoch` to leave the lookback, or use the receipt route if bit 2 is clear |
 | 28 | `EPostingEstimateTooLarge` | instant mint | the largest recent reward growth is too large to price; use the receipt route or wait until it leaves the lookback |
-| 29 | `ERedeemFeeDelayBelowMinimum` | schedule redemption fee | pass a next delay of at least 48 hours |
+| 29 | `EDelayBelowMinimum` | schedule redemption fee, schedule validator delay | pass a next delay of at least 48 hours |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared
@@ -1045,7 +1045,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 26 | `EInstantDepositLimitExceeded` | Instant deposits this epoch would exceed their share of earlier blast backing. |
 | 27 | `EMissingRewardHistory` | The reward history is not recorded through this epoch, or no pool shows two recent rates. |
 | 28 | `EPostingEstimateTooLarge` | The estimated next reward posting is too large to price an instant deposit. |
-| 29 | `ERedeemFeeDelayBelowMinimum` | The next redemption-fee delay is shorter than the immutable minimum. |
+| 29 | `EDelayBelowMinimum` | The next redemption-fee or validator delay is shorter than the immutable minimum. |
 
 ### `blast_sui::blast_events`
 
@@ -1138,7 +1138,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `valid_pause_bits: u8 = blast_sui::constants::fun_mint_pause_bit!() | blast_sui::constants::instant_mint_pause_mask!()`: Every supported deposit pause flag. Exits have no flag: they never pause.
 - `basis_points_denominator: u64 = 10_000`: Denominator for protocol rates expressed in basis points.
 - `default_redeem_fee_bps: u64 = 2`: blastSUI redemption fee a new vault starts with.
-- `min_redeem_fee_delay_ms: u64 = 48 * 60 * 60 * 1_000`: Initial and shortest wait for changes to the redemption fee or its delay.
+- `min_delay_ms: u64 = 48 * 60 * 60 * 1_000`: Shortest wait that can be set for redemption-fee changes and validator admissions. The fee starts with it. The validator list starts at zero for setup and cannot return there.
 - `max_redeem_fee_bps: u64 = 100`: Immutable ceiling for the blastSUI redemption fee.
 - `default_instant_fee_bps: u64 = 20`: Initial instant fee in basis points. The route starts paused.  It is charged on top of the estimated next posting, as the margin for postings that exceed the estimate.
 - `max_instant_fee_bps: u64 = 100`: Hard ceiling for the instant fee.
@@ -1775,7 +1775,7 @@ public fun cancel_instant_terms(
 )
 
 /// Schedules a redemption fee of at most `max_redeem_fee_bps` and the delay in force once it
-/// applies, ready after the applied delay. The next delay is at least `min_redeem_fee_delay_ms`,
+/// applies, ready after the applied delay. The next delay is at least `min_delay_ms`,
 /// so holders always have notice. A pending change is replaced and its wait restarts.
 public fun schedule_redeem_fee(
     self: &mut Vault,
@@ -1867,7 +1867,8 @@ public fun remove_validator_and_forfeit_rewards(
     ctx: &mut TxContext,
 )
 
-/// Schedules the delay for later validator admissions, ready after the applied one.
+/// Schedules the delay for later validator admissions, ready after the applied one. It is at
+/// least `min_delay_ms`, so the zero delay of the setup cannot come back once raised.
 public fun schedule_validator_delay(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,

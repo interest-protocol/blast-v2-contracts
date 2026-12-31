@@ -288,9 +288,10 @@ fun a_cancelled_validator_delay_cannot_apply() {
 fun an_unchanged_validator_delay_is_rejected() {
     let mut fixture = start(1, 1);
 
+    fixture.set_validator_delay(DELAY_MS);
     fixture.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_validator_delay(&f.version, &validator_admin(), 0, &clock);
+        f.vault!().schedule_validator_delay(&f.version, &validator_admin(), DELAY_MS, &clock);
         clock.destroy_for_testing();
     });
 
@@ -305,7 +306,7 @@ fun a_validator_delay_change_waits_the_applied_delay() {
     fixture.set_validator_delay(DELAY_MS);
     fixture.next_tx!(OWNER, |f| {
         let clock = clock::create_for_testing(f.ctx!());
-        f.vault!().schedule_validator_delay(&f.version, &validator_admin(), 1, &clock);
+        f.vault!().schedule_validator_delay(&f.version, &validator_admin(), 2 * DELAY_MS, &clock);
         f.vault!().apply_validator_delay(&f.version, &clock);
         clock.destroy_for_testing();
     });
@@ -337,8 +338,8 @@ fun unpause_refuses_while_an_admission_is_pending() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EUnguardedDelay, location = blast_sui::vault)]
-fun unpause_refuses_a_pending_change_to_a_zero_validator_delay() {
+#[expected_failure(abort_code = errors::EDelayBelowMinimum, location = blast_sui::vault)]
+fun a_raised_validator_delay_cannot_return_to_zero() {
     let mut fixture = start(1, 1);
 
     fixture.set_validator_delay(DELAY_MS);
@@ -347,7 +348,16 @@ fun unpause_refuses_a_pending_change_to_a_zero_validator_delay() {
         f.vault!().schedule_validator_delay(&f.version, &validator_admin(), 0, &clock);
         clock.destroy_for_testing();
     });
-    fixture.unpause();
+
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EDelayBelowMinimum, location = blast_sui::vault)]
+fun setup_cannot_raise_the_validator_delay_to_less_than_the_minimum() {
+    let mut fixture = start(1, 1);
+
+    fixture.set_validator_delay(DELAY_MS - 1);
 
     fixture.end();
 }
