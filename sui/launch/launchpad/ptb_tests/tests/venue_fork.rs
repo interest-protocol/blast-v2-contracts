@@ -2815,7 +2815,7 @@ impl World {
         ensure!(quote >= 10, "rewards fund a gas reserve");
         let gas_reserve = quote / 10;
         let (_, now_at_ms): (ObjectID, u64) = bcs::from_bytes(&self.h.contents(SUI_CLOCK_OBJECT_ID))?;
-        let claim_window_duration_ms = 1_000u64;
+        let claim_window_duration_ms = 24 * 60 * 60 * 1_000u64;
         let deadline_at_ms = now_at_ms + ROUND_DELAY_MS + claim_window_duration_ms;
         ensure!(before.round_publication.delay_ms == ROUND_DELAY_MS && before.round_publication.pending.is_none());
 
@@ -3014,7 +3014,7 @@ impl World {
         self.h.impersonate_cap_owner(self.root, b.finish())?.assert_success();
         let pt = settlement(self, second_round, 0, false)?;
         self.h.assert_rolled_back(pt, Expected::Abort { package: self.admin, module: "blast_acl", code: 5 }, &[second_round, m.vault, self.admin_cap], &[LP_PROTOCOL.into()])?;
-        self.h.sim.advance_clock(std::time::Duration::from_millis(1_000));
+        self.h.sim.advance_clock(std::time::Duration::from_millis(claim_window_duration_ms));
         let pt = claim(self)?;
         self.h.assert_rolled_back(pt, Expected::Abort { package: self.vault_package(), module: "holder_rewards", code: CLAIMS_CLOSED }, &[round], &[beneficiary.into()])?;
         let pt = close(self, round)?;

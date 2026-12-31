@@ -415,7 +415,9 @@ redeemed later.
    or `blast_partners::blast_partners::apply_cap` with the shared `Partner`
    (mutable) and `Clock` at `0x6`; each emits `delayed::DelayedApplied`. Until a
    cap change is applied, the old cap keeps working, including for a thief
-   holding it.
+   holding it. The new cap does not undo a redirect: its holder reads the
+   recipient and resets it with `blast_partners::blast_partners::set_recipient`
+   right after `apply_cap`.
 5. Instead, Blast may sign in and call `blast_partners::blast_partners::cancel_share`
    or `blast_partners::blast_partners::cancel_cap` (no `Clock`), even after
    readiness; each emits `delayed::DelayedCancelled`. `cancel_cap` also discards an
@@ -642,7 +644,10 @@ that product's module with that product's own error.
   keeps working until someone calls `apply_share` or `apply_cap`; a partner
   waiting on a raise can apply it itself.
 - Whoever holds the cap controls the recipient of every deal under it. A stolen
-  cap can redirect payments until a confirmed replacement is applied.
+  cap can redirect payments until a confirmed replacement is applied, including
+  fees that bound launches, presales and vaults hold unsettled: anyone may settle
+  them, so the thief can redirect and collect at once. Settle held fees often and
+  keep the cap in a multisig.
 
 ### Q&A
 
@@ -677,7 +682,8 @@ of a product can stop its payout call after that product's upgrade notice.
 `blast_partners::blast_partners::new_cap` and ask Blast to call
 `blast_partners::blast_partners::nominate_cap` for each of your partners. Confirm
 each with `blast_partners::blast_partners::confirm_cap`; seven days later anyone, you included, calls `blast_partners::blast_partners::apply_cap`;
-until then the old cap still works.
+until then the old cap still works. Then check the recipient and reset it with
+`blast_partners::blast_partners::set_recipient` if the old cap changed it.
 
 **Can one company have several deals?** Yes. Each deal is its own `Partner` with
 its own share and recipient; one `PartnerCap` can manage all of them.
@@ -1117,7 +1123,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 32 | `ERecoveryDisabled` |  |
 | 33 | `EInvalidRecoveryAuthority` |  |
 | 34 | `EPendingEntryCapacityReached` |  |
-| 35 | `ERestrictedAdminTransferPending` |  |
+| 35 | `EUpgradeNotActivated` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -1158,6 +1164,8 @@ public struct RestrictedAdminCap has key {
 public struct RestrictedAdminTransfer has drop, store {
     sender: address,
     recipient: address,
+    /// The roles registered at deposit, the most that cancellation can return.
+    deposited_roles: VecSet<TypeName>,
 }
 
 /// Keys the root transfer's delayed lifecycle events.
@@ -1166,14 +1174,13 @@ public struct SuperAdminTransfer() has copy, drop, store;
 /// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
 
-/// Marks a restricted cap held by the ACL while its handover is pending. A dynamic field keeps the
-/// published ACL layout.
-public struct RestrictedCustodyKey(ID) has copy, drop, store;
-
 /// Names the single optional recovery field on the published ACL.
 public struct RecoverySlot() has copy, drop, store;
 
-/// The delayed action key binds the independent signer to the root that enrolled it.
+/// Names the nominated recovery signer, a `SuperAdminRecovery`, until that signer accepts.
+public struct RecoveryNominationSlot() has copy, drop, store;
+
+/// The delayed action key binds the independent signer to the root that nominated it.
 public struct SuperAdminRecovery has copy, drop, store {
     root_id: ID,
     authority: address,
@@ -1194,8 +1201,8 @@ public fun grant_admin(
 /// Revokes one live administrator and all its roles without requiring possession of its cap.
 public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
-/// Adds `Role` to a live administrator. A restricted cap in ACL custody is refused, because the
-/// depositor could cancel the handover and keep a role meant for the nominee.
+/// Adds `Role` to a live administrator. A role added while the ACL holds a restricted cap reaches
+/// only the nominee: cancelling the handover removes it.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
@@ -1220,14 +1227,20 @@ public fun cancel_super_admin_transfer(self: &mut ACL, root: &SuperAdminCap)
 /// Accepts a ready root transfer as its nominated recipient and invalidates the old cap.
 public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
 
-/// Enroll or replace an independent recovery signer. Pass none to disable recovery.
-/// Every change cancels pending recovery. Only the current root may opt in.
+/// Nominates an independent recovery signer, who takes over once it accepts. Until then the
+/// enrolled signer and its pending recovery stay live. A new nomination replaces the last one.
+/// Pass none to disable recovery at once: it drops the nomination, the enrolled signer and its
+/// pending recovery, including any that an earlier package version left behind after a root change.
 public fun set_recovery_authority(
     self: &mut ACL,
     root: &SuperAdminCap,
     authority: Option<address>,
     ctx: &mut TxContext,
 )
+
+/// Only the signer the current root nominated may accept, which proves the address can sign. It
+/// replaces the enrolled signer and cancels that signer's pending recovery.
+public fun accept_recovery_authority(self: &mut ACL, ctx: &mut TxContext)
 
 /// The enrolled signer may nominate a successor. Every nomination starts a full 30 days.
 public fun begin_super_admin_recovery(
@@ -1269,7 +1282,9 @@ public fun begin_restricted_admin_transfer(
     ctx: &mut TxContext,
 )
 
-/// Returns the same cap to the depositor, including the root signer on initial cancellation.
+/// Returns the same cap to the depositor, including the root signer on initial cancellation, with no
+/// role it did not hold at deposit. Roles revoked during custody stay revoked. The check sits here
+/// because earlier versions of `grant_role` stay callable and know nothing of custody.
 public fun cancel_restricted_admin_transfer(
     self: &mut ACL,
     ticket: transfer::Receiving<RestrictedAdminCap>,
@@ -1440,6 +1455,14 @@ public struct UpgradeCapDestroyed<phantom OTW: drop> has copy, drop {
     original_package_id: address,
     final_upgrade_cap_version: u64,
     final_policy: u8,
+}
+
+/// The upgrade administrator gave up activation of the release committed at `upgrade_cap_version`.
+public struct ActivationWaived<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    upgrade_cap_version: u64,
 }
 
 /// Pause bits were set on a package version; `paused` is the resulting mask.
@@ -1887,8 +1910,9 @@ public fun pending_delay<K: copy + drop + store, E: copy + drop + store, V: copy
 ): Option<delayed::PendingDelay>
 
 /// Proposes setting `entry` to `value` (none clears it) after the applied delay, and
-/// returns when. A replaced change is cancelled and the full delay restarts. Aborts when
-/// `value` is already the applied value or a new entry would exceed 32 pending changes.
+/// returns when. A different value cancels the pending change and restarts the full delay.
+/// Aborts when `value` is already applied or pending for `entry`, so a repeated call cannot
+/// postpone it, or when a new entry would exceed 32 pending changes.
 public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: &mut DelayedMap<K, E, V>,
     entry: E,
@@ -1929,7 +1953,8 @@ public fun cancel_delay<K: copy + drop + store, E: copy + drop + store, V: copy 
 )
 
 /// Deletes an empty map. Resolve pending proposals first, then clear each applied
-/// entry by scheduling `none` and applying it after the delay.
+/// entry by scheduling `none` and applying it after the delay. The map cannot list its
+/// keys, so the embedder must be able to supply every applied one.
 public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: DelayedMap<K, E, V>,
 )
@@ -2338,8 +2363,9 @@ public fun schedule_upgrade<OTW: drop>(
     clock: &Clock,
 )
 
-/// Schedules the irreversible destruction of upgrade authority under the applied delay.
-/// Aborts once the package is immutable.
+/// Schedules the irreversible destruction of upgrade authority under the applied delay. Replaces
+/// any pending upgrade or delay proposal and restarts the applied delay. A package without its own
+/// `make_immutable` wrapper can never execute this action. Aborts once the package is immutable.
 public fun schedule_make_immutable<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
@@ -2390,12 +2416,23 @@ public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     compiled_version: u64,
 )
 
+/// Gives up activation of the latest committed release so that `make_immutable` can proceed, for a
+/// rejected build or for a package that activates through its own state. Nothing else changes: the
+/// release can still activate until upgrades end. Aborts when no committed release awaits activation.
+public fun waive_activation<OTW: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    package_version: &mut package_version::PackageVersion<OTW>,
+)
+
 /// Consumes the ready immutability action and irreversibly destroys native upgrade authority;
 /// the Publisher stays sealed. This is the one terminal upgrade action: the cap's policy is
 /// never narrowed in between. The package itself must pass its package witness (aborts with
 /// `EWrongPackageWitness` otherwise), so only its own code can end its upgrades. Each package
 /// that may end its upgrades wraps this call in a thin function that first runs
-/// `package_version.assert_current(constants::version!())`, so only its live bytecode can.
+/// `package_version.assert_current(constants::version!())`, so only its live bytecode can. Aborts
+/// while a committed release awaits activation, which would be lost for good; activate it or call
+/// `waive_activation` first.
 public fun make_immutable<OTW: drop, PackageWitness: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
@@ -2531,6 +2568,10 @@ public struct PackageVersion<phantom OTW: drop> has key {
     /// The only version whose compiled bytecode passes `assert_current`.
     version: u64,
 }
+
+/// Names the `UpgradeCap` version at the package's last activation or waiver. A dynamic field keeps
+/// the published `PackageVersion` layout.
+public struct ActivatedCapVersion() has copy, drop, store;
 ```
 
 #### Functions

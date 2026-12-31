@@ -8,6 +8,10 @@ module blast_vault::blast_vault_events;
 
 // === Package Functions ===
 
+public(package) fun terms_check_changed(registry_id: ID, uses_terms_witness_list: bool) {
+    sui::event::emit(TermsCheckChanged { registry_id, uses_terms_witness_list });
+}
+
 public(package) fun vault_created<Meme, Quote, Venue>(
     vault_id: ID,
     pool_id: ID,
@@ -199,6 +203,15 @@ public(package) fun round_closed<Meme, Quote>(
 // === Test-Only Functions ===
 
 #[test_only]
+/// The `TermsCheckChanged` payload with these fields, for comparing emitted events.
+public fun terms_check_changed_for_testing(
+    registry_id: ID,
+    uses_terms_witness_list: bool,
+): TermsCheckChanged {
+    TermsCheckChanged { registry_id, uses_terms_witness_list }
+}
+
+#[test_only]
 /// The `AutoLiquidityAdded` payload with these fields, for comparing emitted events.
 public fun auto_liquidity_added_for_testing<Meme, Quote>(
     vault_id: ID,
@@ -228,6 +241,13 @@ public fun buyback_burned_for_testing<Meme, Quote>(
 }
 
 // === Events ===
+
+/// A `VenueAdmin` changed which admission list answers the terms check: the terms-witness list, or
+/// the venue list as in the first release. A registry starts on the list its publication chose.
+public struct TermsCheckChanged has copy, drop {
+    registry_id: ID,
+    uses_terms_witness_list: bool,
+}
 
 /// A venue created and shared a vault with its position and settled its migration residuals.
 public struct VaultCreated<phantom Meme, phantom Quote, phantom Venue> has copy, drop {
@@ -333,7 +353,8 @@ public struct RoundClosed<phantom Meme, phantom Quote> has copy, drop {
 }
 
 /// A reward emission was collected and divided, in the fee split's route order. Outside Meme and
-/// Quote, every part that is not an address route's waits for the owner.
+/// Quote, every part that is not an address route's waits for the owner: a burn, auto-LP or
+/// holder-reward route's amount here was not burned, added or distributed.
 public struct EmissionCollected<phantom Meme, phantom Quote, phantom Reward> has copy, drop {
     vault_id: ID,
     amount: u64,

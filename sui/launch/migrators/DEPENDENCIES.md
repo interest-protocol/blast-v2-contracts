@@ -282,16 +282,17 @@ Only modules that declare a venue-consumed type or function are fingerprinted.
 | `cetus_clmm` | `pool_creator` | `23c78096ed45feda5349e098d9827f37cee0fce662544e98ea28de5f6e8c57b6` |
 | `cetus_clmm` | `position` | `78f71fd13a5ab6528509d1a2ceb279e4d6616cd8e6877baf4a5ee25627789cc3` |
 | `cetus_clmm` | `rewarder` | `bb17e90c90e35d03a0706e546fbeb9ce0d641749189a5b2b64b7694b9dcf39ca` |
+| `cetus_clmm` | `tick_math` | `81091ef574eb4a1880721aec957e7b9e96a25063d019d84aee4b9e9de88f34a1` |
 | `lp_burn` | `lp_burn` | `cad8404abf48fe0658846c53b8a16762c7ec81e86d06d2c2c9b4af6750103457` |
 
 ## Normalized ABI coverage
 
 | Venue | Modules | Functions | Structs | Type origins |
 | --- | --- | --- | --- | --- |
-| Bluefin Spot | 4 | 19 | 5 | 5 |
-| Cetus CLMM | 7 | 25 | 8 | 8 |
+| Bluefin Spot | 4 | 21 | 5 | 5 |
+| Cetus CLMM | 8 | 27 | 8 | 8 |
 | Cetus LP Burn | 1 | 3 | 2 | 2 |
-| **Total** | **12** | **47** | **15** | **15** |
+| **Total** | **13** | **51** | **15** | **15** |
 
 The list contains only the Bluefin Spot, Cetus CLMM and Cetus LP Burn functions
 and structs the venues actually reference; `node scripts/check_mainnet_abi.mjs`
@@ -458,7 +459,7 @@ disassemble`); the dev-inspect fixtures re-confirm it end to end:
 | `migrate` | Permissionless; takes the product's `Migration` first; type arguments `<Meme, Quote, CoinA, CoinB>` with the pool's coins in Cetus order (ADR 0100); burns the position through the shared `BurnManager` |
 | `collect_fees` | Permissionless; splits the collection, burns the burn part's Meme, and leaves the auto-LP share in the vault for `compound_auto_lp` |
 | `collect_reward` | Permissionless; collects one reward token from the burned position through LP Burn and from the auto-LP position, once it exists, and divides the whole amount over the vault's fee split, with no Blast share |
-| `compound_auto_lp` | Private entry requiring live `AutoLpAdmin` and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; creates the separate auto-LP position on Cetus's first add |
+| `compound_auto_lp`, `compound_auto_lp_restricted` | Private entries requiring live `AutoLpAdmin`, from an `AdminCap` or a soulbound `RestrictedAdminCap`, and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; creates the separate auto-LP position on Cetus's first add |
 | `settle_and_apply_fee_split` | Permissionless ready stored proposal; settles under the applied split, then activates the accepted split and notice |
 | `buyback_and_burn` | Under the core `BuybackAdmin` role (ADR 0091); swaps the administrator's `quote_in` of the vault's burn Quote for Meme in its own pool through `flash_swap` / `swap_pay_amount` / `repay_flash_swap` at the widest sqrt-price limit, then burns the Meme if it reaches the administrator's minimum |
 
@@ -501,7 +502,7 @@ Each Cetus fixture must show:
 | `migrate` | Permissionless; takes the product's `Migration` first; creates `Pool<Meme, Quote>` with Meme as coin A |
 | `collect_fees` | Permissionless; splits the collection, burns the burn part's Meme, and leaves the auto-LP share in the vault for `compound_auto_lp` |
 | `collect_reward` | Permissionless; collects one reward token from the position and divides the whole amount over the vault's fee split, with no Blast share |
-| `compound_auto_lp` | Private entry requiring live `AutoLpAdmin` and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; adds to the existing migration position |
+| `compound_auto_lp`, `compound_auto_lp_restricted` | Private entries requiring live `AutoLpAdmin`, from an `AdminCap` or a soulbound `RestrictedAdminCap`, and inclusive keeper-approved sqrt-price bounds; consumes and re-shares the pool, adds waiting auto-LP balances, and retains unused balances in the vault; adds to the existing migration position |
 | `settle_and_apply_fee_split` | Permissionless ready stored proposal; settles under the applied split, then activates the accepted split and notice |
 | `buyback_and_burn` | Under the core `BuybackAdmin` role (ADR 0091); swaps the administrator's `quote_in` of the vault's burn Quote for Meme in its own pool through `swap` at the widest sqrt-price limit, then burns the Meme if it reaches the administrator's minimum |
 
@@ -547,6 +548,11 @@ function, since the venue's witness borrows its position from the vault. The cor
 public statement is therefore that principal is held by an upgradeable package
 with no exposed withdrawal path, never that it is permanently locked. Do not add
 a migrator admin capability as an alternative.
+
+Bluefin requires `GlobalConfig.version` to equal its own package version exactly, so every route here
+that calls Bluefin aborts once Bluefin raises it, until a relink is active. Watch for new Bluefin
+packages, schedule the relink as soon as one is published, and activate it once Bluefin raises the
+version. Funds stay in custody meanwhile. The Cetus routes are unaffected.
 
 A vault upgrade forces a migrators relink: the venues call version-gated
 `blast_vault` functions, so migrators that link the old vault abort once the new

@@ -175,6 +175,73 @@ fun the_vault_registry_admits_the_cetus_venue() {
     clock.destroy_for_testing();
 }
 
+#[test]
+fun auto_lp_adds_what_the_scarcer_balance_funds() {
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 1_000_000, 1_000_000), 2_000_000);
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 1_000, U64_MAX), 2_000);
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, U64_MAX, 1_000), 2_000);
+    assert_eq!(liquidity(ONE / 2, ONE, ONE * 2, 0, U64_MAX), 0);
+}
+
+#[test]
+fun auto_lp_waits_while_the_price_is_on_or_outside_the_range() {
+    vector[ONE / 4, ONE / 2, ONE * 2, ONE * 4].do!(|price| {
+        assert_eq!(liquidity(ONE / 2, price, ONE * 2, 1_000_000, 1_000_000), 0);
+    });
+}
+
+#[test]
+/// Fixing the whole balance on one side would need more than `u64::MAX` of the other here, where
+/// Cetus's own quote aborts.
+fun auto_lp_near_either_range_edge_is_limited_by_the_other_balance() {
+    let near_lower = MIN_SQRT_PRICE + 1;
+    let near_upper = MAX_SQRT_PRICE - 1;
+    assert_eq!(liquidity(MIN_SQRT_PRICE, near_lower, MAX_SQRT_PRICE, 1_000_000_000_000, U64_MAX), 232);
+    assert_eq!(
+        liquidity(MIN_SQRT_PRICE, near_upper, MAX_SQRT_PRICE, U64_MAX, 1_000_000_000_000),
+        232,
+    );
+}
+
+#[test]
+/// The two venues share one sizing; Bluefin holds back two atoms of each balance.
+fun auto_lp_sizing_matches_bluefins_beside_its_margin() {
+    let prices = vector[MIN_SQRT_PRICE + 1, ONE / 3, ONE, ONE * 3, MAX_SQRT_PRICE - 1];
+    let amounts = vector[0, 1, 12_345, 1_000_000_000_000, U64_MAX - 2];
+    prices.do!(|price| {
+        amounts.do_ref!(|amount_a| amounts.do_ref!(|amount_b| {
+            assert_eq!(
+                liquidity(MIN_SQRT_PRICE, price, MAX_SQRT_PRICE, *amount_a, *amount_b),
+                bluefin::auto_lp_liquidity_for_testing(
+                    MIN_SQRT_PRICE,
+                    price,
+                    MAX_SQRT_PRICE,
+                    *amount_a + 2,
+                    *amount_b + 2,
+                ),
+            );
+        }));
+    });
+}
+
+// === Test Helpers ===
+
+fun liquidity(lower: u128, price: u128, upper: u128, amount_a: u64, amount_b: u64): u128 {
+    cetus::auto_lp_liquidity_for_testing(lower, price, upper, amount_a, amount_b)
+}
+
+// === Constants ===
+
+/// 1.0 in Q64.64.
+const ONE: u128 = 1 << 64;
+
+/// Cetus's full-range sqrt-price bounds.
+const MIN_SQRT_PRICE: u128 = 4_295_048_016;
+
+const MAX_SQRT_PRICE: u128 = 79_226_673_515_401_279_992_447_579_055;
+
+const U64_MAX: u64 = 18_446_744_073_709_551_615;
+
 // === Imports ===
 
 use blast_admin::{blast_acl, delayed_set::SetApplied};
@@ -182,6 +249,7 @@ use blast_admin::{blast_acl, delayed_set::SetApplied};
 use blast_core::blast_domain::VenueAdmin;
 
 use blast_migrators::{
+    bluefin,
     cetus::{Self, Venue},
     events::{Self, CetusPoolReserved},
     venue_config::{Self, VenueConfig}

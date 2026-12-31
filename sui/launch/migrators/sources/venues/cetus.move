@@ -318,6 +318,8 @@ public fun collect_reward<Meme, Quote, CoinA, CoinB, Reward>(
 
 /// Anyone may settle accrued fees under the current split, then apply the stored ready proposal. `CoinA`
 /// and `CoinB` are the pool's coin order.
+/// Emissions are not settled: call `collect_reward` for every reward token first, in the same
+/// transaction or before the split is ready, or they follow the new split.
 public fun settle_and_apply_fee_split<Meme, Quote, CoinA, CoinB>(
     self: &mut Vault<Meme, Quote>,
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
@@ -393,7 +395,7 @@ entry fun compound_auto_lp<Meme, Quote, CoinA, CoinB>(
     acl: &ACL,
     admin_cap: &AdminCap,
     cetus_config: &GlobalConfig,
-    mut pool: Pool<CoinA, CoinB>,
+    pool: Pool<CoinA, CoinB>,
     min_sqrt_price: u128,
     max_sqrt_price: u128,
     clock: &Clock,
@@ -401,6 +403,58 @@ entry fun compound_auto_lp<Meme, Quote, CoinA, CoinB>(
 ) {
     migrators_version.assert_current(constants::version!());
     acl.sign_in<AutoLpAdmin>(admin_cap);
+
+    self.compound_within_bounds(
+        vault_version,
+        cetus_config,
+        pool,
+        min_sqrt_price,
+        max_sqrt_price,
+        clock,
+        ctx,
+    );
+}
+
+/// `compound_auto_lp` for a keeper that holds the soulbound `RestrictedAdminCap`.
+entry fun compound_auto_lp_restricted<Meme, Quote, CoinA, CoinB>(
+    self: &mut Vault<Meme, Quote>,
+    migrators_version: &PackageVersion<BLAST_MIGRATORS>,
+    vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    acl: &ACL,
+    admin_cap: &RestrictedAdminCap,
+    cetus_config: &GlobalConfig,
+    pool: Pool<CoinA, CoinB>,
+    min_sqrt_price: u128,
+    max_sqrt_price: u128,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    migrators_version.assert_current(constants::version!());
+    acl.sign_in_restricted<AutoLpAdmin>(admin_cap);
+
+    self.compound_within_bounds(
+        vault_version,
+        cetus_config,
+        pool,
+        min_sqrt_price,
+        max_sqrt_price,
+        clock,
+        ctx,
+    );
+}
+
+/// Checks the keeper's bounds and the vault's pool, compounds, and re-shares the pool. Both entries
+/// check the version and the live role first.
+fun compound_within_bounds<Meme, Quote, CoinA, CoinB>(
+    self: &mut Vault<Meme, Quote>,
+    vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+    cetus_config: &GlobalConfig,
+    mut pool: Pool<CoinA, CoinB>,
+    min_sqrt_price: u128,
+    max_sqrt_price: u128,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
     assert!(
         min_sqrt_price > 0 && min_sqrt_price <= max_sqrt_price,
         blast_migrators::errors::invalid_auto_lp_price!(),
@@ -553,6 +607,7 @@ fun compound<Meme, Quote, CoinA, CoinB>(
         vault_version,
         cetus_config,
         pool,
+        &receipt,
         a,
         b,
         clock,
@@ -565,22 +620,30 @@ fun compound<Meme, Quote, CoinA, CoinB>(
 
 /// Adds the permitted liquidity and returns both remainders.
 /// The burned migration position cannot receive liquidity, so the first add
-/// opens a full-range auto-LP position the vault keeps with no removal path. Nothing is added while
-/// either side is empty or would give zero liquidity.
+/// opens a full-range auto-LP position the vault keeps with no removal path. Nothing is opened or
+/// added while either side would give zero liquidity or the price is at or outside the full range.
 fun add_liquidity<A, B, Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     vault_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
     cetus_config: &GlobalConfig,
     pool: &mut Pool<A, B>,
+    receipt: &AutoLpReceipt,
     mut a: Balance<A>,
     mut b: Balance<B>,
     clock: &Clock,
     ctx: &mut TxContext,
 ): (Balance<A>, Balance<B>) {
-    if (a.value() == 0 || b.value() == 0) return (a, b);
+    let (tick_lower, tick_upper) = pool_creator::full_range_tick_range(pool.tick_spacing());
+    let requested = auto_lp_liquidity(
+        tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_lower)),
+        pool.current_sqrt_price(),
+        tick_math::get_sqrt_price_at_tick(i32::from_u32(tick_upper)),
+        a.value(),
+        b.value(),
+    );
+    if (requested == 0) return (a, b);
 
     if (!self.has_auto_lp_position(&Venue())) {
-        let (tick_lower, tick_upper) = pool_creator::full_range_tick_range(pool.tick_spacing());
         let position = pool::open_position(cetus_config, pool, tick_lower, tick_upper, ctx);
         self.attach_auto_lp_position(&Venue(), vault_version, position);
     };
@@ -592,11 +655,10 @@ fun add_liquidity<A, B, Meme, Quote>(
         self.record_auto_lp_seed(&Venue(), vault_version, seed_liquidity);
     };
 
-    let position = self.auto_lp_position<_, _, _, Position>(&Venue());
-    let requested = pool.available_liquidity(position, a.value(), b.value());
     let liquidity = self.reserve_auto_lp_liquidity(
         &Venue(),
         vault_version,
+        receipt,
         pool.fee_rate(),
         requested,
         clock,
@@ -604,9 +666,9 @@ fun add_liquidity<A, B, Meme, Quote>(
     if (liquidity == 0) return (a, b);
 
     let position = self.auto_lp_position_mut<_, _, _, Position>(&Venue(), vault_version);
-    let receipt = pool::add_liquidity(cetus_config, pool, position, liquidity, clock);
-    let (paid_a, paid_b) = receipt.add_liquidity_pay_amount();
-    pool::repay_add_liquidity(cetus_config, pool, a.split(paid_a), b.split(paid_b), receipt);
+    let debt = pool::add_liquidity(cetus_config, pool, position, liquidity, clock);
+    let (paid_a, paid_b) = debt.add_liquidity_pay_amount();
+    pool::repay_add_liquidity(cetus_config, pool, a.split(paid_a), b.split(paid_b), debt);
 
     (a, b)
 }
@@ -631,34 +693,26 @@ fun burned_liquidity(proof: vector<u8>): u128 {
     bytes.peel_u128()
 }
 
-/// The smaller of the two venue quotes fits both balances at the current price.
-fun available_liquidity<A, B>(
-    pool: &Pool<A, B>,
-    position: &Position,
+/// The smaller of the liquidity each balance funds between Q64.64 sqrt prices:
+/// `a * P * U / (U - P)` and `b / (P - L)`, both rounded down as Cetus rounds them, so what Cetus
+/// takes fits. Computed here because Cetus's own quote also returns the other coin's need as a
+/// `u64`, which aborts near a range edge. Zero means nothing can be added now: a price at or outside
+/// the range, or a balance too small for positive liquidity.
+fun auto_lp_liquidity(
+    sqrt_lower: u128,
+    sqrt_price: u128,
+    sqrt_upper: u128,
     amount_a: u64,
     amount_b: u64,
 ): u128 {
-    let (lower, upper) = position.tick_range();
-    let tick = pool.current_tick_index();
-    let price = pool.current_sqrt_price();
-    let (liquidity_a, _, _) = clmm_math::get_liquidity_by_amount(
-        lower,
-        upper,
-        tick,
-        price,
-        amount_a,
-        true,
-    );
-    let (liquidity_b, _, _) = clmm_math::get_liquidity_by_amount(
-        lower,
-        upper,
-        tick,
-        price,
-        amount_b,
-        false,
-    );
+    if (sqrt_price <= sqrt_lower || sqrt_price >= sqrt_upper) return 0;
 
-    liquidity_a.min(liquidity_b)
+    let (lower, price, upper) = (sqrt_lower as u256, sqrt_price as u256, sqrt_upper as u256);
+    let liquidity_a =
+        (amount_a as u256) * ((price * upper) >> constants::q64_shift!()) / (upper - price);
+    let liquidity_b = ((amount_b as u256) << constants::q64_shift!()) / (price - lower);
+
+    liquidity_a.min(liquidity_b).min(std::u128::max_value!() as u256) as u128
 }
 
 /// Swaps all of `quote` for Meme through `pool` in the pool's coin order, returning the Meme bought
@@ -799,9 +853,24 @@ public fun reorder_for_testing<X: store, Y: store, First: store, Second: store>(
     reorder(x, y, meme_is_a, ctx)
 }
 
+#[test_only]
+/// Runs the auto-LP sizing on explicit sqrt prices and balances.
+public fun auto_lp_liquidity_for_testing(
+    sqrt_lower: u128,
+    sqrt_price: u128,
+    sqrt_upper: u128,
+    amount_a: u64,
+    amount_b: u64,
+): u128 {
+    auto_lp_liquidity(sqrt_lower, sqrt_price, sqrt_upper, amount_a, amount_b)
+}
+
 // === Imports ===
 
-use blast_admin::{blast_acl::{ACL, AdminCap, AdminWitness}, package_version::PackageVersion};
+use blast_admin::{
+    blast_acl::{ACL, AdminCap, AdminWitness, RestrictedAdminCap},
+    package_version::PackageVersion
+};
 
 use blast_core::{
     blast_domain::{AutoLpAdmin, BuybackAdmin},
@@ -819,7 +888,7 @@ use blast_migrators::{
 
 use blast_vault::{
     blast_vault_package::{BLAST_VAULT_PACKAGE, VaultRegistry},
-    vault::{Self, Vault}
+    vault::{Self, AutoLpReceipt, Vault}
 };
 
 use cetus_clmm::{
@@ -829,7 +898,8 @@ use cetus_clmm::{
     pool::{Self, Pool},
     pool_creator,
     position::Position,
-    rewarder::RewarderGlobalVault
+    rewarder::RewarderGlobalVault,
+    tick_math
 };
 
 use integer_mate::i32;
@@ -851,6 +921,7 @@ use sui::{
 use fun add_liquidity as Vault.add_liquidity;
 use fun collect_position_fees as Vault.collect_position_fees;
 use fun compound as Vault.compound;
+use fun compound_within_bounds as Vault.compound_within_bounds;
 use fun settle_fees as Vault.settle_fees;
 
 use fun pool_creation_cap as VenueConfig.pool_creation_cap;
@@ -858,8 +929,6 @@ use fun pool_creation_cap as VenueConfig.pool_creation_cap;
 use fun prepared_tick_spacing as VenueConfig.prepared_tick_spacing;
 
 use fun cast as UID.cast;
-
-use fun available_liquidity as Pool.available_liquidity;
 
 use fun swap as Pool.swap;
 

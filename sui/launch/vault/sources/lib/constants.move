@@ -11,7 +11,8 @@ macro public(package) fun version(): u64 {
     2
 }
 
-/// Stops protocol-share changes, new holder rounds, fee collection and buyback.
+/// Stops protocol-share changes, new holder rounds, fee collection, auto-LP additions and
+/// buyback.
 /// Existing rounds can still settle gas, close and pay claims.
 macro public(package) fun admin_pause_bit(): u8 {
     1
@@ -65,9 +66,22 @@ macro public(package) fun max_reward_leaves(): u64 {
     65_536
 }
 
+/// Shortest claim window a holder-reward round may have, in milliseconds: one day. Anyone closes a
+/// round at its deadline, so a shorter one could return rewards before holders can claim them.
+macro public(package) fun min_claim_window_duration_ms(): u64 {
+    24 * 60 * 60 * 1_000
+}
+
 /// Longest claim window a holder-reward round may have, in milliseconds: 365 days.
 macro public(package) fun max_claim_window_duration_ms(): u64 {
     365 * 24 * 60 * 60 * 1_000
+}
+
+/// Milliseconds since the Unix epoch per checkpoint number a round may name. Move cannot read the
+/// chain's checkpoint, so this Clock-derived ceiling stands in for it: tens of times above any real
+/// checkpoint, below a millisecond timestamp, and always rising, so no accepted interval is final.
+macro public(package) fun min_ms_per_checkpoint(): u64 {
+    100
 }
 
 /// Byte length of a round's Merkle root and manifest digest.

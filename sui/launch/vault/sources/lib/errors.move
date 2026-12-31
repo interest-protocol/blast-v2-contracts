@@ -73,8 +73,8 @@ const EGasReserveTooLarge: u64 = 14;
 const EZeroTreasury: u64 = 15;
 
 #[test_only]
-/// The claim window must be positive.
-const EZeroClaimWindow: u64 = 16;
+/// The claim window must be at least `constants::min_claim_window_duration_ms`.
+const EClaimWindowTooShort: u64 = 16;
 
 #[test_only]
 /// The round number must match the vault's next round.
@@ -154,7 +154,7 @@ const EReturnedExceedsTaken: u64 = 34;
 const EUnprovenRound: u64 = 35;
 
 #[test_only]
-/// The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote.
+/// The last leaf must prove the declared leaf count and that the root adds up to the declared totals.
 const ERoundMismatch: u64 = 36;
 
 #[test_only]
@@ -164,6 +164,18 @@ const EClaimWindowTooLong: u64 = 37;
 #[test_only]
 /// An admission list already holds `constants::max_listed_witnesses` admitted and pending witnesses.
 const ETooManyWitnesses: u64 = 38;
+
+#[test_only]
+/// The terms-witness list must hold an admitted witness before it answers the terms check.
+const ENoTermsWitness: u64 = 39;
+
+#[test_only]
+/// A cycle that reserved auto-LP liquidity must add some of what it took.
+const EReservedNotAdded: u64 = 40;
+
+#[test_only]
+/// A round cannot end above the highest checkpoint `constants::min_ms_per_checkpoint` allows now.
+const EFutureCheckpoint: u64 = 41;
 
 macro public(package) fun invalid_witness(): u64 { 0 }
 
@@ -197,7 +209,7 @@ macro public(package) fun gas_reserve_too_large(): u64 { 14 }
 
 macro public(package) fun zero_treasury(): u64 { 15 }
 
-macro public(package) fun zero_claim_window(): u64 { 16 }
+macro public(package) fun claim_window_too_short(): u64 { 16 }
 
 macro public(package) fun wrong_round(): u64 { 17 }
 
@@ -242,3 +254,9 @@ macro public(package) fun round_mismatch(): u64 { 36 }
 macro public(package) fun claim_window_too_long(): u64 { 37 }
 
 macro public(package) fun too_many_witnesses(): u64 { 38 }
+
+macro public(package) fun no_terms_witness(): u64 { 39 }
+
+macro public(package) fun reserved_not_added(): u64 { 40 }
+
+macro public(package) fun future_checkpoint(): u64 { 41 }

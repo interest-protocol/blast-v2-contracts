@@ -44,13 +44,8 @@ macro public(package) fun q64_shift(): u8 {
     64
 }
 
-/// Fractional bits of a Q128 value; a fixed-A auto-LP liquidity must stay below it.
-macro public(package) fun q128_shift(): u8 {
-    128
-}
-
-/// Atoms of the other asset kept in reserve beyond the estimate, covering the venue's own
-/// rounding of the liquidity it derives from the fixed amount.
-macro public(package) fun auto_lp_margin(): u256 {
+/// Atoms of each balance a Bluefin auto-LP add holds back, covering the venue's rounding up of what
+/// the liquidity takes.
+macro public(package) fun auto_lp_margin(): u64 {
     2
 }

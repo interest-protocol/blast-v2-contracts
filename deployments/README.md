@@ -247,7 +247,9 @@ on.
    needs only a root grant and a revocation. The OTW types
    are `blast_vault_package::BLAST_VAULT_PACKAGE`, `blast_fun::BLAST_FUN`,
    `blast_presale_package::BLAST_PRESALE_PACKAGE` and `blast_migrators::BLAST_MIGRATORS`, each under
-   its original package ID. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
+   its original package ID. Confirm in `ACL.admins` that a live cap holds `PauseAdmin<OTW>` and
+   `UnpauseAdmin<OTW>` for the vault, launchpad and presale, grant what is missing, and record each
+   holder. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
    holder first (see [Moving an authority](#moving-an-authority)).
 1. **Admin.** Build, and call `blast_upgrade_cap_manager::request_upgrade` with its UpgradeCap ID and the
    exact digest. After 48 hours execute `authorize_upgrade`, the native upgrade and `commit_upgrade` in
@@ -289,23 +291,16 @@ on.
    participant's vesting where the sale has any.
 7. **Settings the new code needs.** None of them blocks a migration while it waits.
    - The vault's terms-witness list is switched on when Blast chooses. Until then the first release's
-     single list answers for both roles and nothing changes. To switch it on, `VenueAdmin` calls
+     single list answers for both roles, and no admission changes that. To switch it on, `VenueAdmin` calls
      `blast_vault_package::schedule_terms_witness` for the launchpad's and the presale's `PackageWitness`
-     types in one transaction, so both become ready together; the first call creates the list with the
-     venue list's applied notice. After the notice, apply both with `apply_terms_witness` in one
-     transaction: once one is applied the list answers alone, and the other product's migrations fail
-     until it is applied too. Anyone may apply a ready admission, so do not leave one ready and the
-     other not. Even when both are ready, someone else may apply one first: the transaction that
-     applies both then aborts, because nothing is pending for that one, and the other product's
-     migrations abort until it is applied. Apply the remaining one alone, at once. If one admission
-     is cancelled, cancel the other or `remove_terms_witness` it before it is ready (removal also
-     discards a pending admission), then schedule both again together.
+     types; the first call creates the list with the venue list's applied notice. After the notice, apply
+     both with `apply_terms_witness` and read the list back. Then `VenueAdmin` calls
+     `use_terms_witness_list`, which refuses an empty list. From then on that list answers alone, so a
+     product missing from it cannot migrate.
      Before removing anything, dry-run a migration of each product. While both products are still on
-     the venue list, `remove_terms_witness` for every admitted terms witness returns the terms check
-     to the venue list at once; that way back is gone after `remove_witness`. It is no emergency
-     stop: it re-admits every product still on the venue list, so to stop one product in that window
-     call `remove_witness` for it first. Then `VenueAdmin`
-     removes both from the venue list with `remove_witness`.
+     the venue list, `use_venue_list_for_terms` undoes the switch at once. Then `VenueAdmin`
+     removes both from the venue list with `remove_witness`. To stop one product, remove it from the
+     list that answers the terms check at that moment.
      After the list is created the two notices are independent: raising the venue list's notice later
      does not raise the terms-witness notice, so raise both (`schedule_terms_witness_delay`). A
      paused vault cannot be unpaused while a terms-witness admission is pending; apply or cancel it

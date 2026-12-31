@@ -333,6 +333,30 @@ public fun collect_emission<Reward, Venue>(
     );
 }
 
+/// Runs one auto-LP cycle that adds one Quote atom when liquidity is reserved, and returns the
+/// reservation.
+public fun reserve_auto_lp(
+    self: &VaultFixture,
+    vault: &mut Vault<VAULT_FIXTURE, QUOTE>,
+    fee_rate_ppm: u64,
+    requested: u128,
+): u128 {
+    vault.fund_auto_lp_quote_for_testing(balance::create_for_testing(1));
+    let (meme, mut quote, receipt) = vault.take_auto_lp(&TestVenue(), &self.version);
+    let liquidity = vault.reserve_auto_lp_liquidity(
+        &TestVenue(),
+        &self.version,
+        &receipt,
+        fee_rate_ppm,
+        requested,
+        &self.clock,
+    );
+    if (liquidity > 0) destroy(quote.split(1));
+    vault.keep_auto_lp(&TestVenue(), &self.version, receipt, meme, quote);
+
+    liquidity
+}
+
 /// Burns `meme_out` of bought Meme for the buyback `receipt` records, returning `unspent_quote`.
 public fun burn_buyback(
     self: &mut VaultFixture,

@@ -22,7 +22,11 @@ before or after this package. This package compiles no treasury address:
 Blast's LP fees and migration residuals go to the core `Treasury`.
 
 Run `node scripts/check_mainnet_abi.mjs` and record its PASS line: it proves the
-Cetus CLMM, Cetus LP Burn and Bluefin Spot revisions this package links to. Then
+Cetus CLMM, Cetus LP Burn and Bluefin Spot revisions this package links to. A new lineage
+starts its stored version at 1, so it must compile `constants::version!()` = 1; the source compiles 2
+today, for the upgrade of the live package. Set it to 1 and require
+`python3 scripts/check_release_version.py publish migrators` to pass. A package already wrapped with a
+higher compiled version refuses gated calls until one governed `activate_upgrade` call. Then
 publish from a reviewed commit with the pinned dependencies. The deployer
 receives the raw `UpgradeCap` and an owned
 `blast_admin::package_version::Publication<BLAST_MIGRATORS>`. **Do not upgrade,
@@ -59,8 +63,8 @@ upgrade. Record the `PackageAdmin` and `PackageVersion` IDs.
 Migrators holds no policy and defines no pause bits, so there is nothing to
 release here. That is a residual risk to accept at deployment: the package has no
 emergency stop of its own. Migration stops with each product's migration pause
-bit, and `collect_fees`, `collect_reward`, `settle_and_apply_fee_split` and
-`buyback_and_burn` with the vault's admin bit, which leaves uncollected fees in
+bit, and `collect_fees`, `collect_reward`, `settle_and_apply_fee_split`,
+`compound_auto_lp` and `buyback_and_burn` with the vault's admin bit, which leaves uncollected fees in
 the pool position. `prepare` can be stopped only by advancing this package's
 version through a delayed upgrade, whose activation retires every call to the
 old bytecode. Package upgrades take `blast_admin::package_admin`'s
@@ -87,53 +91,55 @@ offer it, and in the vault:
    vault terms), and apply each with `apply_witness` or `apply_terms_witness`;
    without them, migration aborts in `blast_vault::vault::new`. Never admit a
    venue as a terms witness or a product as a venue. Removing a venue or a product from its list
-   strands every sale that depends on it until it is listed again, except that
-   removing the last terms witness returns the terms check to the venue list, so
-   a product still listed there keeps migrating; reserve removal
-   for a witness found unsafe. The vault publishes fully paused with a zero
+   strands every sale that depends on it until it is listed again, even when it was
+   the last one; reserve removal for a witness found unsafe. The vault publishes fully paused with a zero
    admission notice and admissions ignore the pause, so admit every witness
    that should start admitted, then schedule and apply a 172,800,000 ms
    (48-hour) notice on each list with `schedule_witness_delay` and
    `apply_witness_delay`, and `schedule_terms_witness_delay` and
    `apply_terms_witness_delay`.
    Only then does `blast_vault_package::unpause` (signed in as
-   `UnpauseAdmin<BLAST_VAULT_PACKAGE>`) release the vault. A venue admitted
-   later waits the 48-hour notice.
+   `UnpauseAdmin<BLAST_VAULT_PACKAGE>`) release the vault. Before it, read back
+   each list's applied notice, that no proposal is pending, and that every
+   admitted type on both lists is one you meant to admit: anything admitted at
+   zero notice passed no public wait. A venue admitted later waits the 48-hour notice.
+
+   Before releasing it, grant `PauseAdmin<BLAST_VAULT_PACKAGE>` as well, and
+   record the holder of both roles. Without it nobody can stop the vault's
+   fee collection, buybacks, compounding and round publication.
 
    **Upgrading the live registry from version 1.** It holds only the venue
    list, with both products on it, and that list answers both checks. The
-   upgrade changes nothing until the terms-witness list holds an admitted
-   witness, so switch it on in this order:
+   upgrade and every admission leave it that way: only the `VenueAdmin` call in
+   step 3 moves the terms check to the terms-witness list.
 
    1. In one transaction, the `VenueAdmin` calls
       `blast_vault_package::schedule_terms_witness<Witness>` for
       `blast_fun::blast_fun::PackageWitness` and for
       `blast_presale::blast_presale_package::PackageWitness`, at their original
       package IDs. The first call creates the list with the venue list's
-      applied notice, and both admissions become ready together.
-   2. After the notice, call `apply_terms_witness` for both in one transaction.
-      The first applied witness moves the terms check to the new list: if only
-      one product is applied, the other's migrations abort until it is. Anyone
-      may apply a ready admission, so never leave one ready while the other is
-      not scheduled. Even when both are ready, someone else may apply one
-      first: the transaction that applies both then aborts with `ENoPending`
-      for that one, and the other product's migrations abort until it is
-      applied. Apply the remaining one alone, at once.
-   3. Dry-run a migration of each product. While both products are still on
-      the venue list, `remove_terms_witness` for every admitted terms witness
-      returns the terms check to the venue list at once; that way back is gone
-      after the next step.
-   4. The `VenueAdmin` calls `remove_witness` for both products, so neither can
+      applied notice.
+   2. After the notice, apply both with `apply_terms_witness`, in any order.
+      Anyone may apply a ready admission, and applying one alone stops nothing.
+      Read back that the `TermsWitnessesKey` field holds the two products.
+   3. The `VenueAdmin` calls `use_terms_witness_list`. The list then answers
+      alone, so a product missing from it cannot migrate. The call aborts with
+      `ENoTermsWitness` (39) while the list holds no admitted witness.
+   4. Dry-run a migration of each product. While both products are still on
+      the venue list, the `VenueAdmin` can undo step 3 at once with
+      `use_venue_list_for_terms`.
+   5. The `VenueAdmin` calls `remove_witness` for both products, so neither can
       act as a venue. Then read back that the `witnesses` field holds only the
-      two venues and the `TermsWitnessesKey` field the two products.
+      two venues. After this step `use_venue_list_for_terms` would stop every
+      migration.
 
    After the terms-witness list is created the two notices are independent:
    raising the venue list's notice later does not raise the terms-witness
    notice, so raise both. `blast_vault_package::unpause` refuses while a
    terms-witness admission is pending; apply or cancel it first.
 
-   Removing every terms witness returns the terms check to the venue list. To
-   stop a product that is still on the venue list, remove it from both lists.
+   To stop one product, remove it from the list that answers the terms check:
+   the venue list before step 3, the terms-witness list after it.
 
 ## 5. Record and upgrade later
 
@@ -150,7 +156,9 @@ the old code keeps serving while a repair waits a whole notice. Run the
 before scheduling and again before the commit, and stop if it does not pass.
 
 A vault upgrade requires a relink of this package, because the venues call
-version-gated vault functions; activate both in one transaction. This package
+version-gated vault functions. Commit the vault, then the relinked migrators, and
+only then activate both in one transaction: activating the vault alone stops
+migration, collection, buybacks and compounding until the relink is active. This package
 stays upgradeable: it has no `make_immutable` wrapper, so its package witness
 cannot reach `package_admin::make_immutable`. `UpgradeAdmin` can still schedule
 that action, but it can never be applied until an upgrade adds the wrapper.

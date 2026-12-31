@@ -291,16 +291,25 @@ require(bounded, 'let is_listed = witnesses.contains(&witness) || witnesses.is_p
         'blast_vault::errors::too_many_witnesses!()', 'witnesses.schedule_add(witness, clock)')
 assert bounded.index('max_listed_witnesses') < bounded.index('schedule_add'), bounded
 creators = sorted(name for name, (_, effect) in registry_fs.items() if 'dynamic_field::add(' in effect)
-assert creators == ['new_registry', 'terms_witnesses_mut'], creators
+assert creators == ['new_registry', 'terms_witnesses_mut', 'use_terms_witness_list'], creators
 require(registry_fs['terms_witnesses_mut'][1],
         'delayed_set::new<_, TypeName>( TermsWitnessesKey(), &self.id, self.witnesses.delay_ms(), )')
 require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
-# The terms-witness list answers only once it holds an admitted witness; until then, and again
-# when it holds none, the venue list of the first release answers.
+# A stored mark names the list that answers the terms check. Only the two VenueAdmin calls change
+# it, never an admission or a removal, and the terms-witness list cannot take over while empty.
 require(registry_fs['assert_terms_witness'][1],
-        'let terms_witnesses_answer = self.has_terms_witnesses() && self.terms_witnesses().length() > 0;',
-        'if (terms_witnesses_answer) self.terms_witnesses().contains(&package_witness)',
-        'else self.witnesses.contains(&package_witness);')
+        'if (self.is_terms_witness_list_in_use()) { self.terms_witnesses().contains(&package_witness) }',
+        'else { self.witnesses.contains(&package_witness) };')
+assert registry_fs['is_terms_witness_list_in_use'][1].strip() == 'dynamic_field::exists(&self.id, TermsWitnessListInUseKey())'
+for name in ('use_terms_witness_list', 'use_venue_list_for_terms'):
+    require(registry_fs[name][0], '&AdminWitness<VenueAdmin>')
+    assert registry_fs[name][1].startswith('package_version.assert_current(constants::version!());'), name
+switch = registry_fs['use_terms_witness_list'][1]
+assert (switch.index('self.has_terms_witnesses() && self.terms_witnesses().length() > 0')
+        < switch.index('dynamic_field::add(&mut self.id, TermsWitnessListInUseKey(), true)')), switch
+markers = sorted(name for name, (_, effect) in registry_fs.items() if 'TermsWitnessListInUseKey()' in effect)
+assert markers == ['is_terms_witness_list_in_use', 'new_registry', 'use_terms_witness_list',
+                   'use_venue_list_for_terms'], markers
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
 for package in ('launchpad', 'presale', 'migrators'):
     for path in (LAUNCH / package / 'sources').rglob('*.move'):
@@ -514,7 +523,9 @@ if True:
         assert body.index(error('EWrongRoundProposal')) < body.index('self.round_publication.cancel()'), name
     require(slot['new_round_terms'][1], error('EInvalidCommitment'), error('EInvalidLeafCount'), error('EEmptyBudget'),
             'start_checkpoint < end_checkpoint', 'quote_amount.checked_add(gas_reserve_amount).is_some()',
-            'expected_treasury != @0x0', 'claim_window_duration_ms > 0')
+            'expected_treasury != @0x0',
+            'claim_window_duration_ms >= constants::min_claim_window_duration_ms!()',
+            'claim_window_duration_ms <= constants::max_claim_window_duration_ms!()')
     visibility = {row[1]: row[2] for row in facts(package, module) if row[0] == 'FN' and row[5] == '0'}
     for name in ('new_round_terms', 'schedule_round_publication', 'take_round_publication', 'cancel_round_publication',
                  'schedule_round_publication_delay', 'apply_round_publication_delay', 'cancel_round_publication_delay'):
@@ -536,7 +547,9 @@ if True:
     signature, body = flows['schedule_proven_round']
     require(signature, 'treasury: &Treasury', 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
     assert 'delay_ms: u64,' not in signature.replace('claim_window_duration_ms: u64,', '')
-    steps = [f'{module}::new_round_terms(', 'expected_treasury == treasury.destination()', 'treasury.pending_destination()',
+    steps = [f'{module}::new_round_terms(',
+             'end_checkpoint <= clock.timestamp_ms() / constants::min_ms_per_checkpoint!()', error('EFutureCheckpoint'),
+             'expected_treasury == treasury.destination()', 'treasury.pending_destination()',
              error('ETreasuryChanged'), 'assert_fundable(vault, &terms);', 'reward_tree::open(',
              'totals.meme_amount() == meme_amount && totals.quote_amount() == quote_amount', error('ERoundMismatch'),
              'vault.set_proven_root(root);', 'vault.schedule_round_publication(terms, clock);']
@@ -602,7 +615,7 @@ for path in migrators_sources.rglob('*.move'):
 for venue in ('bluefin', 'cetus'):
     routes = [row for row in facts('migrators', venue) if row[0] == 'FN' and (row[2] == 'public' or row[3] == '1') and row[5] == '0']
     assert sorted(row[1] for row in routes) == [
-        'buyback_and_burn', 'collect_fees', 'collect_reward', 'compound_auto_lp', 'migrate', 'prepare', 'readiness',
+        'buyback_and_burn', 'collect_fees', 'collect_reward', 'compound_auto_lp', 'compound_auto_lp_restricted', 'migrate', 'prepare', 'readiness',
         'settle_and_apply_fee_split',
     ], (venue, routes)
     for row in routes:

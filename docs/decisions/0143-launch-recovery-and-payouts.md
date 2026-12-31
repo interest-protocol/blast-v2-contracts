@@ -104,16 +104,26 @@ mask without a history of pauses.
   their own proofs until they close. A round it left scheduled must be scheduled again.
 - Check a holder-reward round's expected treasury and claim window when it is scheduled, so a mistake
   does not surface only after its notice. The treasury must be the current or pending destination, and
-  the window at most 365 days, which fits under any real clock. Publication keeps its own checks,
-  because the treasury can change during the notice.
+  the window between one day and 365 days: anyone may close a round at its deadline, so a shorter one
+  could end before holders claim. Publication keeps its own checks, because the treasury can change
+  during the notice.
+- Bound a round's end checkpoint at scheduling by the Clock, one checkpoint per 100 ms since the Unix
+  epoch. The end becomes the vault's cursor and nothing lowers it, so an end at the u64 limit would
+  stop every later round until an upgrade. Move cannot read the real checkpoint; a ceiling that rises
+  with time never becomes final, while a fixed one would.
+- Pay Quote of a round the first release published as a coin, to its beneficiaries and its treasury.
+  Its leaves were built when any address could receive the coin, and an object cannot redeem a credit.
 - Keep vault venues and terms witnesses (the products whose witness seals a vault's terms) on two
   independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
   applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
   type may be on both. Each holds at most 32 admitted and pending witnesses, so neither grows without
-  bound; the launchpad's and the presale's venue lists share that limit. The terms-witness list is created by its first admission call with the venue
-  list's applied notice. It answers the terms check once it holds an admitted witness; until then,
-  and again if it is emptied, the first release's single list answers, so no migration waits for an
-  operator.
+  bound; the launchpad's and the presale's venue lists share that limit. The terms-witness list is
+  created by its first admission call with the venue list's applied notice. The registry stores which list answers the terms check, and only a
+  `VenueAdmin` call changes it, in either direction. A new registry starts on the terms-witness list.
+  The first release's registry keeps its single list until that call, which refuses a terms-witness
+  list with no admitted witness. Admissions and removals never move the check, because anyone may
+  apply a ready admission, and because removing an unsafe product must not re-admit it through the
+  venue list.
 
 - Keep a cancelled presale's token supply locked in the presale for good, where the coin's total
   supply keeps counting it. Refunds are paid from the Quote balance, so the locked tokens harm
