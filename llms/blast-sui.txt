@@ -730,7 +730,8 @@ blastSUI). BPS are out of 10,000.
 - **Instant quote**. For input `D` in MIST, the flat fee is
   `fee = ceil(D * fee_bps / 10,000)` and `net = D - fee`. With `P` the
   estimated next posting, the posting charge is
-  `charge = ceil(net * P / (A_b + net + P))`. The output is
+  `charge = ceil(net * P / (A_b + net + P))`. A quote needs `P <= u64::MAX - A_b - net`.
+  Past that the mint aborts with code 28. The output is
   `floor((net - charge) * B / (A_b + fee + charge))`. Both charges raise the value
   of pre-existing shares including locked seed. Count gross input once. Future
   postings accrue to all shares, including those just minted.
@@ -738,7 +739,7 @@ blastSUI). BPS are out of 10,000.
   blast custody together, because fun yield reaches blastSUI. Multiply it by the
   largest recorded growth (a fraction of 10^18, between two consecutive usable rates of
   any listed pool within the last `reward_lookback_epochs` epochs) and by
-  `reward_multiplier_bps / 10,000`, rounded up. Reserve top-ups and share supply do not change it.
+  `reward_multiplier_bps / 10,000`, rounded up. A growth and `P` each stop at `u64::MAX`. Reserve top-ups and share supply do not change it.
   Dev-inspect the mint and read `posting_charge_sui` instead of rebuilding it.
 - **Instant example with the 20 BPS default**. `A_b` = 10,000 SUI, `B` = 10,000 blastSUI, 355,000 SUI of fun
   backing, a 2% yearly rate. One epoch posts 20 SUI, so `P` = 21 SUI at 1.05 times. A 1,000
@@ -900,6 +901,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 25 | `EInvalidMetadataUrl` | update coin metadata, update receipt display | use a printable ASCII HTTP(S) URL without spaces or a Base64 image data URL for artwork |
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
 | 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. Wait for two usable rates and for any `unverified_epoch` to leave the lookback, or use the receipt route if bit 2 is clear |
+| 28 | `EPostingEstimateTooLarge` | instant mint | the largest recent reward growth is too large to price; use the receipt route or wait until it leaves the lookback |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared
@@ -1018,6 +1020,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 25 | `EInvalidMetadataUrl` | A wallet field requires a web URL or, for images only, a Base64 image data URL. |
 | 26 | `EInstantDepositLimitExceeded` | Instant deposits this epoch would exceed their share of earlier blast backing. |
 | 27 | `EMissingRewardHistory` | The reward history is not recorded through this epoch, or no pool shows two recent rates. |
+| 28 | `EPostingEstimateTooLarge` | The estimated next reward posting is too large to price an instant deposit. |
 
 ### `blast_sui::blast_events`
 

@@ -51,6 +51,7 @@ public(package) fun blast_shares_out_down(
 /// waiting would have given them. The fee comes on top: it absorbs a posting that beats the
 /// estimate by up to about `assets × fee_bps / 10,000`.
 ///
+/// A posting that leaves no room for the sum is refused, because no such deposit can be priced.
 /// The vault checks the one-SUI minimum and limits the fee to 100 bps. The net is priced against old
 /// assets plus both charges, so the new shares receive none of their own payment.
 public(package) fun instant_mint_quote(
@@ -63,14 +64,21 @@ public(package) fun instant_mint_quote(
     assert!(assets > 0, blast_sui::errors::blast_assets_depleted!());
     let fee = amount.mul_div_ceil(fee_bps, constants::basis_points_denominator!());
     let net = amount - fee;
-    let charge = net.mul_div_ceil(posting, assets + net + posting);
+    let backing = assets + net;
+    assert!(
+        posting <= std::u64::max_value!() - backing,
+        blast_sui::errors::posting_estimate_too_large!(),
+    );
+    let charge = net.mul_div_ceil(posting, backing + posting);
     let shares = blast_shares_out_down(net - charge, assets + fee + charge, supply);
 
     (fee, charge, shares)
 }
 
 /// Returns how much a pool's rate grew between two usable entries, as a fraction of
-/// `reward_growth_scale`, rounding up. A rate that did not grow returns zero.
+/// `reward_growth_scale`, rounding up. A rate that did not grow returns zero. Growth past the
+/// largest `u64`, about 18.4 times the earlier rate, returns that maximum. An abort here would
+/// block the retirement of the pool that posted it.
 public(package) fun reward_growth_up(
     earlier_sui: u64,
     earlier_pool_tokens: u64,
@@ -81,17 +89,18 @@ public(package) fun reward_growth_up(
     let grown = (scale as u256) * (later_sui as u256) * (earlier_pool_tokens as u256);
     let base = (later_pool_tokens as u256) * (earlier_sui as u256);
 
-    (grown.div_ceil(base) as u64).saturating_sub(scale)
+    grown.div_ceil(base).saturating_sub(scale as u256).min(std::u64::max_value!() as u256) as u64
 }
 
-/// Returns the credit that `stake_sui` earns at `growth` times the multiplier, rounding up.
+/// Returns the credit that `stake_sui` earns at `growth` times the multiplier, rounding up. A
+/// credit past the largest `u64` returns that maximum, which `instant_mint_quote` refuses.
 public(package) fun expected_posting_up(stake_sui: u64, growth: u64, multiplier_bps: u64): u64 {
     let credit = (stake_sui as u256) * (growth as u256) * (multiplier_bps as u256);
     let base =
         (constants::reward_growth_scale!() as u256)
             * (constants::basis_points_denominator!() as u256);
 
-    credit.div_ceil(base) as u64
+    credit.div_ceil(base).min(std::u64::max_value!() as u256) as u64
 }
 
 /// Returns the gross SUI claim of blastSUI shares on blast custody, rounding down.
