@@ -465,6 +465,10 @@ Older Admin versions allow more than 32 pending keys. After upgrading, bring
 the count below 32 before adding a new key. Keep keys and values small because
 pending proposals share the parent object's storage.
 
+A map cannot list its keys. An embedder that may destroy it must be able to supply
+the key of every applied entry, from a key type it can construct again or from its
+own record. The `delayed_map::MapApplied` events also name each key.
+
 Before calling `delayed_map::destroy`, resolve pending entry and notice changes
 (code 17). For each remaining key, call `delayed_map::schedule` with
 `none`, wait for its deadline, then call `delayed_map::apply`. Check that
@@ -472,10 +476,6 @@ Before calling `delayed_map::destroy`, resolve pending entry and notice changes
 `ETableNotEmpty` (code 0). Follow the same cleanup steps on older Admin versions
 that allow deleting a nonempty map, or the entries and their storage rebates
 become unreachable.
-A map cannot list its keys. An embedder that may destroy it must be able to supply
-the key of every applied entry, from a key type it can construct again or from its
-own record. The `delayed_map::MapApplied` events also name each key.
-
 
 #### Delayed readers
 
