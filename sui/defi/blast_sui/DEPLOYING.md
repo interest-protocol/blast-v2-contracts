@@ -96,7 +96,7 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    sending funds and verify the corresponding top-up event. Unused balances
    earn nothing and stay outside both ledgers. For funSUI recovery, fund in
    a separate transaction before retrying `sync`. Check that the fun buffer
-   exceeds 900 MIST if active stake remains. The 0.1 SUI buffer target
+   exceeds 1,350 MIST if active stake remains. The 0.1 SUI buffer target
    places no limit on standby funding.
    Monitor the instant route while it is open. From each
    `BlastSuiInstantMinted`, take `N = sui_in - fee_sui`, `C = posting_charge_sui` and `A`, the

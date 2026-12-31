@@ -109,8 +109,10 @@ public(package) fun add_position(self: &mut Custody, pool_id: ID) {
 /// epoch, and destroys it.
 ///
 /// Native redemption aborts when the pool cannot pay the last MIST of rewards, and Move cannot
-/// catch that. Write off at most the rounding margin after checking the rate through this
-/// epoch. If the search is incomplete, redeem even a small position at its native value.
+/// catch that. After checking the rate through this epoch, write off a position worth at most the
+/// rounding margin. A larger one at a live pool leaves that much unredeemed and writes it off, so
+/// removal never waits for those rewards. A departed pool can be drained in parts instead. If the
+/// search is incomplete, redeem even a small position at its native value.
 public(package) fun retire_position(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -119,11 +121,12 @@ public(package) fun retire_position(
     ctx: &mut TxContext,
 ) {
     self.realize_every_pending(system_state, pool_id, ctx);
-    if (
-        rate.checked_through_epoch() != ctx.epoch()
-            || self.positions[pool_id].active_sui > constants::native_redemption_rounding_margin!()
-    ) {
+    let margin = constants::native_redemption_rounding_margin!();
+    if (rate.checked_through_epoch() != ctx.epoch()) {
         self.redeem_all_active(system_state, pool_id, ctx);
+    } else if (self.positions[pool_id].active_sui > margin) {
+        let keep_sui = if (rate.is_departed()) 0 else margin;
+        self.redeem_keeping(system_state, pool_id, std::u64::max_value!(), keep_sui, *rate, ctx);
     };
 
     let (_, position) = self.positions.remove(pool_id);
@@ -418,8 +421,12 @@ public(package) fun revalue(self: &mut Custody, pool_id: &ID, rate: PoolRate) {
 ///
 /// Use liquid first, then pending stake by principal, largest first, then active stake by
 /// `active_sui`, largest first and current pools before stale ones, the earliest on a tie.
-/// Departed positions come last, in the same order. Each position is touched at most once per
-/// phase, so an exit loses at most one native margin per position.
+/// Departed positions come last, in the same order.
+///
+/// Active stake is visited twice. The first visit leaves `min_active_stake_mist` in each position,
+/// because a full redemption aborts when the pool is a few MIST short of its last rewards. Only an
+/// exit that still falls short takes those remainders. An exit therefore loses at most two native
+/// margins per position.
 ///
 /// Departed stake counts in the price, so it must also be able to pay. Its native redemption can
 /// abort, so it is reached only when everything else falls short: an exit that the live backing
@@ -472,6 +479,9 @@ public(package) fun withdraw_after_loss(
 
 /// Protective unwind: redeem active stake only at live pools with current rates.
 ///
+/// Leaves `min_active_stake_mist` in each position. A full redemption could abort for want of the
+/// pool's last rewards, and this runs inside every refresh.
+///
 /// Withdrawing a receipt during its activation epoch forfeits that epoch's reward without
 /// adding backing, because pending stake already counts at principal. So this realizes only
 /// receipts that activated before this epoch and leaves the rest for a later refresh.
@@ -486,7 +496,14 @@ public(package) fun unwind_current(
             while (self.has_pending_before(&pool_id, ctx.epoch())) {
                 self.realize_oldest_pending(system_state, &pool_id, ctx);
             };
-            self.redeem_all_active(system_state, &pool_id, ctx);
+            self.redeem_keeping(
+                system_state,
+                &pool_id,
+                std::u64::max_value!(),
+                constants::min_active_stake_mist!(),
+                pool_rates[&pool_id],
+                ctx,
+            );
         };
     });
 }
@@ -579,9 +596,11 @@ fun withdraw_from_listed(
     let listed = self.positions.keys().filter!(|id| !pool_rates[id].departed);
     let (current, stale) = listed.partition!(|id| pool_rates[id].epoch == ctx.epoch());
 
+    let keep_sui = constants::min_active_stake_mist!();
     self.withdraw_pending_largest_first(system_state, amount, listed, ctx);
-    self.redeem_active_largest_first(system_state, amount, current, pool_rates, ctx);
-    self.redeem_active_largest_first(system_state, amount, stale, pool_rates, ctx);
+    self.redeem_active_largest_first(system_state, amount, current, keep_sui, pool_rates, ctx);
+    self.redeem_active_largest_first(system_state, amount, stale, keep_sui, pool_rates, ctx);
+    self.redeem_active_largest_first(system_state, amount, listed, 0, pool_rates, ctx);
 }
 
 /// Funds what is still missing of `amount` from departed stake.
@@ -594,8 +613,10 @@ fun withdraw_from_departed(
 ) {
     let departed = self.positions.keys().filter!(|id| pool_rates[id].departed);
 
+    let keep_sui = constants::min_active_stake_mist!();
     self.withdraw_pending_largest_first(system_state, amount, departed, ctx);
-    self.redeem_active_largest_first(system_state, amount, departed, pool_rates, ctx);
+    self.redeem_active_largest_first(system_state, amount, departed, keep_sui, pool_rates, ctx);
+    self.redeem_active_largest_first(system_state, amount, departed, 0, pool_rates, ctx);
 }
 
 /// Splits funded SUI, or aborts when native redemption returned too little.
@@ -623,28 +644,53 @@ fun withdraw_pending_largest_first(
     };
 }
 
-/// Funds `amount` from active stake at `pools`, visiting each position once, largest first.
+/// Funds `amount` from active stake at `pools`, visiting each position once, largest first, and
+/// leaving stake worth `keep_sui` in it.
 fun redeem_active_largest_first(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
     amount: u64,
     mut pools: vector<ID>,
+    keep_sui: u64,
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ) {
     while (self.liquid_sui.value() < amount && !pools.is_empty()) {
         let pool_id = take_largest!(&mut pools, |pool_id| self.positions[pool_id].active_sui);
-        if (self.positions[&pool_id].active_stake.is_some()) {
-            let position = &self.positions[&pool_id];
-            let pool_tokens = math::pool_tokens_for_sui_up(
-                amount - self.liquid_sui.value()
-                    + constants::native_redemption_rounding_margin!(),
-                position.active_tokens(),
-                position.active_sui,
-            );
-            self.redeem_active(system_state, &pool_id, pool_tokens, pool_rates[&pool_id], ctx);
-        };
+        let position = &self.positions[&pool_id];
+        let pool_tokens = math::pool_tokens_for_sui_up(
+            amount - self.liquid_sui.value() + constants::native_redemption_rounding_margin!(),
+            position.active_tokens(),
+            position.active_sui,
+        );
+        self.redeem_keeping(
+            system_state,
+            &pool_id,
+            pool_tokens,
+            keep_sui,
+            pool_rates[&pool_id],
+            ctx,
+        );
     };
+}
+
+/// Redeems up to `pool_tokens` of a pool's active tokens, leaving tokens worth at most `keep_sui`.
+/// A position already worth no more than that stays whole.
+fun redeem_keeping(
+    self: &mut Custody,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    pool_tokens: u64,
+    keep_sui: u64,
+    rate: PoolRate,
+    ctx: &mut TxContext,
+) {
+    let position = &self.positions[pool_id];
+    let (held, active_sui) = (position.active_tokens(), position.active_sui);
+    if (active_sui <= keep_sui) return;
+
+    let available = held - keep_sui.mul_div(held, active_sui);
+    self.redeem_active(system_state, pool_id, pool_tokens.min(available), rate, ctx);
 }
 
 /// Redeems up to `pool_tokens` of a pool's active tokens and re-floors any remaining position.

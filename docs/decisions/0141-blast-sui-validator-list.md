@@ -56,10 +56,10 @@ is the administrator's way out.
 **Claims** need every listed pool at the current epoch, because a stale pool understates blast
 assets and would over-mint. A removed pool's receipt cannot be claimed; native cancel stays open.
 
-**Fun safety.** One redemption touches at most `N = max_validators` positions and loses at most
-the native margin `m` on each. The unwind redeems active stake and the receipts that activated
+**Fun safety.** One redemption visits at most `N = max_validators` positions twice and loses at
+most the native margin `m` on each visit. The unwind redeems active stake and the receipts that activated
 before the current epoch. A receipt still in its activation epoch already counts at principal, and
-withdrawing it would only forfeit that epoch's reward. `fun_exit_low_water_mist` is `2·N·m`, written against the
+withdrawing it would only forfeit that epoch's reward. `fun_exit_low_water_mist` is `3·N·m`, written against the
 compile-time cap so a change in the live count cannot invalidate it. The sweep recomputes the
 surplus after every pool, because decrementing by the moved value could over-sweep.
 
@@ -69,7 +69,9 @@ surplus after every pool, because decrementing by the moved value could over-swe
   operates and still share everyone's yield. Commission is not readable on chain at the pinned
   framework. The controls are the admission delay, immediate removal, and off-chain alerting.
 - **Coupled exits.** Move has no catch, so a native abort on any one pool during refresh blocks
-  every exit until an upgrade. More pools widen this.
+  every exit until an upgrade. More pools widen this. The known cause is a pool that holds a few
+  MIST less than its last rewards claim, so the unwind and the first visit of an exit leave up to
+  0.001 SUI of active stake in each position (ADR 0150).
 - **Stake migration.** A listed validator can pull stake toward itself up to parity with the
   largest pool, by minting with its own pick and redeeming from the largest. funSUI redemption
   is free, so this costs only gas; blastSUI costs its fee. Solvency is unaffected. Curation is

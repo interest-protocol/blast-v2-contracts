@@ -1461,21 +1461,21 @@ fun low_water_unwind_keeps_the_activation_epoch_reward_of_pending_stake() {
 
     let custody = fixture.sync();
     let (liquid, pending, tokens, _) = custody.fun_totals().ledger_totals_fields();
-    assert_eq!(tokens, 0);
+    let kept = constants::min_active_stake_mist!();
+    assert_eq!(tokens, kept);
     assert_eq!(liquid, reserve);
-    assert_eq!(liquid + pending, 20 * MIST_PER_SUI + late_deposit + low_water);
+    assert_eq!(liquid + pending + kept, 20 * MIST_PER_SUI + late_deposit + low_water);
 
-    // Only the kept receipt earned in that epoch. Its reward refills the reserve and the rest
-    // reaches blastSUI. Without it nothing would be swept and the buffer would stay at 900 MIST.
+    // The remainder and the kept receipt earned in that epoch. The remainder alone could not refill
+    // the reserve, so the sweep proves that the receipt kept its reward.
     fixture.advance_epoch_with_rewards(240);
     let custody = fixture.sync();
     let swept = events::collect_one<events::FunYieldSwept>(0);
     let (_, _, swept_sui, _) = swept.fun_yield_swept_fields();
     assert!(swept_sui > 0);
-    assert_eq!(
-        custody.fun_totals().pool_assets(),
-        20 * MIST_PER_SUI + late_deposit + reserve,
-    );
+    let retained = 20 * MIST_PER_SUI + late_deposit + reserve;
+    let unswept = custody.fun_totals().pool_assets() - retained;
+    assert!(unswept <= constants::native_redemption_rounding_margin!());
 
     fixture.end();
 }
@@ -1488,6 +1488,7 @@ fun depleted_fun_buffer_recovers_without_forfeiting_every_activation_epoch() {
     let mut fixture = start_vault();
     let reserve = constants::fun_rounding_reserve_mist!();
     let low_water = constants::fun_exit_low_water_mist!();
+    let kept = constants::min_active_stake_mist!();
     fixture.mint_fun(20 * MIST_PER_SUI);
     fixture.advance_epoch();
     fixture.sync();
@@ -1504,18 +1505,18 @@ fun depleted_fun_buffer_recovers_without_forfeiting_every_activation_epoch() {
     assert_eq!(fun_supply, 20 * MIST_PER_SUI);
     assert_eq!(liquid, reserve);
     assert!(pending >= 19 * MIST_PER_SUI);
-    assert_eq!(tokens, 0);
+    assert_eq!(tokens, kept);
     assert_eq!(fun_custody.pool_assets(), fun_supply + low_water);
 
     // The receipt has just activated. A sync must retain it rather than
     // withdraw at the activation rate and forfeit this epoch's rewards.
-    fixture.advance_epoch_with_rewards(130);
+    fixture.advance_epoch();
     let custody = fixture.sync();
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     let (liquid, pending, tokens, _) = fun_custody.ledger_totals_fields();
     assert_eq!(liquid, reserve);
     assert!(pending >= 19 * MIST_PER_SUI);
-    assert_eq!(tokens, 0);
+    assert_eq!(tokens, kept);
     assert!(fun_custody.pool_assets() >= fun_supply);
 
     // New principal delegates immediately as its own second receipt: native
@@ -1525,8 +1526,8 @@ fun depleted_fun_buffer_recovers_without_forfeiting_every_activation_epoch() {
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     let (liquid, pending, tokens, _) = fun_custody.ledger_totals_fields();
     assert_eq!(liquid, reserve);
-    assert!(pending >= 20 * MIST_PER_SUI);
-    assert_eq!(tokens, 0);
+    assert!(pending >= 20 * MIST_PER_SUI - kept);
+    assert_eq!(tokens, kept);
     assert_eq!(fun_supply, 21 * MIST_PER_SUI);
     assert!(fun_custody.pool_assets() >= fun_supply);
     let pending_before_resync = pending;
@@ -1538,18 +1539,20 @@ fun depleted_fun_buffer_recovers_without_forfeiting_every_activation_epoch() {
     let (liquid, pending, tokens, _) = fun_custody.ledger_totals_fields();
     assert_eq!(liquid, reserve);
     assert_eq!(pending, pending_before_resync);
-    assert_eq!(tokens, 0);
+    assert_eq!(tokens, kept);
 
     // After one complete rewarded epoch, recovery realizes the retained
     // receipt's yield, restores the full reserve, converts the second receipt
     // with the recovered buffer, and re-stakes all liquid above the reserve.
+    // The loss outweighs the remainder's own reward, so the buffer starts empty.
     fixture.advance_epoch_with_rewards(130);
+    fixture.next_tx!(USER, |f| f.vault!().simulate_native_loss_for_testing(10 * kept));
     let custody = fixture.sync();
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     let (liquid, pending, tokens, _) = fun_custody.ledger_totals_fields();
     assert_eq!(liquid, reserve);
     assert!(pending >= 19 * MIST_PER_SUI);
-    assert!(tokens > 0);
+    assert!(tokens > kept);
     assert_eq!(fun_custody.pool_assets(), fun_supply + reserve);
 
     // The recovered buffer now permits ordinary fungible conversion at the
@@ -1559,7 +1562,7 @@ fun depleted_fun_buffer_recovers_without_forfeiting_every_activation_epoch() {
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     let (_, pending, tokens, _) = fun_custody.ledger_totals_fields();
     assert_eq!(pending, 0);
-    assert!(tokens > 0);
+    assert!(tokens > kept);
     assert!(fun_custody.pool_assets() >= fun_supply);
 
     fixture.end();
@@ -1579,21 +1582,17 @@ fun blast_request_restakes_realized_fun_and_emits_final_custody() {
     fixture.next_tx!(USER, |f| {
         f.vault!().consume_fun_buffer_for_testing(reserve - low_water);
     });
-    fixture.sync();
-    // Keep the recovery receipt through its activation epoch, then let the
-    // request perform the first normal current-rate realization.
-    fixture.advance_epoch_with_rewards(130);
-    fixture.advance_epoch_with_rewards(130);
-
+    // The request performs the protective unwind and stakes its proceeds again.
     let requested = fixture.request_blast(5 * MIST_PER_SUI);
     let (_, _, _, principal, _, custody) = requested.blast_sui_deposit_requested_fields();
     assert_eq!(principal, 5 * MIST_PER_SUI);
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     let (liquid, pending, tokens, _) = fun_custody.ledger_totals_fields();
     assert_eq!(liquid, reserve);
-    assert!(pending >= 20 * MIST_PER_SUI);
-    assert_eq!(tokens, 0);
-    assert_eq!(fun_custody.pool_assets(), fun_supply + reserve);
+    let kept = constants::min_active_stake_mist!();
+    assert_eq!(pending, 20 * MIST_PER_SUI + low_water - reserve - kept);
+    assert_eq!(tokens, kept);
+    assert_eq!(fun_custody.pool_assets(), fun_supply + low_water);
 
     fixture.next_tx!(USER, |f| assert_custody_matches(&custody, f.vault!()));
     assert!(fixture.cancel_blast() >= 5 * MIST_PER_SUI);

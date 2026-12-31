@@ -124,7 +124,7 @@ Minting, requesting or claiming a deposit, redeeming and calling
      It immediately revalues the joined tokens, draws only the shortfall
      below `B` from the reserve and checks the budget again for the next receipt.
    - Fun custody converts only if `A_f - F - L` stays above
-     `fun_exit_low_water_mist` (900 MIST).
+     `fun_exit_low_water_mist` (1,350 MIST).
    - Either ledger keeps a receipt that cannot convert through the
      activation epoch. If it still cannot convert in a later live
      epoch with a current rate, it withdraws principal and rewards to liquid SUI.
@@ -137,8 +137,10 @@ Minting, requesting or claiming a deposit, redeeming and calling
    (emits `FunYieldSwept`). Fun principal never moves, and nothing ever moves from
    blast to fun.
 5. If funSUI exists, fun custody holds active pool tokens, and the fun buffer
-   `A_f - F` is at most 900 MIST, the active pool tokens of every live, current-rate fun
-   position unwind to liquid SUI to protect exact redemptions. A pending receipt is
+   `A_f - F` is at most 1,350 MIST, the active pool tokens of every live, current-rate fun
+   position unwind to liquid SUI to protect exact redemptions. Tokens worth up to
+   0.001 SUI stay in each position, because the framework aborts a full redemption
+   when the pool is a few MIST short of its last rewards. A pending receipt is
    withdrawn only after its activation epoch, so it keeps that epoch's reward.
    With `A_f` below `F` the stake stays, because unwinding could deepen the
    shortfall while its rewards can close it.
@@ -158,15 +160,17 @@ Withdrawals follow the vault's order, never the caller's. Liquid SUI first. Then
 pending receipts, visiting positions by pending principal, largest first (within a
 position newest first, splitting a receipt when both halves stay at least 1 SUI).
 Then active pool tokens, current pools before stale ones, largest `active_sui` first in each group
-(requesting enough for the amount plus a 30-MIST rounding margin, rounded up). Departed
-pools come last, pending receipts before active pool tokens. Ties
+(requesting enough for the amount plus a 30-MIST rounding margin, rounded up). This first
+visit leaves up to 0.001 SUI in each position. Only an exit that still falls short visits
+the live positions again and takes those remainders. Departed pools come last, in the
+same two visits, pending receipts before active pool tokens. Ties
 go by list order. Any excess withdrawn stays liquid in the same ledger.
 
 Departed stake counts in the price, so it also pays exits once everything else is
 used up. An exit that other stake covers never redeems a departed pool's active
 stake. A blastSUI redemption still settles its pending receipts, which cannot fail. If the framework cannot
-pay a departed pool's last rewards, an exit that needs that stake aborts. Draw the
-pool in parts with `blast_sui::vault::withdraw_departed_stake` first.
+pay a departed pool's last rewards, an exit aborts only when it needs that pool's
+remainder too. Draw the pool in parts with `blast_sui::vault::withdraw_departed_stake` first.
 
 Converting a pending receipt rounds the pool tokens down. The vault immediately
 revalues the position. Each conversion can cost up to
@@ -427,7 +431,7 @@ the 10 new shares receive 10/11 of the posting.
    share pricing. The vault has no general reward donation function.
 3. For recovery, run `blast_sui::vault::sync` after funding and check the new
    custody snapshot. With active stake, cover the backing gap plus at least
-   901 MIST to stay above the protective unwind threshold. Partial top-ups
+   1,351 MIST to stay above the protective unwind threshold. Partial top-ups
    accumulate. An existing shortfall closes only funSUI minting and redemption.
 
 #### Top up the blast conversion reserve (anyone)
@@ -740,7 +744,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 9 | `EBlastAssetsDepleted` | claim, instant mint, redeem blastSUI | blast custody holds nothing to price shares |
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
-| 12 | `EFunBackingBelowSupply` | funSUI mint or redeem, recovery that would cause or deepen a shortfall | fun custody fell below supply. Other calls stay open; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 901 MIST |
+| 12 | `EFunBackingBelowSupply` | funSUI mint or redeem, recovery that would cause or deepen a shortfall | fun custody fell below supply. Other calls stay open; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 1,351 MIST |
 | 13 | `EStaleExchangeRate` | claim, instant mint, create, apply or remove validator, mint or redeem funSUI, redeem blastSUI, recovery | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request, instant mint | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |

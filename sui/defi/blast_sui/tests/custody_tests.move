@@ -302,9 +302,14 @@ fun protective_unwind_redeems_active_stake_beside_a_kept_receipt() {
         let rates = f.current_rates();
         ledger.unwind_current(f.system!(), &rates, f.ctx!());
 
+        let kept = constants::min_active_stake_mist!();
         assert_eq!(f.pending(ledger), 3 * MIST_PER_SUI);
-        assert_eq!(ledger.active_pool_tokens(&f.pool()), 0);
-        assert_eq!(ledger.liquid_sui(), 2 * MIST_PER_SUI);
+        assert_eq!(ledger.active_pool_tokens(&f.pool()), kept);
+        assert_eq!(ledger.liquid_sui(), 2 * MIST_PER_SUI - kept);
+
+        // The next refresh finds only the remainder and leaves it alone.
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
+        assert_eq!(ledger.active_pool_tokens(&f.pool()), kept);
     });
 
     destroy(ledger);
@@ -738,7 +743,66 @@ fun delegation_rejects_a_pool_whose_address_now_runs_a_different_pool() {
     fixture.end();
 }
 
+/// Proves that the fixture's pool cannot pay a full redemption.
+#[test]
+#[expected_failure(abort_code = sui::balance::ENotEnough, location = sui::balance)]
+fun a_full_redemption_of_the_short_pool_aborts() {
+    let (mut fixture, mut ledger) = start_with_short_pool();
+    fixture.next_tx!(USER, |f| {
+        let (pool, rate) = (f.pool(), f.native_rates()[&f.pool()]);
+        ledger.withdraw_departed(f.system!(), &pool, std::u64::max_value!(), rate, f.ctx!());
+    });
+    destroy(ledger);
+    fixture.end();
+}
+
+/// The exit is worth more than the larger position, whose pool cannot pay its last rewards. It
+/// leaves a remainder there and takes the rest from the other one, whether or not both departed.
+#[test]
+fun an_exit_passes_over_the_last_rewards_of_a_live_pool() {
+    assert_exit_passes_over_last_rewards(false);
+}
+
+#[test]
+fun an_exit_passes_over_the_last_rewards_of_a_departed_pool() {
+    assert_exit_passes_over_last_rewards(true);
+}
+
+/// The unwind runs inside every refresh, so a pool that cannot pay its last rewards must not stop it.
+#[test]
+fun a_protective_unwind_passes_over_the_last_rewards_of_a_pool() {
+    let (mut fixture, mut ledger) = start_with_short_pool();
+    fixture.next_tx!(USER, |f| {
+        let rates = f.native_rates();
+        ledger.unwind_current(f.system!(), &rates, f.ctx!());
+        rates.keys().do!(|pool_id| {
+            let (_, _, left) = ledger.position_custody(&pool_id).position_custody_fields();
+            assert!(left > 0 && left <= constants::min_active_stake_mist!());
+        });
+    });
+    destroy(ledger);
+    fixture.end();
+}
+
 // === Test Helpers ===
+
+fun assert_exit_passes_over_last_rewards(departed: bool) {
+    let (mut fixture, mut ledger) = start_with_short_pool();
+    fixture.next_tx!(USER, |f| {
+        let epoch = f.ctx!().epoch();
+        let mut rates = f.native_rates();
+        rates.keys().do!(|pool_id| (&mut rates[&pool_id]).record_refresh(epoch, departed));
+        let (_, _, short_sui) = ledger.position_custody(&f.pool()).position_custody_fields();
+        let amount = ledger.liquid_sui() + short_sui;
+        let sui_out = ledger.withdraw_exact(f.system!(), amount, &rates, f.ctx!());
+        assert_eq!(sui_out.value(), amount);
+        let (_, _, left) = ledger.position_custody(&f.pool()).position_custody_fields();
+        assert!(left > 0 && left <= constants::min_active_stake_mist!());
+        destroy(sui_out);
+    });
+    destroy(ledger);
+    fixture.end();
+}
 
 /// Runs `$fn` as one transaction with the shared system state borrowed.
 macro fun custody_next_tx(
@@ -778,6 +842,67 @@ fun custody_end(self: CustodyFixture) {
 
     system_state.destroy_none();
     runner.finish();
+}
+
+/// A ledger with active stake at the first two pools and liquid SUI. Every other staker left the
+/// fixture's pool, the larger position, which holds less than the last rewards claim of that stake.
+fun start_with_short_pool(): (CustodyFixture, Custody) {
+    let builders = vector::tabulate!(4, |_| validator_builder::new().initial_stake(100));
+    let mut runner = test_runner::new().validators(builders).build();
+    runner.advance_epoch(option::none()).destroy_for_testing();
+    let mut fixture = CustodyFixture { runner, system_state: option::none(), pool_id: option::none() };
+    let mut ledger = custody::new();
+    fixture.next_tx!(USER, |f| f.native_rates().keys().do!(|pool_id| ledger.add_position(pool_id)));
+    fixture.next_tx!(USER, |f| f.stake_in_order(&mut ledger, vector[3 * MIST_PER_SUI, 3_333_333_337]));
+    fixture.advance_epoch_with_rewards(1_001);
+    fixture.next_tx!(USER, |f| {
+        let rates = f.native_rates();
+        rates.keys().do!(|pool_id| {
+            let mut reserve = balance::zero();
+            let rate = rates[&pool_id];
+            ledger.activate_pending(f.system!(), &pool_id, rate, 0, &mut reserve, f.ctx!());
+            reserve.destroy_zero();
+        });
+        f.stake_in_order(&mut ledger, vector[0, 3_333_333_337]);
+    });
+    fixture.advance_epoch_with_rewards(1_001);
+
+    let validator = fixture.runner.genesis_validator_addresses()[1];
+    fixture.runner.set_sender(validator).unstake(0);
+    while (fixture.runner.scenario_mut().has_most_recent_for_sender<StakedSui>()) {
+        fixture.runner.unstake(0);
+    };
+    fixture.next_tx!(USER, |f| {
+        let rates = f.native_rates();
+        rates.keys().do!(|pool_id| ledger.revalue(&pool_id, rates[&pool_id]));
+        let pool = f.pool();
+        ledger.realize_every_pending(f.system!(), &pool, f.ctx!());
+    });
+
+    (fixture, ledger)
+}
+
+/// Deposits and stakes one amount for each of the first two pools.
+fun stake_in_order(self: &mut CustodyFixture, ledger: &mut Custody, amounts: vector<u64>) {
+    let rates = self.native_rates();
+    rates.keys().zip_do!(amounts, |pool_id, amount| {
+        ledger.deposit(coin::mint_for_testing<SUI>(amount, self.ctx!()).into_balance());
+        ledger.stake_pick(self.system!(), &pool_id, rates[&pool_id], amount, 0, self.ctx!());
+    });
+}
+
+/// The current native rates of the first two pools.
+fun native_rates(self: &mut CustodyFixture): VecMap<ID, PoolRate> {
+    let epoch = self.ctx!().epoch();
+    let first = self.runner.genesis_validator_addresses()[0];
+    let mut rates = vec_map::empty();
+    vector[self.system!().validator_staking_pool_id(first), self.pool()].do!(|pool_id| {
+        let entry = &self.system!().pool_exchange_rates(&pool_id)[epoch];
+        let rate = custody::new_rate(epoch, entry.sui_amount(), entry.pool_token_amount());
+        rates.insert(pool_id, rate);
+    });
+
+    rates
 }
 
 fun new_funded_ledger(amount: u64, ctx: &mut TxContext): Custody {
@@ -871,7 +996,7 @@ use std::unit_test::{assert_eq, destroy};
 
 use sui::{balance, coin, event, test_scenario, sui::SUI, vec_map::{Self, VecMap}};
 
-use sui_system::{sui_system::SuiSystemState, test_runner::{Self, TestRunner}, validator::RedeemingFungibleStakedSuiEvent, validator_builder};
+use sui_system::{staking_pool::StakedSui, sui_system::SuiSystemState, test_runner::{Self, TestRunner}, validator::RedeemingFungibleStakedSuiEvent, validator_builder};
 
 use fun custody_ctx as CustodyFixture.ctx;
 
