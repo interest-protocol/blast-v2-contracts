@@ -240,7 +240,9 @@ redeemed later.
    or `blast_partners::blast_partners::apply_cap` with the shared `Partner`
    (mutable) and `Clock` at `0x6`; each emits `delayed::DelayedApplied`. Until a
    cap change is applied, the old cap keeps working, including for a thief
-   holding it.
+   holding it. The new cap does not undo a redirect: its holder reads the
+   recipient and resets it with `blast_partners::blast_partners::set_recipient`
+   right after `apply_cap`.
 5. Instead, Blast may sign in and call `blast_partners::blast_partners::cancel_share`
    or `blast_partners::blast_partners::cancel_cap` (no `Clock`), even after
    readiness; each emits `delayed::DelayedCancelled`. `cancel_cap` also discards an
@@ -467,7 +469,10 @@ that product's module with that product's own error.
   keeps working until someone calls `apply_share` or `apply_cap`; a partner
   waiting on a raise can apply it itself.
 - Whoever holds the cap controls the recipient of every deal under it. A stolen
-  cap can redirect payments until a confirmed replacement is applied.
+  cap can redirect payments until a confirmed replacement is applied, including
+  fees that bound launches, presales and vaults hold unsettled: anyone may settle
+  them, so the thief can redirect and collect at once. Settle held fees often and
+  keep the cap in a multisig.
 
 ### Q&A
 
@@ -502,7 +507,8 @@ of a product can stop its payout call after that product's upgrade notice.
 `blast_partners::blast_partners::new_cap` and ask Blast to call
 `blast_partners::blast_partners::nominate_cap` for each of your partners. Confirm
 each with `blast_partners::blast_partners::confirm_cap`; seven days later anyone, you included, calls `blast_partners::blast_partners::apply_cap`;
-until then the old cap still works.
+until then the old cap still works. Then check the recipient and reset it with
+`blast_partners::blast_partners::set_recipient` if the old cap changed it.
 
 **Can one company have several deals?** Yes. Each deal is its own `Partner` with
 its own share and recipient; one `PartnerCap` can manage all of them.

@@ -1105,8 +1105,9 @@ public fun prove_owner<SaleToken, Quote>(
 
 /// Pays a migrated sale's Blast partner its cut of each of Blast's fees the migration held, rounded
 /// down so Blast keeps the remainder, and `treasury` the rest. The cut is the partner's
-/// `blast_partners` applied rate. Anyone may call it: both recipients are fixed, and a ledger with
-/// nothing held, before migration or once paid, sends nothing.
+/// `blast_partners` applied rate. Anyone may call it: the caller chooses neither recipient, though the
+/// partner's cap holder can change where that partner is paid. A ledger with nothing held, before
+/// migration or once paid, sends nothing.
 public fun pay_protocol_fees_with_partner<SaleToken, Quote>(
     self: &mut Presale<SaleToken, Quote>,
     package_version: &PackageVersion<BLAST_PRESALE_PACKAGE>,
