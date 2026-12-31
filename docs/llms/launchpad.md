@@ -80,7 +80,9 @@ generated package and carried by the ticket into the launch. It may differ from 
 wallet that publishes and launches).
 
 - `Address(address)`: built by `creator_authority::new_address` (non-zero). That wallet claims by
-  sending the claim transaction itself.
+  sending the claim transaction itself. Confirm the wallet can sign before creating the ticket: the
+  address cannot be corrected afterwards. A wrong one loses no funds, but the creator caps are then
+  issued only by a CreatorAdmin reassignment of both, after its notice (48 hours by default).
 - `Account(vector<u8>)`: built by `creator_authority::new_account` from a 32-byte opaque Blast
   account commitment. Any wallet claims by presenting an expiring signature from the Blast backend
   that binds the commitment to that wallet (see Flows).
@@ -387,7 +389,10 @@ reassignment can issue the missing cap.
   characters, no `0x`, then `::module::NAME`) and `claimant` is the sender. The signed bytes are:
   the tag (no length prefix), the type-name string's ULEB128 length and ASCII bytes, `0x20` and the
   32-byte commitment, the 32-byte claimant address, then `expiry_ms` as 8 little-endian bytes. There
-  is no Sui intent prefix or extra hash.
+  is no Sui intent prefix or extra hash. The chain sets no maximum on `expiry_ms`, so the backend must
+  keep attestation lifetimes short; revoking the signing key invalidates every attestation it signed.
+  Until an account launch is claimed, whoever controls an admitted signer key can claim its caps at
+  once, with no notice or pause in the way.
 
 #### Claim creator trade fees (cap holder: `CurveFeeCap<Meme>`)
 
@@ -614,7 +619,9 @@ A failed transaction preserves the original route and the proposal. Anyone can s
 through the original venue until migration succeeds.
 
 An accepted fee cap reassignment gives the successor this choice even for a pending nomination.
-The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`.
+The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`. With no live cap, a
+reachable creator claims it without notice; otherwise CreatorAdmin schedules the reassignment
+together with the nomination, so both notices run at once.
 
 Cetus needs the reservation made for this coin before its launch, and a coin its deny list accepts.
 Bluefin can seed an unprepared pair at spacing 60 and fee rate 3,000. A symbol over 32 bytes is
@@ -638,6 +645,11 @@ claimed, reassign both caps. The old cap stops working: unclaimed curve fees
 and the vault's owner proofs follow the new curve-fee cap. Applying emits
 `delayed_action::ActionApplied`, then `blast_fun::events::CurveFeeCapReassigned` or
 `blast_fun::events::CreatorMetadataCapReassigned`.
+
+Until the nominee accepts, the current cap keeps every power, including for a thief: it claims fees,
+proves vault ownership and consents to a replacement venue. Keep caps in a multisig. If you still
+hold a cap you believe is exposed, transfer it to a safe address at once instead of waiting for a
+reassignment.
 
 ### Emergency pause
 
