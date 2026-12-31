@@ -3896,7 +3896,7 @@ fun exits_stay_live_while_every_deposit_path_is_paused() {
     fixture.end();
 }
 
-/// The initial fee delay lets the deployment open deposits after creating the vault.
+/// The fee delay needs no setup, so guarding the validator delay is enough to open deposits.
 #[test]
 fun a_paused_deployment_can_open_deposits_after_vault_creation() {
     let mut fixture = start_create();

@@ -364,10 +364,13 @@ acl = (ROOT / 'sui/governance/admin/sources/blast_acl.move').read_text()
 require(acl, 'admins: Table<ID, VecSet<TypeName>>,', 'super_admin_transfer: DelayedAction<SuperAdminTransfer, address>,')
 assert 'MAX_ADMINS' not in acl and 'Timelocked' not in acl
 
-# Blast SUI uses the same generic administration: a delayed fee, deposit-only pause, and a
-# release that refuses while the fee delay is unguarded.
+# Blast SUI uses the same generic administration: a delayed fee whose delay has a minimum,
+# deposit-only pause, and a release that refuses while the validator delay is unguarded.
 governed('blast_sui', 'vault', {'redeem_fee': 'FeeAdmin'}, current='(constants::version!());')
 blast_sui_vault = functions('blast_sui', 'vault')
+body = blast_sui_vault['schedule_redeem_fee'][1]
+assert body.index('delay_ms >= constants::min_delay_ms!()') < body.index('self.redeem_fee.schedule('), body
+require(blast_sui_vault['create'][1], 'constants::min_delay_ms!()')
 blast_sui_current = 'package_version.assert_current(constants::version!());'
 for name, bit in [('mint_fun_sui', 'fun_mint'), ('request_blast_sui', 'blast_request'), ('claim_blast_sui', 'blast_claim')]:
     assert blast_sui_vault[name][1].startswith(
@@ -396,7 +399,6 @@ require(signature, '&AdminWitness<UnpauseAdmin<BLAST_SUI_PACKAGE>>', '&PackageAd
         'package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>')
 assert body.startswith(blast_sui_current), body
 assert body.index('package_admin.upgrade_policy()') < body.index('clear_pause_bits('), body
-assert body.index('self.redeem_fee.is_guarded()') < body.index('clear_pause_bits('), body
 assert body.index('self.validators.is_guarded()') < body.index('clear_pause_bits('), body
 require(body, 'package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits)')
 # Validator admissions wait a shared delay; removal reduces risk, so it is immediate.

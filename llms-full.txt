@@ -14132,7 +14132,8 @@ public fun cancel_validator_delay(
     _: &blast_admin::blast_acl::AdminWitness<blast_sui_domain::CancelAdmin>,
 )
 
-/// Releases selected deposit paths once every delay is guarded. Exits have no pause bit.
+/// Releases selected deposit paths once the validator delay is guarded. The fee delay always is,
+/// because `schedule_redeem_fee` enforces its minimum. Exits have no pause bit.
 public fun unpause(
     self: &Vault,
     package_version: &mut blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,
