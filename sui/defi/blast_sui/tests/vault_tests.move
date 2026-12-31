@@ -1296,6 +1296,40 @@ fun the_standby_covers_only_what_realized_rewards_leave_missing() {
     fixture.end();
 }
 
+/// Two draws add up. The surplus is all active stake, so nothing can repay the standby yet, and the
+/// sweep leaves the debt in fun custody. Liquid SUI then pays it, in parts and only once.
+#[test]
+fun a_sweep_leaves_what_the_standby_is_owed() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    let draw = 1_000_000;
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.sync();
+    2u64.do!(|_| {
+        fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(draw / 2));
+        fixture.top_up_fun(draw / 2);
+        assert_eq!(fixture.sync().fun_standby_sui(), 0);
+    });
+    fixture.redeem_fun(reserve);
+
+    fixture.advance_epoch_with_rewards(240);
+    let custody = fixture.sync();
+    assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
+    assert_eq!(custody.fun_standby_sui(), 0);
+    let supply = 20 * MIST_PER_SUI - reserve;
+    assert!(custody.fun_totals().pool_assets() >= supply + reserve + draw);
+
+    let (liquid, _) = custody.vault_custody_liquid();
+    fixture.mint_fun(draw / 4 - liquid);
+    assert_eq!(fixture.sync().fun_standby_sui(), draw / 4);
+    fixture.mint_fun(MIST_PER_SUI / 2);
+    assert_eq!(fixture.sync().fun_standby_sui(), draw);
+    fixture.advance_epoch_with_rewards(240);
+    assert_eq!(fixture.sync().fun_standby_sui(), draw);
+    fixture.end();
+}
+
 /// The standby funds the buffer before receipts resolve, so arrived stake still converts at once.
 #[test]
 fun the_standby_still_lets_an_arrived_receipt_convert() {
@@ -4199,6 +4233,7 @@ fun random_sequences_preserve_fun_backing_and_the_sweep_bound() {
             // stays behind beyond the supply plus the rounding reserve.
             let (_, rate_sui, rate_pool_tokens) = rate.exchange_rate_fields();
             let slack = math::conversion_loss_bound_up(rate_sui, rate_pool_tokens) + 1;
+            // The run never funds the standby, so nothing is owed to it.
             assert!(fun_custody.pool_assets() <= fun_supply + reserve + slack);
         };
     });

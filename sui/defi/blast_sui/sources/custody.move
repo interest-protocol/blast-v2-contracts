@@ -508,6 +508,16 @@ public(package) fun unwind_current(
     });
 }
 
+/// Splits funded SUI, or aborts when native redemption returned too little.
+public(package) fun take_liquid(self: &mut Custody, amount: u64): Balance<SUI> {
+    assert!(
+        self.liquid_sui.value() >= amount,
+        blast_sui::errors::insufficient_native_redemption!(),
+    );
+
+    self.liquid_sui.split(amount)
+}
+
 /// Moves exact liquid SUI between two internal ledgers.
 public(package) fun transfer_liquid(self: &mut Custody, to: &mut Custody, amount: u64) {
     to.liquid_sui.join(self.liquid_sui.split(amount));
@@ -617,16 +627,6 @@ fun withdraw_from_departed(
     self.withdraw_pending_largest_first(system_state, amount, departed, ctx);
     self.redeem_active_largest_first(system_state, amount, departed, keep_sui, pool_rates, ctx);
     self.redeem_active_largest_first(system_state, amount, departed, 0, pool_rates, ctx);
-}
-
-/// Splits funded SUI, or aborts when native redemption returned too little.
-fun take_liquid(self: &mut Custody, amount: u64): Balance<SUI> {
-    assert!(
-        self.liquid_sui.value() >= amount,
-        blast_sui::errors::insufficient_native_redemption!(),
-    );
-
-    self.liquid_sui.split(amount)
 }
 
 /// Funds `amount` from pending principal at `pools`, visiting each position once, largest first.
