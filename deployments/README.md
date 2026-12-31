@@ -175,8 +175,18 @@ again before each step.
 
 - Every package is at native version 1. Vault, launchpad, presale and migrators have a live counter
   of 1, nothing paused, a 48-hour notice, and no pending action.
-- No admin cap holds `UpgradeAdmin` or `CancelAdmin` for those four packages, so nobody can
-  schedule their upgrades yet.
+- No admin cap holds `UpgradeAdmin` for those four packages, so nobody can schedule their upgrades
+  yet. Only root can grant it: the `SuperAdminCap` sits at the Blast multisig, whose four keys weigh
+  2, 1, 1 and 1 against a threshold of 3.
+- Since 2026-12-18 one admin cap, `0xaf337323…4387c`, holds every cancel role: the shared
+  `blast_domain::CancelAdmin` and `package_admin::CancelAdmin<OTW>` for those four packages and for
+  orders. It is owned by `0xed7ba911…0f92`, a single-key address outside the multisig
+  ([record](sui/mainnet/proposals/2026-12-cancel-admin/README.md)). It can only cancel. If the key is
+  lost there is no veto until root grants the roles again; if it is stolen it can cancel waiting
+  changes until root revokes the cap.
+- The veto does not bind root, which can withdraw a cancel role at once. The launchpad and presale
+  upgrade authority is also permanent, because neither package can be made immutable, so their users
+  trust the multisig for as long as they hold funds there.
 - The UpgradeCap manager holds the partners, core, admin and vendor caps. Only its ManagerCap, at the
   Blast multisig, requests or cancels, so these upgrades have no independent veto.
 
@@ -229,8 +239,10 @@ on.
 ### Steps
 
 0. **Grant the missing roles.** Root grants `blast_admin::package_admin::UpgradeAdmin<OTW>` for each
-   of the four packages to an admin cap held by the release signers, and `CancelAdmin<OTW>` to a cap
-   held by a *different* signer set, so a scheduled upgrade has an independent veto. The OTW types
+   of the four packages to an admin cap held by the release signers. `CancelAdmin<OTW>` is already
+   granted, to the separate cap named above; confirm it is still held apart from the release signers,
+   so a scheduled upgrade has an independent veto. Moving the cancel roles to a threshold signer set
+   needs only a root grant and a revocation. The OTW types
    are `blast_vault_package::BLAST_VAULT_PACKAGE`, `blast_fun::BLAST_FUN`,
    `blast_presale_package::BLAST_PRESALE_PACKAGE` and `blast_migrators::BLAST_MIGRATORS`, each under
    its original package ID. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
