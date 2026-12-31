@@ -61,6 +61,10 @@ public struct SuperAdminTransfer() has copy, drop, store;
 /// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
 
+/// Marks a restricted cap held by the ACL while its handover is pending. A dynamic field keeps the
+/// published ACL layout.
+public struct RestrictedCustodyKey(ID) has copy, drop, store;
+
 /// Names the single optional recovery field on the published ACL.
 public struct RecoverySlot() has copy, drop, store;
 
@@ -114,10 +118,15 @@ public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) 
     blast_admin_events::admin_revoked(admin_cap_id, roles.into_keys());
 }
 
-/// Adds `Role` to a live administrator.
+/// Adds `Role` to a live administrator. A restricted cap in ACL custody is refused, because the
+/// depositor could cancel the handover and keep a role meant for the nominee.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) {
     self.assert_super_admin(root);
     assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(
+        !self.id.has_dynamic_field(RestrictedCustodyKey(admin_cap_id)),
+        blast_admin::errors::restricted_admin_transfer_pending!(),
+    );
 
     let roles = &mut self.admins[admin_cap_id];
     let role = type_name::with_defining_ids<Role>();
@@ -303,7 +312,7 @@ public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): Admin
 
 /// Surrenders the cap to the ACL immediately. Neither wallet can sign in while it is held there.
 public fun begin_restricted_admin_transfer(
-    self: &ACL,
+    self: &mut ACL,
     cap: RestrictedAdminCap,
     recipient: address,
     ctx: &mut TxContext,
@@ -354,6 +363,7 @@ public fun destroy_revoked_restricted_admin_cap(self: &mut ACL, ticket: Receivin
     assert!(!self.is_admin(transfer::receiving_object_id(&ticket)), blast_admin::errors::admin_cap_still_active!());
 
     let cap = transfer::receive(&mut self.id, ticket);
+    self.id.remove_dynamic_field<_, bool>(RestrictedCustodyKey(cap.id.to_inner()));
     self.destroy_restricted_admin_cap(cap);
 }
 
@@ -461,7 +471,13 @@ fun assert_restricted_recipient(self: &ACL, sender: address, recipient: address)
     );
 }
 
-fun deposit_restricted_admin(self: &ACL, mut cap: RestrictedAdminCap, sender: address, recipient: address) {
+fun deposit_restricted_admin(
+    self: &mut ACL,
+    mut cap: RestrictedAdminCap,
+    sender: address,
+    recipient: address,
+) {
+    self.id.add_dynamic_field(RestrictedCustodyKey(cap.id.to_inner()), true);
     cap.pending_transfer.fill(RestrictedAdminTransfer { sender, recipient });
 
     blast_admin_events::restricted_admin_nominated(cap.id.to_inner(), sender, recipient);
@@ -476,6 +492,7 @@ fun receive_restricted_admin(
 
     let mut cap = transfer::receive(&mut self.id, ticket);
     let pending = cap.pending_transfer.extract();
+    self.id.remove_dynamic_field<_, bool>(RestrictedCustodyKey(cap.id.to_inner()));
 
     (cap, pending)
 }
@@ -611,5 +628,7 @@ use fun dynamic_field::borrow as UID.dynamic_field;
 use fun dynamic_field::borrow_mut as UID.dynamic_field_mut;
 
 use fun dynamic_field::exists as UID.has_dynamic_field;
+
+use fun dynamic_field::remove as UID.remove_dynamic_field;
 
 use fun dynamic_field::remove_opt as UID.remove_dynamic_field_opt;

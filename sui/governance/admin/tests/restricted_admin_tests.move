@@ -29,9 +29,9 @@ public struct Fixture {
 fun grant_and_handover_keep_one_id_and_use_the_current_roles() {
     let mut f = start();
     assert!(f.acl.admin_roles(f.id).is_empty());
-    f.grant_role<FeeAdmin>();
     f.accept(HOLDER);
     f.check_transfer(HOLDER);
+    f.grant_role<FeeAdmin>();
 
     let cap = f.take_cap(HOLDER);
     let _: AdminWitness<FeeAdmin> = f.acl.sign_in_restricted(&cap);
@@ -40,9 +40,10 @@ fun grant_and_handover_keep_one_id_and_use_the_current_roles() {
 
     f.scenario.next_tx(ROOT);
     f.assert_in_custody();
-    f.replace_role();
+    f.revoke_role<FeeAdmin>();
     f.accept(NEXT);
     f.check_transfer(NEXT);
+    f.grant_role<RiskAdmin>();
     let cap = f.take_cap(NEXT);
     assert!(!f.acl.has_role<FeeAdmin>(f.id));
     let _: AdminWitness<RiskAdmin> = f.acl.sign_in_restricted(&cap);
@@ -71,11 +72,12 @@ fun initial_cancellation_returns_the_cap_to_the_issuer() {
 #[test]
 fun cancellation_restores_the_original_holder_and_roles() {
     let mut f = start();
-    f.grant_role<FeeAdmin>();
     f.accept(HOLDER);
+    f.grant_role<FeeAdmin>();
     let cap = f.take_cap(HOLDER);
     f.begin_transfer(cap, NEXT);
     f.cancel(HOLDER);
+    f.grant_role<RiskAdmin>();
     let returned = f.take_cap(HOLDER);
     let _: AdminWitness<FeeAdmin> = f.acl.sign_in_restricted(&returned);
     f.acl.destroy_restricted_admin_cap(returned);
@@ -93,6 +95,36 @@ fun revoked_cap_in_acl_custody_can_be_deleted_without_a_wallet() {
     assert!(test_scenario::receivable_object_ids_for_owner_id<RestrictedAdminCap>(
         object::id(&f.acl),
     ).is_empty());
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ERestrictedAdminTransferPending, location = blast_admin::blast_acl)]
+fun an_unaccepted_first_grant_cannot_gain_a_role() {
+    let mut f = start();
+    f.grant_role<FeeAdmin>();
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ERestrictedAdminTransferPending, location = blast_admin::blast_acl)]
+fun a_pending_handover_cannot_gain_a_role_the_depositor_could_reclaim() {
+    let mut f = start();
+    f.accept(HOLDER);
+    f.grant_role<FeeAdmin>();
+    let cap = f.take_cap(HOLDER);
+    f.begin_transfer(cap, NEXT);
+    f.scenario.next_tx(ROOT);
+    f.grant_role<RiskAdmin>();
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidAdminCap, location = blast_admin::blast_acl)]
+fun a_revoked_cap_in_custody_is_invalid_before_it_is_pending() {
+    let mut f = start();
+    f.revoke();
+    f.grant_role<FeeAdmin>();
     f.end();
 }
 
@@ -256,9 +288,8 @@ fun grant_role<Role>(self: &mut Fixture) {
     self.acl.grant_role<Role>(&self.root, self.id);
 }
 
-fun replace_role(self: &mut Fixture) {
-    self.acl.revoke_role<FeeAdmin>(&self.root, self.id);
-    self.grant_role<RiskAdmin>();
+fun revoke_role<Role>(self: &mut Fixture) {
+    self.acl.revoke_role<Role>(&self.root, self.id);
 }
 
 fun revoke(self: &mut Fixture) {

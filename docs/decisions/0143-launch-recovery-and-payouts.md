@@ -74,6 +74,8 @@ mask without a history of pauses.
   `RestrictedAdminCap`. Use Transfer to Object for initial grants and subsequent
   handovers so the ACL holds the same cap until the nominee accepts or the
   depositor cancels. This suspends use while preserving the ID and role history.
+  Refuse new roles while the ACL holds the cap, because a depositor who cancels would
+  keep a role meant for the nominee. Roles can still be revoked during custody.
   Root can revoke the ID during custody. Keep `AdminCap` transferable and verify
   recipients before sending either cap. Root can revoke a misplaced `AdminCap`
   by ID and grant a new one. The immutable manager has no replacement path for
