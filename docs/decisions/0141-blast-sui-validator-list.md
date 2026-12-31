@@ -24,7 +24,9 @@ with the pool proven active and current; applying emits a custody snapshot that 
 pool without refreshing the others. Removal is immediate. It discards a pending admission
 or unwinds both positions into liquid SUI for a later sync, as specified in
 [ADR 0150](0150-blast-sui-isolated-retirement.md). `unpause` refuses
-while the validator delay is unguarded or an admission is pending.
+while the validator delay is unguarded or an admission is pending. The delay starts at zero so
+setup can list the first validators. `schedule_validator_delay` rejects anything under 48 hours,
+so once raised it cannot return to zero and one `ValidatorAdmin` cannot remove the notice.
 
 **Independent veto.** The shared ACL permits one AdminCap to hold and use
 both `ValidatorAdmin` and `CancelAdmin`. Operators must assign the roles to

@@ -52,8 +52,9 @@ macro public(package) fun default_redeem_fee_bps(): u64 {
     2
 }
 
-/// Initial and shortest wait for changes to the redemption fee or its delay.
-macro public(package) fun min_redeem_fee_delay_ms(): u64 {
+/// Shortest wait that can be set for redemption-fee changes and validator admissions. The fee
+/// starts with it. The validator list starts at zero for setup and cannot return there.
+macro public(package) fun min_delay_ms(): u64 {
     48 * 60 * 60 * 1_000
 }
 

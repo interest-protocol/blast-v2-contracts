@@ -494,7 +494,8 @@ The fee's lifecycle events come from `blast_admin::delayed`, typed by
    accepts only an admitted pool and gives up everything that is deferred.
 5. `blast_sui::vault::schedule_validator_delay`,
    `blast_sui::vault::apply_validator_delay`, and
-   `blast_sui::vault::cancel_validator_delay` change the delay.
+   `blast_sui::vault::cancel_validator_delay` change the delay. It is zero only
+   during setup. A new delay under 48 hours aborts with code 29.
 
 Admission lifecycle events come from `blast_admin::delayed_set`, typed by
 `blast_sui::vault::ValidatorKey`, with the vault's ID as their parent.
@@ -508,9 +509,8 @@ Admission lifecycle events come from `blast_admin::delayed_set`, typed by
   issuance. Both redemptions, top-ups, `sync` and cancellation stay open.
 - `blast_sui::vault::unpause` (`UnpauseAdmin<BLAST_SUI_PACKAGE>`) clears selected
   deposit bits, including bit 8. Mask 15 opens all paths at setup. The call
-  aborts with `EUnguardedDelay` while the validator delay is zero, a pending
-  change would make it zero, or an admission is pending. The fee delay is never
-  below 48 hours.
+  aborts with `EUnguardedDelay` while the validator delay is still zero or an
+  admission is pending. The fee delay is never below 48 hours.
 
 #### Package custody and upgrades (Blast admin)
 
@@ -749,7 +749,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
 | 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. Wait for two usable rates and for any `unverified_epoch` to leave the lookback, or use the receipt route if bit 2 is clear |
 | 28 | `EPostingEstimateTooLarge` | instant mint | the largest recent reward growth is too large to price; use the receipt route or wait until it leaves the lookback |
-| 29 | `ERedeemFeeDelayBelowMinimum` | schedule redemption fee | pass a next delay of at least 48 hours |
+| 29 | `EDelayBelowMinimum` | schedule redemption fee, schedule validator delay | pass a next delay of at least 48 hours |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared
