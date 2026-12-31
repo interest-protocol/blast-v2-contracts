@@ -315,7 +315,8 @@ public fun remove_partner(
 
 /// Admits a venue's witness type after the applied admission delay. An admitted venue's tickets
 /// start launches, and only that venue redeems their migrations; existing launches keep their
-/// venue. Rescheduling a pending admission restarts its delay.
+/// venue. Rescheduling a pending admission restarts its delay. At most 32 venues are listed,
+/// admitted and pending together.
 ///
 /// Primitive and framework types are rejected because anyone can construct them.
 public fun schedule_venue<Venue: drop>(
@@ -330,6 +331,13 @@ public fun schedule_venue<Venue: drop>(
     assert!(!venue.is_primitive(), blast_fun::errors::invalid_venue!());
     let origin = type_name::original_id<Venue>();
     assert!(origin != @0x1 && origin != @0x2, blast_fun::errors::invalid_venue!());
+
+    let is_listed = self.venues.contains(&venue) || self.venues.is_pending(&venue);
+    assert!(
+        is_listed
+            || self.venues.length() + self.venues.pending_count() < constants::max_listed_venues!(),
+        blast_fun::errors::too_many_venues!(),
+    );
 
     self.venues.schedule_add(venue, clock);
 }

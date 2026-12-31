@@ -35,6 +35,11 @@ dependency package IDs, and `sui --version`. Resolve dependency publication
 before starting; do not bypass dependency verification or publish missing
 dependencies as an improvised recovery step.
 
+A new lineage starts its stored version at 1, so it must compile `constants::version!()` = 1; the source
+compiles 2 today, for the upgrade of the live package. Set it to 1 and require
+`python3 scripts/check_release_version.py publish launchpad` to pass before publishing. A package already
+wrapped with a higher compiled version refuses gated calls until one governed `activate_upgrade` call.
+
 From the repository root, set `LAUNCHPAD_EVIDENCE_DIR` to a new local output
 directory and `LAUNCHPAD_GAS_BUDGET` to the approved budget in MIST. Preserve
 command output there; inspect transaction status, not just the CLI exit code.
@@ -174,6 +179,37 @@ A later pause cannot recreate Publication or reset a notice. Later protected
 changes wait the operation's applied notice; changing that notice waits its old
 notice. Persist the final configuration and release evidence in the deployment
 record.
+
+## Incident procedures
+
+### The venue cannot take a graduated launch
+
+Replacing the venue needs a VenueAdmin nomination and the live `CurveFeeCap`, so prepare both together:
+
+1. Confirm which admin holds `blast_domain::CreatorAdmin`. If none does, the root grants it first.
+2. Nominate the venue with `launch::schedule_venue_recovery`. The 48-hour notice also runs during a
+   migration pause; the migration itself needs that pause cleared.
+3. If the creator's cap is unclaimed and the creator is reachable, have them claim it: a claim has no
+   notice. If the creator is absent, schedule the curve-fee cap reassignment in the same session, so
+   the two notices overlap instead of adding up. While it is pending do not schedule a change of that
+   cap's notice, which would replace it.
+4. The nominated recipient accepts the cap, then calls `launch::migrate_to_replacement`. A new cap
+   keeps the pending venue. Do not nominate that venue again (it aborts with `EUnchanged`, 19), and do
+   not cancel it, which would start a new 48 hours.
+5. The successor also controls the creator's fees. Leave them unclaimed and reassign the cap back once
+   the creator is reachable.
+
+### A creator cap is stolen
+
+Schedule the reassignment to a safe address at once: the stolen cap works until the recipient accepts.
+Meanwhile `CancelAdmin` vetoes any pending venue replacement that the thief could execute. Pausing the
+vault's fee collection stops every vault, so use it only when the exposed fees justify that.
+
+### A claim-signer key is exposed
+
+Revoke it at once with `runtime_config::revoke_creator_claim_signer`; revocation has no notice. The
+key can claim the caps of any account launch not yet claimed, so review the claims made since the
+exposure and reassign wrongly claimed caps. Keep the admitted set small and rotate keys on a schedule.
 
 ## Subsequent upgrades and local verification
 

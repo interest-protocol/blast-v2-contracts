@@ -158,6 +158,11 @@ for package, module in [('launchpad', 'launch_config'), ('presale', 'creation_po
     body = fs['schedule_venue'][1]
     require(body, 'venue.is_primitive()', 'origin != @0x1 && origin != @0x2', 'self.venues.schedule_add(venue, clock)')
     assert body.index('origin != @0x1') < body.index('schedule_add'), package
+    # One list bounds the venues it holds, admitted and pending together.
+    require(body, 'let is_listed = self.venues.contains(&venue) || self.venues.is_pending(&venue);',
+            'is_listed || self.venues.length() + self.venues.pending_count() < constants::max_listed_venues!()',
+            '::errors::too_many_venues!()')
+    assert body.index('max_listed_venues') < body.index('schedule_add'), package
     require(fs['apply_venue'][1], 'self.venues.apply_add(')
     assert 'AdminWitness' not in fs['apply_venue'][0]
     require(fs['cancel_venue'][0], '&AdminWitness<CancelAdmin>')

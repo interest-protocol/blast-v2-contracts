@@ -10,7 +10,8 @@ module blast_fun::curve;
 
 /// Caps a buy so its post-fee Quote cannot pass the graduation target. Returns
 /// `(quote_in_gross, quote_refund)`: the smallest gross input that reaches the target, and the
-/// rest of `quote_supplied`.
+/// rest of `quote_supplied`. A supply that only just reaches the target is reduced too: rounding the
+/// fee up can let one atomic unit less reach it.
 public(package) fun cap_buy_quote_input(
     real_quote: u64,
     graduation_target: u64,
@@ -19,7 +20,7 @@ public(package) fun cap_buy_quote_input(
 ): (u64, u64) {
     let quote_remaining = graduation_target - real_quote;
 
-    if (quote_supplied - quote_fee_bps.apply_up(quote_supplied) <= quote_remaining) {
+    if (quote_supplied - quote_fee_bps.apply_up(quote_supplied) < quote_remaining) {
         (quote_supplied, 0)
     } else {
         let quote_in_gross = quote_remaining.mul_div_ceil(

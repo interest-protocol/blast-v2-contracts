@@ -277,6 +277,14 @@ on.
    collection meets a half-upgraded stack. If one aborts with `EVersionNotHigher` (27), its compiled version
    is equal to or lower than the stored version. The old versions keep serving. Schedule a repair with
    a fresh, higher version and activate all four afterwards. Switch the clients at once.
+
+   The client release must also handle Quote credits. From activation, a presale claim after migration
+   sends the participant's overflow refund as an owned `blast_partners::blast_partners::PayoutCredit<Quote>`
+   instead of a coin. Clients list those credits under the partners package ID that introduced the type
+   (the one from step 2), let their owner call `withdraw_credit` with the `DenyList` at `0x403`, and show
+   `Claimed.quote_refund` after migration as a credit to withdraw. To pay outstanding refunds as coins
+   instead, relay `claim` for each participant of a migrated sale before activation; that also starts a
+   participant's vesting where the sale has any.
 7. **Settings the new code needs.** None of them blocks a migration while it waits.
    - The vault's terms-witness list is switched on when Blast chooses. Until then the first release's
      single list answers for both roles and nothing changes. To switch it on, `VenueAdmin` calls

@@ -55,6 +55,11 @@ macro public(package) fun max_protocol_fee_share_bps(): u64 {
     7_000
 }
 
+/// Most venues admitted or pending at once.
+macro public(package) fun max_listed_venues(): u64 {
+    32
+}
+
 /// The longest Meme or Quote symbol every reviewed venue's pool creation accepts, in bytes.
 macro public(package) fun max_symbol_length(): u64 {
     32

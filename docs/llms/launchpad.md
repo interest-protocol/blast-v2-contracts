@@ -80,7 +80,9 @@ generated package and carried by the ticket into the launch. It may differ from 
 wallet that publishes and launches).
 
 - `Address(address)`: built by `creator_authority::new_address` (non-zero). That wallet claims by
-  sending the claim transaction itself.
+  sending the claim transaction itself. Confirm the wallet can sign before creating the ticket: the
+  address cannot be corrected afterwards. A wrong one loses no funds, but the creator caps are then
+  issued only by a CreatorAdmin reassignment of both, after its notice (48 hours by default).
 - `Account(vector<u8>)`: built by `creator_authority::new_account` from a 32-byte opaque Blast
   account commitment. Any wallet claims by presenting an expiring signature from the Blast backend
   that binds the commitment to that wallet (see Flows).
@@ -387,7 +389,10 @@ reassignment can issue the missing cap.
   characters, no `0x`, then `::module::NAME`) and `claimant` is the sender. The signed bytes are:
   the tag (no length prefix), the type-name string's ULEB128 length and ASCII bytes, `0x20` and the
   32-byte commitment, the 32-byte claimant address, then `expiry_ms` as 8 little-endian bytes. There
-  is no Sui intent prefix or extra hash.
+  is no Sui intent prefix or extra hash. The chain sets no maximum on `expiry_ms`, so the backend must
+  keep attestation lifetimes short; revoking the signing key invalidates every attestation it signed.
+  Until an account launch is claimed, whoever controls an admitted signer key can claim its caps at
+  once, with no notice or pause in the way.
 
 #### Claim creator trade fees (cap holder: `CurveFeeCap<Meme>`)
 
@@ -490,7 +495,8 @@ inside `sui::vec_set` when the entry already has the requested state.
   Emits `blast_fun::events::MemeDecimalsAllowed`.
 - `launch_config::schedule_venue` (VenueAdmin, type argument the venue's witness, for example
   `blast_migrators::cetus::Venue`), with `Clock`: schedules admission after the applied venue
-  notice; rejects primitive types and types defined at `0x1` or `0x2`. Anyone applies it with
+  notice; rejects primitive types and types defined at `0x1` or `0x2`, and a new venue once 32 are
+  admitted or pending (40 `blast_fun::errors::ETooManyVenues`). Anyone applies it with
   `launch_config::apply_venue` once ready; CancelAdmin discards it with
   `launch_config::cancel_venue`, even when ready. `launch_config::remove_venue` (VenueAdmin)
   removes a venue for new launches at once and cancels its pending admission. Existing launches
@@ -598,7 +604,9 @@ launch (mutable), `PackageVersion`, the witness, `LaunchConfig`, a `VenueReadine
 `blast_migrators::bluefin::readiness` or `blast_migrators::cetus::readiness`, which abort when the venue
 cannot take the coin (see the venues guide). An unadmitted venue aborts with 2
 `blast_fun::errors::EVenueNotAllowed`, and the launch's current venue with 19
-`blast_fun::errors::EUnchanged`. A new nomination restarts the fixed 48 hours.
+`blast_fun::errors::EUnchanged`. Nominating a different venue restarts the fixed 48 hours. Nominating
+the pending venue again aborts with the same `blast_fun::errors::EUnchanged`, even once its notice has
+passed; to restart that notice on purpose, cancel first.
 CancelAdmin can call `launch::cancel_venue_recovery`; that veto protects only when CancelAdmin belongs
 to a different signer set than VenueAdmin and the root. Watch the delayed action events keyed by
 `launch::VenueRecovery`.
@@ -611,7 +619,9 @@ A failed transaction preserves the original route and the proposal. Anyone can s
 through the original venue until migration succeeds.
 
 An accepted fee cap reassignment gives the successor this choice even for a pending nomination.
-The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`.
+The previous cap then aborts with 18 `blast_fun::errors::ECreatorCapNotLive`. With no live cap, a
+reachable creator claims it without notice; otherwise CreatorAdmin schedules the reassignment
+together with the nomination, so both notices run at once.
 
 Cetus needs the reservation made for this coin before its launch, and a coin its deny list accepts.
 Bluefin can seed an unprepared pair at spacing 60 and fee rate 3,000. A symbol over 32 bytes is
@@ -635,6 +645,11 @@ claimed, reassign both caps. The old cap stops working: unclaimed curve fees
 and the vault's owner proofs follow the new curve-fee cap. Applying emits
 `delayed_action::ActionApplied`, then `blast_fun::events::CurveFeeCapReassigned` or
 `blast_fun::events::CreatorMetadataCapReassigned`.
+
+Until the nominee accepts, the current cap keeps every power, including for a thief: it claims fees,
+proves vault ownership and consents to a replacement venue. Keep caps in a multisig. If you still
+hold a cap you believe is exposed, transfer it to a safe address at once instead of waiting for a
+reassignment.
 
 ### Emergency pause
 
@@ -712,7 +727,7 @@ is `(V + Q) / M`.
 
 Buy with `q` Quote supplied:
 
-1. Cap: `R = T - Q`. If `q - ceil(q * fq / 10,000) <= R`, the gross input is `q` and the refund 0.
+1. Cap: `R = T - Q`. If `q - ceil(q * fq / 10,000) < R`, the gross input is `q` and the refund 0.
    Otherwise gross `g = ceil(R * 10,000 / (10,000 - fq))` and refund `q - g`.
 2. `quote_fee = ceil(g * fq / 10,000)`; `net = g - quote_fee`.
 3. `meme_out_gross = floor(M * net / (V + Q + net))`.
@@ -942,8 +957,9 @@ Admin setters also abort with 0 `blast_fun::errors::EInvalidTradeFeeBps`, 3
 `blast_fun::errors::EInvalidLpFeeBps`, 33 `blast_fun::errors::EInvalidProtocolFeeShare`, 30
 (creation fee above 10 SUI), 20 (zero reassignment recipient), 38
 `blast_fun::errors::EQuoteSymbolTooLong`, 39 `blast_fun::errors::EQuoteCurrencyRequired`, 2 and 19
-(recovery to an unadmitted or to the current venue), 22
-`blast_fun::errors::EInvalidCreatorClaimPublicKey`, 31 `blast_fun::errors::ETooManyClaimSigners`;
+(recovery to an unadmitted venue, and to the current or the pending venue), 22
+`blast_fun::errors::EInvalidCreatorClaimPublicKey`, 31 `blast_fun::errors::ETooManyClaimSigners`, 40
+`blast_fun::errors::ETooManyVenues` (a 33rd venue, admitted and pending together);
 with `blast_partners::errors::EPartnerNotAccepted` (removing a partner not accepted now) or
 `blast_partners::errors::EUnchanged` (adding an accepted partner, or removing one already being
 removed) from `blast_partners::partner_list`; and in `blast_acl::sign_in` when the cap is not a

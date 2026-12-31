@@ -57,9 +57,12 @@ delivery. It becomes `MigrationReady` if the reserve reaches the target and
 any later lifecycle, including after migration. It retires the bid record and
 sends the bidder its bid's share of the held Meme and Quote among the
 undelivered bids, rounded down; the last delivery takes the remainder, so no
-dust is stranded and each bidder's share moves by at most rounding across
-delivery orders. Delivery transfers to the bidder, never to the caller, and one
-bidder whose transfer fails cannot block the others.
+dust is stranded and each bidder's share moves only by rounding across delivery
+orders. No bidder receives a full atomic unit less than its exact share of
+either asset. With `n` bidders the last one delivered can receive a remainder of
+under `n - 1` atomic units above its own, and the callers choose that order.
+Delivery transfers to the bidder, never to the caller, and one bidder whose
+transfer fails cannot block the others.
 
 **Removed.** The per-transaction and cumulative limits, their errors, and the
 per-sender purchase records. `buy` no longer takes the `Clock`. The launch

@@ -354,7 +354,11 @@ Whether the sale then overflows or stops at its raise is the hard cap's job.
 - `uncapped_for_anyone`: any wallet through `blast_presale::blast_presale::commit_uncapped`. `max_participants`
   must be at least the policy's bound (its `max_participants`, or the allowlist's `leaf_count`)
   and at most 65,536. `min_commitment` times the slots held to it must reach the raise: all slots
-  under an open policy, only the slots beyond `leaf_count` under an allowlist.
+  under an open policy, only the slots beyond `leaf_count` under an allowlist. No slot is reserved:
+  once the phase starts, listed and public wallets share `max_participants` first come, first
+  served, and a listed wallet that has not committed can be shut out. Start the phase late enough
+  for the allowlist to commit first (a zero delay gives it no exclusive time), and leave slack in
+  `max_participants`.
 
 Hard cap (`blast_presale::blast_presale::HardCap`): from `starts_after_ms` into the window (must be below
 `duration_ms`, `blast_presale::errors::EInvalidHardCap`), a commitment takes only what is left of the raise and returns
@@ -430,7 +434,8 @@ order, `digest = node(digest, sibling)` when `i` is even, else `node(sibling, di
 bytes, and `index < leaf_count`. The verifier takes each sibling as given, so the tree builder
 picks one rule for an unpaired node at an odd-width level (for example, pairing it with itself)
 and puts that sibling in the proof. The `wallet` in the leaf must be the transaction sender, and
-`wallet_cap` must be positive.
+`wallet_cap` must be positive. List each wallet once and have the tree builder reject repeats: the
+chain does not check for them, and a wallet listed twice can commit under either leaf's cap.
 
 #### Settling
 
@@ -552,6 +557,12 @@ the coin's total supply keeps counting them.
 `blast_presale::blast_presale::destroy_cap(presale, presale_cap)` (*cap holder*) then deletes the
 `PresaleCap`; a migrated sale's cap cannot be destroyed.
 
+#### Keeping the presale cap
+
+No call reissues a `PresaleCap`, for the creator or for Blast. A lost cap leaves the vault's owner
+balances and owner calls out of reach, and a stolen one passes them to the thief. Hold it where it
+can be recovered, such as a multisig.
+
 #### Owner calls on the vault
 
 The `PresaleCap` holder acts on its sale's vault with an owner proof:
@@ -594,7 +605,7 @@ Integrators cannot call these; they explain state changes. Each takes the
 | `blast_presale::blast_presale::set_protocol_fees` | Takes the live `FeePolicy`; each proposed rate must be at or below its applied rate (`blast_presale::errors::EAboveFeePolicy`). Replaces one sale's four rates in its creation PTB before `share` (`Pending`), where a rate may rise, or while `Open` and before `start_ms`, where each rate may only stay or fall (`blast_presale::errors::EProtocolFeesIncreased` otherwise). Emits `blast_presale::events::ProtocolFeesChanged`. |
 | `creation_policy::allow_quote` | ListingAdmin supplies the matching shared `Currency<Quote>` to admit a currency for later sales. Emits `blast_presale::events::QuoteAllowed` with true. |
 | `creation_policy::set_quote_allowed` | ListingAdmin passes false to remove a Quote for later sales. Emits `blast_presale::events::QuoteAllowed` with false. Passing true aborts with `EQuoteCurrencyRequired`. |
-| `creation_policy::schedule_venue` | Schedules admission of a venue witness; rejects primitives, vectors, and `0x1`/`0x2` types (`blast_presale::errors::EInvalidVenue`). Anyone applies it once ready with `creation_policy::apply_venue`, which emits `delayed_set::SetApplied<creation_policy::VenueKey, TypeName>`. `creation_policy::remove_venue` removes immediately (emitting `delayed_set::MemberRemoved` for an admitted venue) and cancels a pending admission. |
+| `creation_policy::schedule_venue` | Schedules admission of a venue witness; rejects primitives, vectors, and `0x1`/`0x2` types (`blast_presale::errors::EInvalidVenue`), and a new venue once 32 are admitted or pending (`blast_presale::errors::ETooManyVenues`). Anyone applies it once ready with `creation_policy::apply_venue`, which emits `delayed_set::SetApplied<creation_policy::VenueKey, TypeName>`. `creation_policy::remove_venue` removes immediately (emitting `delayed_set::MemberRemoved` for an admitted venue) and cancels a pending admission. |
 | `creation_policy::add_partner` | Lets new sales name a partner at once (also cancels a pending removal). Emits `blast_partners::partner_list::PartnerAdded` with the policy's ID as `parent`. |
 | `creation_policy::remove_partner` | New sales may still name the partner for `blast_partners::blast_partners::delay_ms` (7 days). Sales that already name it keep paying it. Emits `blast_partners::partner_list::PartnerRemoved`. |
 | `blast_admin::package_admin::schedule_upgrade`, `blast_admin::package_admin::authorize_upgrade`, `blast_admin::package_admin::commit_upgrade`, `blast_presale::blast_presale_package::activate_upgrade` | Compatible upgrades; the new package activates itself, typed `<BLAST_PRESALE_PACKAGE>` (admin guide). |
@@ -995,6 +1006,7 @@ maps each code to its name. Common ones by flow:
   then `blast_presale::errors::EPresaleStarted`, `blast_presale::errors::EProtocolFeesIncreased` (a shared sale's override raises a rate),
   `blast_presale::errors::EAboveFeePolicy`, `blast_presale::errors::EProtocolFeesUnchanged`, `blast_presale::errors::EInvalidFees`,
   `blast_presale::errors::EAllowanceUnchanged` (Quote already in that state), `blast_presale::errors::EInvalidVenue`,
+  `blast_presale::errors::ETooManyVenues` (a 33rd venue, admitted and pending together),
   `blast_presale::errors::EQuoteSymbolTooLong` (a Quote symbol over 32 bytes, which Bluefin rejects),
   `blast_presale::errors::EUnguardedDelay`,
   `blast_presale::errors::EMigrationReopeningRequired`, `blast_partners::errors::EUnchanged` (partner already

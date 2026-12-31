@@ -54,8 +54,9 @@ fun error_registry_is_stable() {
         errors::no_cancellation_notice!(),
         errors::migration_reopening_required!(),
         errors::quote_symbol_too_long!(),
+        errors::too_many_venues!(),
     ];
-    assert_eq!(codes.length(), 44);
+    assert_eq!(codes.length(), 45);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

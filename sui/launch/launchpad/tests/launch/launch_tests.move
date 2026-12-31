@@ -163,6 +163,83 @@ fun a_launch_cannot_recover_to_its_own_venue() {
     fixture.end();
 }
 
+#[test, expected_failure(abort_code = blast_fun::errors::EUnchanged, location = blast_fun::launch)]
+/// d1068de6: a repeated nomination cannot push a matured notice back another 48 hours.
+fun a_matured_venue_recovery_cannot_be_renominated() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+
+        f.propose_replacement(&mut launch);
+        f.clock.set_for_testing(172_800_000);
+        f.nominate(&mut launch, OtherVenue());
+
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test, expected_failure(abort_code = blast_admin::errors::ENotReady, location = blast_admin::delayed)]
+fun nominating_another_venue_restarts_the_notice() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+
+        f.propose_replacement(&mut launch);
+        f.config.set_venue_allowed_for_testing<UnadmittedVenue>(
+            &f.package_version,
+            &blast_acl::witness_for_testing<VenueAdmin>(),
+            true,
+            f.ctx!(),
+        );
+        f.clock.set_for_testing(1);
+        f.nominate(&mut launch, UnadmittedVenue());
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
+
+        f.clock.set_for_testing(172_800_000);
+        f.execute_replacement(&mut launch, &cap);
+
+        destroy(cap);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
+#[test]
+fun a_cancelled_venue_recovery_can_be_nominated_again() {
+    let mut fixture = start();
+
+    fixture.next_tx!(CREATOR, |f| {
+        let launch = f.new_default_launch(CREATOR);
+        let mut launch = f.open_launch(launch);
+        f.graduate(&mut launch);
+
+        f.propose_replacement(&mut launch);
+        launch.cancel_venue_recovery(&f.package_version, &blast_acl::witness_for_testing<CancelAdmin>());
+        f.nominate(&mut launch, OtherVenue());
+        let (cap, metadata) = f.claim(&mut launch);
+        destroy(metadata);
+
+        f.clock.set_for_testing(172_800_000);
+        f.execute_replacement(&mut launch, &cap);
+        assert!(launch.is_migrated_for_testing());
+
+        destroy(cap);
+        launch.put_back();
+    });
+
+    fixture.end();
+}
+
 #[test, expected_failure(abort_code = blast_fun::errors::EVenueNotAllowed, location = blast_fun::launch_config)]
 fun a_ready_venue_the_launchpad_never_admitted_cannot_replace_the_venue() {
     let mut fixture = start();
@@ -5818,11 +5895,20 @@ fun launch_claim(
 fun propose_replacement(self: &mut LaunchFixture, launch: &mut Launch<LAUNCH_TESTS, TEST_QUOTE>) {
     let admin = blast_acl::witness_for_testing<VenueAdmin>();
     self.config.set_venue_allowed_for_testing<OtherVenue>(&self.package_version, &admin, true, self.ctx!());
+    self.nominate(launch, OtherVenue());
+}
+
+/// Nominates an admitted venue as the launch's replacement.
+fun nominate<Venue: drop>(
+    self: &LaunchFixture,
+    launch: &mut Launch<LAUNCH_TESTS, TEST_QUOTE>,
+    venue: Venue,
+) {
     launch.schedule_venue_recovery(
         &self.package_version,
-        &admin,
+        &blast_acl::witness_for_testing<VenueAdmin>(),
         &self.config,
-        migration::venue_ready(OtherVenue()),
+        migration::venue_ready(venue),
         &self.clock,
     );
 }

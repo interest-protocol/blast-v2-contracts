@@ -18,8 +18,8 @@ mask without a history of pauses.
   Keep the original authenticated claim for an unissued sibling. A partial claim
   can never overwrite the new live ID.
 - Allow VenueAdmin to nominate a different admitted venue on a graduated launch.
-  A fixed 48-hour notice restarts on replacement. CancelAdmin can veto. Require the
-  launch's live curve-fee cap at execution so a nomination alone cannot redirect
+  A fixed 48-hour notice restarts when another venue is nominated; nominating the pending one
+  again aborts. CancelAdmin can veto. Require the launch's live curve-fee cap at execution so a nomination alone cannot redirect
   liquidity. This amends the `CurveFeeCap` row in [ADR 0088](0088-reusable-launch-accounting-and-atomic-migration.md)
   only for a venue change. If the creator is absent, the accepted successor gets this authority
   with the unclaimed fees. A pending reassignment leaves the current cap in force.
@@ -110,7 +110,7 @@ mask without a history of pauses.
   independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
   applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
   type may be on both. Each holds at most 32 admitted and pending witnesses, so neither grows without
-  bound. The terms-witness list is created by its first admission call with the venue
+  bound; the launchpad's and the presale's venue lists share that limit. The terms-witness list is created by its first admission call with the venue
   list's applied notice. It answers the terms check once it holds an admitted witness; until then,
   and again if it is emptied, the first release's single list answers, so no migration waits for an
   operator.
