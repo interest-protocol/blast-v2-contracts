@@ -91,7 +91,7 @@ Each vault can add liquidity once per hour, up to its original seed liquidity
 times the pool's current swap fee rate, rounded down. Excess stays in the vault.
 A vault without a recorded seed cannot compound. The keeper must still derive
 tight bounds from an independent price reference. Revoke its role in the ACL
-to stop compounding. Pausing the vault alone does not stop it.
+to stop compounding. Pausing the vault stops it on every venue too.
 
 ## Holder rewards
 

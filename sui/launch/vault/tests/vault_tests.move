@@ -1533,6 +1533,22 @@ fun another_venue_cannot_attach_an_auto_lp_position() {
 
 #[test]
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun the_admin_pause_stops_auto_lp_additions() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
+    let (meme, quote, receipt) = vault.take_auto_lp(&vault_fixture::venue(), f.version());
+    vault.keep_auto_lp(&vault_fixture::venue(), f.version(), receipt, meme, quote);
+
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
 fun the_admin_pause_stops_buybacks() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);

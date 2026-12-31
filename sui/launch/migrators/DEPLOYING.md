@@ -59,8 +59,8 @@ upgrade. Record the `PackageAdmin` and `PackageVersion` IDs.
 Migrators holds no policy and defines no pause bits, so there is nothing to
 release here. That is a residual risk to accept at deployment: the package has no
 emergency stop of its own. Migration stops with each product's migration pause
-bit, and `collect_fees`, `collect_reward`, `settle_and_apply_fee_split` and
-`buyback_and_burn` with the vault's admin bit, which leaves uncollected fees in
+bit, and `collect_fees`, `collect_reward`, `settle_and_apply_fee_split`,
+`compound_auto_lp` and `buyback_and_burn` with the vault's admin bit, which leaves uncollected fees in
 the pool position. `prepare` can be stopped only by advancing this package's
 version through a delayed upgrade, whose activation retires every call to the
 old bytecode. Package upgrades take `blast_admin::package_admin`'s

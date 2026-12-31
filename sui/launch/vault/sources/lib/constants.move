@@ -11,7 +11,8 @@ macro public(package) fun version(): u64 {
     2
 }
 
-/// Stops protocol-share changes, new holder rounds, fee collection and buyback.
+/// Stops protocol-share changes, new holder rounds, fee collection, auto-LP additions and
+/// buyback.
 /// Existing rounds can still settle gas, close and pay claims.
 macro public(package) fun admin_pause_bit(): u8 {
     1

@@ -456,13 +456,15 @@ public fun reserve_auto_lp_liquidity<Meme, Quote, Venue>(
 }
 
 /// Takes every Meme and Quote waiting to be added back to the position, with the receipt
-/// `keep_auto_lp` must consume, even when both are zero.
+/// `keep_auto_lp` must consume, even when both are zero. The admin pause stops it, and so every
+/// auto-LP addition.
 public fun take_auto_lp<Meme, Quote, Venue>(
     self: &mut Vault<Meme, Quote>,
     _: &Venue,
     package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
 ): (Balance<Meme>, Balance<Quote>, AutoLpReceipt) {
     package_version.assert_current(constants::version!());
+    package_version.assert_not_paused(constants::admin_pause_bit!());
     self.assert_position<_, _, Venue>();
 
     let meme = self.auto_lp_meme.withdraw_all();

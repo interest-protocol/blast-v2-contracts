@@ -292,8 +292,9 @@ Each endpoint takes the shared pool by value and re-shares it as its final opera
 cannot be used by later PTB commands; the same pool remains available to later transactions.
 Private entry prevents cross-package Move wrappers and restricts compositions involving live hot
 potatoes. It does not isolate preceding completed swaps in a PTB. The live role and bounds
-remain the economic guard. Revoking the role stops compounding immediately. Fee collection and
-settled split application remain permissionless; keeper downtime leaves auto-LP balances waiting.
+remain the economic guard. Revoking the role stops compounding immediately, and so does the
+vault's admin pause. Fee collection and settled split application remain permissionless; keeper
+downtime leaves auto-LP balances waiting.
 Sui supplies `TxContext` for both entries; PTB callers omit it.
 
 - Cetus: `blast_migrators::cetus::compound_auto_lp`, type arguments `<Meme, Quote, CoinA, CoinB>`,

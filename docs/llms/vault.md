@@ -183,7 +183,7 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 ### Pause
 
 The package is published fully paused. The admin pause bit stops Blast-share changes, buybacks,
-round scheduling and publication, fee and reward collection and settlement of a new split. Existing
+auto-LP additions, round scheduling and publication, fee and reward collection and settlement of a new split. Existing
 rounds can settle their gas reserve once. Venue admission, owner claims, partner payouts,
 holder claims, round closing and cancellations remain available. Address routes and holder
 claims deliver Quote as owned payout credits. Owner claims return coins for use in the PTB.

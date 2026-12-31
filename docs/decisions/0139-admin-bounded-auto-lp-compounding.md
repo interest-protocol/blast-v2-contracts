@@ -76,6 +76,12 @@ is `blast_acl::revoke_role<AutoLpAdmin>` or revoking the keeper's administrator;
 on the keeper's next call and leave collection, claims and payouts untouched. Incident runbooks
 that pause the vault package must also revoke the compounding role when the keeper is in doubt.
 
+Superseded on 2026-12-31 (Asymptotic finding e8f01600). From vault version 2, `vault::take_auto_lp`
+checks the `admin_pause_bit`, so a vault pause also stops compounding on every venue, before any
+balance leaves the vault. Waiting fees stay for the first call after unpausing. Role revocation
+still stops the keeper alone while the vault stays open. Version 1 bytecode never checks the bit,
+but the version gate refuses it once version 2 is active. Until then, revocation is the only stop.
+
 ## Per-vault amount and frequency limits
 
 For both Cetus and Bluefin, limit each addition to the smaller of the affordable liquidity
