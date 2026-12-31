@@ -758,8 +758,11 @@ public fun cancel_validator(
 /// The unwind gives up the reward this pool's stake is earning in the current epoch, on every
 /// pending receipt and active token of both ledgers: native stake withdrawn in an epoch is paid
 /// at that epoch's rate. blastSUI holders bear at most one epoch of yield on one pool's stake,
-/// and principal is untouched. Removal during safe mode can also forfeit rewards deferred from
-/// earlier epochs. Weigh that cost against the urgency of removal.
+/// and principal is untouched.
+///
+/// A pool with no rate for the current epoch is rejected unless it has departed, because safe mode
+/// defers rewards that only stake still in the pool will receive. Wait for a normal epoch or use
+/// `remove_validator_and_forfeit_rewards`.
 public fun remove_validator(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -774,8 +777,34 @@ public fun remove_validator(
         self.validators.remove(pool_id);
     } else {
         self.assert_accepted(&pool_id);
+        let epoch = ctx.epoch();
+        assert!(
+            system_state.exchange_rate_at(&pool_id, epoch).is_some()
+                || self.has_departed(system_state, &pool_id, epoch),
+            blast_sui::errors::stale_exchange_rate!(),
+        );
         self.retire_pool(system_state, pool_id, ctx);
     };
+
+    events::vault_synced(self.custody());
+}
+
+/// Removes an admitted validator at once in any epoch, safe mode included, for urgent cases.
+///
+/// Gives up every reward the pool has not posted yet. Beyond the current epoch's reward, that is
+/// everything safe mode has deferred on this pool's stake. Principal is untouched.
+public fun remove_validator_and_forfeit_rewards(
+    self: &mut Vault,
+    package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
+    _: &AdminWitness<ValidatorAdmin>,
+    system_state: &mut SuiSystemState,
+    pool_id: ID,
+    ctx: &mut TxContext,
+) {
+    package_version.assert_current(constants::version!());
+
+    self.assert_accepted(&pool_id);
+    self.retire_pool(system_state, pool_id, ctx);
 
     events::vault_synced(self.custody());
 }
@@ -1629,8 +1658,7 @@ fun assert_deposit_pool(self: &Vault, pool_id: &ID) {
     assert!(!self.pool_rates[pool_id].is_departed(), blast_sui::errors::validator_not_accepted!());
 }
 
-/// Requires a listed pool that refresh marked as departed, or whose departure the active set or
-/// the rate tables show now. A missing rate alone proves nothing, because safe mode hides all.
+/// Requires a listed pool that has departed.
 fun assert_departed(
     self: &Vault,
     system_state: &mut SuiSystemState,
@@ -1638,16 +1666,26 @@ fun assert_departed(
     ctx: &TxContext,
 ) {
     self.assert_accepted(pool_id);
-
-    let validator = system_state.validator_address_by_pool_id(pool_id);
-    let epoch = ctx.epoch();
     assert!(
-        self.pool_rates[pool_id].is_departed()
-            || !system_state.active_validator_addresses_ref().contains(&validator)
-            || (system_state.exchange_rate_at(pool_id, epoch).is_none()
-                && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some())),
+        self.has_departed(system_state, pool_id, ctx.epoch()),
         blast_sui::errors::validator_still_active!(),
     );
+}
+
+/// Whether refresh marked a listed pool as departed, or the active set or the rate tables show its
+/// departure now. A missing rate alone proves nothing, because safe mode hides all.
+fun has_departed(
+    self: &Vault,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    epoch: u64,
+): bool {
+    let validator = system_state.validator_address_by_pool_id(pool_id);
+
+    self.pool_rates[pool_id].is_departed()
+        || !system_state.active_validator_addresses_ref().contains(&validator)
+        || (system_state.exchange_rate_at(pool_id, epoch).is_none()
+            && self.pool_rates.keys().any!(|id| system_state.exchange_rate_at(id, epoch).is_some()))
 }
 
 /// Pending principal can hide rewards earned after activation on either ledger.

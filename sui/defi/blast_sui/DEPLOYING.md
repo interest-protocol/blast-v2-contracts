@@ -121,8 +121,9 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    pending receipts and advances only that pool's rate search. Repeat until
    checked through this epoch before relying on the 30 MIST write-off per ledger.
    `vault::remove_validator` on a live pool gives up that pool's current epoch of
-   rewards and can also forfeit deferred rewards in safe mode. Use it only
-   when removal is urgent. If the sole validator rejoins under the same address
+   rewards. It aborts in safe mode, where removal would also lose every deferred
+   reward. Use `vault::remove_validator_and_forfeit_rewards` only when removal
+   cannot wait for a normal epoch. If the sole validator rejoins under the same address
    before the vault observes its departure, call `vault::record_departure` with
    any staking pool that has a rate for the current epoch, then recover or retire
    the old pool. Keep at least two healthy validators listed.
