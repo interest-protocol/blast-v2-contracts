@@ -77,6 +77,10 @@ mask without a history of pauses.
   Record the roles registered at deposit. Cancellation removes any role added since, because
   it was meant for the nominee, and roles revoked during custody stay revoked. The check sits
   in cancellation because the first release's `grant_role` stays callable and ignores custody.
+  Record which wallet holds each restricted cap. `grant_restricted_role` names the expected holder
+  and aborts for any other wallet or during custody, and `grant_role` refuses a restricted cap, so a
+  role meant for the nominee cannot reach a depositor that cancelled first. The first release's
+  `grant_role` has neither check: root must call the latest Admin package.
   Root can revoke the ID during custody. Keep `AdminCap` transferable and verify
   recipients before sending either cap. Root can revoke a misplaced `AdminCap`
   by ID and grant a new one. The immutable manager has no replacement path for

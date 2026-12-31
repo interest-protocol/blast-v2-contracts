@@ -115,6 +115,12 @@ const EPendingEntryCapacityReached: u64 = 34;
 #[test_only]
 const EUpgradeNotActivated: u64 = 35;
 
+#[test_only]
+const ERestrictedAdminCap: u64 = 36;
+
+#[test_only]
+const ENotRestrictedAdminHolder: u64 = 37;
+
 macro public(package) fun invalid_super_admin_cap(): u64 { 0 }
 
 macro public(package) fun invalid_admin_cap(): u64 { 1 }
@@ -186,3 +192,7 @@ macro public(package) fun invalid_recovery_authority(): u64 { 33 }
 macro public(package) fun pending_entry_capacity_reached(): u64 { 34 }
 
 macro public(package) fun upgrade_not_activated(): u64 { 35 }
+
+macro public(package) fun restricted_admin_cap(): u64 { 36 }
+
+macro public(package) fun not_restricted_admin_holder(): u64 { 37 }

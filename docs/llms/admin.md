@@ -75,7 +75,8 @@ vault's delayed values.
 
 **Administrator.** `blast_acl::grant_admin` mints a roleless `AdminCap` to a
 recipient. `blast_acl::grant_role` and `blast_acl::revoke_role` add or remove
-one role at a time. `blast_acl::revoke_admin` removes the cap's entry and all
+one role at a time; a restricted cap takes roles from
+`blast_acl::grant_restricted_role` instead. `blast_acl::revoke_admin` removes the cap's entry and all
 its roles without needing the cap; the object remains but signs in to nothing.
 `blast_acl::destroy_admin_cap` lets the holder delete its cap, live or revoked.
 Transferring an `AdminCap` moves its roles with it, because the ACL tracks caps
@@ -153,9 +154,13 @@ what each transaction leaves on chain.
    the ACL, root cap and intended recipient. It immediately deposits the new
    roleless cap at the ACL address and nominates that recipient in one call.
    Both grants emit `AdminGranted` with the cap ID and first custody address.
-2. `blast_acl::grant_role` with type argument `Role` and the cap ID. Emits
-   `AdminRoleGranted`. Repeat per role. A role granted while the ACL holds a
-   restricted cap reaches only the nominee: cancelling removes it.
+2. For an `AdminCap`, `blast_acl::grant_role` with type argument `Role` and the
+   cap ID. For a restricted cap, `blast_acl::grant_restricted_role` with the same
+   arguments and the address you expect to hold it. It aborts with code 37 unless
+   that wallet holds the cap now, so grant only after the nominee accepts.
+   `grant_role` aborts with code 36 for a restricted cap. Both emit
+   `AdminRoleGranted`. Repeat per role. Version 1 of `grant_role` stays callable
+   without these checks: always call the latest package.
 3. To remove: `blast_acl::revoke_role` (one role, emits `AdminRoleRevoked`) or
    `blast_acl::revoke_admin` (the whole cap, emits `AdminRevoked` with the roles
    it held).
@@ -180,8 +185,8 @@ what each transaction leaves on chain.
    role that was not registered at deposit and emits `AdminRoleRevoked` for each.
    Roles revoked during custody stay revoked. An initial grant is deposited
    without roles, so cancelling it returns a roleless cap to the root signer.
-   Roles follow the cap ID, so after a cancellation confirm the cap's owner
-   before granting again.
+   Roles follow the cap ID, so `grant_restricted_role` names the wallet meant to
+   receive a role and aborts if a cancellation returned the cap to another one.
 4. To withdraw access entirely, root calls `revoke_admin` by ID. This blocks
    acceptance, cancellation and future sign-ins. Anyone can delete a revoked
    cap in ACL custody with `destroy_revoked_restricted_admin_cap` and its
@@ -589,7 +594,7 @@ The separate `blast_admin_events::SuperAdminTransferred` event has no
 | Event | Emitted by | Use |
 | --- | --- | --- |
 | `blast_admin_events::AdminGranted` | `grant_admin`, `grant_restricted_admin` | cap ID and initial custody address (the ACL for a restricted grant) |
-| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role` / `revoke_role`, and `cancel_restricted_admin_transfer` for each role added since deposit | role added or removed (`role` is the type name) |
+| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role`, `grant_restricted_role` / `revoke_role`, and `cancel_restricted_admin_transfer` for each role added since deposit | role added or removed (`role` is the type name) |
 | `blast_admin_events::AdminRevoked` | `revoke_admin` | cap removed with the roles it held |
 | `blast_admin_events::AdminDestroyed` | `destroy_admin_cap`, `destroy_restricted_admin_cap`, `destroy_revoked_restricted_admin_cap` | cap deleted; `was_active` and the roles it still held |
 | `blast_admin_events::RestrictedAdminNominated` | `grant_restricted_admin`, `begin_restricted_admin_transfer` | cap ID, depositor and nominee while the ACL holds the cap |
@@ -680,6 +685,8 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 33 | `EInvalidRecoveryAuthority` | `blast_acl` | the nomination names zero or the root signer, or the caller is not the nominated signer (accept) or the enrolled signer (propose, withdraw) |
 | 34 | `EPendingEntryCapacityReached` | `delayed_map` | scheduling a new key with 32 or more pending entries. Cancel or apply pending changes to free a slot |
 | 35 | `EUpgradeNotActivated` | `blast_admin::package_admin` | `make_immutable` while a committed release awaits activation; activate it or call `waive_activation` |
+| 36 | `ERestrictedAdminCap` | `blast_acl` | `grant_role` for a restricted cap; use `grant_restricted_role` |
+| 37 | `ENotRestrictedAdminHolder` | `blast_acl` | `grant_restricted_role` for a wallet that does not hold the cap now, while the ACL holds it, or for an `AdminCap` |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication_with_witness`.

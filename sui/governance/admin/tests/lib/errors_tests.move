@@ -45,6 +45,8 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::invalid_recovery_authority!(), 33);
     assert_eq!(errors::pending_entry_capacity_reached!(), 34);
     assert_eq!(errors::upgrade_not_activated!(), 35);
+    assert_eq!(errors::restricted_admin_cap!(), 36);
+    assert_eq!(errors::not_restricted_admin_holder!(), 37);
 }
 
 // === Imports ===

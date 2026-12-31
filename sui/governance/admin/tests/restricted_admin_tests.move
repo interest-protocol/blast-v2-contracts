@@ -29,9 +29,9 @@ public struct Fixture {
 fun grant_and_handover_keep_one_id_and_use_the_current_roles() {
     let mut f = start();
     assert!(f.acl.admin_roles(f.id).is_empty());
-    f.grant_role<FeeAdmin>();
     f.accept(HOLDER);
     f.check_transfer(HOLDER);
+    f.grant_role<FeeAdmin>(HOLDER);
 
     let cap = f.take_cap(HOLDER);
     let _: AdminWitness<FeeAdmin> = f.acl.sign_in_restricted(&cap);
@@ -41,9 +41,9 @@ fun grant_and_handover_keep_one_id_and_use_the_current_roles() {
     f.scenario.next_tx(ROOT);
     f.assert_in_custody();
     f.revoke_role<FeeAdmin>();
-    f.grant_role<RiskAdmin>();
     f.accept(NEXT);
     f.check_transfer(NEXT);
+    f.grant_role<RiskAdmin>(NEXT);
     let cap = f.take_cap(NEXT);
     assert!(!f.acl.has_role<FeeAdmin>(f.id));
     let _: AdminWitness<RiskAdmin> = f.acl.sign_in_restricted(&cap);
@@ -101,7 +101,7 @@ fun cancelling_a_handover_drops_roles_added_in_custody() {
     let cap = f.take_cap(HOLDER);
     f.begin_transfer(cap, NEXT);
     f.scenario.next_tx(ROOT);
-    f.grant_role<RiskAdmin>();
+    f.legacy_grant_role<RiskAdmin>();
     f.cancel(HOLDER);
 
     let (id, role) = events::collect_one<AdminRoleRevoked>(0).admin_role_revoked_fields();
@@ -121,7 +121,7 @@ fun a_depositor_cannot_sign_in_with_a_role_meant_for_the_nominee() {
     let cap = f.take_cap(HOLDER);
     f.begin_transfer(cap, NEXT);
     f.scenario.next_tx(ROOT);
-    f.grant_role<RiskAdmin>();
+    f.legacy_grant_role<RiskAdmin>();
     f.cancel(HOLDER);
     let returned = f.take_cap(HOLDER);
     let _: AdminWitness<RiskAdmin> = f.acl.sign_in_restricted(&returned);
@@ -133,7 +133,7 @@ fun a_depositor_cannot_sign_in_with_a_role_meant_for_the_nominee() {
 #[expected_failure(abort_code = errors::EAdminRoleNotGranted, location = blast_admin::blast_acl)]
 fun a_former_root_signer_cancels_an_initial_grant_without_its_roles() {
     let mut f = start();
-    f.grant_role<FeeAdmin>();
+    f.legacy_grant_role<FeeAdmin>();
     f.scenario.next_tx(NEXT);
     let next_root = f.acl.legacy_rotation_for_testing(f.scenario.ctx());
     f.cancel(ROOT);
@@ -161,15 +161,115 @@ fun a_role_revoked_in_custody_stays_revoked_after_cancellation() {
 
 #[test]
 fun a_later_handover_records_the_roles_held_at_its_own_deposit() {
-    let mut f = start();
-    f.grant_role<FeeAdmin>();
-    f.accept(HOLDER);
+    let mut f = held_with_fee_role();
     let cap = f.take_cap(HOLDER);
     f.begin_transfer(cap, NEXT);
     f.cancel(HOLDER);
+    f.grant_role<RiskAdmin>(HOLDER);
+    let cap = f.take_cap(HOLDER);
+    f.begin_transfer(cap, NEXT);
+    f.cancel(HOLDER);
+    assert!(f.acl.has_role<RiskAdmin>(f.id));
     assert!(f.acl.has_role<FeeAdmin>(f.id));
     let returned = f.take_cap(HOLDER);
     f.acl.destroy_restricted_admin_cap(returned);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotRestrictedAdminHolder, location = blast_admin::blast_acl)]
+fun a_role_for_the_nominee_cannot_reach_a_depositor_that_cancelled() {
+    let mut f = held_with_fee_role();
+    let cap = f.take_cap(HOLDER);
+    f.begin_transfer(cap, NEXT);
+    f.cancel(HOLDER);
+    f.scenario.next_tx(ROOT);
+    f.grant_role<RiskAdmin>(NEXT);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotRestrictedAdminHolder, location = blast_admin::blast_acl)]
+fun no_role_can_be_granted_to_the_nominee_before_it_accepts() {
+    let mut f = start();
+    f.grant_role<FeeAdmin>(HOLDER);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotRestrictedAdminHolder, location = blast_admin::blast_acl)]
+fun no_role_can_be_granted_to_the_depositor_during_a_handover() {
+    let mut f = held_with_fee_role();
+    let cap = f.take_cap(HOLDER);
+    f.begin_transfer(cap, NEXT);
+    f.scenario.next_tx(ROOT);
+    f.grant_role<RiskAdmin>(HOLDER);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotRestrictedAdminHolder, location = blast_admin::blast_acl)]
+fun no_role_can_be_granted_to_the_previous_holder_after_acceptance() {
+    let mut f = held_with_fee_role();
+    let cap = f.take_cap(HOLDER);
+    f.begin_transfer(cap, NEXT);
+    f.accept(NEXT);
+    f.scenario.next_tx(ROOT);
+    f.grant_role<RiskAdmin>(HOLDER);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotRestrictedAdminHolder, location = blast_admin::blast_acl)]
+fun an_admin_cap_takes_no_restricted_role() {
+    let mut scenario = test_scenario::begin(ROOT);
+    let (root, mut acl) = blast_acl::new_for_testing(scenario.ctx());
+    acl.grant_admin(&root, HOLDER, scenario.ctx());
+    let (id, _) = events::collect_one<AdminGranted>(0).admin_granted_fields();
+    acl.grant_restricted_role<FeeAdmin>(&root, id, HOLDER);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ERestrictedAdminCap, location = blast_admin::blast_acl)]
+fun a_held_restricted_cap_takes_no_role_without_naming_its_holder() {
+    let mut f = held_with_fee_role();
+    f.grant_role_without_holder<RiskAdmin>();
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ERestrictedAdminCap, location = blast_admin::blast_acl)]
+fun a_deposited_restricted_cap_takes_no_role_without_naming_its_holder() {
+    let mut f = start();
+    f.grant_role_without_holder<RiskAdmin>();
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidAdminCap, location = blast_admin::blast_acl)]
+fun a_revoked_restricted_cap_takes_no_role() {
+    let mut f = held_with_fee_role();
+    f.revoke();
+    f.grant_role<RiskAdmin>(HOLDER);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidSuperAdminCap, location = blast_admin::blast_acl)]
+fun a_former_root_cannot_grant_a_restricted_role() {
+    let mut f = held_with_fee_role();
+    let next_root = f.acl.legacy_rotation_for_testing(f.scenario.ctx());
+    f.grant_role<RiskAdmin>(HOLDER);
+    destroy(next_root);
+    f.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EAdminRoleAlreadyGranted, location = blast_admin::blast_acl)]
+fun a_restricted_role_cannot_be_granted_twice() {
+    let mut f = held_with_fee_role();
+    f.grant_role<FeeAdmin>(HOLDER);
     f.end();
 }
 
@@ -321,7 +421,7 @@ fun start(): Fixture {
 fun held_with_fee_role(): Fixture {
     let mut f = start();
     f.accept(HOLDER);
-    f.grant_role<FeeAdmin>();
+    f.grant_role<FeeAdmin>(HOLDER);
     f
 }
 
@@ -336,8 +436,16 @@ fun assert_in_custody(self: &Fixture) {
     assert_eq!(self.acl.admin_count(), 1);
 }
 
-fun grant_role<Role>(self: &mut Fixture) {
+fun grant_role<Role>(self: &mut Fixture, holder: address) {
+    self.acl.grant_restricted_role<Role>(&self.root, self.id, holder);
+}
+
+fun grant_role_without_holder<Role>(self: &mut Fixture) {
     self.acl.grant_role<Role>(&self.root, self.id);
+}
+
+fun legacy_grant_role<Role>(self: &mut Fixture) {
+    self.acl.legacy_grant_role_for_testing<Role>(self.id);
 }
 
 fun revoke_role<Role>(self: &mut Fixture) {
@@ -400,6 +508,7 @@ fun check_destroyed(self: &Fixture, was_active: bool) {
     let deleted = events::collect_one<AdminDestroyed>(0);
     let (id, _, active) = deleted.admin_destroyed_fields();
     assert_eq!(id, self.id);
+    assert!(!self.acl.has_restricted_holder_for_testing(id));
     assert_eq!(active, was_active);
 }
 

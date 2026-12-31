@@ -57,6 +57,9 @@ public struct RestrictedAdminTransfer has drop, store {
     deposited_roles: VecSet<TypeName>,
 }
 
+/// Keys the wallet that holds one restricted cap, or none while the ACL holds it.
+public struct RestrictedHolderKey(ID) has copy, drop, store;
+
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
 
@@ -119,23 +122,35 @@ public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) 
     blast_admin_events::admin_revoked(admin_cap_id, roles.into_keys());
 }
 
-/// Adds `Role` to a live administrator. A role added while the ACL holds a restricted cap reaches
-/// only the nominee: cancelling the handover removes it.
+/// Adds `Role` to the live administrator of an `AdminCap`. A restricted cap takes its roles from
+/// `grant_restricted_role`, which names the holder.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) {
     self.assert_super_admin(root);
     assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
-
-    let roles = &mut self.admins[admin_cap_id];
-    let role = type_name::with_defining_ids<Role>();
-    assert!(!roles.contains(&role), blast_admin::errors::admin_role_already_granted!());
     assert!(
-        roles.length() < MAX_ROLES_PER_ADMIN,
-        blast_admin::errors::admin_role_capacity_reached!(),
+        !self.id.has_dynamic_field(RestrictedHolderKey(admin_cap_id)),
+        blast_admin::errors::restricted_admin_cap!(),
     );
 
-    roles.insert(role);
+    self.add_role<Role>(admin_cap_id);
+}
 
-    blast_admin_events::admin_role_granted(admin_cap_id, role);
+/// Adds `Role` to a live restricted administrator only while `holder`'s wallet holds its cap, so a
+/// cancelled handover cannot redirect the role. Aborts while the ACL holds the cap.
+public fun grant_restricted_role<Role>(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    admin_cap_id: ID,
+    holder: address,
+) {
+    self.assert_super_admin(root);
+    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(
+        self.restricted_holder(admin_cap_id) == option::some(holder),
+        blast_admin::errors::not_restricted_admin_holder!(),
+    );
+
+    self.add_role<Role>(admin_cap_id);
 }
 
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
@@ -312,7 +327,8 @@ public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap) {
     blast_admin_events::super_admin_cap_destroyed(super_admin_cap_id);
 }
 
-/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant.
+/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant, and root
+/// adds roles only after that.
 public fun grant_restricted_admin(
     self: &mut ACL,
     root: &SuperAdminCap,
@@ -325,6 +341,7 @@ public fun grant_restricted_admin(
     let cap = RestrictedAdminCap { id: object::new(ctx), pending_transfer: option::none() };
     let admin_cap_id = cap.id.to_inner();
     self.admins.add(admin_cap_id, vec_set::empty());
+    self.id.add_dynamic_field(RestrictedHolderKey(admin_cap_id), option::none<address>());
 
     blast_admin_events::admin_granted(admin_cap_id, self.id.to_address());
     self.deposit_restricted_admin(cap, ctx.sender(), recipient);
@@ -361,6 +378,7 @@ public fun cancel_restricted_admin_transfer(
 
     let admin_cap_id = cap.id.to_inner();
     self.remove_roles_added_since(admin_cap_id, &pending.deposited_roles);
+    self.set_restricted_holder(admin_cap_id, option::some(pending.sender));
 
     blast_admin_events::restricted_admin_transfer_cancelled(admin_cap_id);
     transfer::transfer(cap, pending.sender);
@@ -378,13 +396,17 @@ public fun accept_restricted_admin_transfer(
         blast_admin::errors::not_pending_restricted_admin_recipient!(),
     );
 
-    blast_admin_events::restricted_admin_transferred(cap.id.to_inner(), pending.recipient);
+    let admin_cap_id = cap.id.to_inner();
+    self.set_restricted_holder(admin_cap_id, option::some(pending.recipient));
+
+    blast_admin_events::restricted_admin_transferred(admin_cap_id, pending.recipient);
     transfer::transfer(cap, pending.recipient);
 }
 
 /// Deletes a wallet-held restricted cap and retires any remaining roles.
 public fun destroy_restricted_admin_cap(self: &mut ACL, cap: RestrictedAdminCap) {
     let RestrictedAdminCap { id, pending_transfer: _ } = cap;
+    let _: Option<address> = self.id.remove_dynamic_field(RestrictedHolderKey(id.to_inner()));
     self.destroy_cap(id);
 }
 
@@ -505,16 +527,30 @@ fun assert_restricted_recipient(self: &ACL, sender: address, recipient: address)
     );
 }
 
+/// The wallet that holds a restricted cap; none for any other cap or while the ACL holds it.
+fun restricted_holder(self: &ACL, admin_cap_id: ID): Option<address> {
+    let key = RestrictedHolderKey(admin_cap_id);
+    if (!self.id.has_dynamic_field(key)) return option::none();
+
+    *self.id.dynamic_field(key)
+}
+
+fun set_restricted_holder(self: &mut ACL, admin_cap_id: ID, holder: Option<address>) {
+    *self.id.dynamic_field_mut(RestrictedHolderKey(admin_cap_id)) = holder;
+}
+
 fun deposit_restricted_admin(
-    self: &ACL,
+    self: &mut ACL,
     mut cap: RestrictedAdminCap,
     sender: address,
     recipient: address,
 ) {
-    let deposited_roles = self.admins[cap.id.to_inner()];
+    let admin_cap_id = cap.id.to_inner();
+    let deposited_roles = self.admins[admin_cap_id];
     cap.pending_transfer.fill(RestrictedAdminTransfer { sender, recipient, deposited_roles });
+    self.set_restricted_holder(admin_cap_id, option::none());
 
-    blast_admin_events::restricted_admin_nominated(cap.id.to_inner(), sender, recipient);
+    blast_admin_events::restricted_admin_nominated(admin_cap_id, sender, recipient);
     transfer::transfer(cap, self.id.to_address());
 }
 
@@ -528,6 +564,20 @@ fun receive_restricted_admin(
     let pending = cap.pending_transfer.extract();
 
     (cap, pending)
+}
+
+fun add_role<Role>(self: &mut ACL, admin_cap_id: ID) {
+    let roles = &mut self.admins[admin_cap_id];
+    let role = type_name::with_defining_ids<Role>();
+    assert!(!roles.contains(&role), blast_admin::errors::admin_role_already_granted!());
+    assert!(
+        roles.length() < MAX_ROLES_PER_ADMIN,
+        blast_admin::errors::admin_role_capacity_reached!(),
+    );
+
+    roles.insert(role);
+
+    blast_admin_events::admin_role_granted(admin_cap_id, role);
 }
 
 fun remove_roles_added_since(
@@ -624,6 +674,17 @@ public fun legacy_rotation_for_testing(self: &mut ACL, ctx: &mut TxContext): Sup
 }
 
 #[test_only]
+/// Models the original package granting a role without knowing about restricted caps.
+public fun legacy_grant_role_for_testing<Role>(self: &mut ACL, admin_cap_id: ID) {
+    self.add_role<Role>(admin_cap_id);
+}
+
+#[test_only]
+public fun has_restricted_holder_for_testing(self: &ACL, admin_cap_id: ID): bool {
+    self.id.has_dynamic_field(RestrictedHolderKey(admin_cap_id))
+}
+
+#[test_only]
 public fun recovery_fields(self: &SuperAdminRecovery): (ID, address) {
     (self.root_id, self.authority)
 }
@@ -680,5 +741,7 @@ use fun dynamic_field::borrow as UID.dynamic_field;
 use fun dynamic_field::borrow_mut as UID.dynamic_field_mut;
 
 use fun dynamic_field::exists as UID.has_dynamic_field;
+
+use fun dynamic_field::remove as UID.remove_dynamic_field;
 
 use fun dynamic_field::remove_opt as UID.remove_dynamic_field_opt;

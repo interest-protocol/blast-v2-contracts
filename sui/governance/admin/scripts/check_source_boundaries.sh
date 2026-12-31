@@ -288,6 +288,7 @@ expected_acl_public="$(printf '%s\n' \
   destroy_revoked_restricted_admin_cap \
   grant_admin \
   grant_restricted_admin \
+  grant_restricted_role \
   grant_role \
   has_role \
   is_admin \
