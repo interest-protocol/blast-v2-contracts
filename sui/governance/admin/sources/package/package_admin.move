@@ -103,8 +103,9 @@ public fun schedule_upgrade<OTW: drop>(
     self.upgrade.schedule(UpgradeAction::Upgrade(digest), clock);
 }
 
-/// Schedules the irreversible destruction of upgrade authority under the applied delay.
-/// Aborts once the package is immutable.
+/// Schedules the irreversible destruction of upgrade authority under the applied delay. Replaces
+/// any pending upgrade or delay proposal and restarts the applied delay. A package without its own
+/// `make_immutable` wrapper can never execute this action. Aborts once the package is immutable.
 public fun schedule_make_immutable<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
@@ -212,6 +213,33 @@ public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
 
     package_version.advance(compiled_version);
+    package_version.record_activated_cap(self.upgrade_cap.borrow().version());
+}
+
+/// Gives up activation of the latest committed release so that `make_immutable` can proceed, for a
+/// rejected build or for a package that activates through its own state. Nothing else changes: the
+/// release can still activate until upgrades end. Aborts when no committed release awaits activation.
+public fun waive_activation<OTW: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &AdminWitness<UpgradeAdmin<OTW>>,
+    package_version: &mut PackageVersion<OTW>,
+) {
+    assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
+    let upgrade_cap = self.upgrade_cap.borrow();
+    let upgrade_cap_version = upgrade_cap.version();
+    assert!(
+        upgrade_cap_version != activated_cap_version(package_version),
+        blast_admin::errors::unchanged!(),
+    );
+
+    package_version.record_activated_cap(upgrade_cap_version);
+
+    blast_admin_events::activation_waived<OTW>(
+        self.id.to_inner(),
+        object::id(upgrade_cap),
+        type_name::original_id<OTW>(),
+        upgrade_cap_version,
+    );
 }
 
 /// Consumes the ready immutability action and irreversibly destroys native upgrade authority;
@@ -219,7 +247,9 @@ public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
 /// never narrowed in between. The package itself must pass its package witness (aborts with
 /// `EWrongPackageWitness` otherwise), so only its own code can end its upgrades. Each package
 /// that may end its upgrades wraps this call in a thin function that first runs
-/// `package_version.assert_current(constants::version!())`, so only its live bytecode can.
+/// `package_version.assert_current(constants::version!())`, so only its live bytecode can. Aborts
+/// while a committed release awaits activation, which would be lost for good; activate it or call
+/// `waive_activation` first.
 public fun make_immutable<OTW: drop, PackageWitness: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
@@ -232,6 +262,10 @@ public fun make_immutable<OTW: drop, PackageWitness: drop>(
     assert!(action == UpgradeAction::MakeImmutable, blast_admin::errors::wrong_upgrade_action!());
 
     let upgrade_cap = self.upgrade_cap.extract();
+    assert!(
+        upgrade_cap.version() == activated_cap_version(package_version),
+        blast_admin::errors::upgrade_not_activated!(),
+    );
     let upgrade_cap_id = object::id(&upgrade_cap);
     let final_upgrade_cap_version = upgrade_cap.version();
     let final_policy = upgrade_cap.policy();
@@ -389,6 +423,12 @@ public fun initial_upgrade_delay_ms(): u64 {
 }
 
 // === Private Functions ===
+
+/// A package with no record has activated nothing since `wrap` sealed its original cap. That includes
+/// a package that upgraded only through an earlier Admin version, which must activate or waive first.
+fun activated_cap_version<OTW: drop>(package_version: &PackageVersion<OTW>): u64 {
+    package_version.cap_version_at_activation().destroy_with_default(INITIAL_UPGRADE_CAP_VERSION)
+}
 
 /// Seals an already checked cap beside its Publisher, under the initial delay. The Publisher
 /// needs no check: only the package's one-time witness could have claimed it.

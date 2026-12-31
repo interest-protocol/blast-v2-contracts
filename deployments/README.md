@@ -360,10 +360,11 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   prior use manually because the script compares against the live counter. Reusing the live number
   makes a build callable immediately. Reusing a rejected number lets both builds serve at activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
-  release that is not active by then can never activate.
-- **The launchpad and the presale stay upgradeable.** Neither has a `make_immutable` wrapper, so its
-  package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable` still accepts
-  either package, but that action can never be applied: cancel it, or replace it by scheduling an
+  release that is not active by then can never activate. It aborts with code 35 in that case. Activate the
+  release, or give up a rejected one with `package_admin::waive_activation`.
+- **The launchpad, presale, migrators, Blast SUI and orders stay upgradeable.** None has a `make_immutable`
+  wrapper, so its package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable`
+  still accepts each package, but that action can never be applied: cancel it, or replace it by scheduling an
   upgrade or a new notice.
 
 OTC and the Boosts adapter are not covered. OTC keeps its own generation, as described above. The adapter
@@ -480,7 +481,9 @@ version can become activatable after a later cutover.
 
 Schedule immutability and wait its notice before calling `make_immutable`. Keep its current-version
 check; verify intended release, dependencies and exits before burning the cap.
-It checks a version match only and does not prove that no upgrade is pending or
+A package that links the current Admin aborts while a committed release awaits
+activation. The Boosts adapter activates through its own Protocol, so after any
+adapter upgrade call `package_admin::waive_activation` first. Neither check proves
 that the latest installed code is correct. No later repair is possible once the
 cap is destroyed.
 

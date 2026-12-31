@@ -296,11 +296,18 @@ way (emits `UpgradeCapDestroyed`); the `Publisher` stays sealed. Once the cap is
 destroyed, both schedule calls abort with code 12. `make_immutable` also takes
 a value of the package witness and the `PackageVersion<OTW>`, and aborts with
 code 26 for any other type before it consumes the action. Only the package's
-own code can therefore end its upgrades. Each package that may end them wraps
+own code can therefore end its upgrades. It aborts with code 35 while a committed
+release awaits activation, because that release could then never activate. The
+check compares the `UpgradeCap` version with the one recorded at the last
+activation. Activate the release first, or let `UpgradeAdmin<OTW>` give it up with
+`blast_admin::package_admin::waive_activation` (emits `ActivationWaived`). A
+package that upgraded through an earlier Admin version has no record, and the
+Boosts adapter activates through its own Protocol, so both need the waiver. The
+check protects a package once it links this Admin version. Each package that may end them wraps
 the call in a thin function that first runs
 `package_version::assert_current(constants::version!())`, so only its live
 bytecode can: the vault does, with `blast_vault::blast_vault_package::make_immutable`.
-The launchpad, presale, migrators and Blast SUI are upgradeable and have no such
+The launchpad, presale, migrators, Blast SUI and orders are upgradeable and have no such
 wrapper; one of their upgrades must add it before they can be made immutable.
 Their `UpgradeAdmin` can still call
 `blast_admin::package_admin::schedule_make_immutable`, but that action can never
@@ -595,6 +602,7 @@ The separate `blast_admin_events::SuperAdminTransferred` event has no
 | `blast_admin_events::UpgradeAuthorized` | `blast_admin::package_admin::authorize_upgrade` | the exact digest authorized, from `current_package_id` |
 | `blast_admin_events::UpgradeCommitted` | `blast_admin::package_admin::commit_upgrade` | new package ID and UpgradeCap version |
 | `blast_admin_events::VersionAdvanced` | `blast_admin::package_admin::activate_upgrade` or v1 `commit_upgrade_and_advance` | version bump of package `OTW`. Check the transaction target to identify the path |
+| `blast_admin_events::ActivationWaived` | `blast_admin::package_admin::waive_activation` | the release at this UpgradeCap version no longer blocks immutability; the live version did not move |
 | `blast_admin_events::UpgradeCapDestroyed` | `blast_admin::package_admin::make_immutable` | final UpgradeCap version and policy |
 | `blast_admin_events::Paused` | `blast_admin::package_admin::pause` | bits set on package `OTW`'s version and the resulting mask; the one pause event of every package |
 | `blast_admin_events::Unpaused` | `blast_admin::package_admin::clear_pause_bits` | bits cleared and the resulting mask |
@@ -671,6 +679,7 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 32 | `ERecoveryDisabled` | `blast_acl` | no recovery signer enrolled for this root |
 | 33 | `EInvalidRecoveryAuthority` | `blast_acl` | the nomination names zero or the root signer, or the caller is not the nominated signer (accept) or the enrolled signer (propose, withdraw) |
 | 34 | `EPendingEntryCapacityReached` | `delayed_map` | scheduling a new key with 32 or more pending entries. Cancel or apply pending changes to free a slot |
+| 35 | `EUpgradeNotActivated` | `blast_admin::package_admin` | `make_immutable` while a committed release awaits activation; activate it or call `waive_activation` |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication_with_witness`.

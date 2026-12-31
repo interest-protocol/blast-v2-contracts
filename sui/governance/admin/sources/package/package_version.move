@@ -46,6 +46,10 @@ public struct PackageVersion<phantom OTW: drop> has key {
     version: u64,
 }
 
+/// Names the `UpgradeCap` version at the package's last activation or waiver. A dynamic field keeps
+/// the published `PackageVersion` layout.
+public struct ActivatedCapVersion() has copy, drop, store;
+
 // === Public Functions ===
 
 /// Deprecated: always aborts. The published signature requires both type parameters.
@@ -256,6 +260,22 @@ public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_
     );
 }
 
+/// Records the `UpgradeCap` version that no longer awaits an activation.
+public(package) fun record_activated_cap<OTW: drop>(
+    self: &mut PackageVersion<OTW>,
+    upgrade_cap_version: u64,
+) {
+    let _: Option<u64> = dynamic_field::remove_opt(&mut self.id, ActivatedCapVersion());
+    dynamic_field::add(&mut self.id, ActivatedCapVersion(), upgrade_cap_version);
+}
+
+/// The recorded `UpgradeCap` version, or none before the first record.
+public(package) fun cap_version_at_activation<OTW: drop>(self: &PackageVersion<OTW>): Option<u64> {
+    if (!dynamic_field::exists(&self.id, ActivatedCapVersion())) return option::none();
+
+    option::some(*dynamic_field::borrow(&self.id, ActivatedCapVersion()))
+}
+
 // === Private Functions ===
 
 fun assert_valid_pause_bits<OTW: drop>(self: &PackageVersion<OTW>, bits: u8) {
@@ -324,4 +344,4 @@ use blast_admin::blast_admin_events;
 
 use std::type_name::{Self, TypeName};
 
-use sui::{package::Publisher, types};
+use sui::{dynamic_field, package::Publisher, types};

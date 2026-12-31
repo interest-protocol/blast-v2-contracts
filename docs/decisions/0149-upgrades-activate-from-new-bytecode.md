@@ -18,6 +18,10 @@ repair. In Blast SUI that includes both redemptions. The audit reported it (96f3
   require exact equality. It also needs `UpgradeAdmin<OTW>`, so a stranger cannot choose when a release goes
   live or split a release that must switch together.
 - It aborts once the package is immutable, so a forgotten candidate cannot replace final code.
+- Activation records the `UpgradeCap` version in a dynamic field of `PackageVersion`, and `make_immutable`
+  aborts while a commit is newer than that record, because the release could then never activate.
+  `waive_activation` lets the `UpgradeAdmin` give up a rejected release. The compiled number is no
+  substitute, because a repair can skip numbers.
 - The launchpad, presale, vault, migrators, Blast SUI and Orders each ship a thin `activate_upgrade` that
   passes `constants::version!()`. The Boosts adapter keeps its own generation and calls only `commit_upgrade`.
 - `commit_upgrade_and_advance` keeps its ABI, is deprecated and always aborts.

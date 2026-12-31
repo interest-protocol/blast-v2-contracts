@@ -336,6 +336,11 @@ awk '/^public fun activate_upgrade</ { inside = 1 } inside && /assert_package_wi
 mv "$case_dir/next.move" "$case_dir/sources/package/package_admin.move"
 expect_rejected "$case_dir"
 
+case_dir="$(new_case immutability_drops_a_pending_release)"
+edit '/upgrade_cap.version() == activated_cap_version(package_version),/d' \
+  "$case_dir/sources/package/package_admin.move"
+expect_rejected "$case_dir"
+
 case_dir="$(new_case unchecked_activation_version)"
 edit 's/compiled_version > previous_version,/compiled_version >= previous_version,/' \
   "$case_dir/sources/package/package_version.move"

@@ -518,11 +518,12 @@ fun activation_rejects_a_foreign_witness() {
 
 #[test]
 #[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
-/// A committed upgrade that nobody activated cannot replace a package made immutable since.
+/// A waived upgrade that nobody activated cannot replace a package made immutable since.
 fun activation_is_rejected_after_immutability() {
     let mut owned = start();
     let fixture = &mut owned;
     fixture.commit();
+    fixture.waive();
     fixture.package_admin.make_immutable_for_testing(
         &upgrade_admin(),
         package_marker::package_witness(),
@@ -531,6 +532,109 @@ fun activation_is_rejected_after_immutability() {
     );
 
     fixture.activate(2);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun immutability_is_rejected_while_a_committed_release_awaits_activation() {
+    let mut owned = start();
+    owned.commit();
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun an_earlier_activation_does_not_cover_a_later_commit() {
+    let mut owned = start();
+    owned.commit();
+    owned.activate(2);
+    owned.commit();
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+/// The version number may skip, so only the cap version at activation counts.
+fun immutability_follows_the_activation_of_a_repair_that_skips_a_version() {
+    let mut owned = start();
+    owned.commit();
+    owned.commit();
+    owned.activate(9);
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+fun waiving_a_rejected_release_allows_immutability_and_keeps_the_live_version() {
+    let mut owned = start();
+    owned.commit();
+    owned.activate(2);
+    owned.commit();
+    owned.waive();
+    let waived = blast_admin_events::collect_one<ActivationWaived<PACKAGE_MARKER>>(0);
+    let (package_admin_id, upgrade_cap_id, original_package_id, upgrade_cap_version) =
+        waived.activation_waived_fields();
+    assert_eq!(package_admin_id, owned.package_admin.id_for_testing());
+    assert_eq!(upgrade_cap_id, owned.package_admin.upgrade_cap_id().destroy_some());
+    assert_eq!(original_package_id, PACKAGE_ID);
+    assert_eq!(upgrade_cap_version, 3);
+    owned.package_version.assert_current(2);
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+fun a_waived_release_can_still_activate() {
+    let mut owned = start();
+    owned.commit();
+    owned.waive();
+    owned.activate(2);
+    owned.package_version.assert_current(2);
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun a_waiver_does_not_cover_a_later_commit() {
+    let mut owned = start();
+    owned.commit();
+    owned.waive();
+    owned.commit();
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUnchanged, location = blast_admin::package_admin)]
+fun waiving_without_a_pending_release_is_rejected() {
+    let mut owned = start();
+    owned.commit();
+    owned.activate(2);
+
+    owned.waive();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeCapUnavailable, location = blast_admin::package_admin)]
+fun waiving_is_rejected_after_immutability() {
+    let mut owned = start_immutable();
+
+    owned.waive();
 
     owned.end();
 }
@@ -1532,6 +1636,10 @@ fun activate(self: &mut AdminFixture, compiled_version: u64) {
         );
 }
 
+fun waive(self: &mut AdminFixture) {
+    self.package_admin.waive_activation(&upgrade_admin(), &mut self.package_version);
+}
+
 fun clear<Witness: drop>(self: &mut AdminFixture, witness: Witness, bits: u8) {
     self
         .package_admin
@@ -1590,6 +1698,7 @@ use blast_admin::{
     blast_acl::{Self, AdminCap, AdminWitness},
     blast_admin_events::{
         Self,
+        ActivationWaived,
         VersionAdvanced,
         PackageVersionCreated,
         Paused,
