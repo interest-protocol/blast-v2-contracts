@@ -22,7 +22,11 @@ before or after this package. This package compiles no treasury address:
 Blast's LP fees and migration residuals go to the core `Treasury`.
 
 Run `node scripts/check_mainnet_abi.mjs` and record its PASS line: it proves the
-Cetus CLMM, Cetus LP Burn and Bluefin Spot revisions this package links to. Then
+Cetus CLMM, Cetus LP Burn and Bluefin Spot revisions this package links to. A new lineage
+starts its stored version at 1, so it must compile `constants::version!()` = 1; the source compiles 2
+today, for the upgrade of the live package. Set it to 1 and require
+`python3 scripts/check_release_version.py publish migrators` to pass. A package already wrapped with a
+higher compiled version refuses gated calls until one governed `activate_upgrade` call. Then
 publish from a reviewed commit with the pinned dependencies. The deployer
 receives the raw `UpgradeCap` and an owned
 `blast_admin::package_version::Publication<BLAST_MIGRATORS>`. **Do not upgrade,
@@ -95,8 +99,14 @@ offer it, and in the vault:
    `apply_witness_delay`, and `schedule_terms_witness_delay` and
    `apply_terms_witness_delay`.
    Only then does `blast_vault_package::unpause` (signed in as
-   `UnpauseAdmin<BLAST_VAULT_PACKAGE>`) release the vault. A venue admitted
-   later waits the 48-hour notice.
+   `UnpauseAdmin<BLAST_VAULT_PACKAGE>`) release the vault. Before it, read back
+   each list's applied notice, that no proposal is pending, and that every
+   admitted type on both lists is one you meant to admit: anything admitted at
+   zero notice passed no public wait. A venue admitted later waits the 48-hour notice.
+
+   Before releasing it, grant `PauseAdmin<BLAST_VAULT_PACKAGE>` as well, and
+   record the holder of both roles. Without it nobody can stop the vault's
+   fee collection, buybacks, compounding and round publication.
 
    **Upgrading the live registry from version 1.** It holds only the venue
    list, with both products on it, and that list answers both checks. The
@@ -146,7 +156,9 @@ the old code keeps serving while a repair waits a whole notice. Run the
 before scheduling and again before the commit, and stop if it does not pass.
 
 A vault upgrade requires a relink of this package, because the venues call
-version-gated vault functions; activate both in one transaction. This package
+version-gated vault functions. Commit the vault, then the relinked migrators, and
+only then activate both in one transaction: activating the vault alone stops
+migration, collection, buybacks and compounding until the relink is active. This package
 stays upgradeable: it has no `make_immutable` wrapper, so its package witness
 cannot reach `package_admin::make_immutable`. `UpgradeAdmin` can still schedule
 that action, but it can never be applied until an upgrade adds the wrapper.

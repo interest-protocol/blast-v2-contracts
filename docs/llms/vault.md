@@ -38,7 +38,10 @@ Blast admins hold these roles: `VenueAdmin` admits and removes venues
 (`blast_vault_package::schedule_witness`) and terms witnesses
 (`blast_vault_package::schedule_terms_witness`); `FeeAdmin` changes Blast's
 per-vault share; `RewardsAdmin` schedules rounds and settles gas reserves; `BuybackAdmin` spends
-the burn route's Quote on buybacks; `CancelAdmin` cancels any pending change.
+the burn route's Quote on buybacks. `blast_core::blast_domain::CancelAdmin` cancels a change Blast
+scheduled on a vault or its registry; only the owner cancels its own fee split.
+`blast_admin::package_admin::CancelAdmin<BLAST_VAULT_PACKAGE>` cancels a pending upgrade,
+immutability or upgrade-notice change.
 
 ### Lifecycle
 
@@ -126,8 +129,8 @@ reserve returns to the vault's holder rewards, and `blast_vault_events::RoundClo
 
 #### Schedule a round (Blast admin: `RewardsAdmin`)
 
-A round commits a Merkle-sum tree, so its root fixes every allocation, how many there are, and what
-they add up to. `docs/vectors/holder-rewards.json` is a worked example.
+A round commits a Merkle-sum tree, so its root fixes how many allocations there are and the most they
+can add up to. `docs/vectors/holder-rewards.json` is a worked example.
 
 1. Hash each leaf as `blast_core::merkle::leaf` with the domain `blast-holder-rewards-v3` over the
    BCS of the vault ID, round number, index, beneficiary, Meme amount, and Quote amount.
@@ -140,8 +143,11 @@ they add up to. `docs/vectors/holder-rewards.json` is a worked example.
    treasury's current or pending destination, and the claim window one to 365 days. The end
    checkpoint must be at most the clock's milliseconds divided by 100, else `future_checkpoint`:
    later rounds must start at or after it, and nothing lowers it. The call aborts with
-   `round_mismatch` unless the root commits exactly the stated leaf count, Meme, and Quote, so a
-   published round can always pay every leaf.
+   `round_mismatch` unless the last leaf proves the stated leaf count, Meme, and Quote.
+4. The call opens only the last leaf. Open every leaf off chain before scheduling, and again during the
+   notice while `CancelAdmin` can call `blast_vault::holder_rewards::cancel_round`: a leaf that does
+   not verify is never paid. In the same review, check that every beneficiary is an account, not an
+   object, and keep the round notice long enough to finish it.
 
 `blast_vault::holder_rewards::schedule_round` always aborts with `unproven_round`.
 
@@ -165,7 +171,8 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
   Quote it follows every route as a fee would. Of any other token, address routes receive their
   parts as credits, and the parts of the owner, auto-LP, holder-reward, and burn routes go to the
   owner, because the vault can compound, distribute, and burn only its own pair. The split applied
-  when the reward is collected decides, so collect before applying a new split.
+  when the reward is collected decides, and applying a split settles fees but not rewards. Collect
+  every reward token before a pending split is applied, or earlier in the same transaction.
 - Migration residuals go to Blast or the owner, as the sale's terms say.
 - A round's gas reserve is at most 10% of its Quote budget. `RewardsAdmin` calls
   `blast_vault::holder_rewards::settle_gas_reserve` once. The treasury receives a Quote credit
@@ -186,9 +193,9 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 ### Pause
 
 The package is published fully paused. The admin pause bit stops Blast-share changes, buybacks,
-auto-LP additions, round scheduling and publication, fee and reward collection and settlement of a new split. Existing
-rounds can settle their gas reserve once. Venue admission, owner claims, partner payouts,
-holder claims, round closing and cancellations remain available. Address routes and holder
+auto-LP additions, round scheduling and publication, fee and reward collection and settlement of a
+new split. Existing rounds can settle their gas reserve once. Venue admission, owner claims, partner
+payouts, holder claims, round closing and cancellations remain available. Address routes and holder
 claims deliver Quote as owned payout credits. Owner claims return coins for use in the PTB.
 Unpausing with `blast_vault_package::unpause` runs only on the current version and requires a
 nonzero admission notice on both lists and a nonzero core `blast_core::blast_treasury::Treasury` notice,
@@ -271,7 +278,9 @@ role, package witness, admission, treasury and pause bit checks still apply.
   currency's supply state once to tell the two apart.
 - `blast_vault_events::OwnerBalancesClaimed`: the owner's payout.
 - `blast_vault_events::EmissionCollected`: one venue reward, with its token as the third type
-  argument, the amount, and each route's part in route order.
+  argument, the amount, and each route's part in route order. For a token other than the Meme and
+  the Quote, the burn, auto-LP and holder-reward parts wait for the owner: do not count them as
+  burned, added or distributed.
 - `blast_vault_events::OwnerEmissionClaimed`: the owner's payout of one venue reward.
 - `blast_vault_events::RoundPublished`, `blast_vault_events::RewardClaimed`,
   `blast_vault_events::GasReserveSettled`, `blast_vault_events::RoundClosed`: rounds.
@@ -305,6 +314,8 @@ role, package witness, admission, treasury and pause bit checks still apply.
 
 ### Pitfalls
 
+- Auto-LP needs both coins. When a route or the market leaves mostly one of them, the surplus waits
+  in the vault until the other arrives; no call spends it on anything else.
 - The coins from an owner claim must be consumed in the same PTB.
 - An `OwnerProof` cannot be stored or dropped; create it in the PTB that uses it.
 - A claim relayed by anyone still pays the beneficiary in the leaf, never the relayer.
@@ -326,8 +337,8 @@ to `0x0` when it is fixed.
 **Do claims stop when Blast pauses the vault package?** No. Holder claims, owner claims, gas settlement
 and round closing stay available. Collection waits for unpause.
 
-**Can a round promise more than it holds?** No. Scheduling proves that the root's allocations add up
-to exactly the funded budget.
+**Can a round promise more than it holds?** No. The amounts on every verified path add up to
+the root's total, which scheduling proves equal to the funded budget.
 
 **What happens to unclaimed rewards?** At the deadline anyone closes the round and they return to
 the vault's holder rewards for later rounds.

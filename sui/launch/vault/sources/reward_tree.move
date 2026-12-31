@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Copyright (c) 2026 Jose Manuel Vasconcelos Cerqueira
 
-/// The Merkle-sum tree a holder-reward round commits: its root fixes every allocation, how many
-/// there are, and what they add up to.
+/// The Merkle-sum tree a holder-reward round commits: its root fixes how many allocations there are
+/// and the most they can add up to. Opening one leaf says nothing about whether the others open.
 ///
 /// An entry is 48 bytes: a 32-byte digest, then the Meme and the Quote allocated below it, each a
 /// little-endian u64. A parent's digest hashes its two entries as `0x01 || left || right`, and its

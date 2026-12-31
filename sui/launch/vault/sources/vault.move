@@ -142,7 +142,8 @@ public struct Vault<phantom Meme, phantom Quote> has key {
 /// sealed. The vault's ID derives from the
 /// registry, the sealing witness, and the sale, so each sale has exactly one vault and a client
 /// computes its address from the sale alone. The vault has `key` without `store`, so it cannot
-/// leave this transaction except through `share_with_position`.
+/// leave this transaction except through `share_with_position`. `Venue` must read `pool_id` from the
+/// very position it then attaches: the vault cannot check it, and later calls trust it.
 public fun new<Meme, Quote, Venue>(
     registry: &mut VaultRegistry,
     _: &Venue,
@@ -205,7 +206,8 @@ public fun new<Meme, Quote, Venue>(
 /// settles the migration residuals by the terms' policy, and shares the vault. Protocol residuals
 /// are paid to the treasury at once, or held for the partner; owner residuals wait for the owner.
 /// Aborts unless `Venue` is the venue bound by `new`. Its position key can be attached only once,
-/// so an already shared vault cannot be initialized again.
+/// so an already shared vault cannot be initialized again. `Venue` must read `liquidity` from the same
+/// position, before anything consumes it: it becomes the seed the auto-LP cap derives from.
 public fun share_with_position<Meme, Quote, Venue, Position: key + store>(
     mut self: Vault<Meme, Quote>,
     _: &Venue,
@@ -391,7 +393,8 @@ public fun assert_fee_split_ready<Meme, Quote>(self: &Vault<Meme, Quote>, clock:
 }
 
 /// Applies the ready fee split after the venue has settled the fees accrued under the current one,
-/// so each fee follows the split it accrued under.
+/// so each fee follows the split it accrued under. Venue emissions are not settled here: they follow
+/// the split applied when `split_emission` runs, so collect every reward token first.
 public fun apply_fee_split<Meme, Quote, Venue>(
     self: &mut Vault<Meme, Quote>,
     _: &Venue,

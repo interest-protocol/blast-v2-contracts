@@ -318,6 +318,8 @@ public fun collect_reward<Meme, Quote, CoinA, CoinB, Reward>(
 
 /// Anyone may settle accrued fees under the current split, then apply the stored ready proposal. `CoinA`
 /// and `CoinB` are the pool's coin order.
+/// Emissions are not settled: call `collect_reward` for every reward token first, in the same
+/// transaction or before the split is ready, or they follow the new split.
 public fun settle_and_apply_fee_split<Meme, Quote, CoinA, CoinB>(
     self: &mut Vault<Meme, Quote>,
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,

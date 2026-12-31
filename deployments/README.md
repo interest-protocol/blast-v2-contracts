@@ -233,7 +233,9 @@ on.
    held by a *different* signer set, so a scheduled upgrade has an independent veto. The OTW types
    are `blast_vault_package::BLAST_VAULT_PACKAGE`, `blast_fun::BLAST_FUN`,
    `blast_presale_package::BLAST_PRESALE_PACKAGE` and `blast_migrators::BLAST_MIGRATORS`, each under
-   its original package ID. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
+   its original package ID. Confirm in `ACL.admins` that a live cap holds `PauseAdmin<OTW>` and
+   `UnpauseAdmin<OTW>` for the vault, launchpad and presale, grant what is missing, and record each
+   holder. Check `ACL.admins` afterwards. Grants take effect at once, so confirm each
    holder first (see [Moving an authority](#moving-an-authority)).
 1. **Admin.** Build, and call `blast_upgrade_cap_manager::request_upgrade` with its UpgradeCap ID and the
    exact digest. After 48 hours execute `authorize_upgrade`, the native upgrade and `commit_upgrade` in

@@ -549,6 +549,11 @@ public statement is therefore that principal is held by an upgradeable package
 with no exposed withdrawal path, never that it is permanently locked. Do not add
 a migrator admin capability as an alternative.
 
+Bluefin requires `GlobalConfig.version` to equal its own package version exactly, so every route here
+that calls Bluefin aborts once Bluefin raises it, until a relink is active. Watch for new Bluefin
+packages, schedule the relink as soon as one is published, and activate it once Bluefin raises the
+version. Funds stay in custody meanwhile. The Cetus routes are unaffected.
+
 A vault upgrade forces a migrators relink: the venues call version-gated
 `blast_vault` functions, so migrators that link the old vault abort once the new
 one is active. Commit the vault, then a compatible migrators upgrade that rebinds

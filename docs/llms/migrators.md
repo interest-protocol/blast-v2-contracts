@@ -209,7 +209,8 @@ Bluefin pools always have Meme as coin A: `Pool<Meme, Quote>`.
 
 The call redeems the hand-off and uses the prepared tier. When a recovered launch has no
 Bluefin record, the tier is spacing 60 and fee rate 3,000.
-The pool uses the first 32 bytes of each symbol and empty icons, so a long symbol never blocks a
+The pool's name is a display label, not an identifier: symbols are not unique, so identify a pool by
+its object ID or coin types. The pool uses the first 32 bytes of each symbol and empty icons, so a long symbol never blocks a
 migration. Before opening the full-range position, Blast
 sets the pool manager to `0x0`. The caller retains no manager authority. The position and
 residuals follow the vault terms.
@@ -278,7 +279,9 @@ It checks the pool is the vault's own (`blast_migrators::errors::EPositionPoolMi
 and divides the whole amount with `blast_vault::vault::split_emission` (vault guide). Blast takes no
 share. A reward in the Meme or the Quote follows every route of the fee split. Of another token,
 address routes receive their parts and the owner claims the rest with
-`blast_vault::vault::claim_owner_emission`. The vault's current split applies when the call runs.
+`blast_vault::vault::claim_owner_emission`. The vault's current split applies when the call runs, and
+`settle_and_apply_fee_split` does not collect rewards. Collect every reward token before it, or
+earlier in the same transaction.
 
 #### Compound auto-LP (Blast admin: `AutoLpAdmin`)
 

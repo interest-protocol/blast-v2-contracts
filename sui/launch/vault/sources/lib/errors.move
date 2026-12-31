@@ -154,7 +154,7 @@ const EReturnedExceedsTaken: u64 = 34;
 const EUnprovenRound: u64 = 35;
 
 #[test_only]
-/// The last leaf must prove that the root commits exactly the declared leaf count, Meme, and Quote.
+/// The last leaf must prove the declared leaf count and that the root adds up to the declared totals.
 const ERoundMismatch: u64 = 36;
 
 #[test_only]

@@ -219,6 +219,8 @@ public fun collect_reward<Meme, Quote, Reward>(
 }
 
 /// Anyone may settle accrued fees under the current split, then apply the stored ready proposal.
+/// Emissions are not settled: call `collect_reward` for every reward token first, in the same
+/// transaction or before the split is ready, or they follow the new split.
 public fun settle_and_apply_fee_split<Meme, Quote>(
     self: &mut Vault<Meme, Quote>,
     migrators_version: &PackageVersion<BLAST_MIGRATORS>,
@@ -386,7 +388,8 @@ fun pool_symbol<CoinType>(currency: &Currency<CoinType>): vector<u8> {
     symbol.take(length)
 }
 
-/// Names the pool by the two coin symbols around a one-byte separator.
+/// Names the pool by the two coin symbols around a one-byte separator. The name is a display label:
+/// symbols are not unique, so identify a pool by its object ID or coin types.
 fun pool_name(mut meme_symbol: vector<u8>, quote_symbol: vector<u8>): vector<u8> {
     meme_symbol.append(b"-");
     meme_symbol.append(quote_symbol);

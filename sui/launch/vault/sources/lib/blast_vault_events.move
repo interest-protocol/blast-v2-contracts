@@ -353,7 +353,8 @@ public struct RoundClosed<phantom Meme, phantom Quote> has copy, drop {
 }
 
 /// A reward emission was collected and divided, in the fee split's route order. Outside Meme and
-/// Quote, every part that is not an address route's waits for the owner.
+/// Quote, every part that is not an address route's waits for the owner: a burn, auto-LP or
+/// holder-reward route's amount here was not burned, added or distributed.
 public struct EmissionCollected<phantom Meme, phantom Quote, phantom Reward> has copy, drop {
     vault_id: ID,
     amount: u64,

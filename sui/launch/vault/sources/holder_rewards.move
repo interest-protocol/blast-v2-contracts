@@ -8,13 +8,15 @@
 /// Blast's off-chain system turns checkpointed holder balances into a Merkle allocation, and a
 /// `RewardsAdmin` schedules it as a round on the vault. Once the vault's round delay has elapsed,
 /// anyone publishes it, reserving its Meme and Quote budget from the vault. The root commits a
-/// Merkle-sum tree (`reward_tree`), and scheduling proves that it allocates exactly the round's
-/// leaf count, Meme, and Quote, so the budget covers every leaf. Anyone can relay a
-/// proof afterwards; each leaf pays its committed beneficiary once, and anyone closes the round at
+/// Merkle-sum tree (`reward_tree`), and scheduling opens its last leaf to prove the round's leaf
+/// count and totals, so the leaves that verify can never add up to more than the budget. It does not
+/// open the other leaves: whoever builds the tree must open every leaf off chain first, because one
+/// that does not verify is never paid. Anyone can relay a proof afterwards; each leaf pays its committed beneficiary once, and anyone closes the round at
 /// its deadline, returning what is left to the vault.
 ///
 /// Allocate only to accounts that can receive Meme and withdraw Quote credits. A claimed
-/// leaf never returns to the vault. Exclude object-held balances when building the tree.
+/// leaf never returns to the vault. Exclude object-held balances when building the tree, and check
+/// every leaf during the round's notice, while `cancel_round` can still stop it.
 module blast_vault::holder_rewards;
 
 // === Public Types ===
