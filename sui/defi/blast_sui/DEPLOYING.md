@@ -80,8 +80,8 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    Bit 8 can stop and resume instant minting separately.
    See [proposed ADR 0147](../../../docs/decisions/0147-blast-sui-instant-mint.md).
    Release refuses while
-   either delay is zero, a pending change would make one zero, or any
-   validator admission is still pending.
+   the validator delay is zero, a pending change would make it zero, or any
+   validator admission is still pending. The fee delay is never below 48 hours.
 9. Run a keeper that calls `vault::record_reward_growth` once after every epoch
    change, with `max_epochs` 10. It records only what is missing, so a normal day reads one
    rate per listed pool and a missed day is caught up. It works in safe mode and does not

@@ -3463,8 +3463,9 @@ fun unchanged_fee_and_delay_are_rejected() {
 
 #[test]
 #[expected_failure(abort_code = blast_admin::errors::ENotReady, location = blast_admin::delayed)]
-fun a_fee_change_waits_the_full_applied_delay_even_toward_a_zero_delay() {
+fun a_fee_change_waits_the_full_applied_delay_even_toward_a_shorter_delay() {
     let mut fixture = start_vault();
+    fixture.set_fee_delay(2 * DELAY_MS);
 
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
@@ -3472,10 +3473,10 @@ fun a_fee_change_waits_the_full_applied_delay_even_toward_a_zero_delay() {
             &f.version,
             &fee_admin(),
             constants::max_redeem_fee_bps!(),
-            0,
+            DELAY_MS,
             &clock,
         );
-        clock.set_for_testing(DELAY_MS - 1);
+        clock.set_for_testing(2 * DELAY_MS - 1);
         f.vault!().apply_redeem_fee(&f.version, &clock);
         clock.destroy_for_testing();
     });
@@ -3487,7 +3488,7 @@ fun a_fee_change_waits_the_full_applied_delay_even_toward_a_zero_delay() {
 #[test]
 fun anyone_applies_a_ready_fee_change() {
     let mut fixture = start_vault();
-    fixture.schedule_fee_change(constants::max_redeem_fee_bps!(), 0);
+    fixture.schedule_fee_change(constants::max_redeem_fee_bps!(), DELAY_MS);
 
     fixture.next_tx!(USER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
@@ -3505,7 +3506,7 @@ fun anyone_applies_a_ready_fee_change() {
 /// Cancellation discards even a ready fee change, so it can no longer apply.
 fun cancellation_discards_a_ready_fee_change() {
     let mut fixture = start_vault();
-    fixture.schedule_fee_change(constants::max_redeem_fee_bps!(), 0);
+    fixture.schedule_fee_change(constants::max_redeem_fee_bps!(), DELAY_MS);
 
     fixture.next_tx!(OWNER, |f| {
         let mut clock = clock::create_for_testing(f.ctx!());
@@ -3524,7 +3525,7 @@ fun cancellation_discards_a_ready_fee_change() {
 #[test]
 fun a_delay_change_keeps_the_fee_and_governs_the_next_change() {
     let mut fixture = start_vault();
-    let next_delay_ms = DELAY_MS / 2;
+    let next_delay_ms = 2 * DELAY_MS;
     fixture.set_fee_delay(next_delay_ms);
 
     fixture.next_tx!(OWNER, |f| {
@@ -3974,27 +3975,23 @@ fun unpause_releases_only_the_requested_bits() {
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EUnguardedDelay, location = blast_sui::vault)]
-fun unpause_refuses_while_the_fee_delay_is_zero() {
+#[expected_failure(abort_code = errors::ERedeemFeeDelayBelowMinimum, location = blast_sui::vault)]
+fun a_zero_fee_delay_is_rejected() {
     let mut fixture = start_vault();
-    fixture.pause(constants::fun_mint_pause_bit!());
-    fixture.set_fee_delay(0);
 
-    fixture.unpause(constants::fun_mint_pause_bit!());
+    fixture.schedule_fee_change(constants::default_redeem_fee_bps!(), 0);
 
     fixture.end();
 }
 
 #[test]
-#[expected_failure(abort_code = errors::EUnguardedDelay, location = blast_sui::vault)]
-/// A pending fee change that would drop the delay to zero blocks release.
-fun unpause_refuses_a_pending_change_to_a_zero_fee_delay() {
+#[expected_failure(abort_code = errors::ERedeemFeeDelayBelowMinimum, location = blast_sui::vault)]
+/// The minimum also binds after the applied delay was raised above it.
+fun a_fee_delay_one_millisecond_below_the_minimum_is_rejected() {
     let mut fixture = start_vault();
-    fixture.set_validator_delay(DELAY_MS);
-    fixture.pause(constants::fun_mint_pause_bit!());
-    fixture.schedule_fee_change(constants::max_redeem_fee_bps!(), 0);
+    fixture.set_fee_delay(2 * DELAY_MS);
 
-    fixture.unpause(constants::fun_mint_pause_bit!());
+    fixture.schedule_fee_change(constants::max_redeem_fee_bps!(), DELAY_MS - 1);
 
     fixture.end();
 }

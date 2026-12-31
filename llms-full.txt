@@ -5378,8 +5378,8 @@ route at once, `PauseAdmin` sets bit 8.
 
 1. `blast_acl::sign_in` with type argument `blast_sui_domain::FeeAdmin`.
 2. `blast_sui::vault::schedule_redeem_fee` with the vault, `PackageVersion`, the
-   witness, the new BPS (0 to 100), the delay in force after this change, and the
-   `Clock`. A new schedule replaces a pending one and restarts its wait. A change
+   witness, the new BPS (0 to 100), the delay in force after this change (at least
+   48 hours, else code 29), and the `Clock`. A new schedule replaces a pending one and restarts its wait. A change
    of neither value aborts with code 16 from `blast_admin`'s `delayed` module.
 3. After the applied delay, *anyone* calls `blast_sui::vault::apply_redeem_fee`
    with the vault, `PackageVersion`, and the `Clock`.
@@ -5428,8 +5428,9 @@ Admission lifecycle events come from `blast_admin::delayed_set`, typed by
   issuance. Both redemptions, top-ups, `sync` and cancellation stay open.
 - `blast_sui::vault::unpause` (`UnpauseAdmin<BLAST_SUI_PACKAGE>`) clears selected
   deposit bits, including bit 8. Mask 15 opens all paths at setup. The call
-  aborts with `EUnguardedDelay` while the fee or validator delay is zero, a
-  pending change would make one zero, or an admission is pending.
+  aborts with `EUnguardedDelay` while the validator delay is zero, a pending
+  change would make it zero, or an admission is pending. The fee delay is never
+  below 48 hours.
 
 #### Package custody and upgrades (Blast admin)
 
@@ -5620,7 +5621,7 @@ Snapshot types embedded in most events:
 | `blast_sui::events::FunYieldSwept` | any refresh that moves yield | `swept_liquid_sui`, `swept_active_sui`, `swept_sui`, `custody` at that point |
 | `blast_sui::events::PoolUnwound` | completed `recover_departed_validator`, `retire_departed_validator` or removal of an admitted pool by `remove_validator` or `remove_validator_and_forfeit_rewards` | `pool_id`, `custody` after it left. The next settlement refills the fun buffer, so read reserves from `VaultSynced` |
 | `blast_sui::events::RewardGrowthRecorded` | `record_reward_growth` or `mint_blast_sui_instant`, on a batch or search advance | `from_epoch`, `checked_through_epoch`, `growth` (the largest recorded in the lookback so far) |
-| `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `withdraw_departed_stake` and `record_departure` (selected pool only), `remove_validator`, `remove_validator_and_forfeit_rewards` and `apply_validator` (without refresh) | `custody` |
+| `blast_sui::events::VaultSynced` | `sync` and `recover_departed_validator` (after refresh), `withdraw_departed_stake` and `record_departure` (selected pool only), `remove_validator`, `remove_validator_and_forfeit_rewards` and `apply_validator` (without refresh) | `custody`. A listed pool's validator may already have left |
 | `blast_sui::events::FunReserveToppedUp` | `top_up_fun_reserve` | `sui_in`, `custody` |
 | `blast_sui::events::BlastReserveToppedUp` | `top_up_blast_reserve` | `sui_in`, `custody` |
 
@@ -5658,7 +5659,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 16 | `EWrongReceiptVault` | claim | the receipt belongs to another vault |
 | 17 | `EZeroSuiAfterFee` | redeem blastSUI | the fee consumed the payout; redeem more |
 | 18 | `EWrongDelegationPool` | request, or any call that stakes | the validator address now runs a different pool than the listed one; pick another pool, redeem, or cancel |
-| 19 | `EUnguardedDelay` | `blast_sui::vault::unpause` | raise both delays above zero and clear pending admissions first |
+| 19 | `EUnguardedDelay` | `blast_sui::vault::unpause` | raise the validator delay above zero and clear pending admissions first |
 | 20 | `EMaxValidatorsReached` | schedule validator | remove or cancel one first |
 | 21 | `EValidatorStillActive` | withdraw departed stake, record a departure, recover or retire departed validator | check membership and current pool entries. To record a departure, the listed pool must have no entry this epoch and the witness must have one |
 | 22 | `EIncompatibleUpgradePolicy` | unpause | review native upgrade custody before opening deposits |
@@ -5668,6 +5669,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 26 | `EInstantDepositLimitExceeded` | instant mint | deposit less, wait for the next epoch or use the receipt route |
 | 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. Wait for two usable rates and for any `unverified_epoch` to leave the lookback, or use the receipt route if bit 2 is clear |
 | 28 | `EPostingEstimateTooLarge` | instant mint | the largest recent reward growth is too large to price; use the receipt route or wait until it leaves the lookback |
+| 29 | `ERedeemFeeDelayBelowMinimum` | schedule redemption fee | pass a next delay of at least 48 hours |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared
@@ -13284,6 +13286,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 26 | `EInstantDepositLimitExceeded` | Instant deposits this epoch would exceed their share of earlier blast backing. |
 | 27 | `EMissingRewardHistory` | The reward history is not recorded through this epoch, or no pool shows two recent rates. |
 | 28 | `EPostingEstimateTooLarge` | The estimated next reward posting is too large to price an instant deposit. |
+| 29 | `ERedeemFeeDelayBelowMinimum` | The next redemption-fee delay is shorter than the immutable minimum. |
 
 ### `blast_sui::blast_events`
 
@@ -13376,7 +13379,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `valid_pause_bits: u8 = blast_sui::constants::fun_mint_pause_bit!() | blast_sui::constants::instant_mint_pause_mask!()`: Every supported deposit pause flag. Exits have no flag: they never pause.
 - `basis_points_denominator: u64 = 10_000`: Denominator for protocol rates expressed in basis points.
 - `default_redeem_fee_bps: u64 = 2`: blastSUI redemption fee a new vault starts with.
-- `initial_redeem_fee_delay_ms: u64 = 48 * 60 * 60 * 1_000`: Initial wait for changes to the redemption fee or its delay.
+- `min_redeem_fee_delay_ms: u64 = 48 * 60 * 60 * 1_000`: Initial and shortest wait for changes to the redemption fee or its delay.
 - `max_redeem_fee_bps: u64 = 100`: Immutable ceiling for the blastSUI redemption fee.
 - `default_instant_fee_bps: u64 = 20`: Initial instant fee in basis points. The route starts paused.  It is charged on top of the estimated next posting, as the margin for postings that exceed the estimate.
 - `max_instant_fee_bps: u64 = 100`: Hard ceiling for the instant fee.
@@ -13662,8 +13665,10 @@ public struct FunYieldSwept has copy, drop {
     custody: VaultCustody,
 }
 
-/// Final custody after sync or recovery refreshes the pools and delegates available SUI.
-/// Admission and admin removal can use cached rates. Isolated withdrawal updates only its pool.
+/// Final custody after the call. Sync and recovery first refresh every pool to the latest usable
+/// rate found so far, whose epoch can trail (see `ExchangeRate`). Admission and admin removal
+/// keep cached rates. An isolated withdrawal or recorded departure updates only its pool. Any
+/// snapshot can list a pool whose validator has left, until the vault retires that pool.
 public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }
@@ -14011,7 +14016,8 @@ public fun cancel_instant_terms(
 )
 
 /// Schedules a redemption fee of at most `max_redeem_fee_bps` and the delay in force once it
-/// applies, ready after the applied delay. A pending change is replaced and its wait restarts.
+/// applies, ready after the applied delay. The next delay is at least `min_redeem_fee_delay_ms`,
+/// so holders always have notice. A pending change is replaced and its wait restarts.
 public fun schedule_redeem_fee(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,

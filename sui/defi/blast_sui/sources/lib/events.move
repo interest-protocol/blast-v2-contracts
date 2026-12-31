@@ -182,8 +182,10 @@ public struct FunYieldSwept has copy, drop {
     custody: VaultCustody,
 }
 
-/// Final custody after sync or recovery refreshes the pools and delegates available SUI.
-/// Admission and admin removal can use cached rates. Isolated withdrawal updates only its pool.
+/// Final custody after the call. Sync and recovery first refresh every pool to the latest usable
+/// rate found so far, whose epoch can trail (see `ExchangeRate`). Admission and admin removal
+/// keep cached rates. An isolated withdrawal or recorded departure updates only its pool. Any
+/// snapshot can list a pool whose validator has left, until the vault retires that pool.
 public struct VaultSynced has copy, drop {
     custody: VaultCustody,
 }
@@ -439,13 +441,12 @@ public(package) fun blast_sui_redeemed(
 public(package) fun fun_yield_swept(
     swept_liquid_sui: u64,
     swept_active_sui: u64,
-    swept_sui: u64,
     custody: VaultCustody,
 ) {
     blast_sui::blast_events::emit_event(FunYieldSwept {
         swept_liquid_sui,
         swept_active_sui,
-        swept_sui,
+        swept_sui: swept_liquid_sui + swept_active_sui,
         custody,
     });
 }
