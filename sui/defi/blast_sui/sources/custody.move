@@ -148,7 +148,7 @@ public(package) fun recover_departed(
     self.realize_every_pending(system_state, pool_id, ctx);
     let margin = constants::native_redemption_rounding_margin!();
     if (self.positions[pool_id].active_sui > margin) {
-        self.redeem_active(system_state, pool_id, max_pool_tokens, rate, ctx);
+        self.redeem_departed_part(system_state, pool_id, max_pool_tokens, rate, ctx);
     };
 
     self.positions[pool_id].active_sui <= margin
@@ -159,7 +159,8 @@ public(package) fun recover_departed(
 ///
 /// A receipt always pays its principal, because the framework caps its reward at what the pool
 /// holds. Redeeming active tokens aborts only when they claim more rewards than the pool still
-/// has, so the caller can pick a smaller amount and repeat.
+/// has, so the caller can pick a smaller amount and repeat. A partial amount takes at least half
+/// of a position worth more than `min_active_stake_mist`.
 public(package) fun withdraw_departed(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -170,7 +171,7 @@ public(package) fun withdraw_departed(
 ) {
     self.realize_every_pending(system_state, pool_id, ctx);
     if (pool_tokens > 0) {
-        self.redeem_active(system_state, pool_id, pool_tokens, rate, ctx);
+        self.redeem_departed_part(system_state, pool_id, pool_tokens, rate, ctx);
     };
 }
 
@@ -712,6 +713,29 @@ fun redeem_active(
 
     position.revalue_active(rate);
     self.liquid_sui.join(sui_out);
+}
+
+/// Redeems up to `pool_tokens` active tokens for a permissionless recovery, at least half of them.
+///
+/// Every native redemption can lose a few MIST to rounding, and the floor bounds how often a caller
+/// can repeat that. It does not apply to stake worth at most `min_active_stake_mist`, which is all
+/// that small steps can lose there. The pool may have no rewards left for half of such a remainder.
+fun redeem_departed_part(
+    self: &mut Custody,
+    system_state: &mut SuiSystemState,
+    pool_id: &ID,
+    pool_tokens: u64,
+    rate: PoolRate,
+    ctx: &mut TxContext,
+) {
+    let position = &self.positions[pool_id];
+    let held = position.active_tokens();
+    assert!(
+        pool_tokens >= held - held / 2 || position.active_sui <= constants::min_active_stake_mist!(),
+        blast_sui::errors::partial_withdrawal_too_small!(),
+    );
+
+    self.redeem_active(system_state, pool_id, pool_tokens, rate, ctx);
 }
 
 /// Redeems a pool's whole active position, if it has one, which leaves nothing to revalue.

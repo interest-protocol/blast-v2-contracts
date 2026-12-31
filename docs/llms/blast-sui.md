@@ -379,7 +379,9 @@ the 10 new shares receive 10/11 of the posting.
 2. The call settles all pending receipts in the vault for that pool and takes up
    to the specified number of active pool tokens **per ledger**. If the native
    rewards balance falls short, the entire transaction aborts. Retry separately
-   with a smaller bound based on the remaining token counts in the snapshot.
+   with a smaller bound based on the remaining token counts in the snapshot. A bound
+   below half of a ledger's active tokens, rounded up, aborts with code 30, unless that
+   position is worth at most 0.001 SUI.
 3. When both active positions are worth at most 30 MIST each, the vault
    writes off any remainder, removes the pool and emits `PoolUnwound`.
    Otherwise it keeps the pool listed for another recovery step.
@@ -414,7 +416,9 @@ the 10 new shares receive 10/11 of the posting.
    every pending receipt and up to that many active pool tokens from each ledger,
    keeps the pool listed and emits `VaultSynced`. A smaller amount succeeds where
    the whole does not, and the framework can always pay an amount too small to claim
-   1 MIST of rewards. Code 12 means that rounding would leave funSUI short: top up a
+   1 MIST of rewards. An amount above zero must take at least half of each ledger's active
+   tokens, rounded up, or it aborts with code 30. Positions worth at most 0.001 SUI are
+   exempt, so the last part can go in smaller steps. Code 12 means that rounding would leave funSUI short: top up a
    few MIST and retry. Each withdrawal also advances the rate search for that pool alone.
    Use zero tokens to advance the search and settle receipts without redeeming
    active tokens. Once checked through this epoch, retirement can write off at
@@ -763,6 +767,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 27 | `EMissingRewardHistory` | instant mint | call `record_reward_growth` until it emits nothing. Wait for two usable rates and for any `unverified_epoch` to leave the lookback, or use the receipt route if bit 2 is clear |
 | 28 | `EPostingEstimateTooLarge` | instant mint | the largest recent reward growth is too large to price; use the receipt route or wait until it leaves the lookback |
 | 29 | `EDelayBelowMinimum` | schedule redemption fee, schedule validator delay | pass a next delay of at least 48 hours |
+| 30 | `EPartialWithdrawalTooSmall` | departed withdrawal, departed recovery | take at least half of the larger active token count, rounded up, or pass zero to `withdraw_departed_stake`. Positions worth at most 0.001 SUI are exempt |
 
 A version mismatch aborts with code 9 from `blast_admin::package_version`.
 Rebuild the PTB against the package whose compiled version matches the shared
