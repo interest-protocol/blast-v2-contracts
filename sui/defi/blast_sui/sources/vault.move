@@ -558,7 +558,8 @@ public fun top_up_blast_reserve(
 /// their pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
 ///
 /// When active stake pays, native rounding costs a few MIST per position. The redeemer bears that
-/// loss: the retained fee covers it, and rises to it when the fee alone is smaller.
+/// loss: the fee covers it, and rises to it when the quoted fee is smaller. What is left of the
+/// fee stays with the remaining holders.
 ///
 /// A departed pool counts in the price and pays only when liquid SUI and live stake
 /// fall short. It never delays an exit, so rewards it has not settled yet are left to the
@@ -586,19 +587,20 @@ public fun redeem_blast_sui(
         self.treasury_cap<BLAST_SUI>().total_supply(),
         self.redeem_fee.value(),
     );
-    let native_loss = self
+    assert!(quoted_net > 0, blast_sui::errors::zero_sui_after_fee!());
+    assert!(quoted_net >= min_sui_out, blast_sui::errors::slippage_exceeded!());
+
+    let sui_out = self
         .blast_custody
-        .fund_liquid(system_state, quoted_net, &self.pool_rates, ctx);
-    let fee_sui = quoted_fee.max(native_loss);
-    let net_sui = gross_sui.saturating_sub(fee_sui);
+        .withdraw_after_loss(system_state, gross_sui, quoted_fee, &self.pool_rates, ctx);
+    let net_sui = sui_out.value();
     assert!(net_sui > 0, blast_sui::errors::zero_sui_after_fee!());
     assert!(net_sui >= min_sui_out, blast_sui::errors::slippage_exceeded!());
 
-    let sui_out = self.blast_custody.withdraw_liquid(net_sui);
     self.treasury_cap_mut<BLAST_SUI>().burn(blast_in);
     self.stake_idle(system_state, ctx);
 
-    events::blast_sui_redeemed(shares, gross_sui, fee_sui, net_sui, self.custody());
+    events::blast_sui_redeemed(shares, gross_sui, gross_sui - net_sui, net_sui, self.custody());
 
     sui_out.into_coin(ctx)
 }

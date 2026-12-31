@@ -1978,6 +1978,67 @@ fun a_redeemer_bears_the_native_rounding_loss_when_there_is_no_fee() {
     fixture.end();
 }
 
+/// The loss is a floor under a small fee too: here the quoted fee is one MIST and the loss is more.
+#[test]
+fun a_native_loss_above_a_small_fee_raises_the_fee_to_the_loss() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.advance_epoch_with_rewards(13);
+    // Stake added at a rate above one gives principal and rewards separate remainders to round.
+    fixture.mint_blast(3_000_000_007);
+    fixture.advance_epoch_with_rewards(13);
+    let mut before = fixture.sync();
+    let mut raised = false;
+    vector::tabulate!(40, |i| 101 + 61 * i).destroy!(|shares| {
+        let (_, old, _, _, supply) = before.vault_custody_fields();
+        let (gross, quoted_fee, _) = math::blast_redemption_quote(
+            shares, old.pool_assets(), supply, 2,
+        );
+        assert_eq!(quoted_fee, 1);
+        let (net, after) = fixture.redeem_blast(shares);
+        let fee = gross - net;
+        let loss = old.pool_assets() - net - after.blast_totals().pool_assets();
+        assert_eq!(fee, quoted_fee.max(loss));
+        raised = raised || fee > quoted_fee;
+        before = after;
+    });
+    assert!(raised);
+    fixture.end();
+}
+
+/// The minimum bounds what is paid, not the quote before native rounding.
+#[test]
+#[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
+fun a_native_loss_below_the_minimum_output_is_rejected() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.set_redeem_fee_after_delay(0);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, blast, _, _, supply) = fixture.sync().vault_custody_fields();
+    let shares = 2_000_000_011;
+    let gross = math::blast_gross_sui_out_down(shares, blast.pool_assets(), supply);
+
+    fixture.next_tx!(USER, |f| {
+        let mut blast_coin = f.take_blast_coin();
+        let redeem_coin = blast_coin.split(shares, f.ctx!());
+        let sui_out = f.vault!().redeem_blast_sui(
+            &f.version, f.system!(), redeem_coin, gross, f.ctx!(),
+        );
+        transfer::public_transfer(blast_coin, USER);
+        transfer::public_transfer(sui_out, USER);
+    });
+    fixture.end();
+}
+
+/// A payout that rounds away completely reports that, whatever the minimum.
+#[test]
+#[expected_failure(abort_code = errors::EZeroSuiAfterFee, location = blast_sui::vault)]
+fun a_redemption_that_native_rounding_consumes_is_rejected() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.set_redeem_fee_after_delay(0);
+    fixture.advance_epoch_with_rewards(41);
+    fixture.redeem_blast(1);
+    fixture.end();
+}
+
 /// Even at a zero fee, a user can only ever withdraw its own pro-rata deposit;
 /// the seed backing stays in blast custody through repeated full user exits.
 #[test]

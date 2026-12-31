@@ -162,8 +162,9 @@ revalues the position. Each conversion can cost up to
 `ceil(rate_sui / rate_pool_tokens)` MIST. Redeeming a full active position at
 the same rate can return up to 3 MIST less than its booked value. Fun custody
 uses its rounding buffer and rechecks backing. The blast reserve covers
-conversion shortfalls only. Native redemption losses can still reduce
-the blastSUI share price below one SUI.
+conversion shortfalls only. A blastSUI redeemer bears the native
+loss of its own exit. Losses at retirement can still reduce the blastSUI share
+price below one SUI.
 
 ### Lifecycle
 
@@ -572,7 +573,8 @@ blastSUI). BPS are out of 10,000.
   blastSUI. Redeeming right after the 20 SUI post returns 997.709517997 SUI.
 - **Redemption** of `s` blastSUI: `gross = floor(s * A_b / B)`,
   `fee = max(ceil(gross * redeem_fee_bps / 10,000), loss)`, `net = gross - fee`. `net`
-  must be positive and at least `min_sui_out`. The fee stays in blast custody.
+  must be positive and at least `min_sui_out`. The fee stays in blast custody,
+  where it first covers `loss`; the rest raises the share price.
   `loss` is what native rounding takes when active stake pays: up to 46 MIST
   across 15 positions, and zero otherwise. At 2 BPS it can matter only below about
   230,000 MIST. Leave that room in `min_sui_out` when the applied fee is zero.
@@ -775,7 +777,8 @@ returns your full principal and any rewards the pool can pay, without touching
 the vault.
 
 **What does redeeming blastSUI cost?** `ceil(gross * redeem_fee_bps / 10,000)`
-MIST, where the fee starts at 2 BPS and can never exceed 100 BPS. The fee stays
+MIST, or the native rounding loss of at most 46 MIST when that is larger. The rate
+starts at 2 BPS and can never exceed 100 BPS. The fee stays
 in the vault for the remaining holders.
 
 **Is funSUI always redeemable one-to-one?** A successful redemption returns

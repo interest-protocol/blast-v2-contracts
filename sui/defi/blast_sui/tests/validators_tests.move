@@ -1098,6 +1098,36 @@ fun redemption_checks_a_rate_gap_even_with_only_pending_stake() {
     fixture.end();
 }
 
+/// The live pool pays all it has and native rounding leaves it short of the quote. The payout drops
+/// by that loss, so the departed pool is not touched for the difference.
+#[test]
+fun a_native_loss_does_not_reach_into_departed_stake() {
+    let mut fixture = start(4, 2);
+    let pools = fixture.pools();
+    fixture.waive_redeem_fee();
+    fixture.advance_epoch_with_rewards(13);
+    fixture.mint_blast(pools[0], 3_000_000_007);
+    fixture.mint_blast(pools[1], 30_000_000_007);
+    // Fun stake at the same pool splits its principal, which gives the redemption a remainder.
+    fixture.mint(pools[0], 5_000_000_003);
+    fixture.advance_epoch_with_rewards(13);
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(13);
+    let before = fixture.sync();
+    let (_, blast, _, _, supply) = before.vault_custody_fields();
+    let assets = blast.pool_assets();
+    let (_, _, departed_sui) = before.blast_position(pools[1]).position_custody_fields();
+    let live_sui = assets - departed_sui;
+    let shares = live_sui.mul_div_ceil(supply, assets);
+    assert_eq!(math::blast_gross_sui_out_down(shares, assets, supply), live_sui);
+
+    let (net, after) = fixture.redeem_blast(shares);
+    assert!(net < live_sui);
+    assert_eq!(after.blast_position(pools[1]), before.blast_position(pools[1]));
+    assert_eq!(after.blast_totals().pool_assets(), departed_sui);
+    fixture.end();
+}
+
 /// The search for a departed pool's final rate is one epoch short, yet the exit goes through.
 #[test]
 fun a_departed_pools_rate_gap_does_not_block_redemption() {
@@ -3251,6 +3281,18 @@ fun redeem_fun(self: &mut Fixture, amount: u64): events::VaultCustody {
 }
 
 /// USER redeems `shares` blastSUI across its received coins, merged first.
+fun waive_redeem_fee(self: &mut Fixture) {
+    self.next_tx!(OWNER, |f| {
+        let mut clock = clock::create_for_testing(f.ctx!());
+        let admin = blast_acl::witness_for_testing<FeeAdmin>();
+        let delay_ms = f.vault!().redeem_fee_delay_ms_for_testing();
+        f.vault!().schedule_redeem_fee(&f.version, &admin, 0, delay_ms, &clock);
+        clock.set_for_testing(delay_ms);
+        f.vault!().apply_redeem_fee(&f.version, &clock);
+        clock.destroy_for_testing();
+    });
+}
+
 fun redeem_blast(self: &mut Fixture, shares: u64): (u64, events::VaultCustody) {
     let net;
     self.next_tx!(USER, |f| {

@@ -269,7 +269,8 @@ supply. There is no admin fee balance and no claim path. The active
 `SuperAdminCap` may change it through the package version gate; the setter
 rejects an unchanged value and any value above the immutable maximum of 100
 bps, and emits the old and new rate. A 0-bps setting is the only fee-free user
-redemption.
+redemption. A redemption deducts its native rounding loss when that exceeds this fee
+([ADR 0151](0151-blast-sui-conversion-budget-and-metadata.md)).
 
 ### Package-local authority
 
