@@ -1454,6 +1454,23 @@ fun a_longer_lookback_keeps_the_postings_of_a_removed_pool() {
     fixture.end();
 }
 
+/// A posting too large for the scale is recorded as the largest growth. It blocks neither the
+/// removal of the pool that posted it nor the record. The pool left charges full commission, so
+/// its rate never grows and the peak can only come from the removed pool.
+#[test]
+fun a_posting_past_the_largest_growth_blocks_neither_removal_nor_the_record() {
+    let mut fixture = start_with_commission(vector[10_000, 0]);
+    let pools = fixture.pools();
+    while (!fixture.record(30).is_empty()) {};
+    fixture.advance_epoch_with_rewards(1_000_000);
+
+    fixture.remove(pools[1]);
+    assert_eq!(fixture.pools(), vector[pools[0]]);
+    fixture.record(1);
+    assert_eq!(fixture.recorded_growth(), std::u64::max_value!());
+    fixture.end();
+}
+
 /// A listed pool with no usable rate yet adds nothing and has no base for its next posting.
 #[test]
 fun a_pool_without_a_rate_does_not_stop_the_record() {

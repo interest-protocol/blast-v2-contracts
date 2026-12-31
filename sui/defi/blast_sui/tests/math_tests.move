@@ -283,6 +283,24 @@ fun reward_growth_rounds_up_and_never_goes_below_zero() {
     assert_eq!(math::reward_growth_up(large, large, large + 1, large), 1);
 }
 
+/// The scale is 1e18, so a `u64` holds a growth of up to 18.446744073709551615 times.
+#[test]
+fun reward_growth_stops_at_the_largest_value() {
+    let scale = constants::reward_growth_scale!();
+    let max = std::u64::max_value!();
+    // 19 times the rate is growth of 18 times, which fits. 20 times the rate does not.
+    assert_eq!(math::reward_growth_up(1, 1, 19, 1), 18 * scale);
+    assert_eq!(math::reward_growth_up(1, 1, 20, 1), max);
+
+    // The first and last arguments cancel the scale, leaving their product minus the scale:
+    // one below the maximum, exactly at it and one above.
+    let unit = 1_000_000_000;
+    assert_eq!(math::reward_growth_up(unit, 2, 9_723_372_036_854_775_807, unit), max - 1);
+    assert_eq!(math::reward_growth_up(unit, 5, 3_889_348_814_741_910_323, unit), max);
+    assert_eq!(math::reward_growth_up(unit, 2, 9_723_372_036_854_775_808, unit), max);
+    assert_eq!(math::reward_growth_up(1, max, max, 1), max);
+}
+
 #[test]
 fun expected_posting_applies_the_multiplier_and_rounds_up() {
     let third = math::reward_growth_up(3, 3, 4, 3);
@@ -292,6 +310,37 @@ fun expected_posting_applies_the_multiplier_and_rounds_up() {
     assert_eq!(math::expected_posting_up(10, third, 20_000), 7);
     assert_eq!(math::expected_posting_up(0, third, 20_000), 0);
     assert_eq!(math::expected_posting_up(10, 0, 20_000), 0);
+}
+
+/// With the scale and both units cancelled, the estimate is `stake × growth / 1e18`.
+#[test]
+fun expected_posting_stops_at_the_largest_value() {
+    let scale = constants::reward_growth_scale!();
+    let max = std::u64::max_value!();
+    assert_eq!(math::expected_posting_up(max - 1, scale, 10_000), max - 1);
+    assert_eq!(math::expected_posting_up(max, scale, 10_000), max);
+    assert_eq!(math::expected_posting_up(max, scale + 1, 10_000), max);
+    assert_eq!(math::expected_posting_up(max, max, 20_000), max);
+}
+
+/// Assets, net and posting may add up to the largest `u64`, but not past it.
+#[test]
+fun instant_quote_accepts_the_largest_posting_that_fits() {
+    let amount = 10_000_000_000;
+    let posting = std::u64::max_value!() - 2 * amount;
+    let (fee, charge, shares) = math::instant_mint_quote(amount, amount, amount, 0, posting);
+    assert_eq!(fee, 0);
+    // The charge leaves 10 MIST, priced at almost two MIST per share.
+    assert_eq!(charge, amount - 10);
+    assert_eq!(shares, 5);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EPostingEstimateTooLarge, location = blast_sui::math)]
+fun instant_quote_refuses_a_posting_that_does_not_fit() {
+    let amount = 10_000_000_000;
+    let posting = std::u64::max_value!() - 2 * amount + 1;
+    math::instant_mint_quote(amount, amount, amount, 0, posting);
 }
 
 #[test]
