@@ -571,12 +571,15 @@ blastSUI). BPS are out of 10,000.
   SUI deposit pays `fee` = 2 SUI and `charge` = 1.901987477 SUI for 995.709487927
   blastSUI. Redeeming right after the 20 SUI post returns 997.709517997 SUI.
 - **Redemption** of `s` blastSUI: `gross = floor(s * A_b / B)`,
-  `fee = ceil(gross * redeem_fee_bps / 10,000)`, `net = gross - fee`. `net`
+  `fee = max(ceil(gross * redeem_fee_bps / 10,000), loss)`, `net = gross - fee`. `net`
   must be positive and at least `min_sui_out`. The fee stays in blast custody.
+  `loss` is what native rounding takes when active stake pays: up to 46 MIST
+  across 15 positions, and zero otherwise. At 2 BPS it can matter only below about
+  230,000 MIST. Leave that room in `min_sui_out` when the applied fee is zero.
   Because the seed shares are never presented, every redemption is partial and
   pays the fee.
 - **Redemption fee**: default 2 BPS, maximum 100 BPS (1%), changed by `FeeAdmin`
-  after its delay. Zero is the only fee-free setting.
+  after its delay. At zero, only native rounding losses are charged.
 - **Dust**: share minting and gross redemption round down and fees round up.
   These remainders favor existing holders. Native conversion and redemption
   can reduce backing as described under **Custody model**. Over-withdrawn SUI

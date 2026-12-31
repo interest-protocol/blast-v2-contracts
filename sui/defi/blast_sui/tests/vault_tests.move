@@ -1957,6 +1957,27 @@ fun redeeming_every_user_share_leaves_the_locked_supply_and_its_backing() {
     fixture.end();
 }
 
+/// Native redemption pays a few MIST less than the stake's value. Without a fee to cover it, the
+/// redeemer receives that much less, so backing falls by exactly the gross claim.
+#[test]
+fun a_redeemer_bears_the_native_rounding_loss_when_there_is_no_fee() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.set_redeem_fee_after_delay(0);
+    fixture.advance_epoch_with_rewards(77);
+    let mut before = fixture.sync();
+    let mut total_loss = 0;
+    vector[1_000_000_007, 333_333_337, 777_777_773, 1_234_567].do!(|shares| {
+        let (_, old, _, _, supply) = before.vault_custody_fields();
+        let gross = math::blast_gross_sui_out_down(shares, old.pool_assets(), supply);
+        let (net, after) = fixture.redeem_blast(shares);
+        assert_eq!(after.blast_totals().pool_assets(), old.pool_assets() - gross);
+        total_loss = total_loss + gross - net;
+        before = after;
+    });
+    assert!(total_loss > 0);
+    fixture.end();
+}
+
 /// Even at a zero fee, a user can only ever withdraw its own pro-rata deposit;
 /// the seed backing stays in blast custody through repeated full user exits.
 #[test]

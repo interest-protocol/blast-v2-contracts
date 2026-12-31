@@ -145,9 +145,10 @@ macro public(package) fun max_pending_stakes(): u64 {
 /// system upgrade drifts native rounding by a few MIST. Over-requested
 /// residue stays liquid in custody. Retirement writes off an active remainder
 /// worth at most this margin. A full redemption can still lose a few
-/// MIST to native floors. Blast custody bears its own shortfall and fun
-/// custody uses its rounding reserve. An unbounded rate decrease is not a
-/// rounding drift and still fails closed.
+/// MIST to native floors. A blastSUI redeemer bears the loss of that exit,
+/// blast custody bears that of a retirement, and fun custody uses its
+/// rounding reserve. An unbounded rate decrease is not a rounding drift and
+/// still fails closed.
 macro public(package) fun native_redemption_rounding_margin(): u64 {
     30
 }

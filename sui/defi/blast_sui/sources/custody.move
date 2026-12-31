@@ -413,6 +413,21 @@ public(package) fun withdraw_exact(
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &mut TxContext,
 ): Balance<SUI> {
+    self.fund_liquid(system_state, amount, pool_rates, ctx);
+
+    self.withdraw_liquid(amount)
+}
+
+/// Makes at least `amount` MIST liquid, in the order `withdraw_exact` documents, and returns the
+/// backing that native rounding took from this ledger on the way.
+public(package) fun fund_liquid(
+    self: &mut Custody,
+    system_state: &mut SuiSystemState,
+    amount: u64,
+    pool_rates: &VecMap<ID, PoolRate>,
+    ctx: &mut TxContext,
+): u64 {
+    let before = self.assets();
     let (departed, listed) = self.positions.keys().partition!(|id| pool_rates[id].departed);
     let (current, stale) = listed.partition!(|id| pool_rates[id].epoch == ctx.epoch());
 
@@ -427,6 +442,11 @@ public(package) fun withdraw_exact(
         blast_sui::errors::insufficient_native_redemption!(),
     );
 
+    before.saturating_sub(self.assets())
+}
+
+/// Takes liquid SUI out of custody without touching stake.
+public(package) fun withdraw_liquid(self: &mut Custody, amount: u64): Balance<SUI> {
     self.liquid_sui.split(amount)
 }
 
