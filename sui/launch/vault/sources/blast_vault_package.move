@@ -14,11 +14,12 @@
 /// reviewed; gating terms witnesses keeps a stranger's terms, with a Blast share and partner of
 /// its choosing, out of Blast vaults.
 ///
-/// The registry of the first release holds only the venue list, with the products on it, and that
-/// list answers both checks. It keeps answering the terms check until the terms-witness list holds
-/// an admitted witness, so migrations keep completing after the upgrade and while the first
-/// admissions wait. The first admission call creates the terms-witness list with the venue list's
-/// applied delay. Removing every terms witness returns the terms check to the venue list.
+/// A registry stores which list answers the terms check, and only a `VenueAdmin` call changes it:
+/// admissions and removals never do. A new registry starts on the terms-witness list. The registry
+/// of the first release holds only the venue list, with the products on it, and that list answers
+/// both checks until `use_terms_witness_list`, so migrations keep completing after the upgrade and
+/// while the first admissions wait. The first admission call creates the terms-witness list with
+/// the venue list's applied delay.
 ///
 /// An admitted venue obtains `VaultTerms` only from `migration::redeem`; it never accepts
 /// `VaultTerms` from its caller. Terms
@@ -28,8 +29,9 @@
 /// For each list, a `VenueAdmin` schedules an admission, anyone applies it once its delay has
 /// passed, a `CancelAdmin` cancels it, and a `VenueAdmin` removes a witness at once. Removing a venue
 /// stops it creating vaults; removing a terms witness stops every vault for its sales, so a
-/// migration sealed by it can no longer complete, unless it was the last terms witness and its
-/// product is still on the venue list. Existing vaults keep working either way.
+/// migration sealed by it can no longer complete. While the venue list answers the terms check,
+/// removing a product from the venue list is what stops its vaults. Existing vaults keep working
+/// either way.
 ///
 /// Both admission delays start at zero and admissions ignore the pause, so Blast lists the
 /// launchpad, presale, and venue witnesses and raises the delays while publication keeps the
@@ -53,11 +55,15 @@ public struct WitnessesKey() has copy, drop, store;
 /// Keys the admitted terms witnesses' delayed lifecycle, and the registry field that holds them.
 public struct TermsWitnessesKey() has copy, drop, store;
 
+/// Marks on the registry that the terms-witness list answers the terms check. Without the mark, as
+/// on the registry of the first release, the venue list answers it.
+public struct TermsWitnessListInUseKey() has copy, drop, store;
+
 /// Shared singleton holding the venue and terms witness types that may create vaults. The terms
 /// witnesses are a `DelayedSet` under `TermsWitnessesKey` on its UID.
 public struct VaultRegistry has key {
     id: UID,
-    /// The admitted venues. They also answer the terms check while no terms witness is admitted.
+    /// The admitted venues. They also answer the terms check until `use_terms_witness_list`.
     witnesses: DelayedSet<WitnessesKey, TypeName>,
 }
 
@@ -73,9 +79,8 @@ fun init(otw: BLAST_VAULT_PACKAGE, ctx: &mut TxContext) {
 
 /// Schedules the admission of `Witness`, whose package seals vault terms, to the terms-witness
 /// list after that list's applied delay. Framework and primitive types are rejected because anyone
-/// can construct them, and so is a new witness on a full list. On a registry of the first release,
-/// apply every product's admission in one transaction: the first applied one moves the terms check to
-/// this list.
+/// can construct them, and so is a new witness on a full list. Admission does not change which list
+/// answers the terms check.
 public fun schedule_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
@@ -111,9 +116,10 @@ public fun cancel_terms_witness<Witness: drop>(
     self.terms_witnesses_mut().cancel_add(type_name::with_original_ids<Witness>());
 }
 
-/// Removes an admitted terms witness at once: migrations of its sales stop until it is admitted
-/// again, and existing vaults keep working. Removing the last one returns the terms check to the
-/// venue list, so a product still listed there keeps sealing terms until `remove_witness` too.
+/// Removes an admitted terms witness at once and discards its pending admission; aborts when it is
+/// neither. While this list answers the terms check, migrations of its sales stop until it is
+/// admitted again, even when it was the last one. While the venue list answers, `remove_witness`
+/// stops them instead. Existing vaults keep working.
 public fun remove_terms_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
@@ -159,6 +165,41 @@ public fun cancel_terms_witness_delay(
     self.terms_witnesses_mut().cancel_delay();
 }
 
+/// Makes the terms-witness list answer the terms check from now on. It aborts while that list holds
+/// no admitted witness, which would stop every migration, so admit every product first. Repeating
+/// it changes nothing.
+public fun use_terms_witness_list(
+    self: &mut VaultRegistry,
+    _: &AdminWitness<VenueAdmin>,
+    package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+) {
+    package_version.assert_current(constants::version!());
+
+    assert!(
+        self.has_terms_witnesses() && self.terms_witnesses().length() > 0,
+        blast_vault::errors::no_terms_witness!(),
+    );
+    if (self.is_terms_witness_list_in_use()) return;
+
+    dynamic_field::add(&mut self.id, TermsWitnessListInUseKey(), true);
+    blast_vault_events::terms_check_changed(self.id.to_inner(), true);
+}
+
+/// Returns the terms check to the venue list, as in the first release, to undo
+/// `use_terms_witness_list`. Every product on the venue list may then seal terms, and a product
+/// only on the terms-witness list may not. Repeating it changes nothing.
+public fun use_venue_list_for_terms(
+    self: &mut VaultRegistry,
+    _: &AdminWitness<VenueAdmin>,
+    package_version: &PackageVersion<BLAST_VAULT_PACKAGE>,
+) {
+    package_version.assert_current(constants::version!());
+    if (!self.is_terms_witness_list_in_use()) return;
+
+    dynamic_field::remove<_, bool>(&mut self.id, TermsWitnessListInUseKey());
+    blast_vault_events::terms_check_changed(self.id.to_inner(), false);
+}
+
 /// Schedules the admission of `Witness`, a venue, after the applied delay. Framework and primitive
 /// types are rejected because anyone can construct them, and so is a new venue on a full list.
 public fun schedule_witness<Witness: drop>(
@@ -196,7 +237,9 @@ public fun cancel_witness<Witness: drop>(
     self.witnesses.cancel_add(type_name::with_original_ids<Witness>());
 }
 
-/// Removes an admitted venue at once; existing vaults keep working.
+/// Removes an admitted venue at once and discards its pending admission; aborts when it is neither.
+/// While the venue list answers the terms check, removing a product here also stops it sealing
+/// terms. Existing vaults keep working.
 public fun remove_witness<Witness: drop>(
     self: &mut VaultRegistry,
     _: &AdminWitness<VenueAdmin>,
@@ -306,15 +349,14 @@ public(package) fun assert_venue<Venue>(self: &VaultRegistry) {
 }
 
 /// Aborts unless `package_witness`, a terms' sealing witness in its original-ID form, may seal
-/// vault terms. The terms-witness list answers as soon as it holds at least one admitted witness;
-/// a pending admission does not count. While that list does not exist or holds no admitted
-/// witness, the venue list answers, as in the first release, so migrations keep completing until
-/// the first terms witnesses are applied. Removing every terms witness therefore returns the
-/// answer to the venue list.
+/// vault terms. The list the registry's stored choice names answers alone: the terms-witness list
+/// once `use_terms_witness_list` selected it, even when it is empty, and the venue list otherwise.
 public(package) fun assert_terms_witness(self: &VaultRegistry, package_witness: TypeName) {
-    let terms_witnesses_answer = self.has_terms_witnesses() && self.terms_witnesses().length() > 0;
-    let is_admitted = if (terms_witnesses_answer) self.terms_witnesses().contains(&package_witness)
-    else self.witnesses.contains(&package_witness);
+    let is_admitted = if (self.is_terms_witness_list_in_use()) {
+        self.terms_witnesses().contains(&package_witness)
+    } else {
+        self.witnesses.contains(&package_witness)
+    };
 
     assert!(is_admitted, blast_vault::errors::unadmitted_package_witness!());
 }
@@ -359,6 +401,11 @@ fun has_terms_witnesses(self: &VaultRegistry): bool {
     dynamic_field::exists(&self.id, TermsWitnessesKey())
 }
 
+/// Whether the terms-witness list answers the terms check.
+fun is_terms_witness_list_in_use(self: &VaultRegistry): bool {
+    dynamic_field::exists(&self.id, TermsWitnessListInUseKey())
+}
+
 fun terms_witnesses(self: &VaultRegistry): &DelayedSet<TermsWitnessesKey, TypeName> {
     dynamic_field::borrow(&self.id, TermsWitnessesKey())
 }
@@ -378,7 +425,8 @@ fun terms_witnesses_mut(self: &mut VaultRegistry): &mut DelayedSet<TermsWitnesse
     dynamic_field::borrow_mut(&mut self.id, TermsWitnessesKey())
 }
 
-/// A registry with an empty terms-witness list beside its empty venue list.
+/// A registry with an empty terms-witness list, which answers the terms check, beside its empty
+/// venue list.
 fun new_registry(ctx: &mut TxContext): VaultRegistry {
     let mut registry = new_single_list_registry(ctx);
     let terms_witnesses = delayed_set::new<_, TypeName>(
@@ -387,6 +435,7 @@ fun new_registry(ctx: &mut TxContext): VaultRegistry {
         constants::witness_admission_delay_ms!(),
     );
     dynamic_field::add(&mut registry.id, TermsWitnessesKey(), terms_witnesses);
+    dynamic_field::add(&mut registry.id, TermsWitnessListInUseKey(), true);
 
     registry
 }
@@ -454,7 +503,7 @@ use blast_admin::{
 
 use blast_core::{blast_domain::{VenueAdmin, CancelAdmin}, blast_treasury::Treasury};
 
-use blast_vault::constants;
+use blast_vault::{blast_vault_events, constants};
 
 use std::type_name::{Self, TypeName};
 

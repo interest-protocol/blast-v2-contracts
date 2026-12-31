@@ -165,6 +165,10 @@ const EClaimWindowTooLong: u64 = 37;
 /// An admission list already holds `constants::max_listed_witnesses` admitted and pending witnesses.
 const ETooManyWitnesses: u64 = 38;
 
+#[test_only]
+/// The terms-witness list must hold an admitted witness before it answers the terms check.
+const ENoTermsWitness: u64 = 39;
+
 macro public(package) fun invalid_witness(): u64 { 0 }
 
 macro public(package) fun unadmitted_venue(): u64 { 1 }
@@ -242,3 +246,5 @@ macro public(package) fun round_mismatch(): u64 { 36 }
 macro public(package) fun claim_window_too_long(): u64 { 37 }
 
 macro public(package) fun too_many_witnesses(): u64 { 38 }
+
+macro public(package) fun no_terms_witness(): u64 { 39 }

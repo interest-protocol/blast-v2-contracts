@@ -17,8 +17,9 @@ venue's calls, and call the owner, round, and payout functions on it directly.
   may use (the launchpad's and the presale's package witnesses), a `DelayedSet` under
   `blast_vault_package::TermsWitnessesKey` on the registry. Each list has its own admissions and its
   own check, and a type admitted to both passes both. Each holds at most 32 witnesses, admitted and
-  pending together. While the terms-witness list holds no admitted
-  witness, the venue list answers the terms check too (see Upgrades). A witness is admitted by its type,
+  pending together. The registry stores which list answers the terms check. A new registry uses the
+  terms-witness list; the first release's registry uses its venue list for both checks until Blast
+  switches it (see Upgrades). A witness is admitted by its type,
   which only its own module can construct. A venue obtains terms only from `blast_core::migration::redeem`; it never accepts
   terms from its caller.
 - `blast_vault::vault::Vault<Meme, Quote>` (shared, one per migrated sale) holds the position under
@@ -173,8 +174,8 @@ version 1 was never checked and aborts with `unproven_round`; schedule it again.
 - Both admission lists start at zero notice, so Blast lists its products and venues at launch while
   the package is still paused; Blast then raises both notices before unpausing. Afterwards each
   admission and notice change waits its own list's applied notice. Removal takes effect at once:
-  a removed venue creates no more vaults, and a removed terms witness's sales can no longer migrate,
-  unless it was the last terms witness and its product is still on the venue list.
+  a removed venue creates no more vaults, and the sales of a product removed from the list that
+  answers the terms check can no longer migrate. Removal also discards a pending admission.
 - Fee-split and Blast-share changes always wait 48 hours; no call changes that notice.
 - A round waits the vault's round notice, 2 hours at creation, before anyone may publish it.
 - Claims are open while the clock is before the deadline; a round closes at or after it.
@@ -196,25 +197,20 @@ or on the treasury fails, it aborts with `unguarded_delay`.
 
 The registry the first release published holds only the venue list, with the launchpad's and the
 presale's package witnesses on it beside the venues, and that list answers both checks. The upgrade
-to version 2 changes nothing by itself. The terms-witness list answers the terms check as soon as it
-holds one admitted witness; a pending admission does not count. Until then, and again if every terms
-witness is removed, the venue list answers.
+to version 2 changes nothing by itself, and neither does any admission or removal: only a
+`VenueAdmin` call changes which list answers the terms check.
 
 To switch the terms-witness list on, a `VenueAdmin` schedules the launchpad's and the presale's
-package witnesses with `blast_vault_package::schedule_terms_witness` in one transaction. The first
-call creates the list with the venue list's applied notice. After that notice both are applied with
-`blast_vault_package::apply_terms_witness` in one transaction: if only one is applied, the other
-product's migrations abort with `unadmitted_package_witness` until it is applied too. Anyone may
-apply a ready admission, so someone else may apply one of the two first: the transaction that
-applies both then aborts, because nothing is pending for that one, and the remaining one must be
-applied alone, at once. If one admission is cancelled, the other is cancelled or removed with
-`blast_vault_package::remove_terms_witness` before it is ready (removal also discards a pending
-admission), and both are scheduled again together. The `VenueAdmin` then removes both products
-from the venue list with `blast_vault_package::remove_witness`. Until that removal,
-`blast_vault_package::remove_terms_witness` for every admitted terms witness returns the terms check
-to the venue list at once, re-admitting every product still on the venue list, so it is no
-emergency stop for one product; afterwards the venue list no longer holds the products, so simulate
-a migration of each product before removing them. No call moves a witness from one list to the other.
+package witnesses with `blast_vault_package::schedule_terms_witness`. The first call creates the
+list with the venue list's applied notice. After that notice anyone applies each with
+`blast_vault_package::apply_terms_witness`. The `VenueAdmin` then calls
+`blast_vault_package::use_terms_witness_list`, which aborts with `no_terms_witness` while the list
+holds no admitted witness. From then on that list answers alone, even if it is later emptied: a
+product missing from it aborts with `unadmitted_package_witness`. While the products are still on the
+venue list, `blast_vault_package::use_venue_list_for_terms` undoes the switch. After simulating a
+migration of each product, the `VenueAdmin` removes both from the venue list with
+`blast_vault_package::remove_witness`. No call moves a witness from one list to the other. Each
+change of the answering list emits `blast_vault_events::TermsCheckChanged`.
 
 After the terms-witness list is created its notice is independent of the venue list's: raising one
 with `blast_vault_package::schedule_witness_delay` does not raise the other, which

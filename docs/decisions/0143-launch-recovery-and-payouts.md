@@ -108,9 +108,12 @@ mask without a history of pauses.
   applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
   type may be on both. Each holds at most 32 admitted and pending witnesses, so neither grows without
   bound. The terms-witness list is created by its first admission call with the venue
-  list's applied notice. It answers the terms check once it holds an admitted witness; until then,
-  and again if it is emptied, the first release's single list answers, so no migration waits for an
-  operator.
+  list's applied notice. The registry stores which list answers the terms check, and only a
+  `VenueAdmin` call changes it, in either direction. A new registry starts on the terms-witness list.
+  The first release's registry keeps its single list until that call, which refuses a terms-witness
+  list with no admitted witness. Admissions and removals never move the check, because anyone may
+  apply a ready admission, and because removing an unsafe product must not re-admit it through the
+  venue list.
 
 - Keep a cancelled presale's token supply locked in the presale for good, where the coin's total
   supply keeps counting it. Refunds are paid from the Quote balance, so the locked tokens harm

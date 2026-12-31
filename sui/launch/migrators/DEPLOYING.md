@@ -87,10 +87,8 @@ offer it, and in the vault:
    vault terms), and apply each with `apply_witness` or `apply_terms_witness`;
    without them, migration aborts in `blast_vault::vault::new`. Never admit a
    venue as a terms witness or a product as a venue. Removing a venue or a product from its list
-   strands every sale that depends on it until it is listed again, except that
-   removing the last terms witness returns the terms check to the venue list, so
-   a product still listed there keeps migrating; reserve removal
-   for a witness found unsafe. The vault publishes fully paused with a zero
+   strands every sale that depends on it until it is listed again, even when it was
+   the last one; reserve removal for a witness found unsafe. The vault publishes fully paused with a zero
    admission notice and admissions ignore the pause, so admit every witness
    that should start admitted, then schedule and apply a 172,800,000 ms
    (48-hour) notice on each list with `schedule_witness_delay` and
@@ -102,38 +100,36 @@ offer it, and in the vault:
 
    **Upgrading the live registry from version 1.** It holds only the venue
    list, with both products on it, and that list answers both checks. The
-   upgrade changes nothing until the terms-witness list holds an admitted
-   witness, so switch it on in this order:
+   upgrade and every admission leave it that way: only the `VenueAdmin` call in
+   step 3 moves the terms check to the terms-witness list.
 
    1. In one transaction, the `VenueAdmin` calls
       `blast_vault_package::schedule_terms_witness<Witness>` for
       `blast_fun::blast_fun::PackageWitness` and for
       `blast_presale::blast_presale_package::PackageWitness`, at their original
       package IDs. The first call creates the list with the venue list's
-      applied notice, and both admissions become ready together.
-   2. After the notice, call `apply_terms_witness` for both in one transaction.
-      The first applied witness moves the terms check to the new list: if only
-      one product is applied, the other's migrations abort until it is. Anyone
-      may apply a ready admission, so never leave one ready while the other is
-      not scheduled. Even when both are ready, someone else may apply one
-      first: the transaction that applies both then aborts with `ENoPending`
-      for that one, and the other product's migrations abort until it is
-      applied. Apply the remaining one alone, at once.
-   3. Dry-run a migration of each product. While both products are still on
-      the venue list, `remove_terms_witness` for every admitted terms witness
-      returns the terms check to the venue list at once; that way back is gone
-      after the next step.
-   4. The `VenueAdmin` calls `remove_witness` for both products, so neither can
+      applied notice.
+   2. After the notice, apply both with `apply_terms_witness`, in any order.
+      Anyone may apply a ready admission, and applying one alone stops nothing.
+      Read back that the `TermsWitnessesKey` field holds the two products.
+   3. The `VenueAdmin` calls `use_terms_witness_list`. The list then answers
+      alone, so a product missing from it cannot migrate. The call aborts with
+      `ENoTermsWitness` (39) while the list holds no admitted witness.
+   4. Dry-run a migration of each product. While both products are still on
+      the venue list, the `VenueAdmin` can undo step 3 at once with
+      `use_venue_list_for_terms`.
+   5. The `VenueAdmin` calls `remove_witness` for both products, so neither can
       act as a venue. Then read back that the `witnesses` field holds only the
-      two venues and the `TermsWitnessesKey` field the two products.
+      two venues. After this step `use_venue_list_for_terms` would stop every
+      migration.
 
    After the terms-witness list is created the two notices are independent:
    raising the venue list's notice later does not raise the terms-witness
    notice, so raise both. `blast_vault_package::unpause` refuses while a
    terms-witness admission is pending; apply or cancel it first.
 
-   Removing every terms witness returns the terms check to the venue list. To
-   stop a product that is still on the venue list, remove it from both lists.
+   To stop one product, remove it from the list that answers the terms check:
+   the venue list before step 3, the terms-witness list after it.
 
 ## 5. Record and upgrade later
 
