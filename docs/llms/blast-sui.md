@@ -137,7 +137,9 @@ Minting, requesting or claiming a deposit, redeeming and calling
    `A_f - F` is at most 900 MIST, the active pool tokens of every live, current-rate fun
    position unwind to liquid SUI to protect exact redemptions. A pending receipt is
    withdrawn only after its activation epoch, so it keeps that epoch's reward.
-6. The vault asserts `A_f >= F`.
+   A refresh does not check that `A_f >= F`. Minting and redeeming funSUI abort with
+   code 12 below that. Recovery of a departed pool aborts with it only if it would itself
+   cause or deepen the shortfall. `top_up_fun_reserve` with a few MIST covers that.
 
 After these operations, idle SUI is delegated across the live pools that have a
 current rate and a free pending slot: fun custody stakes liquid SUI above `R`,
@@ -165,7 +167,7 @@ Converting a pending receipt rounds the pool tokens down. The vault immediately
 revalues the position. Each conversion can cost up to
 `ceil(rate_sui / rate_pool_tokens)` MIST. Redeeming a full active position at
 the same rate can return up to 3 MIST less than its booked value. Fun custody
-uses its rounding buffer and rechecks backing. The blast reserve covers
+uses its rounding buffer. Minting and redeeming funSUI recheck backing. The blast reserve covers
 conversion shortfalls only. A blastSUI redeemer bears the native
 loss of its own exit. Losses at retirement can still reduce the blastSUI share
 price below one SUI.
@@ -397,8 +399,9 @@ the 10 new shares receive 10/11 of the posting.
    a `pool_tokens` amount, read from `active_pool_tokens` in a snapshot. It takes
    every pending receipt and up to that many active pool tokens from each ledger,
    keeps the pool listed and emits `VaultSynced`. A smaller amount succeeds where
-   the whole does not, and an amount too small to claim 1 MIST of rewards always
-   does. Each withdrawal also advances the rate search for that pool alone.
+   the whole does not, and the framework can always pay an amount too small to claim
+   1 MIST of rewards. Code 12 means that rounding would leave funSUI short: top up a
+   few MIST and retry. Each withdrawal also advances the rate search for that pool alone.
    Use zero tokens to advance the search and settle receipts without redeeming
    active tokens. Once checked through this epoch, retirement can write off at
    most 30 MIST per ledger. An incomplete search forces native redemption even
@@ -416,7 +419,7 @@ the 10 new shares receive 10/11 of the posting.
 3. For recovery, run `blast_sui::vault::sync` after funding and check the new
    custody snapshot. With active stake, cover the backing gap plus at least
    901 MIST to stay above the protective unwind threshold. Partial top-ups
-   accumulate. If a sync would abort, fund in a separate transaction first.
+   accumulate. An existing shortfall closes only funSUI minting and redemption.
 
 #### Top up the blast conversion reserve (anyone)
 
@@ -724,7 +727,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 9 | `EBlastAssetsDepleted` | claim, instant mint, redeem blastSUI | blast custody holds nothing to price shares |
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
-| 12 | `EFunBackingBelowSupply` | refresh, funSUI mint or redeem, pool retirement or removal | fun custody fell below supply; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 901 MIST |
+| 12 | `EFunBackingBelowSupply` | funSUI mint or redeem, recovery that would cause or deepen a shortfall | fun custody fell below supply. Other calls stay open; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 901 MIST |
 | 13 | `EStaleExchangeRate` | claim, instant mint, create, apply or remove validator, redeem blastSUI, recovery | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request, instant mint | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |

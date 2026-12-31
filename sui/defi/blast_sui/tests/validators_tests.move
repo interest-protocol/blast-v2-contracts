@@ -549,6 +549,126 @@ fun removal_of_a_stale_pool_at_a_reused_address_unwinds_it() {
     fixture.end();
 }
 
+/// Every small withdrawal can lose a MIST to native rounding. With the buffer spent, the caller
+/// cannot push that loss into the funSUI claim.
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_withdrawal_cannot_create_a_fun_shortfall() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(0);
+    fixture.withdraw_departed(pool, 7);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_retirement_cannot_create_a_fun_shortfall() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, tokens, _) = fixture.sync().fun_position(pool).position_custody_fields();
+    // Retirement writes this remainder off.
+    fixture.withdraw_departed(pool, tokens - 10);
+    fixture.spend_fun_buffer(0);
+    fixture.retire_departed(pool);
+    fixture.end();
+}
+
+/// Admin removal writes the same remainder off without being blocked.
+#[test]
+fun admin_removal_goes_through_when_it_leaves_fun_short() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, tokens, _) = fixture.sync().fun_position(pool).position_custody_fields();
+    fixture.withdraw_departed(pool, tokens - 10);
+    fixture.spend_fun_buffer(0);
+
+    let custody = fixture.remove(pool);
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    let assets = custody.fun_totals().pool_assets();
+    assert!(assets < supply && assets + 30 >= supply);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_recovery_cannot_create_a_fun_shortfall() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(0);
+    fixture.recover(pool, 7);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_withdrawal_cannot_deepen_a_fun_shortfall() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
+    fixture.withdraw_departed(pool, 7);
+    fixture.end();
+}
+
+/// A few donated MIST pay for the rounding, so the same withdrawal goes through.
+#[test]
+fun a_small_top_up_reopens_a_withdrawal_that_rounds() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(3, f.ctx!()));
+    });
+    fixture.withdraw_departed(pool, 7);
+    fixture.end();
+}
+
+/// The shortfall is reported before an unlisted pool.
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_fun_mint_checks_the_shortfall_before_the_pool() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[0];
+    let unlisted = fixture.pool_of(2);
+    fixture.mint(pool, MIST_PER_SUI / 2);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(constants::fun_rounding_reserve_mist!() + 1);
+    });
+    fixture.mint(unlisted, MIST_PER_SUI);
+    fixture.end();
+}
+
+/// With active stake at the departed pool, an existing shortfall stops none of the three.
+#[test]
+fun an_existing_fun_shortfall_does_not_stop_recovery_of_active_stake() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
+    fixture.withdraw_departed(pool, MIST_PER_SUI);
+    fixture.recover(pool, MIST_PER_SUI);
+    fixture.retire_departed(pool);
+    assert!(!fixture.pools().contains(&pool));
+    fixture.end();
+}
+
+/// A funSUI shortfall blocks neither the removal of a live pool nor any way out of a departed one.
+#[test]
+fun a_fun_shortfall_leaves_removal_and_recovery_open() {
+    let mut fixture = start(6, 5);
+    let pools = fixture.pools();
+    fixture.mint(pools[0], MIST_PER_SUI / 2);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(constants::fun_rounding_reserve_mist!() + 1);
+    });
+    let short = fixture.sync().fun_totals();
+    assert_eq!(short.pool_assets(), MIST_PER_SUI / 2 - 1);
+
+    fixture.remove(pools[0]);
+    fixture.depart(1);
+    fixture.depart(2);
+    fixture.advance_epoch();
+    fixture.withdraw_departed(pools[1], 0);
+    fixture.retire_departed(pools[1]);
+    let custody = fixture.recover(pools[2], std::u64::max_value!());
+    assert_eq!(custody.fun_totals(), short);
+    assert_eq!(fixture.pools().length(), 2);
+    fixture.end();
+}
+
 #[test]
 fun after_the_last_validator_leaves_exits_and_recovery_still_work() {
     let mut fixture = start(2, 1);
@@ -3016,6 +3136,31 @@ fun start_with_active_fun(count: u64): Fixture {
     fixture.sync();
 
     fixture
+}
+
+/// Three pools with active fun stake at a rate above one, the second departed. Fun custody holds
+/// exactly the funSUI supply less `shortfall`.
+fun start_departed_with_spent_fun_buffer(shortfall: u64): (Fixture, ID) {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    fixture.sync();
+    fixture.spend_fun_buffer(shortfall);
+
+    (fixture, pool)
+}
+
+/// Leaves fun custody with the funSUI supply less `shortfall`. The deposit is below the delegation
+/// minimum, so it stays liquid and the shortfall can come out of it.
+fun spend_fun_buffer(self: &mut Fixture, shortfall: u64) {
+    let live = self.pools()[0];
+    let (_, custody) = self.mint(live, MIST_PER_SUI / 2);
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    let buffer = custody.fun_totals().pool_assets() - supply;
+    self.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(buffer + shortfall);
+    });
 }
 
 fun start_from(builders: vector<ValidatorBuilder>, members: u64): Fixture {

@@ -294,11 +294,11 @@ public fun mint_fun_sui(
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
+    self.assert_fun_backed();
     self.assert_deposit_pool(&pool_id);
 
     self.fun_custody.deposit(sui_in.into_balance());
     let fun_coin = self.treasury_cap_mut<FUN_SUI>().mint(amount, ctx);
-    self.assert_fun_backed();
     let delegated_sui = self
         .fun_custody
         .stake_pick(
@@ -329,6 +329,7 @@ public fun redeem_fun_sui(
     let amount = fun_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
+    self.assert_fun_backed();
 
     let sui_out = self
         .fun_custody
@@ -769,6 +770,8 @@ public fun cancel_validator(
 /// pending receipt and active token of both ledgers: native stake withdrawn in an epoch is paid
 /// at that epoch's rate. blastSUI holders bear at most one epoch of yield on one pool's stake.
 /// Principal comes back, less native rounding and a write-off of at most 30 MIST per ledger.
+/// With an exhausted fun buffer that can leave funSUI a few MIST short, which
+/// `top_up_fun_reserve` closes.
 ///
 /// A pool with no rate for the current epoch is rejected unless it has departed, because safe mode
 /// defers rewards that only stake still in the pool will receive. Wait for a normal epoch or use
@@ -901,6 +904,7 @@ public fun recover_departed_validator(
     self.refresh_pools(system_state, ctx);
     let rate = self.pool_rates[&pool_id];
     assert!(rate.checked_through_epoch() == ctx.epoch(), blast_sui::errors::stale_exchange_rate!());
+    let shortfall = self.fun_shortfall();
 
     let fun_done = self.fun_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
@@ -911,6 +915,7 @@ public fun recover_departed_validator(
     let drawn = if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx) else 0;
 
     self.settle_ledgers(system_state, drawn, ctx);
+    self.assert_fun_shortfall_within(shortfall);
     self.stake_idle(system_state, ctx);
 
     events::vault_synced(self.custody());
@@ -932,7 +937,9 @@ public fun retire_departed_validator(
     package_version.assert_current(constants::version!());
 
     self.assert_departed(system_state, &pool_id, ctx);
+    let shortfall = self.fun_shortfall();
     self.retire_pool(system_state, pool_id, ctx);
+    self.assert_fun_shortfall_within(shortfall);
 }
 
 /// Anyone may move part of a departed pool's stake to liquid SUI while it stays listed.
@@ -940,7 +947,8 @@ public fun retire_departed_validator(
 /// Withdraws every pending receipt and up to `pool_tokens` active tokens from each ledger, which
 /// books rewards that pending principal was hiding. A zero bound settles receipts and advances
 /// the rate search for this pool without redeeming active tokens. When
-/// the pool is too short of rewards to redeem an amount, a smaller one succeeds.
+/// the pool is too short of rewards to redeem an amount, a smaller one succeeds. Aborts if native
+/// rounding would leave funSUI short of backing, or shorter than it was.
 public fun withdraw_departed_stake(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -957,10 +965,11 @@ public fun withdraw_departed_stake(
     let entry = system_state.exchange_rate_at(&pool_id, epoch);
     self.refresh_pool(system_state, pool_id, entry, true, epoch);
     let rate = self.pool_rates[&pool_id];
+    let shortfall = self.fun_shortfall();
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.refill_fun_buffer();
-    self.assert_fun_backed();
+    self.assert_fun_shortfall_within(shortfall);
 
     events::vault_synced(self.custody());
 }
@@ -1102,7 +1111,6 @@ fun retire_pool(
         history.gaps.remove(&pool_id);
     };
     let drawn = self.refill_fun_buffer();
-    self.assert_fun_backed();
 
     events::pool_unwound(pool_id, self.custody());
 
@@ -1119,6 +1127,9 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
 ///
 /// The standby funds the buffer first, because conversions need it. The rewards that receipts then
 /// realize replace that draw, and `drawn` from an earlier step, before anything is swept.
+///
+/// A funSUI shortfall does not abort here. Only assets above the funSUI supply and its reserve ever
+/// reach blast custody, and blastSUI exits and validator removal must not depend on that ledger.
 fun settle_ledgers(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
@@ -1131,7 +1142,6 @@ fun settle_ledgers(
 
     self.sweep_fun_yield(ctx);
     self.protect_fun_exit_liquidity(system_state, ctx);
-    self.assert_fun_backed();
 }
 
 /// Record departures without attempting a native withdrawal. A validator can rejoin
@@ -1787,12 +1797,21 @@ fun has_claim_rates(self: &Vault, epoch: u64): bool {
     })
 }
 
-/// Fun custody's conservative assets must cover the exact 1:1 funSUI claim.
+/// How far fun custody's conservative assets fall short of the exact 1:1 funSUI claim.
+fun fun_shortfall(self: &Vault): u64 {
+    self.treasury_cap<FUN_SUI>().total_supply().saturating_sub(self.fun_custody.assets())
+}
+
+/// Guards funSUI mints and redemptions, which create or pay that claim.
 fun assert_fun_backed(self: &Vault) {
-    assert!(
-        self.fun_custody.assets() >= self.treasury_cap<FUN_SUI>().total_supply(),
-        blast_sui::errors::fun_backing_below_supply!(),
-    );
+    self.assert_fun_shortfall_within(0);
+}
+
+/// Guards permissionless recovery with the shortfall before it. Rounding in withdrawals that a
+/// caller repeats can then neither cause a shortfall nor deepen one, and recovery that loses
+/// nothing stays open during one. `top_up_fun_reserve` covers a loss of a few MIST.
+fun assert_fun_shortfall_within(self: &Vault, limit: u64) {
+    assert!(self.fun_shortfall() <= limit, blast_sui::errors::fun_backing_below_supply!());
 }
 
 fun fun_backing_buffer(self: &Vault): u64 {

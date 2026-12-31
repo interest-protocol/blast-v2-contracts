@@ -27,8 +27,8 @@ The package also built against a pinned pre-fold `blast_admin` source, so it cou
 to the live administration package
 ([#223](https://github.com/interest-protocol/blast-v2-contracts/issues/223)).
 
-Two recoverable freezes also needed closing in source. `assert_fun_backed` closes every call,
-exits included, if fun custody ever falls below the funSUI supply, and every entry point
+Two recoverable freezes also needed closing in source. `assert_fun_backed` closed every call,
+exits included, if fun custody ever fell below the funSUI supply, and every entry point
 refreshes first. And a native exchange-rate entry with a zero component prices at one MIST per
 pool token, possibly below the cached rate, which could trip that same check.
 
@@ -65,7 +65,13 @@ needs neither the vault nor the version.
 
 **Fun-reserve recovery.** As amended by [ADR 0151](0151-blast-sui-conversion-budget-and-metadata.md),
 `vault::top_up_fun_reserve` funds a separate balance without refreshing, minting
-or delegating. Anyone may add funds before a loss or while a refresh would abort.
+or delegating. Anyone may add funds before or after a loss. A shortfall closes only funSUI minting and
+redemption. blastSUI and validator removal draw on nothing in fun custody, so they stay open.
+Anyone can recover a departed pool during a shortfall, but recovery that would itself cause
+or deepen one aborts, because a caller could otherwise repeat small withdrawals and turn native
+rounding into a deficit. A donation of a few MIST pays for that rounding. Removal by a
+`ValidatorAdmin` has no such check, so funSUI backing never blocks it. With an exhausted buffer it
+can leave a shortfall of a few MIST, and so can a protective unwind. A donation closes both.
 The next settlement covers missing backing and restores the rounding buffer as
 far as funds allow. With active stake, cover the gap plus the low-water mark
 and one additional MIST to avoid a protective unwind. Unused SUI stays in reserve.

@@ -135,8 +135,9 @@ reserve — from fun custody into blast custody. It moves liquid SUI above the
 reserve first and otherwise splits active pool tokens worth at most the
 remaining surplus at the same rate and joins them into the blast position; it
 never moves fun principal and never moves value from blast to fun. Every
-refresh, fun mint, and fun redemption asserts that fun custody's conservative
-assets are at least the `funSUI` supply.
+fun mint and fun redemption asserts that fun custody's conservative
+assets are at least the `funSUI` supply. A refresh alone does not
+([ADR 0136](0136-blast-sui-custody-before-activation-and-delayed-administration.md)).
 
 ### blastSUI activation receipt
 
