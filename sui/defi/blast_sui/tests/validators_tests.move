@@ -516,6 +516,40 @@ fun a_departed_recovery_cannot_create_a_fun_shortfall() {
     fixture.end();
 }
 
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_departed_withdrawal_cannot_deepen_a_fun_shortfall() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
+    fixture.withdraw_departed(pool, 7);
+    fixture.end();
+}
+
+/// A few donated MIST pay for the rounding, so the same withdrawal goes through.
+#[test]
+fun a_small_top_up_reopens_a_withdrawal_that_rounds() {
+    let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(3, f.ctx!()));
+    });
+    fixture.withdraw_departed(pool, 7);
+    fixture.end();
+}
+
+/// The shortfall is reported before an unlisted pool.
+#[test]
+#[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
+fun a_fun_mint_checks_the_shortfall_before_the_pool() {
+    let mut fixture = start(3, 2);
+    let pool = fixture.pools()[0];
+    let unlisted = fixture.pool_of(2);
+    fixture.mint(pool, MIST_PER_SUI / 2);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(constants::fun_rounding_reserve_mist!() + 1);
+    });
+    fixture.mint(unlisted, MIST_PER_SUI);
+    fixture.end();
+}
+
 /// With active stake at the departed pool, an existing shortfall stops none of the three.
 #[test]
 fun an_existing_fun_shortfall_does_not_stop_recovery_of_active_stake() {

@@ -862,7 +862,7 @@ public fun recover_departed_validator(
     self.refresh_pools(system_state, ctx);
     let rate = self.pool_rates[&pool_id];
     assert!(rate.checked_through_epoch() == ctx.epoch(), blast_sui::errors::stale_exchange_rate!());
-    let was_backed = self.is_fun_backed();
+    let shortfall = self.fun_shortfall();
 
     let fun_done = self.fun_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
@@ -873,7 +873,7 @@ public fun recover_departed_validator(
     if (fun_done && blast_done) self.retire_pool(system_state, pool_id, ctx);
 
     self.settle_ledgers(system_state, ctx);
-    if (was_backed) self.assert_fun_backed();
+    self.assert_fun_shortfall_within(shortfall);
     self.stake_idle(system_state, ctx);
 
     events::vault_synced(self.custody());
@@ -895,9 +895,9 @@ public fun retire_departed_validator(
     package_version.assert_current(constants::version!());
 
     self.assert_departed(system_state, &pool_id, ctx);
-    let was_backed = self.is_fun_backed();
+    let shortfall = self.fun_shortfall();
     self.retire_pool(system_state, pool_id, ctx);
-    if (was_backed) self.assert_fun_backed();
+    self.assert_fun_shortfall_within(shortfall);
 }
 
 /// Anyone may move part of a departed pool's stake to liquid SUI while it stays listed.
@@ -905,7 +905,8 @@ public fun retire_departed_validator(
 /// Withdraws every pending receipt and up to `pool_tokens` active tokens from each ledger, which
 /// books rewards that pending principal was hiding. A zero bound settles receipts and advances
 /// the rate search for this pool without redeeming active tokens. When
-/// the pool is too short of rewards to redeem an amount, a smaller one succeeds.
+/// the pool is too short of rewards to redeem an amount, a smaller one succeeds. Aborts if native
+/// rounding would leave funSUI short of backing, or shorter than it was.
 public fun withdraw_departed_stake(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -922,11 +923,11 @@ public fun withdraw_departed_stake(
     let entry = system_state.exchange_rate_at(&pool_id, epoch);
     self.refresh_pool(system_state, pool_id, entry, true, epoch);
     let rate = self.pool_rates[&pool_id];
-    let was_backed = self.is_fun_backed();
+    let shortfall = self.fun_shortfall();
     self.fun_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.blast_custody.withdraw_departed(system_state, &pool_id, pool_tokens, rate, ctx);
     self.refill_fun_buffer();
-    if (was_backed) self.assert_fun_backed();
+    self.assert_fun_shortfall_within(shortfall);
 
     events::vault_synced(self.custody());
 }
@@ -1698,16 +1699,21 @@ fun has_claim_rates(self: &Vault, epoch: u64): bool {
     })
 }
 
-/// Whether fun custody's conservative assets cover the exact 1:1 funSUI claim.
-fun is_fun_backed(self: &Vault): bool {
-    self.fun_custody.assets() >= self.treasury_cap<FUN_SUI>().total_supply()
+/// How far fun custody's conservative assets fall short of the exact 1:1 funSUI claim.
+fun fun_shortfall(self: &Vault): u64 {
+    self.treasury_cap<FUN_SUI>().total_supply().saturating_sub(self.fun_custody.assets())
 }
 
-/// Guards funSUI mints and redemptions, which create or pay that claim. Permissionless recovery of a
-/// departed pool also checks it, but only if the claim was covered before. A caller can then never
-/// round a covered claim into a shortfall, and an existing shortfall does not stop recovery.
+/// Guards funSUI mints and redemptions, which create or pay that claim.
 fun assert_fun_backed(self: &Vault) {
-    assert!(self.is_fun_backed(), blast_sui::errors::fun_backing_below_supply!());
+    self.assert_fun_shortfall_within(0);
+}
+
+/// Guards permissionless recovery with the shortfall before it. Rounding in withdrawals that a
+/// caller repeats can then neither cause a shortfall nor deepen one, and recovery that loses
+/// nothing stays open during one. `top_up_fun_reserve` covers a loss of a few MIST.
+fun assert_fun_shortfall_within(self: &Vault, limit: u64) {
+    assert!(self.fun_shortfall() <= limit, blast_sui::errors::fun_backing_below_supply!());
 }
 
 fun fun_backing_buffer(self: &Vault): u64 {

@@ -68,8 +68,10 @@ needs neither the vault nor the version.
 or delegating. Anyone may add funds before or after a loss. A shortfall closes only funSUI minting and
 redemption. blastSUI and validator removal draw on nothing in fun custody, so they stay open.
 Anyone can recover a departed pool during a shortfall, but recovery that would itself cause
-one aborts, because a caller could otherwise repeat small withdrawals and spend the buffer on
-native rounding.
+or deepen one aborts, because a caller could otherwise repeat small withdrawals and turn native
+rounding into a deficit. A donation of a few MIST pays for that rounding. Removal by a
+`ValidatorAdmin` has no such check, so it can never be blocked. With an exhausted buffer it can
+leave a shortfall of a few MIST, which a donation also closes.
 The next settlement covers missing backing and restores the rounding buffer as
 far as funds allow. With active stake, cover the gap plus the low-water mark
 and one additional MIST to avoid a protective unwind. Unused SUI stays in reserve.
