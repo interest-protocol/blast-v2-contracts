@@ -1237,6 +1237,64 @@ fun only_a_fun_shortfall_is_drawn_and_a_second_sync_never_draws_twice() {
     fixture.end();
 }
 
+/// Rewards that a refresh realizes refill the buffer, so the standby is not drawn and then swept.
+#[test]
+fun realized_rewards_fill_the_fun_buffer_before_the_standby() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    let standby = constants::fun_exit_low_water_mist!() / 2;
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(standby);
+    fixture.advance_epoch_with_rewards(240);
+
+    let custody = fixture.sync();
+    let swept = events::collect_one<events::FunYieldSwept>(0);
+    let (_, _, swept_sui, _) = swept.fun_yield_swept_fields();
+    assert!(swept_sui > 0);
+    assert_eq!(custody.fun_standby_sui(), standby);
+    assert_eq!(custody.fun_totals().pool_assets(), 20 * MIST_PER_SUI + reserve);
+    fixture.end();
+}
+
+/// Rewards smaller than the gap leave the standby to cover exactly the rest, and nothing is swept.
+#[test]
+fun the_standby_covers_only_what_realized_rewards_leave_missing() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(1);
+
+    let custody = fixture.sync();
+    let drawn = MIST_PER_SUI - custody.fun_standby_sui();
+    assert!(drawn > 0 && drawn < reserve);
+    assert!(events::collect<events::FunYieldSwept>().is_empty());
+    assert_eq!(custody.fun_totals().pool_assets(), 20 * MIST_PER_SUI + reserve);
+    fixture.end();
+}
+
+/// The standby funds the buffer before receipts resolve, so arrived stake still converts at once.
+#[test]
+fun the_standby_still_lets_an_arrived_receipt_convert() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(reserve);
+
+    let custody = fixture.sync();
+    let (_, pending, tokens, _) = custody.fun_totals().ledger_totals_fields();
+    assert_eq!(pending, 0);
+    assert_eq!(tokens, 20 * MIST_PER_SUI);
+    assert_eq!(custody.fun_standby_sui(), 0);
+    fixture.end();
+}
+
 /// A top-up needs no refresh. The next sync uses it to restore backing and reopen exits.
 #[test]
 fun a_fun_reserve_top_up_recovers_a_vault_frozen_by_a_native_loss() {
