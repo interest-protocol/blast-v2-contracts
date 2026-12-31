@@ -184,6 +184,8 @@ again before each step.
   ([record](sui/mainnet/proposals/2026-12-cancel-admin/README.md)). It can only cancel. If the key is
   lost there is no veto until root grants the roles again; if it is stolen it can cancel waiting
   changes until root revokes the cap.
+- No admin cap holds the launchpad's `CreatorAdmin`, which can reissue any launch's creator caps after
+  their notice. Grant it only to a cap held by the Blast multisig, never to a single key.
 - The veto does not bind root, which can withdraw a cancel role at once. The launchpad and presale
   upgrade authority is also permanent, because neither package can be made immutable, so their users
   trust the multisig for as long as they hold funds there.
