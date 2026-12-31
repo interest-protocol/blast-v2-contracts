@@ -124,20 +124,21 @@ public(package) fun blast_gross_sui_out_down(
 
 /// Returns the redemption fee at `redeem_fee_bps`, rounding up to the next MIST.
 ///
-/// `redeem_fee_bps` is at most `max_redeem_fee_bps` (100), so the fee never
-/// exceeds one percent of `gross_sui`; a zero rate yields a zero fee, which is
-/// the only fee-free user redemption.
+/// `redeem_fee_bps` is at most `max_redeem_fee_bps` (100), so the fee is at most
+/// one percent of `gross_sui`, rounded up; a zero rate yields a zero fee. A redemption
+/// deducts its native rounding loss instead when that is larger.
 public(package) fun blast_redeem_fee_up(gross_sui: u64, redeem_fee_bps: u64): u64 {
     assert!(gross_sui > 0, blast_sui::errors::zero_amount!());
 
     gross_sui.mul_div_ceil(redeem_fee_bps, constants::basis_points_denominator!())
 }
 
-/// Returns `(gross_sui, retained_fee, net_sui)` for a blastSUI redemption.
+/// Returns `(gross_sui, fee, net_sui)` for a blastSUI redemption before native rounding.
 ///
 /// The gross claim is the floor pro-rata share of blast custody. Every
-/// redemption pays the live fee, rounded up, which stays in blast custody for
-/// the remaining holders; the locked seed supply guarantees that some remain.
+/// redemption pays the live fee, rounded up, which stays in blast custody and
+/// covers the native loss of that exit first. The rest is for the remaining
+/// holders; the locked seed supply guarantees that some remain.
 public(package) fun blast_redemption_quote(
     shares: u64,
     blast_assets: u64,

@@ -1256,6 +1256,64 @@ fun only_a_fun_shortfall_is_drawn_and_a_second_sync_never_draws_twice() {
     fixture.end();
 }
 
+/// Rewards that a refresh realizes refill the buffer, so the standby is not drawn and then swept.
+#[test]
+fun realized_rewards_fill_the_fun_buffer_before_the_standby() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    let standby = constants::fun_exit_low_water_mist!() / 2;
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(standby);
+    fixture.advance_epoch_with_rewards(240);
+
+    let custody = fixture.sync();
+    let swept = events::collect_one<events::FunYieldSwept>(0);
+    let (_, _, swept_sui, _) = swept.fun_yield_swept_fields();
+    assert!(swept_sui > 0);
+    assert_eq!(custody.fun_standby_sui(), standby);
+    assert_eq!(custody.fun_totals().pool_assets(), 20 * MIST_PER_SUI + reserve);
+    fixture.end();
+}
+
+/// Rewards smaller than the gap leave the standby to cover exactly the rest, and nothing is swept.
+#[test]
+fun the_standby_covers_only_what_realized_rewards_leave_missing() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(MIST_PER_SUI);
+    fixture.advance_epoch_with_rewards(1);
+
+    let custody = fixture.sync();
+    let drawn = MIST_PER_SUI - custody.fun_standby_sui();
+    assert!(drawn > 0 && drawn < reserve);
+    assert!(events::collect<events::FunYieldSwept>().is_empty());
+    assert_eq!(custody.fun_totals().pool_assets(), 20 * MIST_PER_SUI + reserve);
+    fixture.end();
+}
+
+/// The standby funds the buffer before receipts resolve, so arrived stake still converts at once.
+#[test]
+fun the_standby_still_lets_an_arrived_receipt_convert() {
+    let mut fixture = start_vault();
+    let reserve = constants::fun_rounding_reserve_mist!();
+    fixture.mint_fun(20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| f.vault!().consume_fun_buffer_for_testing(reserve));
+    fixture.top_up_fun(reserve);
+
+    let custody = fixture.sync();
+    let (_, pending, tokens, _) = custody.fun_totals().ledger_totals_fields();
+    assert_eq!(pending, 0);
+    assert_eq!(tokens, 20 * MIST_PER_SUI);
+    assert_eq!(custody.fun_standby_sui(), 0);
+    fixture.end();
+}
+
 /// A top-up needs no refresh. The next sync uses it to restore backing and reopen exits.
 #[test]
 fun a_fun_reserve_top_up_recovers_a_vault_frozen_by_a_native_loss() {
@@ -1988,6 +2046,88 @@ fun redeeming_every_user_share_leaves_the_locked_supply_and_its_backing() {
     assert_eq!(blast_supply, BOOTSTRAP);
     assert!(blast_after.pool_assets() > blast_custody.pool_assets());
 
+    fixture.end();
+}
+
+/// Native redemption pays a few MIST less than the stake's value. Without a fee to cover it, the
+/// redeemer receives that much less, so backing falls by exactly the gross claim.
+#[test]
+fun a_redeemer_bears_the_native_rounding_loss_when_there_is_no_fee() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.set_redeem_fee_after_delay(0);
+    fixture.advance_epoch_with_rewards(77);
+    let mut before = fixture.sync();
+    let mut total_loss = 0;
+    vector[1_000_000_007, 333_333_337, 777_777_773, 1_234_567].do!(|shares| {
+        let (_, old, _, _, supply) = before.vault_custody_fields();
+        let gross = math::blast_gross_sui_out_down(shares, old.pool_assets(), supply);
+        let (net, after) = fixture.redeem_blast(shares);
+        assert_eq!(after.blast_totals().pool_assets(), old.pool_assets() - gross);
+        total_loss = total_loss + gross - net;
+        before = after;
+    });
+    assert!(total_loss > 0);
+    fixture.end();
+}
+
+/// The loss is a floor under a small fee too: here the quoted fee is one MIST and the loss is more.
+#[test]
+fun a_native_loss_above_a_small_fee_raises_the_fee_to_the_loss() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.advance_epoch_with_rewards(13);
+    // Stake added at a rate above one gives principal and rewards separate remainders to round.
+    fixture.mint_blast(3_000_000_007);
+    fixture.advance_epoch_with_rewards(13);
+    let mut before = fixture.sync();
+    let mut raised = false;
+    vector::tabulate!(40, |i| 101 + 61 * i).destroy!(|shares| {
+        let (_, old, _, _, supply) = before.vault_custody_fields();
+        let (gross, quoted_fee, _) = math::blast_redemption_quote(
+            shares, old.pool_assets(), supply, 2,
+        );
+        assert_eq!(quoted_fee, 1);
+        let (net, after) = fixture.redeem_blast(shares);
+        let fee = gross - net;
+        let loss = old.pool_assets() - net - after.blast_totals().pool_assets();
+        assert_eq!(fee, quoted_fee.max(loss));
+        raised = raised || fee > quoted_fee;
+        before = after;
+    });
+    assert!(raised);
+    fixture.end();
+}
+
+/// The minimum bounds what is paid, not the quote before native rounding.
+#[test]
+#[expected_failure(abort_code = errors::ESlippageExceeded, location = blast_sui::vault)]
+fun a_native_loss_below_the_minimum_output_is_rejected() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.set_redeem_fee_after_delay(0);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, blast, _, _, supply) = fixture.sync().vault_custody_fields();
+    let shares = 2_000_000_011;
+    let gross = math::blast_gross_sui_out_down(shares, blast.pool_assets(), supply);
+
+    fixture.next_tx!(USER, |f| {
+        let mut blast_coin = f.take_blast_coin();
+        let redeem_coin = blast_coin.split(shares, f.ctx!());
+        let sui_out = f.vault!().redeem_blast_sui(
+            &f.version, f.system!(), redeem_coin, gross, f.ctx!(),
+        );
+        transfer::public_transfer(blast_coin, USER);
+        transfer::public_transfer(sui_out, USER);
+    });
+    fixture.end();
+}
+
+/// A payout that rounds away completely reports that, whatever the minimum.
+#[test]
+#[expected_failure(abort_code = errors::EZeroSuiAfterFee, location = blast_sui::vault)]
+fun a_redemption_that_native_rounding_consumes_is_rejected() {
+    let mut fixture = start_vault_with_deposit();
+    fixture.set_redeem_fee_after_delay(0);
+    fixture.advance_epoch_with_rewards(41);
+    fixture.redeem_blast(1);
     fixture.end();
 }
 
