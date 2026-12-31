@@ -378,9 +378,9 @@ and with it every upgrade, cancellation and immutability request for admin, part
 vendor. Root and `RestrictedAdminCap` use two steps. Ordinary root transfer takes seven days. Optional recovery
 takes 30 days. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
 Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
-it while pending, and root cannot add a role to it. Grant roles only after the nominee accepts, through
-the latest Admin package, and confirm the cap's owner first. Initial cancellation returns it to the root
-signer.
+it while pending. Cancellation returns it without any role added since the deposit, so an initial
+grant returns to the root signer with no role. A role granted after a cancellation reaches the depositor,
+so confirm the cap's owner before granting.
 To retire a pending grant, revoke the ID and call `destroy_revoked_restricted_admin_cap` with
 the receiving input.
 

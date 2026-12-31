@@ -153,9 +153,8 @@ what each transaction leaves on chain.
    roleless cap at the ACL address and nominates that recipient in one call.
    Both grants emit `AdminGranted` with the cap ID and first custody address.
 2. `blast_acl::grant_role` with type argument `Role` and the cap ID. Emits
-   `AdminRoleGranted`. Repeat per role. For a restricted cap, wait until the
-   nominee accepts: a cap in ACL custody is refused with
-   `ERestrictedAdminTransferPending`.
+   `AdminRoleGranted`. Repeat per role. A role granted while the ACL holds a
+   restricted cap reaches only the nominee: cancelling removes it.
 3. To remove: `blast_acl::revoke_role` (one role, emits `AdminRoleRevoked`) or
    `blast_acl::revoke_admin` (the whole cap, emits `AdminRevoked` with the roles
    it held).
@@ -167,19 +166,21 @@ what each transaction leaves on chain.
    cap by value and the recipient. Verify the address before sending.
 2. Sui Transfer to Object (TTO) places that cap at the shared ACL's address.
    Read the cap by its original ID to inspect `pending_transfer.sender` and
-   `pending_transfer.recipient`. The ID stays registered and root can still
-   remove roles or revoke it, but cannot add a role until the handover ends.
-   After a cancellation the cap is back with the depositor, so confirm its owner
-   before granting. Admin versions without this check remain callable, so root
-   must grant through the latest package. Neither wallet can sign in with that cap while
-   it is in custody.
+   `pending_transfer.recipient`. `pending_transfer.deposited_roles` lists the roles
+   registered at deposit. The ID stays registered and root can still change
+   roles or revoke it. Neither wallet can sign in with that cap while it is in
+   custody.
 3. In a separate transaction, pass the mutable ACL and the current cap as
    `sui::transfer::Receiving<RestrictedAdminCap>`. Only the nominee may call
    `accept_restricted_admin_transfer`. Only the depositor may call
    `cancel_restricted_admin_transfer`. There is no timer. Either call clears
-   the nomination and delivers the same cap to the caller, with the roles
-   currently registered under its ID. Cancelling an initial grant returns the
-   roleless cap to the root signer.
+   the nomination and delivers the same cap to the caller. Acceptance keeps the
+   roles currently registered under its ID. Cancellation first removes every
+   role that was not registered at deposit and emits `AdminRoleRevoked` for each.
+   Roles revoked during custody stay revoked. An initial grant is deposited
+   without roles, so cancelling it returns a roleless cap to the root signer.
+   Roles follow the cap ID, so after a cancellation confirm the cap's owner
+   before granting again.
 4. To withdraw access entirely, root calls `revoke_admin` by ID. This blocks
    acceptance, cancellation and future sign-ins. Anyone can delete a revoked
    cap in ACL custody with `destroy_revoked_restricted_admin_cap` and its
@@ -561,7 +562,7 @@ The separate `blast_admin_events::SuperAdminTransferred` event has no
 | Event | Emitted by | Use |
 | --- | --- | --- |
 | `blast_admin_events::AdminGranted` | `grant_admin`, `grant_restricted_admin` | cap ID and initial custody address (the ACL for a restricted grant) |
-| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role` / `revoke_role` | role added or removed (`role` is the type name) |
+| `blast_admin_events::AdminRoleGranted` / `blast_admin_events::AdminRoleRevoked` | `grant_role` / `revoke_role`, and `cancel_restricted_admin_transfer` for each role added since deposit | role added or removed (`role` is the type name) |
 | `blast_admin_events::AdminRevoked` | `revoke_admin` | cap removed with the roles it held |
 | `blast_admin_events::AdminDestroyed` | `destroy_admin_cap`, `destroy_restricted_admin_cap`, `destroy_revoked_restricted_admin_cap` | cap deleted; `was_active` and the roles it still held |
 | `blast_admin_events::RestrictedAdminNominated` | `grant_restricted_admin`, `begin_restricted_admin_transfer` | cap ID, depositor and nominee while the ACL holds the cap |
@@ -650,7 +651,6 @@ and overflow checked through the shared deadline rules are located in `delayed`.
 | 32 | `ERecoveryDisabled` | `blast_acl` | no recovery signer enrolled for this root |
 | 33 | `EInvalidRecoveryAuthority` | `blast_acl` | enrollment names zero or the root signer, or the caller is not the enrolled signer |
 | 34 | `EPendingEntryCapacityReached` | `delayed_map` | scheduling a new key with 32 or more pending entries. Cancel or apply pending changes to free a slot |
-| 35 | `ERestrictedAdminTransferPending` | `blast_acl` | `grant_role` for a restricted cap in ACL custody; wait for acceptance or cancellation |
 
 An `OTW` that is not a genuine one-time witness aborts in the framework's
 `sui::package::claim` inside `package_version::new_publication_with_witness`.
