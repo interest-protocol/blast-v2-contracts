@@ -861,6 +861,8 @@ public fun recover_departed_validator(
     self.refresh_pools(system_state, ctx);
     let rate = self.pool_rates[&pool_id];
     assert!(rate.checked_through_epoch() == ctx.epoch(), blast_sui::errors::stale_exchange_rate!());
+    // Retirement can draw on the standby, so book the live pools' rewards first.
+    self.resolve_receipts(system_state, ctx);
 
     let fun_done = self.fun_custody.recover_departed(
         system_state, &pool_id, max_pool_tokens, rate, ctx,
@@ -1075,7 +1077,6 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
 
 /// Settle against the revalued positions and any proceeds recovered from a departed pool.
 fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
-    self.refill_fun_buffer();
     self.resolve_receipts(system_state, ctx);
 
     self.sweep_fun_yield(ctx);
@@ -1594,7 +1595,8 @@ fun stake_idle(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut Tx
     self.blast_custody.stake_idle(system_state, &self.pool_rates, 0, ctx);
 }
 
-/// Restore only the missing backing and rounding buffer. A draw can never create sweepable yield.
+/// Restore only the missing backing and rounding buffer. Every caller first books the rewards it
+/// realizes, so they fill the gap before the standby does and a draw never becomes yield.
 fun refill_fun_buffer(self: &mut Vault) {
     let supply = self.treasury_cap<FUN_SUI>().total_supply();
     let target = supply + constants::fun_rounding_reserve_mist!();

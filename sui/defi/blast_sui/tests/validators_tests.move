@@ -1148,6 +1148,27 @@ fun recovery_redelegates_both_ledgers_and_prices_the_settled_yield_once() {
     fixture.end();
 }
 
+/// The live pool's rewards refill the buffer before retirement can draw on the standby.
+#[test]
+fun recovery_books_live_rewards_before_it_draws_on_the_standby() {
+    let mut fixture = start(4, 2);
+    let pools = fixture.pools();
+    let standby = constants::fun_exit_low_water_mist!() / 2;
+    fixture.mint(pools[1], 40 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().consume_fun_buffer_for_testing(constants::fun_rounding_reserve_mist!());
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(standby, f.ctx!()));
+    });
+    fixture.depart(0);
+    fixture.advance_epoch_with_rewards(240);
+
+    let custody = fixture.recover(pools[0], std::u64::max_value!());
+    assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
+    assert_eq!(custody.fun_standby_sui(), standby);
+    fixture.end();
+}
+
 #[test]
 fun recovery_retries_in_parts_and_retires_dust_without_another_native_claim() {
     let (mut fixture, pool) = start_with_stuck_departure();

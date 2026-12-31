@@ -70,10 +70,11 @@ The vault keeps two separate ledgers, each a `custody::Custody`:
 
 The separate `fun_standby` balance starts at zero. It holds public top-ups.
 When fun custody is below `F + R`, the vault draws the smaller of the gap
-and the available standby balance. It checks after revaluation before processing
-receipts, before the protective unwind check (including on redemption), and
-when settling withdrawals from departed pools or retiring a pool. Unused SUI
-stays outside both ledgers. Only earnings above the target can be swept.
+and the available standby balance. It checks after processing receipts and sweeping
+yield, before the protective unwind check (including on redemption), and
+when settling withdrawals from departed pools or retiring a pool. Rewards realized
+in the same call fill the gap first. Unused SUI stays outside both ledgers. Only
+earnings above the target can be swept.
 
 The owner also supplies 10 SUI (10,000,000,000 MIST) for blast conversion
 rounding. The vault keeps this balance outside both ledgers until needed.
