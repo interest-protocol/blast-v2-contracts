@@ -1111,7 +1111,7 @@ fun the_first_redemption_after_a_departure_settles_its_receipts() {
     fixture.mint_blast(pool, 10 * MIST_PER_SUI);
     fixture.mint(pool, 4 * MIST_PER_SUI);
     fixture.advance_epoch();
-    let before = fixture.sync();
+    fixture.sync();
     fixture.mint(pool, 4 * MIST_PER_SUI);
     fixture.advance_epoch();
     fixture.depart(1);
@@ -1122,8 +1122,15 @@ fun the_first_redemption_after_a_departure_settles_its_receipts() {
     let (pending, active, _) = custody.fun_position(pool).position_custody_fields();
     assert_eq!(pending, 0);
     assert!(active > 0);
-    let (_, old, _, _, supply) = before.vault_custody_fields();
-    assert!(net > MIST_PER_SUI.mul_div(old.pool_assets(), supply) + MIST_PER_SUI / 100);
+    // The payout is the exact share of everything that blast custody holds once rewards are booked.
+    let (_, blast, _, _, supply) = custody.vault_custody_fields();
+    let (_, _, quoted_net) = math::blast_redemption_quote(
+        MIST_PER_SUI,
+        blast.pool_assets() + net,
+        supply + MIST_PER_SUI,
+        constants::default_redeem_fee_bps!(),
+    );
+    assert!(net.diff(quoted_net) <= constants::native_redemption_rounding_margin!());
     assert_eq!(
         custody.fun_totals().pool_assets(),
         8 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!(),
