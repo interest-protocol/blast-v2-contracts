@@ -818,11 +818,11 @@ public fun remove_validator(
 ///
 /// Gives up every reward the pool has not posted yet. Beyond the current epoch's reward, that is
 /// everything safe mode has deferred on this pool's stake. Principal comes back as it does from
-/// `remove_validator`.
+/// `remove_validator`. It has its own role, so the signer of routine changes need not hold it.
 public fun remove_validator_and_forfeit_rewards(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
-    _: &AdminWitness<ValidatorAdmin>,
+    _: &AdminWitness<EmergencyRemovalAdmin>,
     system_state: &mut SuiSystemState,
     pool_id: ID,
     ctx: &mut TxContext,
@@ -2067,7 +2067,13 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::BLAST_SUI,
-    blast_sui_domain::{CancelAdmin, FeeAdmin, MetadataAdmin, ValidatorAdmin},
+    blast_sui_domain::{
+        CancelAdmin,
+        EmergencyRemovalAdmin,
+        FeeAdmin,
+        MetadataAdmin,
+        ValidatorAdmin,
+    },
     blast_sui_package::{BLAST_SUI_PACKAGE, package_witness},
     constants,
     custody::{Self, Custody, PoolRate},

@@ -28,6 +28,10 @@ while the validator delay is unguarded or an admission is pending. The delay sta
 setup can list the first validators. `schedule_validator_delay` rejects anything under 48 hours,
 so once raised it cannot return to zero and one `ValidatorAdmin` cannot remove the notice.
 
+**Emergency removal.** `remove_validator_and_forfeit_rewards` is immediate in every epoch and gives
+up rewards that safe mode has deferred. It takes `EmergencyRemovalAdmin`, not `ValidatorAdmin`, so
+that role alone cannot give up those rewards. Operators must give it an independent key.
+
 **Independent veto.** The shared ACL permits one AdminCap to hold and use
 both `ValidatorAdmin` and `CancelAdmin`. Operators must assign the roles to
 different caps under independent keys and verify them at deployment and after

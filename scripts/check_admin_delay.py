@@ -430,6 +430,9 @@ signature, body = blast_sui_vault['remove_validator']
 require(signature, '&AdminWitness<ValidatorAdmin>')
 assert 'clock' not in signature and body.startswith(blast_sui_current), signature
 require(body, 'self.retire_pool(system_state, pool_id, ctx)', 'self.validators.remove(pool_id)')
+signature, body = blast_sui_vault['remove_validator_and_forfeit_rewards']
+require(signature, '&AdminWitness<EmergencyRemovalAdmin>')
+assert 'clock' not in signature and body.startswith(blast_sui_current), signature
 blast_sui_init = functions('blast_sui', 'blast_sui_package')['init']
 require(blast_sui_init[1], '.keep(ctx)')
 assert 'share_object' not in blast_sui_init[1] and blast_sui_init[0].startswith('fun init(')

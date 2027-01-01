@@ -31,12 +31,15 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    `PackageVersion` with every deposit bit paused.
 4. On the singleton Blast ACL, have its `SuperAdminCap` holder grant
    `blast_sui_domain::FeeAdmin`, `blast_sui_domain::ValidatorAdmin`,
-   `blast_sui_domain::CancelAdmin`, `blast_sui_domain::MetadataAdmin`, and the
+   `blast_sui_domain::CancelAdmin`, `blast_sui_domain::MetadataAdmin`,
+   `blast_sui_domain::EmergencyRemovalAdmin`, and the
    `UpgradeAdmin`, `CancelAdmin`, `PauseAdmin`, and `UnpauseAdmin` roles of
    `blast_admin::package_admin` typed by `BLAST_SUI_PACKAGE`. Record who holds each.
    Grant `blast_sui_domain::ValidatorAdmin` and `blast_sui_domain::CancelAdmin`
-   to different AdminCaps controlled by independent keys. The shared ACL permits
-   both roles on one cap. Check every grant with `blast_acl::has_role` and record
+   to different AdminCaps controlled by independent keys. Keep
+   `blast_sui_domain::EmergencyRemovalAdmin` on another cap under a key that holds
+   neither of them, because it can give up rewards. The shared ACL permits
+   several roles on one cap and several caps under one key. Check every grant with `blast_acl::has_role` and record
    the cap IDs and their controlling signers. Repeat after any role or key change.
 5. After the first validator has a current exchange-rate entry, call
    `vault::create` with both treasury caps, both metadata caps, the Display
