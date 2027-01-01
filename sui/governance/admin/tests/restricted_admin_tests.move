@@ -127,10 +127,7 @@ fun an_earlier_version_cannot_grant_a_role_to_a_held_cap() {
 #[test]
 fun both_administrator_kinds_are_counted_and_revoked_by_id() {
     let mut f = held_with_fee_role();
-    f.scenario.next_tx(ROOT);
-    f.acl.grant_admin(&f.root, NEXT, f.scenario.ctx());
-    let (admin_id, _) = events::collect_one<AdminGranted>(0).admin_granted_fields();
-    f.acl.grant_role<RiskAdmin>(&f.root, admin_id);
+    let admin_id = f.grant_admin_with_role<RiskAdmin>(NEXT);
     assert_eq!(f.acl.admin_count(), 2);
     assert!(f.acl.has_role<FeeAdmin>(f.id) && !f.acl.has_role<RiskAdmin>(f.id));
     assert!(f.acl.has_role<RiskAdmin>(admin_id) && !f.acl.has_role<FeeAdmin>(admin_id));
@@ -138,7 +135,7 @@ fun both_administrator_kinds_are_counted_and_revoked_by_id() {
     f.revoke();
     assert_eq!(f.acl.admin_count(), 1);
     assert!(f.acl.is_admin(admin_id));
-    f.acl.revoke_admin(&f.root, admin_id);
+    f.revoke_id(admin_id);
     f.end();
 }
 
@@ -462,8 +459,21 @@ fun revoke_role<Role>(self: &mut Fixture) {
 }
 
 fun revoke(self: &mut Fixture) {
-    self.acl.revoke_admin(&self.root, self.id);
-    assert!(!self.acl.is_admin(self.id));
+    let admin_cap_id = self.id;
+    self.revoke_id(admin_cap_id);
+}
+
+fun revoke_id(self: &mut Fixture, admin_cap_id: ID) {
+    self.acl.revoke_admin(&self.root, admin_cap_id);
+    assert!(!self.acl.is_admin(admin_cap_id));
+}
+
+fun grant_admin_with_role<Role>(self: &mut Fixture, recipient: address): ID {
+    self.scenario.next_tx(ROOT);
+    self.acl.grant_admin(&self.root, recipient, self.scenario.ctx());
+    let (admin_cap_id, _) = events::collect_one<AdminGranted>(0).admin_granted_fields();
+    self.acl.grant_role<Role>(&self.root, admin_cap_id);
+    admin_cap_id
 }
 
 fun begin_transfer(self: &mut Fixture, cap: RestrictedAdminCap, recipient: address) {

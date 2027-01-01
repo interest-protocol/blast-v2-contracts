@@ -242,7 +242,7 @@ fun a_root_change_voids_an_unconfirmed_nomination() {
 fun a_stale_nominee_cannot_replace_a_transfer_scheduled_by_an_earlier_version() {
     let mut fixture = start();
     fixture.nominate(NEW_ROOT);
-    fixture.acl.legacy_begin_super_admin_transfer_for_testing(OTHER, &fixture.clock);
+    fixture.legacy_begin_transfer(OTHER);
 
     fixture.scenario.next_tx(NEW_ROOT);
     fixture.confirm_transfer();
@@ -254,7 +254,7 @@ fun a_stale_nominee_cannot_replace_a_transfer_scheduled_by_an_earlier_version() 
 fun cancellation_drops_both_a_nomination_and_a_transfer_scheduled_by_an_earlier_version() {
     let mut fixture = start();
     fixture.nominate(NEW_ROOT);
-    fixture.acl.legacy_begin_super_admin_transfer_for_testing(OTHER, &fixture.clock);
+    fixture.legacy_begin_transfer(OTHER);
 
     fixture.cancel_transfer();
 
@@ -403,6 +403,11 @@ fun nominate(self: &mut Fixture, recipient: address) {
 fun confirm_transfer(self: &mut Fixture) {
     let Fixture { scenario, acl, clock, .. } = self;
     acl.confirm_super_admin_transfer(clock, scenario.ctx());
+}
+
+fun legacy_begin_transfer(self: &mut Fixture, recipient: address) {
+    let Fixture { acl, clock, .. } = self;
+    acl.legacy_begin_super_admin_transfer_for_testing(recipient, clock);
 }
 
 fun accept_transfer(self: &mut Fixture) {

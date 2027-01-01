@@ -650,7 +650,7 @@ fun a_legacy_rotation_voids_the_nomination() {
 fun the_new_root_can_clear_what_a_legacy_rotation_left() {
     let mut f = pending();
     let root = f.legacy_rotation();
-    f.acl.set_recovery_authority(&root, option::none(), &f.clock, f.scenario.ctx());
+    f.disable_as(&root);
     let cancelled = events::collect_one<ActionCancelled<SuperAdminRecovery, address>>(0);
     let (_, key, change, _, _) = cancelled.action_cancelled_fields();
     let (root_id, _) = key.recovery_fields();
@@ -702,6 +702,10 @@ fun pending(): Fixture {
 fun set(self: &mut Fixture, authority: Option<address>) {
     self.scenario.next_tx(ROOT);
     self.acl.set_recovery_authority(&self.root, authority, &self.clock, self.scenario.ctx());
+}
+
+fun disable_as(self: &mut Fixture, root: &SuperAdminCap) {
+    self.acl.set_recovery_authority(root, option::none(), &self.clock, self.scenario.ctx());
 }
 
 fun accept_authority(self: &mut Fixture, signer: address) {
