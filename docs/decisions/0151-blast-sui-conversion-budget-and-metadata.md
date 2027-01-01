@@ -31,6 +31,17 @@ against supply. Check again before the next receipt. With insufficient
 headroom, keep the receipt through its activation epoch and recover it as
 liquid SUI in a later live epoch with a usable current rate.
 
+One conversion may lose at most 1,000 MIST, whatever the budget. A pool token
+worth more than that would let a receipt lose a large part of its value, or
+yield no token at all, which makes the framework abort every refresh. Such a
+pool's receipts return as SUI in the same way, and it gets no new stake, because
+the SUI would only go around again. A depositor's own receipt is outside custody,
+so its claim still converts there. `min_blast_out` bounds that loss, and
+cancellation returns the SUI.
+
+A receipt converts at its activation rate. If the rate has fallen since, the loss
+can pass the bound. The draw then takes at most what the reserve holds.
+
 Allow anyone to replenish the blast reserve with SUI, including while deposits
 are paused. A top-up changes only the unspent reserve. It creates no claim and
 requires no validator refresh.

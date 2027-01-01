@@ -1439,6 +1439,30 @@ fun fun_yield_waits_for_the_final_rate_and_two_syncs_reopen_every_exit() {
     fixture.end();
 }
 
+/// Extreme rewards make one pool token worth over 1,000 MIST. A fun receipt that arrives then waits
+/// through its activation epoch, returns as SUI and is never delegated there again.
+#[test]
+fun a_fun_receipt_at_an_extreme_rate_returns_as_sui_and_stays_liquid() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    let deposit = 5 * MIST_PER_SUI;
+    fixture.mint(pool, deposit);
+    fixture.advance_epoch_with_rewards(1_000_000);
+    let arrived = fixture.sync();
+    assert_position(&arrived.fun_position(pool), deposit, 0, 0);
+    let (_, sui, tokens) = arrived.rate_of(pool).exchange_rate_fields();
+    let loss_bound = math::conversion_loss_bound_up(sui, tokens);
+    assert!(loss_bound > constants::max_conversion_loss_mist!());
+
+    fixture.advance_epoch();
+    let returned = fixture.sync();
+    assert_position(&returned.fun_position(pool), 0, 0, 0);
+    let (fun_liquid, _) = returned.vault_custody_liquid();
+    assert_eq!(fun_liquid, deposit + constants::fun_rounding_reserve_mist!());
+    fixture.redeem_fun(deposit);
+    fixture.end();
+}
+
 #[test]
 fun recovery_redelegates_both_ledgers_and_prices_the_settled_yield_once() {
     let mut fixture = start(4, 3);

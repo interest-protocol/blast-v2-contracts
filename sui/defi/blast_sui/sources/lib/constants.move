@@ -135,6 +135,16 @@ macro public(package) fun max_pending_stakes(): u64 {
     3
 }
 
+/// Most MIST that one conversion of a receipt into pool tokens may lose.
+///
+/// A conversion loses less than the value of one pool token, normally one or two MIST. Rewards or
+/// rounding can push that value so high that a receipt of a few SUI yields one token or none, and
+/// the framework aborts on none. Above this value a pool gets no new stake, and its receipts are
+/// realized as SUI after a full epoch instead of converted.
+macro public(package) fun max_conversion_loss_mist(): u64 {
+    1_000
+}
+
 /// Extra MIST requested from one native FungibleStakedSui redemption.
 ///
 /// Native redemption floors the pool's total SUI value, then floors the

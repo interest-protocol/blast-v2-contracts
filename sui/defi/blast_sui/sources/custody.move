@@ -63,6 +63,12 @@ public(package) fun is_live_at(self: &PoolRate, epoch: u64): bool {
     !self.departed && self.epoch == epoch
 }
 
+/// Whether converting one receipt at this rate loses at most `max_conversion_loss_mist`.
+public(package) fun limits_conversion_loss(self: &PoolRate): bool {
+    math::conversion_loss_bound_up(self.sui, self.pool_tokens)
+        <= constants::max_conversion_loss_mist!()
+}
+
 /// Recording progress never changes the epoch of the rate itself.
 public(package) fun record_refresh(self: &mut PoolRate, through: u64, departed: bool) {
     self.checked_through_epoch = through;
@@ -249,8 +255,8 @@ public(package) fun position_custody(self: &Custody, pool_id: &ID): events::Posi
 /// how much it delegated.
 ///
 /// Delegates nothing, without aborting, when the stakeable amount is below the native minimum,
-/// the pool has no rate for this epoch, or its pending slots are full. Only `amount` can move,
-/// so a pick never redirects SUI that was already idle.
+/// the pool has no rate for this epoch, a conversion there could lose too much, or its pending
+/// slots are full. Only `amount` can move, so a pick never redirects SUI that was already idle.
 public(package) fun stake_pick(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -263,8 +269,7 @@ public(package) fun stake_pick(
     let stakeable = amount.min(self.liquid_sui.value().saturating_sub(retain_liquid));
     if (
         stakeable < constants::native_min_stake_mist!()
-            || !rate.is_live_at(ctx.epoch())
-            || !self.positions[pool_id].accepts_stake(ctx)
+            || !self.positions[pool_id].accepts_stake(rate, ctx)
     ) return 0;
 
     self.stake_position(system_state, pool_id, stakeable, ctx);
@@ -274,11 +279,11 @@ public(package) fun stake_pick(
 
 /// Delegates liquid SUI above `retain_liquid` across the pools that can take it now.
 ///
-/// Eligible pools have a rate for this epoch and a free pending slot. When an even split gives
-/// each at least the native minimum, each takes its share and the last in list order also
-/// takes the remainder. Otherwise, all of it goes to the eligible pool with the smallest
-/// position, the earliest on a tie. Below the native minimum, or with no eligible pool, it
-/// stays liquid — still counted at face value — rather than aborting the calling operation.
+/// Eligible pools have a rate for this epoch that limits the conversion loss, and a free pending
+/// slot. When an even split gives each at least the native minimum, each takes its share and the
+/// last in list order also takes the remainder. Otherwise, all of it goes to the eligible pool
+/// with the smallest position, the earliest on a tie. Below the native minimum, or with no
+/// eligible pool, it stays liquid — still counted at face value — rather than aborting the calling operation.
 public(package) fun stake_idle(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -308,7 +313,8 @@ public(package) fun stake_idle(
 
 /// Resolves blast receipts after repricing. Budget each conversion against
 /// the current surplus plus unspent protocol capital. Draw only the actual
-/// shortfall, leaving any unused reserve outside the share price.
+/// shortfall, leaving any unused reserve outside the share price. A pool whose
+/// conversions could lose more than `max_conversion_loss_mist` never converts.
 public(package) fun activate_pending(
     self: &mut Custody,
     system_state: &mut SuiSystemState,
@@ -326,10 +332,16 @@ public(package) fun activate_pending(
 
         // The conversion reserve must never repair an earlier redemption loss.
         let assets = self.assets();
-        if (assets >= supply && assets - supply + reserve.value() >= loss_bound) {
+        if (
+            rate.limits_conversion_loss()
+                && assets >= supply
+                && assets - supply + reserve.value() >= loss_bound
+        ) {
             self.activate_oldest_pending(system_state, pool_id, rate, ctx);
-            let shortfall = supply.saturating_sub(self.assets());
-            if (shortfall > 0) self.deposit(reserve.split(shortfall));
+            // The receipt converts at its activation rate. If the rate has fallen since, the loss can
+            // pass the bound, and the draw stops at the reserve instead of aborting the refresh.
+            let draw = supply.saturating_sub(self.assets()).min(reserve.value());
+            if (draw > 0) self.deposit(reserve.split(draw));
         } else if (*activation.borrow() < epoch) {
             // Recover principal and rewards without converting after a full epoch.
             self.realize_oldest_pending(system_state, pool_id, ctx);
@@ -533,14 +545,14 @@ fun stake_position(
     };
 }
 
-/// The pools with a rate for this epoch and room for a request, in list order.
+/// The pools that can take a request now, in list order.
 fun pools_accepting_stake(
     self: &Custody,
     pool_rates: &VecMap<ID, PoolRate>,
     ctx: &TxContext,
 ): vector<ID> {
     self.positions.keys().filter!(|pool_id| {
-        pool_rates[pool_id].is_live_at(ctx.epoch()) && self.positions[pool_id].accepts_stake(ctx)
+        self.positions[pool_id].accepts_stake(pool_rates[pool_id], ctx)
     })
 }
 
@@ -741,9 +753,12 @@ fun joins_newest(self: &Position, ctx: &TxContext): bool {
     count > 0 && self.pending_stakes[count - 1].activation_epoch() == ctx.epoch() + 1
 }
 
-/// Whether a request made now joins the newest receipt or fits in a free slot.
-fun accepts_stake(self: &Position, ctx: &TxContext): bool {
-    self.joins_newest(ctx) || self.pending_stakes.length() < constants::max_pending_stakes!()
+/// Whether the pool's current rate can later convert a request made now, and the request joins the
+/// newest receipt or fits in a free slot.
+fun accepts_stake(self: &Position, rate: PoolRate, ctx: &TxContext): bool {
+    rate.is_live_at(ctx.epoch())
+        && rate.limits_conversion_loss()
+        && (self.joins_newest(ctx) || self.pending_stakes.length() < constants::max_pending_stakes!())
 }
 
 fun join_active(self: &mut Position, converted: FungibleStakedSui) {

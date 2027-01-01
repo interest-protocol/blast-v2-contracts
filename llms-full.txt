@@ -5037,15 +5037,16 @@ Minting, requesting or claiming a deposit, redeeming and calling
 3. The vault revalues both ledgers at each pool's cached rate and draws any
    missing fun buffer from standby up to the available balance. Live pools with
    a current rate process arrived receipts oldest first. Each conversion needs
-   a budget of `L = ceil(rate_sui / rate_pool_tokens)` MIST.
+   a budget of `L = ceil(rate_sui / rate_pool_tokens)` MIST. No receipt converts
+   while `L` is above 1,000 MIST.
    - Blast custody converts only if `A_b >= B` and
      `A_b - B + blast_reserve_sui >= L`.
      It immediately revalues the joined tokens, draws only the shortfall
      below `B` from the reserve and checks the budget again for the next receipt.
    - Fun custody converts only if `A_f - F - L` stays above
      `fun_exit_low_water_mist` (900 MIST).
-   - Either ledger keeps a receipt with insufficient budget through the
-     activation epoch. If the budget is still insufficient in a later live
+   - Either ledger keeps a receipt that cannot convert through the
+     activation epoch. If it still cannot convert in a later live
      epoch with a current rate, it withdraws principal and rewards to liquid SUI.
 4. **Fun yield sweep**: SUI drawn in step 3 that is now above `F + R` returns to
    standby. Nothing is swept while the rate search of a pool with active fun stake
@@ -5064,7 +5065,7 @@ Minting, requesting or claiming a deposit, redeeming and calling
    cause or deepen the shortfall. `top_up_fun_reserve` with a few MIST covers that.
 
 After these operations, idle SUI is delegated across the live pools that have a
-current rate and a free pending slot: fun custody stakes liquid SUI above `R`,
+current rate with `L` at most 1,000 MIST and a free pending slot: fun custody stakes liquid SUI above `R`,
 blast custody stakes all liquid SUI, each only when that excess is at least 1 SUI.
 If an even split gives each pool at least 1 SUI, each takes its share and the last
 in list order takes the remainder. Otherwise it all goes to the pool with the
@@ -5141,8 +5142,8 @@ must be listed.
 2. `blast_sui::vault::mint_fun_sui` with the picked `pool_id` and that
    `Coin<SUI>`. Returns `Coin<FUN_SUI>` of the same value; emits `FunSuiMinted`.
    Up to that amount, keeping `R` liquid, is staked to the pick when it reaches 1
-   SUI and the pool has a current rate and a free slot. Otherwise it stays liquid
-   for the idle rule; the mint still succeeds.
+   SUI and the pool has a free slot and a current rate with `L` at most 1,000 MIST.
+   Otherwise it stays liquid for the idle rule; the mint still succeeds.
 3. Transfer the returned coin or pass it to the next command.
 
 #### Redeem funSUI (anyone)
@@ -13401,6 +13402,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `native_min_stake_mist: u64 = 1_000_000_000`: Smallest SUI amount the native validator set accepts as one new stake request.  It is also the minimum protocol bootstrap deposit: a smaller bootstrap could not be delegated and would leave blast custody idle.
 - `max_validators: u64 = 15`: Most validators, admitted and pending together, the vault can track.  Refresh runs inside every exit and visits each pool, so this bounds the worst-case gas of an exit. Every fun safety bound is written against this compile-time value, so a change in the live count can never invalidate it.
 - `max_pending_stakes: u64 = 3`: Most pending native receipts one custody position holds at once.  Same-epoch requests join the newest receipt, refresh drains every arrived receipt at the first current-rate epoch, and delegation is gated by that same current-rate proof, so at most two receipts — one buffer-deferred and one current-epoch — can coexist. Three carries one slot of slack, and delegation skips a full position instead of aborting, so an unexpected third receipt costs deferred yield, never a user abort.
+- `max_conversion_loss_mist: u64 = 1_000`: Most MIST that one conversion of a receipt into pool tokens may lose.  A conversion loses less than the value of one pool token, normally one or two MIST. Rewards or rounding can push that value so high that a receipt of a few SUI yields one token or none, and the framework aborts on none. Above this value a pool gets no new stake, and its receipts are realized as SUI after a full epoch instead of converted.
 - `native_redemption_rounding_margin: u64 = 30`: Extra MIST requested from one native FungibleStakedSui redemption.  Native redemption floors the pool's total SUI value, then floors the principal and reward portions separately, so redeeming `v` pool tokens returns at least `floor(v * sui / tokens) - 3` MIST at the current rate. Requesting ceil pool tokens for `amount + 3` therefore funds `amount`. The constant carries ten times that proven bound: the vault calls the live system package, and headroom keeps exact redemption alive if a system upgrade drifts native rounding by a few MIST. Over-requested residue stays liquid in custody. Retirement writes off an active remainder worth at most this margin. A full redemption can still lose a few MIST to native floors. A blastSUI redeemer bears the loss of that exit, blast custody bears that of a retirement, and fun custody uses its rounding reserve. An unbounded rate decrease is not a rounding drift and still fails closed.
 - `fun_rounding_reserve_mist: u64 = 100_000_000`: Protocol-funded fun exit and rounding reserve, in MIST.  Native conversion floors pool tokens and a full active-position redemption loses up to the redemption margin, so fun custody can fall a few MIST below the funSUI supply between rewarded epochs. The reserve absorbs those losses so exact 1:1 redemption never needs blast custody. One tenth of a SUI also makes adversarial depletion through repeated native rounding impractical.
 - `blast_rounding_reserve_mist: u64 = 10_000_000_000`: Ten SUI of owner-funded rounding capital, separate from priced blast assets. Each conversion still checks the live rate and draws only its shortfall.
@@ -13874,8 +13876,8 @@ public fun update_receipt_display(
 /// Mints funSUI one-to-one for SUI held in fun custody, delegating it to the picked pool.
 ///
 /// The pick directs only this deposit: up to `sui_in`, keeping the reserve liquid, is staked
-/// to `pool_id` when it reaches the native minimum, the pool has a current rate and a free
-/// pending slot. Otherwise it stays liquid for the idle rule. Exits follow the vault's order.
+/// to `pool_id` when it reaches the native minimum and the pool has a free pending slot and a
+/// current rate that limits the conversion loss. Otherwise it stays liquid for the idle rule. Exits follow the vault's order.
 public fun mint_fun_sui(
     self: &mut Vault,
     package_version: &blast_admin::package_version::PackageVersion<blast_sui_package::BLAST_SUI_PACKAGE>,

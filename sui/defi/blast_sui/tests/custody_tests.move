@@ -454,6 +454,83 @@ fun activating_at_a_rewarded_rate_books_the_conversion_floor_immediately() {
     fixture.end();
 }
 
+/// One pool token is worth one MIST more than a conversion may lose. The ample budget changes
+/// nothing: the receipt waits through its activation epoch, then returns its whole principal.
+#[test]
+fun a_receipt_never_converts_when_one_token_is_worth_too_much() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+    let limit = constants::max_conversion_loss_mist!();
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(MIST_PER_SUI)));
+    fixture.advance_epoch();
+    2u64.do!(|epochs_waited| {
+        fixture.next_tx!(USER, |f| {
+            let ledger = ledger.borrow_mut();
+            let pool_id = f.pool();
+            let rate = custody::new_rate(f.ctx!().epoch(), limit + 1, 1);
+            let mut reserve = coin::mint_for_testing<SUI>(MIST_PER_SUI, f.ctx!()).into_balance();
+            ledger.activate_pending(f.system!(), &pool_id, rate, 0, &mut reserve, f.ctx!());
+            assert_eq!(f.pending(ledger), MIST_PER_SUI * (1 - epochs_waited));
+            assert_eq!(ledger.active_pool_tokens(&pool_id), 0);
+            assert_eq!(ledger.assets(), MIST_PER_SUI);
+            assert_eq!(ledger.liquid_sui(), MIST_PER_SUI * epochs_waited);
+            destroy(reserve);
+        });
+        fixture.advance_epoch();
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+/// The receipt converts at par, its activation rate, but one token is now worth a tenth less. The
+/// loss passes the budget, so the draw takes the whole reserve and does not abort.
+#[test]
+fun a_fallen_rate_draws_no_more_than_the_reserve() {
+    let mut fixture = start();
+    let mut ledger = option::none();
+    fixture.next_tx!(USER, |f| ledger.fill(f.new_staked_ledger(MIST_PER_SUI)));
+    fixture.advance_epoch();
+    fixture.next_tx!(USER, |f| {
+        let ledger = ledger.borrow_mut();
+        let pool_id = f.pool();
+        let rate = custody::new_rate(f.ctx!().epoch(), 9, 10);
+        let mut reserve = coin::mint_for_testing<SUI>(1, f.ctx!()).into_balance();
+        ledger.activate_pending(f.system!(), &pool_id, rate, MIST_PER_SUI, &mut reserve, f.ctx!());
+        reserve.destroy_zero();
+        assert_eq!(ledger.assets(), 9 * MIST_PER_SUI / 10 + 1);
+    });
+
+    destroy(ledger);
+    fixture.end();
+}
+
+#[test]
+fun stake_goes_only_to_pools_that_limit_the_conversion_loss() {
+    let mut fixture = start();
+    let limit = constants::max_conversion_loss_mist!();
+    fixture.next_tx!(USER, |f| {
+        let mut ledger = new_funded_ledger(2 * MIST_PER_SUI, f.ctx!());
+        let pool_id = f.pool();
+        let epoch = f.ctx!().epoch();
+        ledger.add_position(pool_id);
+
+        let above = custody::new_rate(epoch, limit + 1, 1);
+        let mut rates = vec_map::empty();
+        rates.insert(pool_id, above);
+        ledger.stake_idle(f.system!(), &rates, 0, f.ctx!());
+        let picked = ledger.stake_pick(f.system!(), &pool_id, above, MIST_PER_SUI, 0, f.ctx!());
+        assert_eq!(picked, 0);
+        assert_eq!(ledger.liquid_sui(), 2 * MIST_PER_SUI);
+
+        let at = custody::new_rate(epoch, limit, 1);
+        let picked = ledger.stake_pick(f.system!(), &pool_id, at, MIST_PER_SUI, 0, f.ctx!());
+        assert_eq!(picked, MIST_PER_SUI);
+        destroy(ledger);
+    });
+    fixture.end();
+}
+
 /// A native redemption can leave backing below supply. An otherwise
 /// affordable conversion must wait instead of drawing down the reserve.
 #[test]
@@ -788,7 +865,7 @@ fun advance_epoch_with_rewards(self: &mut CustodyFixture, computation_charge: u6
 
 // === Imports ===
 
-use blast_sui::{custody::{Self, Custody, PoolRate}, errors};
+use blast_sui::{constants, custody::{Self, Custody, PoolRate}, errors};
 
 use std::unit_test::{assert_eq, destroy};
 
