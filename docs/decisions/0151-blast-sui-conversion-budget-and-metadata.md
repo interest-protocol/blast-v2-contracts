@@ -46,6 +46,9 @@ Allow anyone to replenish the blast reserve with SUI, including while deposits
 are paused. A top-up changes only the unspent reserve. It creates no claim and
 requires no validator refresh.
 
+An admin removal that leaves funSUI short may also draw on the blast reserve after the standby
+(ADR 0136). Otherwise a loss of a few MIST would close funSUI redemptions until someone tops up.
+
 Remove general reward donations. A payment to the current supply would include
 shares issued just before payment. Reserve funding must never create a lump-sum
 reward or require a pause window. Anyone can add any positive amount of SUI
@@ -58,7 +61,8 @@ plus the 0.1 SUI rounding buffer. Recheck before a protective unwind.
 After receipts settle, return what their rewards replaced. Removing or retiring
 a pool and withdrawing departed stake leave the buffer to the next settlement,
 because a draw there could later be swept to blastSUI. The permissionless ones
-draw only the backing that their own rounding took. This lets a team
+draw only the backing that their own rounding took. An admin removal draws only when it leaves
+funSUI short, and stops 1,351 MIST above the supply (ADR 0136). This lets a team
 pre-fund recovery without immediately increasing priced blast backing.
 Custody snapshots record both unspent balances. Only the buffer funded
 at creation counts in the initial fun ledger.

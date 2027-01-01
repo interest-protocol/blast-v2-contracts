@@ -75,7 +75,9 @@ When fun custody is below `F + R`, the vault draws the smaller of the gap
 and the available standby balance. It checks after revaluation before processing
 receipts and before the protective unwind check (including on redemption). Removing or retiring a
 pool and withdrawing departed stake leave the buffer to the next settlement. The permissionless
-ones draw only what their own rounding took from funSUI backing. `fun_standby_owed` records
+ones draw only what their own rounding took from funSUI backing. An admin removal that leaves funSUI
+short draws at once up to 1,351 MIST above the supply, from the standby and then from the blast
+reserve. `fun_standby_owed` records
 every draw until it is repaid. Whenever fun custody is above the target, in this
 settlement or a later one, its liquid SUI repays the standby before any yield is swept, and the
 sweep leaves what is still owed. Unused SUI stays outside both ledgers.
@@ -180,7 +182,8 @@ revalues the position. Each conversion can cost up to
 `ceil(rate_sui / rate_pool_tokens)` MIST. Redeeming a full active position at
 the same rate can return up to 3 MIST less than its booked value. Fun custody
 uses its rounding buffer. Minting and redeeming funSUI recheck backing. The blast reserve covers
-conversion shortfalls only. A blastSUI redeemer bears the native
+conversion shortfalls, and a funSUI shortfall that an admin removal leaves after the standby
+is used. That draw stops 1,351 MIST above the funSUI supply and is not repaid. A blastSUI redeemer bears the native
 loss of its own exit. Losses at retirement can still reduce the blastSUI share
 price below one SUI.
 
@@ -449,7 +452,9 @@ the 10 new shares receive 10/11 of the posting.
    It emits `BlastReserveToppedUp` with the amount and resulting custody snapshot.
 2. The contribution is permanent. It increases only `blast_reserve_sui`, leaving
    both supplies, the share price and the instant deposit limit unchanged.
-   Conversion draws only a realized rounding shortfall. No protocol cap
+   Conversion draws only a realized rounding shortfall. An admin removal that
+   leaves funSUI short draws what the standby could not cover, up to 1,351 MIST above
+   the funSUI supply and never more than the reserve holds. No protocol cap
    limits contributions. Nobody can withdraw unused funds.
 
 #### Change the instant terms (Blast admin, `FeeAdmin`)

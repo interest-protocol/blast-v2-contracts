@@ -585,21 +585,82 @@ fun a_departed_retirement_cannot_create_a_fun_shortfall() {
     fixture.end();
 }
 
-/// Admin removal writes the same remainder off without being blocked.
+/// Admin removal writes the same remainder off. The blast reserve pays for what that took, so funSUI
+/// stays redeemable through the next refresh.
 #[test]
-fun admin_removal_goes_through_when_it_leaves_fun_short() {
-    let mut fixture = start_with_active_fun(3);
-    let pool = fixture.pools()[1];
-    fixture.depart(1);
-    fixture.advance_epoch_with_rewards(77);
-    let (_, tokens, _) = fixture.sync().fun_position(pool).position_custody_fields();
-    fixture.withdraw_departed(pool, tokens - 10);
-    fixture.spend_fun_buffer(0);
-
+fun admin_removal_covers_a_fun_shortfall_from_the_blast_reserve() {
+    let (mut fixture, pool) = start_with_dust_and_spent_fun_buffer(0);
+    let before = fixture.snapshot();
     let custody = fixture.remove(pool);
+    let low_water = constants::fun_exit_low_water_mist!();
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    assert_eq!(custody.fun_totals().pool_assets(), supply + low_water + 1);
+    let paid = before.blast_reserve_sui() - custody.blast_reserve_sui();
+    assert!(paid > low_water + 1 && paid <= low_water + 31);
+
+    let custody = fixture.redeem_fun(MIST_PER_SUI);
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    assert!(custody.fun_totals().pool_assets() >= supply);
+    fixture.end();
+}
+
+#[test]
+fun admin_removal_covers_a_fun_shortfall_from_the_standby_first() {
+    let (mut fixture, pool) = start_with_dust_and_spent_fun_buffer(1);
+    let standby = constants::fun_exit_low_water_mist!();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(standby, f.ctx!()));
+    });
+    let before = fixture.snapshot();
+    let custody = fixture.remove(pool);
+    assert_eq!(custody.fun_standby_sui(), 0);
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    assert_eq!(custody.fun_totals().pool_assets(), supply + standby + 1);
+    let paid = before.blast_reserve_sui() - custody.blast_reserve_sui();
+    assert!(paid > 0 && paid <= 32);
+    fixture.end();
+}
+
+#[test]
+fun a_sufficient_standby_covers_an_admin_removal_alone() {
+    let (mut fixture, pool) = start_with_dust_and_spent_fun_buffer(1);
+    fixture.next_tx!(USER, |f| {
+        f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(MIST_PER_SUI, f.ctx!()));
+    });
+    let before = fixture.snapshot();
+    let custody = fixture.remove(pool);
+    assert_eq!(custody.blast_reserve_sui(), before.blast_reserve_sui());
+    assert!(custody.fun_standby_sui() < before.fun_standby_sui());
+    let (_, _, _, supply, _) = custody.vault_custody_fields();
+    assert_eq!(
+        custody.fun_totals().pool_assets(),
+        supply + constants::fun_exit_low_water_mist!() + 1,
+    );
+    fixture.end();
+}
+
+/// An urgent removal in safe mode also covers an older shortfall. Both reserves together are too
+/// small here, and the removal still goes through.
+#[test]
+fun an_urgent_removal_goes_through_when_the_reserves_cannot_cover_the_shortfall() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint(pools[0], 20 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.remove(pools[0]);
+    fixture.advance_epoch_safe_mode();
+    fixture.next_tx!(USER, |f| {
+        f.vault!().simulate_native_loss_for_testing(
+            constants::fun_rounding_reserve_mist!() + 11 * MIST_PER_SUI,
+        );
+    });
+
+    let custody = fixture.remove_and_forfeit(pools[1]);
+    assert!(!fixture.pools().contains(&pools[1]));
+    assert_eq!(custody.blast_reserve_sui(), 0);
     let (_, _, _, supply, _) = custody.vault_custody_fields();
     let assets = custody.fun_totals().pool_assets();
-    assert!(assets < supply && assets + 30 >= supply);
+    assert!(assets < supply && assets + MIST_PER_SUI + 31 >= supply);
     fixture.end();
 }
 
@@ -670,7 +731,6 @@ fun a_fun_shortfall_leaves_removal_and_recovery_open() {
     let short = fixture.sync().fun_totals();
     assert_eq!(short.pool_assets(), MIST_PER_SUI / 2 - 1);
 
-    fixture.remove(pools[0]);
     fixture.depart(1);
     fixture.depart(2);
     fixture.advance_epoch();
@@ -678,6 +738,8 @@ fun a_fun_shortfall_leaves_removal_and_recovery_open() {
     fixture.retire_departed(pools[1]);
     let custody = fixture.recover(pools[2], std::u64::max_value!());
     assert_eq!(custody.fun_totals(), short);
+
+    fixture.remove(pools[0]);
     assert_eq!(fixture.pools().length(), 2);
     fixture.end();
 }
@@ -3505,6 +3567,19 @@ fun assert_standby_survives_a_sweep(mut fixture: Fixture, standby: u64) {
     assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
     assert_eq!(custody.fun_standby_sui(), standby);
     fixture.end();
+}
+
+/// Retirement writes off the few tokens left at the departed pool, with no buffer to absorb it.
+fun start_with_dust_and_spent_fun_buffer(shortfall: u64): (Fixture, ID) {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(77);
+    let (_, tokens, _) = fixture.sync().fun_position(pool).position_custody_fields();
+    fixture.withdraw_departed(pool, tokens - 10);
+    fixture.spend_fun_buffer(shortfall);
+
+    (fixture, pool)
 }
 
 /// Three pools with active fun stake at a rate above one, the second departed. Fun custody holds
