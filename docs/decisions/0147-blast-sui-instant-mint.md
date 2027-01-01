@@ -32,8 +32,8 @@ and claim stops also prevent instant issuance. Fee changes never clear a bit.
 
 Refresh both ledgers and apply the same pool and rate checks as a receipt
 claim. Let A be the resulting priced blast assets and B the treasury supply,
-including the locked seed. Exclude external receipts, fun backing and unused
-blast reserve. For gross deposit D in MIST and applied rate b in basis points,
+including the locked seed. A is blast custody plus the few MIST of fun yield that the sweep left
+behind. Exclude external receipts, fun backing and unused blast reserve. For gross deposit D in MIST and applied rate b in basis points,
 
 ```text
 F = ceil(D × b / 10,000)

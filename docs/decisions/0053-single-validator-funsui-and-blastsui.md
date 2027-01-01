@@ -116,8 +116,8 @@ mint funSUI with x SUI:             fun custody += x;  F += x
 redeem x funSUI:                    fun custody -= x;  F -= x   (exact, fee-free)
 refresh sweep:                      if A_f > F + R, move A_f - F - R from fun to blast
 request blastSUI with y SUI:        user receipt owns one StakedSui; vault unchanged
-claim activated receipt worth y':  mint floor(y' * B / A_b), then add its pool tokens
-                                    to blast custody
+claim activated receipt worth y':  mint floor(y' * B / (A_b + Y)), then add its pool tokens
+                                    to blast custody. Y is fun yield that the sweep left behind
 blastSUI redemption s < B:          gross = floor(s * A_b / B)
                                     fee = ceil(gross * redeem_fee_bps / 10_000)
                                     user receives gross - fee, or gross - loss if native
@@ -127,8 +127,9 @@ blastSUI redemption s < B:          gross = floor(s * A_b / B)
 
 `funSUI` mints and redeems exactly 1:1 against fun custody only. Its mint has
 no runtime requirement that `blastSUI` supply is positive; the bootstrap seed
-never backs `funSUI`. `blastSUI` pricing uses only blast custody and blast
-supply. Blast custody's own staking yield accrues there directly. The refresh
+never backs `funSUI`. A `blastSUI` redemption is priced only on blast custody and blast
+supply. New shares are priced on blast custody plus the few MIST of fun yield that rounding kept
+from the sweep, because the next sweep pays them to every share. Blast custody's own staking yield accrues there directly. The refresh
 that precedes every mutation revalues both active positions at the applied
 rate, then moves only fun yield — fun assets above the `funSUI` supply plus the
 reserve — from fun custody into blast custody. It moves liquid SUI above the
@@ -154,8 +155,8 @@ The receipt and its native stake remain outside both custody ledgers and every
 coin supply. A claim is available from the native activation epoch onward and
 requires a current pool exchange rate. It refreshes the vault first, converts
 the receipt's `StakedSui` to `FungibleStakedSui`, values those pool tokens at
-the current rate, computes `floor(contributed_value * B / A_b)` against blast
-custody before the contribution, checks slippage, joins the pool tokens, mints
+the current rate, computes `floor(contributed_value * B / (A_b + Y))` against blast
+custody and the unswept fun yield before the contribution, checks slippage, joins the pool tokens, mints
 the shares, and consumes the receipt. This gives the depositor all rewards
 earned by its own stake after activation without sharing rewards earned before
 activation by existing blast or fun stake.
