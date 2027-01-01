@@ -201,7 +201,9 @@ public fun commit_upgrade<OTW: drop>(
 
 /// The package passes its pinned witness and its own compiled version. Activation requires
 /// a strictly higher version and a live upgrade cap. A repair can skip a rejected release.
-/// The upgrade administrator must select the reviewed package ID.
+/// The upgrade administrator must select the reviewed package ID. Nothing here proves which committed
+/// release is calling, so the activation counts for `make_immutable` only when exactly one release has
+/// been committed since the last one that counted. Otherwise `waive_activation` must settle it.
 public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
@@ -213,26 +215,36 @@ public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
 
     package_version.advance(compiled_version);
-    package_version.record_activated_cap(self.upgrade_cap.borrow().version());
+    let upgrade_cap_version = self.upgrade_cap.borrow().version();
+    if (upgrade_cap_version == activated_cap_version(package_version) + 1) {
+        package_version.record_activated_cap(upgrade_cap_version);
+    };
 }
 
-/// Gives up activation of the latest committed release so that `make_immutable` can proceed, for a
-/// rejected build or for a package that activates through its own state. Nothing else changes: the
-/// release can still activate until upgrades end. Aborts when no committed release awaits activation.
+/// Gives up activation of every committed release up to `expected_upgrade_cap_version` so that
+/// `make_immutable` can proceed: for a rejected build, after a repair that skipped one, or for a package
+/// that activates through its own state. Aborts unless the sealed cap is still at that version, so a
+/// late waiver cannot cover a newer release. Nothing else changes: a release can still activate until
+/// upgrades end. Aborts when no committed release awaits activation.
 public fun waive_activation<OTW: drop>(
     self: &PackageAdmin<OTW>,
     _: &AdminWitness<UpgradeAdmin<OTW>>,
     package_version: &mut PackageVersion<OTW>,
+    expected_upgrade_cap_version: u64,
 ) {
     assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());
     let upgrade_cap = self.upgrade_cap.borrow();
     let upgrade_cap_version = upgrade_cap.version();
     assert!(
-        upgrade_cap_version != activated_cap_version(package_version),
+        upgrade_cap_version == expected_upgrade_cap_version,
+        blast_admin::errors::version_mismatch!(),
+    );
+    assert!(
+        !is_cap_version_settled(package_version, upgrade_cap_version),
         blast_admin::errors::unchanged!(),
     );
 
-    package_version.record_activated_cap(upgrade_cap_version);
+    package_version.record_waived_cap(upgrade_cap_version);
 
     blast_admin_events::activation_waived<OTW>(
         self.id.to_inner(),
@@ -263,7 +275,7 @@ public fun make_immutable<OTW: drop, PackageWitness: drop>(
 
     let upgrade_cap = self.upgrade_cap.extract();
     assert!(
-        upgrade_cap.version() == activated_cap_version(package_version),
+        is_cap_version_settled(package_version, upgrade_cap.version()),
         blast_admin::errors::upgrade_not_activated!(),
     );
     let upgrade_cap_id = object::id(&upgrade_cap);
@@ -310,6 +322,20 @@ public fun pause<OTW: drop>(
     bits: u8,
 ) {
     package_version.set_pause_bits(bits);
+}
+
+/// Declares pause bits that the package's upgraded code guards new flows with. None may exist
+/// already, and each starts clear. The package itself must pass its package witness, and wraps this
+/// call in a thin function that first runs `package_version.assert_current(constants::version!())`.
+public fun declare_pause_bits<OTW: drop, PackageWitness: drop>(
+    package_version: &mut PackageVersion<OTW>,
+    _: &AdminWitness<UpgradeAdmin<OTW>>,
+    _: PackageWitness,
+    bits: u8,
+) {
+    package_version.assert_package_witness<_, PackageWitness>();
+
+    package_version.declare_pause_bits(bits);
 }
 
 /// Clears the requested pause bits for the package's own unpause, which first checks its own
@@ -428,6 +454,15 @@ public fun initial_upgrade_delay_ms(): u64 {
 /// a package that upgraded only through an earlier Admin version, which must activate or waive first.
 fun activated_cap_version<OTW: drop>(package_version: &PackageVersion<OTW>): u64 {
     package_version.cap_version_at_activation().destroy_with_default(INITIAL_UPGRADE_CAP_VERSION)
+}
+
+/// Whether no release committed up to `upgrade_cap_version` still awaits activation or a waiver.
+fun is_cap_version_settled<OTW: drop>(
+    package_version: &PackageVersion<OTW>,
+    upgrade_cap_version: u64,
+): bool {
+    upgrade_cap_version == activated_cap_version(package_version)
+        || package_version.cap_version_at_waiver() == option::some(upgrade_cap_version)
 }
 
 /// Seals an already checked cap beside its Publisher, under the initial delay. The Publisher

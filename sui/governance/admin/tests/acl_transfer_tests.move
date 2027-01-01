@@ -116,15 +116,150 @@ fun replacement_cancels_the_previous_recipient_and_restarts_the_delay() {
 
     fixture.begin_transfer(NEW_ROOT);
     fixture.clock.set_for_testing(NOW_AT_MS + 10);
-    fixture.begin_transfer(OTHER);
+    fixture.nominate(OTHER);
 
     let cancelled = events::collect_one<ActionCancelled<SuperAdminTransfer, address>>(0);
     let (_, _, change, _, executable_at_ms) = cancelled.action_cancelled_fields();
     assert_eq!(change.action(), option::some(NEW_ROOT));
     assert_eq!(executable_at_ms, NOW_AT_MS + TRANSFER_DELAY_MS);
+    assert!(fixture.acl.super_admin_transfer().pending().is_none());
+
+    fixture.scenario.next_tx(OTHER);
+    fixture.confirm_transfer();
     let pending = fixture.acl.super_admin_transfer().pending().destroy_some();
     assert_eq!(pending.value().action(), option::some(OTHER));
     assert_eq!(pending.ready_at_ms(), NOW_AT_MS + 10 + TRANSFER_DELAY_MS);
+
+    destroy(fixture);
+}
+
+#[test]
+fun the_delay_starts_when_the_nominee_confirms() {
+    let mut fixture = start();
+    let root_id = fixture.acl.super_admin_cap_id();
+
+    fixture.nominate(NEW_ROOT);
+    let nominated = events::collect_one<SignerNominated<SuperAdminTransfer>>(0);
+    let (nominating_root_id, nominee, expires_at_ms) = nominated.signer_nominated_fields();
+    assert_eq!(nominating_root_id, root_id);
+    assert_eq!(nominee, NEW_ROOT);
+    assert_eq!(expires_at_ms, NOW_AT_MS + blast_acl::nomination_window_ms_for_testing());
+    assert!(fixture.acl.super_admin_transfer().pending().is_none());
+
+    fixture.clock.set_for_testing(expires_at_ms - 1);
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.confirm_transfer();
+    let removed = events::collect_one<SignerNominationRemoved<SuperAdminTransfer>>(0);
+    let (nominating_root_id, nominee) = removed.signer_nomination_removed_fields();
+    assert_eq!(nominating_root_id, root_id);
+    assert_eq!(nominee, NEW_ROOT);
+    let pending = fixture.acl.super_admin_transfer().pending().destroy_some();
+    assert_eq!(pending.ready_at_ms(), expires_at_ms - 1 + TRANSFER_DELAY_MS);
+
+    destroy(fixture);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENominationExpired, location = blast_admin::blast_acl)]
+fun a_nomination_lapses_at_the_end_of_its_window() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+
+    fixture.clock.set_for_testing(NOW_AT_MS + blast_acl::nomination_window_ms_for_testing());
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.confirm_transfer();
+
+    destroy(fixture);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotPendingSuperAdminRecipient, location = blast_admin::blast_acl)]
+fun an_unconfirmed_nominee_cannot_accept() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+
+    fixture.clock.set_for_testing(NOW_AT_MS + TRANSFER_DELAY_MS);
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.accept_transfer();
+
+    destroy(fixture);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotPendingSuperAdminRecipient, location = blast_admin::blast_acl)]
+fun an_outsider_cannot_confirm() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+
+    fixture.scenario.next_tx(OTHER);
+    fixture.confirm_transfer();
+
+    destroy(fixture);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotPendingSuperAdminRecipient, location = blast_admin::blast_acl)]
+fun a_replaced_nominee_cannot_confirm() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+    fixture.nominate(OTHER);
+
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.confirm_transfer();
+
+    destroy(fixture);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotPendingSuperAdminRecipient, location = blast_admin::blast_acl)]
+fun a_cancelled_nominee_cannot_confirm() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+    fixture.cancel_transfer();
+
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.confirm_transfer();
+
+    destroy(fixture);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::ENotPendingSuperAdminRecipient, location = blast_admin::blast_acl)]
+fun a_root_change_voids_an_unconfirmed_nomination() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+
+    destroy(fixture.acl.legacy_rotation_for_testing(fixture.scenario.ctx()));
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.confirm_transfer();
+
+    destroy(fixture);
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EProposalPending, location = blast_admin::blast_acl)]
+/// An earlier package version schedules at once and leaves the older nomination in place.
+fun a_stale_nominee_cannot_replace_a_transfer_scheduled_by_an_earlier_version() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+    fixture.acl.legacy_begin_super_admin_transfer_for_testing(OTHER, &fixture.clock);
+
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.confirm_transfer();
+
+    destroy(fixture);
+}
+
+#[test]
+fun cancellation_drops_both_a_nomination_and_a_transfer_scheduled_by_an_earlier_version() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+    fixture.acl.legacy_begin_super_admin_transfer_for_testing(OTHER, &fixture.clock);
+
+    fixture.cancel_transfer();
+
+    assert!(fixture.acl.nominee_for_testing<SuperAdminTransfer>().is_none());
+    assert!(fixture.acl.super_admin_transfer().pending().is_none());
 
     destroy(fixture);
 }
@@ -252,9 +387,22 @@ fun start(): Fixture {
     }
 }
 
+/// The root nominates `recipient`, which confirms in its own transaction.
 fun begin_transfer(self: &mut Fixture, recipient: address) {
+    self.nominate(recipient);
+    self.scenario.next_tx(recipient);
+    self.confirm_transfer();
+}
+
+fun nominate(self: &mut Fixture, recipient: address) {
     let Fixture { scenario, acl, root, clock } = self;
+    scenario.next_tx(ROOT);
     acl.begin_super_admin_transfer(root.borrow(), recipient, clock, scenario.ctx());
+}
+
+fun confirm_transfer(self: &mut Fixture) {
+    let Fixture { scenario, acl, clock, .. } = self;
+    acl.confirm_super_admin_transfer(clock, scenario.ctx());
 }
 
 fun accept_transfer(self: &mut Fixture) {
@@ -271,7 +419,10 @@ fun cancel_transfer(self: &mut Fixture) {
 
 use blast_admin::{
     blast_acl::{Self, ACL, SuperAdminCap, SuperAdminTransfer},
-    blast_admin_events::{Self as events, SuperAdminCapDestroyed, SuperAdminTransferred},
+    blast_admin_events::{
+        Self as events, SignerNominated, SignerNominationRemoved, SuperAdminCapDestroyed,
+        SuperAdminTransferred,
+    },
     delayed_action::{ActionCancelled, ActionCreated, ActionScheduled},
     errors,
 };

@@ -21,10 +21,14 @@ const SUPER_ADMIN_TRANSFER_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 /// Recovery has its own fixed delay, independent of the seven-day ordinary handover.
 const RECOVERY_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
+/// How long a nominee may take to prove that its address can sign.
+const NOMINATION_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+
 // === Public Types ===
 
 /// The shared singleton that lists the active root and every live administrator's roles. It has
-/// no destructor: every consumer's sign-in reads it for the life of the protocol.
+/// no destructor: every consumer's sign-in reads it for the life of the protocol. Restricted
+/// administrators sit in a dynamic field, under `RestrictedAdminsSlot`.
 public struct ACL has key {
     id: UID,
     super_admin_cap_id: ID,
@@ -53,12 +57,18 @@ public struct RestrictedAdminCap has key {
 public struct RestrictedAdminTransfer has drop, store {
     sender: address,
     recipient: address,
-    /// The roles registered at deposit, the most that cancellation can return.
-    deposited_roles: VecSet<TypeName>,
 }
 
-/// Keys the wallet that holds one restricted cap, or none while the ACL holds it.
-public struct RestrictedHolderKey(ID) has copy, drop, store;
+/// One live restricted administrator.
+public struct RestrictedAdmin has store {
+    /// The wallet that holds the cap, or none while the ACL holds it.
+    holder: Option<address>,
+    roles: VecSet<TypeName>,
+}
+
+/// Names the `Table<ID, RestrictedAdmin>` on the published ACL. Restricted caps stay out of
+/// `ACL.admins` so that earlier package versions, which cannot check the holder, abort for them.
+public struct RestrictedAdminsSlot() has copy, drop, store;
 
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
@@ -69,8 +79,19 @@ public struct AdminWitness<phantom Role>() has drop;
 /// Names the single optional recovery field on the published ACL.
 public struct RecoverySlot() has copy, drop, store;
 
-/// Names the nominated recovery signer, a `SuperAdminRecovery`, until that signer accepts.
-public struct RecoveryNominationSlot() has copy, drop, store;
+/// Names the path that enrolls a recovery signer.
+public struct RecoveryAuthority()
+
+/// Names the one unconfirmed nomination on `Path`: `SuperAdminTransfer`, `SuperAdminRecovery` or
+/// `RecoveryAuthority`.
+public struct NominationSlot<phantom Path>() has copy, drop, store;
+
+/// An address that has not yet proved it can sign. Void once its window ends or the root changes.
+public struct Nomination has drop, store {
+    root_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+}
 
 /// The delayed action key binds the independent signer to the root that nominated it.
 public struct SuperAdminRecovery has copy, drop, store {
@@ -112,12 +133,13 @@ public fun grant_admin(
     blast_admin_events::admin_granted(admin_cap_id, recipient);
 }
 
-/// Revokes one live administrator and all its roles without requiring possession of its cap.
+/// Revokes one live administrator and all its roles without requiring possession of its cap. Earlier
+/// package versions abort for a restricted cap, so revoke through the latest one.
 public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) {
     self.assert_super_admin(root);
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
 
-    let roles = self.admins.remove(admin_cap_id);
+    let roles = self.remove_admin(admin_cap_id);
 
     blast_admin_events::admin_revoked(admin_cap_id, roles.into_keys());
 }
@@ -126,11 +148,11 @@ public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) 
 /// `grant_restricted_role`, which names the holder.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) {
     self.assert_super_admin(root);
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
     assert!(
-        !self.id.has_dynamic_field(RestrictedHolderKey(admin_cap_id)),
+        !self.is_restricted_admin(admin_cap_id),
         blast_admin::errors::restricted_admin_cap!(),
     );
+    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
 
     self.add_role<Role>(admin_cap_id);
 }
@@ -144,9 +166,10 @@ public fun grant_restricted_role<Role>(
     holder: address,
 ) {
     self.assert_super_admin(root);
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
     assert!(
-        self.restricted_holder(admin_cap_id) == option::some(holder),
+        self.is_restricted_admin(admin_cap_id)
+            && self.restricted_admins()[admin_cap_id].holder == option::some(holder),
         blast_admin::errors::not_restricted_admin_holder!(),
     );
 
@@ -156,9 +179,9 @@ public fun grant_restricted_role<Role>(
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
 public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID) {
     self.assert_super_admin(root);
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
 
-    let roles = &mut self.admins[admin_cap_id];
+    let roles = self.roles_mut(admin_cap_id);
     let role = type_name::with_defining_ids<Role>();
     assert!(roles.contains(&role), blast_admin::errors::admin_role_not_granted!());
 
@@ -173,8 +196,8 @@ public fun destroy_admin_cap(self: &mut ACL, admin_cap: AdminCap) {
     self.destroy_cap(id);
 }
 
-/// Nominates `recipient` as the next super admin; it may accept once the transfer delay
-/// passes. A new nomination cancels a pending one and restarts the delay.
+/// Nominates `recipient` as the next super admin. The transfer delay starts only once `recipient`
+/// confirms, so a mistyped address costs no wait. A new nomination cancels a pending one.
 public fun begin_super_admin_transfer(
     self: &mut ACL,
     root: &SuperAdminCap,
@@ -188,14 +211,35 @@ public fun begin_super_admin_transfer(
         blast_admin::errors::invalid_super_admin_recipient!(),
     );
 
+    if (self.super_admin_transfer.pending().is_some()) self.super_admin_transfer.cancel();
+    self.nominate<SuperAdminTransfer>(recipient, clock);
+}
+
+/// The nominee proves that its address can sign, which starts the full transfer delay. Aborts when
+/// an earlier package version has scheduled a transfer since this nomination.
+public fun confirm_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut TxContext) {
+    let recipient = ctx.sender();
+    assert!(
+        self.is_nominee<SuperAdminTransfer>(recipient),
+        blast_admin::errors::not_pending_super_admin_recipient!(),
+    );
+    assert!(
+        self.super_admin_transfer.pending().is_none(),
+        blast_admin::errors::proposal_pending!(),
+    );
+
+    self.confirm_nomination<SuperAdminTransfer>(clock);
     self.super_admin_transfer.schedule(recipient, clock);
 }
 
-/// Cancels the pending root transfer at once, even after its delay has passed.
+/// Cancels the root transfer at once, whether unconfirmed, waiting or ready.
 public fun cancel_super_admin_transfer(self: &mut ACL, root: &SuperAdminCap) {
     self.assert_super_admin(root);
 
-    self.super_admin_transfer.cancel();
+    let nomination = self.clear_nomination<SuperAdminTransfer>();
+    if (nomination.is_none() || self.super_admin_transfer.pending().is_some()) {
+        self.super_admin_transfer.cancel();
+    };
 }
 
 /// Accepts a ready root transfer as its nominated recipient and invalidates the old cap.
@@ -214,19 +258,21 @@ public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut 
 
 /// Nominates an independent recovery signer, who takes over once it accepts. Until then the
 /// enrolled signer and its pending recovery stay live. A new nomination replaces the last one.
+/// Naming the enrolled signer withdraws the outstanding nomination and changes nothing else.
 /// Pass none to disable recovery at once: it drops the nomination, the enrolled signer and its
 /// pending recovery, including any that an earlier package version left behind after a root change.
 public fun set_recovery_authority(
     self: &mut ACL,
     root: &SuperAdminCap,
     authority: Option<address>,
+    clock: &Clock,
     ctx: &mut TxContext,
 ) {
     self.assert_super_admin(root);
     if (authority.is_none()) {
         assert!(
             self.id.has_dynamic_field(RecoverySlot())
-                || self.id.has_dynamic_field(RecoveryNominationSlot()),
+                || self.id.has_dynamic_field(NominationSlot<RecoveryAuthority>()),
             blast_admin::errors::unchanged!(),
         );
         self.clear_recovery();
@@ -238,34 +284,35 @@ public fun set_recovery_authority(
         signer != @0x0 && signer != ctx.sender(),
         blast_admin::errors::invalid_recovery_authority!(),
     );
-    assert!(authority != self.recovery_authority(), blast_admin::errors::unchanged!());
+    if (authority == self.recovery_authority()) {
+        let withdrawn = self.clear_nomination<RecoveryAuthority>();
+        assert!(withdrawn.is_some(), blast_admin::errors::unchanged!());
+        return
+    };
 
-    self.clear_recovery_nomination();
-    self.id.add_dynamic_field(
-        RecoveryNominationSlot(),
-        SuperAdminRecovery { root_id: self.super_admin_cap_id, authority: signer },
-    );
+    self.nominate<RecoveryAuthority>(signer, clock);
 }
 
 /// Only the signer the current root nominated may accept, which proves the address can sign. It
-/// replaces the enrolled signer and cancels that signer's pending recovery.
-public fun accept_recovery_authority(self: &mut ACL, ctx: &mut TxContext) {
-    let key = SuperAdminRecovery {
-        root_id: self.super_admin_cap_id,
-        authority: ctx.sender(),
-    };
+/// replaces the enrolled signer. Aborts while that signer has a recovery in progress, which only it
+/// or the live root may cancel: after a root loss a late acceptance must not stop the recovery.
+public fun accept_recovery_authority(self: &mut ACL, clock: &Clock, ctx: &mut TxContext) {
+    let authority = ctx.sender();
     assert!(
-        self.id.has_dynamic_field(RecoveryNominationSlot())
-            && *self.id.dynamic_field(RecoveryNominationSlot()) == key,
+        self.is_nominee<RecoveryAuthority>(authority),
         blast_admin::errors::invalid_recovery_authority!(),
     );
+    assert!(!self.is_recovery_pending(), blast_admin::errors::proposal_pending!());
 
+    self.confirm_nomination<RecoveryAuthority>(clock);
     self.clear_recovery();
+    let key = SuperAdminRecovery { root_id: self.super_admin_cap_id, authority };
     let recovery = delayed_action::new<SuperAdminRecovery, address>(key, &self.id, RECOVERY_DELAY_MS);
     self.id.add_dynamic_field(RecoverySlot(), recovery);
 }
 
-/// The enrolled signer may nominate a successor. Every nomination starts a full 30 days.
+/// The enrolled signer may nominate a successor, whose confirmation starts a full 30 days. A new
+/// nomination cancels a pending one.
 public fun begin_super_admin_recovery(
     self: &mut ACL,
     recipient: address,
@@ -281,23 +328,35 @@ public fun begin_super_admin_recovery(
         recipient != @0x0 && recipient != ctx.sender(),
         blast_admin::errors::invalid_super_admin_recipient!(),
     );
-    recovery.schedule(recipient, clock);
+    if (recovery.pending().is_some()) recovery.cancel();
+    self.nominate<SuperAdminRecovery>(recipient, clock);
+}
+
+/// The nominated successor proves that its address can sign, which starts the full 30 days.
+public fun confirm_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut TxContext) {
+    let recipient = ctx.sender();
+    assert!(
+        self.is_nominee<SuperAdminRecovery>(recipient),
+        blast_admin::errors::not_pending_super_admin_recipient!(),
+    );
+
+    self.confirm_nomination<SuperAdminRecovery>(clock);
+    self.recovery_mut().schedule(recipient, clock);
 }
 
 /// The active root can veto a recovery until the nominee accepts, even after 30 days.
 public fun cancel_super_admin_recovery(self: &mut ACL, root: &SuperAdminCap) {
     self.assert_super_admin(root);
-    self.recovery_mut().cancel();
+    self.cancel_recovery();
 }
 
 /// The enrolled signer can withdraw its own nomination until acceptance.
 public fun withdraw_super_admin_recovery(self: &mut ACL, ctx: &mut TxContext) {
-    let recovery = self.recovery_mut();
     assert!(
-        recovery.key().authority == ctx.sender(),
+        self.recovery_mut().key().authority == ctx.sender(),
         blast_admin::errors::invalid_recovery_authority!(),
     );
-    recovery.cancel();
+    self.cancel_recovery();
 }
 
 /// Only the nominee may accept a ready recovery. Supersedes any ordinary nomination.
@@ -340,8 +399,12 @@ public fun grant_restricted_admin(
 
     let cap = RestrictedAdminCap { id: object::new(ctx), pending_transfer: option::none() };
     let admin_cap_id = cap.id.to_inner();
-    self.admins.add(admin_cap_id, vec_set::empty());
-    self.id.add_dynamic_field(RestrictedHolderKey(admin_cap_id), option::none<address>());
+    if (!self.id.has_dynamic_field(RestrictedAdminsSlot())) {
+        self.id.add_dynamic_field(RestrictedAdminsSlot(), table::new<ID, RestrictedAdmin>(ctx));
+    };
+    self
+        .restricted_admins_mut()
+        .add(admin_cap_id, RestrictedAdmin { holder: option::none(), roles: vec_set::empty() });
 
     blast_admin_events::admin_granted(admin_cap_id, self.id.to_address());
     self.deposit_restricted_admin(cap, ctx.sender(), recipient);
@@ -365,9 +428,8 @@ public fun begin_restricted_admin_transfer(
     self.deposit_restricted_admin(cap, ctx.sender(), recipient);
 }
 
-/// Returns the same cap to the depositor, including the root signer on initial cancellation, with no
-/// role it did not hold at deposit. Roles revoked during custody stay revoked. The check sits here
-/// because earlier versions of `grant_role` stay callable and know nothing of custody.
+/// Returns the same cap to the depositor, including the root signer on initial cancellation. No
+/// version can add a role during custody, and roles revoked during custody stay revoked.
 public fun cancel_restricted_admin_transfer(
     self: &mut ACL,
     ticket: Receiving<RestrictedAdminCap>,
@@ -377,7 +439,6 @@ public fun cancel_restricted_admin_transfer(
     assert!(ctx.sender() == pending.sender, blast_admin::errors::not_pending_restricted_admin_sender!());
 
     let admin_cap_id = cap.id.to_inner();
-    self.remove_roles_added_since(admin_cap_id, &pending.deposited_roles);
     self.set_restricted_holder(admin_cap_id, option::some(pending.sender));
 
     blast_admin_events::restricted_admin_transfer_cancelled(admin_cap_id);
@@ -406,7 +467,6 @@ public fun accept_restricted_admin_transfer(
 /// Deletes a wallet-held restricted cap and retires any remaining roles.
 public fun destroy_restricted_admin_cap(self: &mut ACL, cap: RestrictedAdminCap) {
     let RestrictedAdminCap { id, pending_transfer: _ } = cap;
-    let _: Option<address> = self.id.remove_dynamic_field(RestrictedHolderKey(id.to_inner()));
     self.destroy_cap(id);
 }
 
@@ -432,28 +492,30 @@ public fun super_admin_cap_id(self: &ACL): ID {
 
 /// Whether `admin_cap_id` names a live administrator.
 public fun is_admin(self: &ACL, admin_cap_id: ID): bool {
-    self.admins.contains(admin_cap_id)
+    self.admins.contains(admin_cap_id) || self.is_restricted_admin(admin_cap_id)
 }
 
 /// Whether the live administrator `admin_cap_id` holds `Role`; false for an unknown cap.
 public fun has_role<Role>(self: &ACL, admin_cap_id: ID): bool {
-    self.admins.contains(admin_cap_id)
-        && self.admins[admin_cap_id].contains(&type_name::with_defining_ids<Role>())
+    self.is_admin(admin_cap_id)
+        && self.roles(admin_cap_id).contains(&type_name::with_defining_ids<Role>())
 }
 
 /// The role type names, with defining IDs, a live administrator holds.
 public fun admin_roles(self: &ACL, admin_cap_id: ID): vector<TypeName> {
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
 
-    self.admins[admin_cap_id].into_keys()
+    (*self.roles(admin_cap_id)).into_keys()
 }
 
-/// How many live administrators exist.
+/// How many live administrators exist, restricted ones included.
 public fun admin_count(self: &ACL): u64 {
-    self.admins.length()
+    if (!self.id.has_dynamic_field(RestrictedAdminsSlot())) return self.admins.length();
+
+    self.admins.length() + self.restricted_admins().length()
 }
 
-/// The root transfer's delayed slot: its fixed delay and any pending nominee.
+/// The root transfer's delayed slot: its fixed delay and any confirmed nominee.
 public fun super_admin_transfer(self: &ACL): &DelayedAction<SuperAdminTransfer, address> {
     &self.super_admin_transfer
 }
@@ -474,9 +536,7 @@ public fun super_admin_transfer_delay_ms(): u64 {
 fun recovery_authority(self: &ACL): Option<address> {
     if (!self.id.has_dynamic_field(RecoverySlot())) return option::none();
 
-    let recovery: &DelayedAction<SuperAdminRecovery, address> =
-        self.id.dynamic_field(RecoverySlot());
-    let key = recovery.key();
+    let key = self.recovery().key();
     if (key.root_id == self.super_admin_cap_id) option::some(key.authority)
     else option::none()
 }
@@ -488,12 +548,64 @@ fun recovery_mut(self: &mut ACL): &mut DelayedAction<SuperAdminRecovery, address
     self.id.dynamic_field_mut(RecoverySlot())
 }
 
-fun clear_recovery_nomination(self: &mut ACL) {
-    let _: Option<SuperAdminRecovery> = self.id.remove_dynamic_field_opt(RecoveryNominationSlot());
+fun recovery(self: &ACL): &DelayedAction<SuperAdminRecovery, address> {
+    self.id.dynamic_field(RecoverySlot())
+}
+
+/// Whether the enrolled signer has nominated a successor, confirmed or not.
+fun is_recovery_pending(self: &ACL): bool {
+    self.recovery_authority().is_some()
+        && (self.id.has_dynamic_field(NominationSlot<SuperAdminRecovery>())
+            || self.recovery().pending().is_some())
+}
+
+/// Drops the recovery in progress, confirmed or not; aborts when there is none.
+fun cancel_recovery(self: &mut ACL) {
+    assert!(self.recovery_authority().is_some(), blast_admin::errors::recovery_disabled!());
+    if (self.clear_nomination<SuperAdminRecovery>().is_none()) self.recovery_mut().cancel();
+}
+
+/// Replaces the nomination on `Path` with one from the current root's term.
+fun nominate<Path>(self: &mut ACL, nominee: address, clock: &Clock) {
+    self.clear_nomination<Path>();
+    let root_id = self.super_admin_cap_id;
+    let expires_at_ms = clock.timestamp_ms() + NOMINATION_WINDOW_MS;
+
+    self.id.add_dynamic_field(NominationSlot<Path>(), Nomination { root_id, nominee, expires_at_ms });
+
+    blast_admin_events::signer_nominated<Path>(root_id, nominee, expires_at_ms);
+}
+
+// Earlier package versions can rotate the root without removing a nomination, so check its root.
+fun is_nominee<Path>(self: &ACL, signer: address): bool {
+    if (!self.id.has_dynamic_field(NominationSlot<Path>())) return false;
+
+    let nomination: &Nomination = self.id.dynamic_field(NominationSlot<Path>());
+    nomination.root_id == self.super_admin_cap_id && nomination.nominee == signer
+}
+
+/// Consumes the nomination that `is_nominee` matched, within its window.
+fun confirm_nomination<Path>(self: &mut ACL, clock: &Clock) {
+    let nomination = self.clear_nomination<Path>().destroy_some();
+    assert!(
+        clock.timestamp_ms() < nomination.expires_at_ms,
+        blast_admin::errors::nomination_expired!(),
+    );
+}
+
+fun clear_nomination<Path>(self: &mut ACL): Option<Nomination> {
+    let nomination: Option<Nomination> =
+        self.id.remove_dynamic_field_opt(NominationSlot<Path>());
+    nomination.do_ref!(|value| {
+        blast_admin_events::signer_nomination_removed<Path>(value.root_id, value.nominee);
+    });
+
+    nomination
 }
 
 fun clear_recovery(self: &mut ACL) {
-    self.clear_recovery_nomination();
+    self.clear_nomination<RecoveryAuthority>();
+    self.clear_nomination<SuperAdminRecovery>();
     let slot: Option<DelayedAction<SuperAdminRecovery, address>> =
         self.id.remove_dynamic_field_opt(RecoverySlot());
     slot.do!(|value| {
@@ -505,6 +617,7 @@ fun clear_recovery(self: &mut ACL) {
 
 fun replace_super_admin(self: &mut ACL, ctx: &mut TxContext) {
     self.clear_recovery();
+    self.clear_nomination<SuperAdminTransfer>();
     let recipient = ctx.sender();
     let previous_super_admin_cap_id = self.super_admin_cap_id;
     let new_root = SuperAdminCap { id: object::new(ctx) };
@@ -527,16 +640,43 @@ fun assert_restricted_recipient(self: &ACL, sender: address, recipient: address)
     );
 }
 
-/// The wallet that holds a restricted cap; none for any other cap or while the ACL holds it.
-fun restricted_holder(self: &ACL, admin_cap_id: ID): Option<address> {
-    let key = RestrictedHolderKey(admin_cap_id);
-    if (!self.id.has_dynamic_field(key)) return option::none();
+fun is_restricted_admin(self: &ACL, admin_cap_id: ID): bool {
+    self.id.has_dynamic_field(RestrictedAdminsSlot())
+        && self.restricted_admins().contains(admin_cap_id)
+}
 
-    *self.id.dynamic_field(key)
+fun restricted_admins(self: &ACL): &Table<ID, RestrictedAdmin> {
+    self.id.dynamic_field(RestrictedAdminsSlot())
+}
+
+fun restricted_admins_mut(self: &mut ACL): &mut Table<ID, RestrictedAdmin> {
+    self.id.dynamic_field_mut(RestrictedAdminsSlot())
 }
 
 fun set_restricted_holder(self: &mut ACL, admin_cap_id: ID, holder: Option<address>) {
-    *self.id.dynamic_field_mut(RestrictedHolderKey(admin_cap_id)) = holder;
+    self.restricted_admins_mut()[admin_cap_id].holder = holder;
+}
+
+/// The roles of a live administrator of either kind.
+fun roles(self: &ACL, admin_cap_id: ID): &VecSet<TypeName> {
+    if (self.is_restricted_admin(admin_cap_id)) &self.restricted_admins()[admin_cap_id].roles
+    else &self.admins[admin_cap_id]
+}
+
+fun roles_mut(self: &mut ACL, admin_cap_id: ID): &mut VecSet<TypeName> {
+    if (self.is_restricted_admin(admin_cap_id)) {
+        &mut self.restricted_admins_mut()[admin_cap_id].roles
+    } else {
+        &mut self.admins[admin_cap_id]
+    }
+}
+
+/// Unregisters a live administrator of either kind and returns its roles.
+fun remove_admin(self: &mut ACL, admin_cap_id: ID): VecSet<TypeName> {
+    if (!self.is_restricted_admin(admin_cap_id)) return self.admins.remove(admin_cap_id);
+
+    let RestrictedAdmin { holder: _, roles } = self.restricted_admins_mut().remove(admin_cap_id);
+    roles
 }
 
 fun deposit_restricted_admin(
@@ -546,8 +686,7 @@ fun deposit_restricted_admin(
     recipient: address,
 ) {
     let admin_cap_id = cap.id.to_inner();
-    let deposited_roles = self.admins[admin_cap_id];
-    cap.pending_transfer.fill(RestrictedAdminTransfer { sender, recipient, deposited_roles });
+    cap.pending_transfer.fill(RestrictedAdminTransfer { sender, recipient });
     self.set_restricted_holder(admin_cap_id, option::none());
 
     blast_admin_events::restricted_admin_nominated(admin_cap_id, sender, recipient);
@@ -567,7 +706,7 @@ fun receive_restricted_admin(
 }
 
 fun add_role<Role>(self: &mut ACL, admin_cap_id: ID) {
-    let roles = &mut self.admins[admin_cap_id];
+    let roles = self.roles_mut(admin_cap_id);
     let role = type_name::with_defining_ids<Role>();
     assert!(!roles.contains(&role), blast_admin::errors::admin_role_already_granted!());
     assert!(
@@ -580,24 +719,10 @@ fun add_role<Role>(self: &mut ACL, admin_cap_id: ID) {
     blast_admin_events::admin_role_granted(admin_cap_id, role);
 }
 
-fun remove_roles_added_since(
-    self: &mut ACL,
-    admin_cap_id: ID,
-    deposited_roles: &VecSet<TypeName>,
-) {
-    let roles = &mut self.admins[admin_cap_id];
-    (*roles.keys()).do!(|role| {
-        if (!deposited_roles.contains(&role)) {
-            roles.remove(&role);
-            blast_admin_events::admin_role_revoked(admin_cap_id, role);
-        };
-    });
-}
-
 fun witness_for_role<Role>(self: &ACL, admin_cap_id: ID): AdminWitness<Role> {
-    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
+    assert!(self.is_admin(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
     assert!(
-        self.admins[admin_cap_id].contains(&type_name::with_defining_ids<Role>()),
+        self.roles(admin_cap_id).contains(&type_name::with_defining_ids<Role>()),
         blast_admin::errors::admin_role_not_granted!(),
     );
 
@@ -606,13 +731,8 @@ fun witness_for_role<Role>(self: &ACL, admin_cap_id: ID): AdminWitness<Role> {
 
 fun destroy_cap(self: &mut ACL, id: UID) {
     let admin_cap_id = id.to_inner();
-    let was_active = self.admins.contains(admin_cap_id);
-    let roles = if (was_active) {
-        let roles = self.admins.remove(admin_cap_id);
-        roles.into_keys()
-    } else {
-        vector[]
-    };
+    let was_active = self.is_admin(admin_cap_id);
+    let roles = if (was_active) self.remove_admin(admin_cap_id).into_keys() else vector[];
 
     id.delete();
 
@@ -655,14 +775,38 @@ public fun recovery_authority_for_testing(self: &ACL): Option<address> {
 public fun pending_recovery_for_testing(self: &ACL): Option<Proposal<Change<address>>> {
     if (self.recovery_authority().is_none()) return option::none();
 
-    let recovery: &DelayedAction<SuperAdminRecovery, address> =
-        self.id.dynamic_field(RecoverySlot());
-    recovery.pending()
+    self.recovery().pending()
 }
 
 #[test_only]
 public fun has_recovery_fields_for_testing(self: &ACL): bool {
-    self.id.has_dynamic_field(RecoverySlot()) || self.id.has_dynamic_field(RecoveryNominationSlot())
+    self.id.has_dynamic_field(RecoverySlot())
+        || self.id.has_dynamic_field(NominationSlot<RecoveryAuthority>())
+        || self.id.has_dynamic_field(NominationSlot<SuperAdminRecovery>())
+}
+
+#[test_only]
+/// The unconfirmed nominee on `Path`, even one left by an earlier root.
+public fun nominee_for_testing<Path>(self: &ACL): Option<address> {
+    if (!self.id.has_dynamic_field(NominationSlot<Path>())) return option::none();
+
+    let nomination: &Nomination = self.id.dynamic_field(NominationSlot<Path>());
+    option::some(nomination.nominee)
+}
+
+#[test_only]
+public fun nomination_window_ms_for_testing(): u64 {
+    NOMINATION_WINDOW_MS
+}
+
+#[test_only]
+/// Models the original package starting the delay at nomination, without a confirmation.
+public fun legacy_begin_super_admin_transfer_for_testing(
+    self: &mut ACL,
+    recipient: address,
+    clock: &Clock,
+) {
+    self.super_admin_transfer.schedule(recipient, clock);
 }
 
 #[test_only]
@@ -674,14 +818,10 @@ public fun legacy_rotation_for_testing(self: &mut ACL, ctx: &mut TxContext): Sup
 }
 
 #[test_only]
-/// Models the original package granting a role without knowing about restricted caps.
+/// Models the original package, which finds administrators only in `ACL.admins`.
 public fun legacy_grant_role_for_testing<Role>(self: &mut ACL, admin_cap_id: ID) {
+    assert!(self.admins.contains(admin_cap_id), blast_admin::errors::invalid_admin_cap!());
     self.add_role<Role>(admin_cap_id);
-}
-
-#[test_only]
-public fun has_restricted_holder_for_testing(self: &ACL, admin_cap_id: ID): bool {
-    self.id.has_dynamic_field(RestrictedHolderKey(admin_cap_id))
 }
 
 #[test_only]
@@ -741,7 +881,5 @@ use fun dynamic_field::borrow as UID.dynamic_field;
 use fun dynamic_field::borrow_mut as UID.dynamic_field_mut;
 
 use fun dynamic_field::exists as UID.has_dynamic_field;
-
-use fun dynamic_field::remove as UID.remove_dynamic_field;
 
 use fun dynamic_field::remove_opt as UID.remove_dynamic_field_opt;

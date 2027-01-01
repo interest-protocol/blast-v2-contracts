@@ -20,6 +20,10 @@ module blast_admin::package_version;
 
 const INITIAL_VERSION: u64 = 1;
 
+/// The furthest one activation may move the version: far more than any run of rejected builds, and
+/// far too little to reach a number that leaves no room for a successor.
+const MAX_VERSION_STEP: u64 = 100;
+
 // === Public Types ===
 
 /// Owned publication custody; it cannot supply the `PackageVersion` that operations require. It has
@@ -35,7 +39,8 @@ public struct Publication<phantom OTW: drop> has key {
 /// version-gated call of the package reads it.
 public struct PackageVersion<phantom OTW: drop> has key {
     id: UID,
-    /// The bits this package defines; every pause or unpause request must fall within them.
+    /// The bits this package defines; every pause or unpause request must fall within them. The
+    /// package can declare more after an upgrade, never fewer.
     valid_pause_bits: u8,
     paused: u8,
     /// The package witness: the exact type, with defining IDs, whose value only the package's own
@@ -46,9 +51,12 @@ public struct PackageVersion<phantom OTW: drop> has key {
     version: u64,
 }
 
-/// Names the `UpgradeCap` version at the package's last activation or waiver. A dynamic field keeps
-/// the published `PackageVersion` layout.
+/// Names the `UpgradeCap` version up to which every committed release has activated in turn. A
+/// dynamic field keeps the published `PackageVersion` layout.
 public struct ActivatedCapVersion() has copy, drop, store;
+
+/// Names the `UpgradeCap` version whose activation the upgrade administrator last gave up.
+public struct WaivedCapVersion() has copy, drop, store;
 
 // === Public Functions ===
 
@@ -103,7 +111,8 @@ public fun assert_current<OTW: drop>(
 }
 
 /// Rejects an operation whose pause bit is set, before its lifecycle or economic checks. This is a
-/// mask check only: a bit the package never defined is never set, so it never aborts.
+/// mask check only: a bit the package never defined is never set, so it never aborts. An upgrade that
+/// guards a flow with a new bit must declare it with `package_admin::declare_pause_bits`.
 public fun assert_not_paused<OTW: drop>(self: &PackageVersion<OTW>, bit: u8) {
     assert!(!self.is_paused(bit), blast_admin::errors::paused!());
 }
@@ -241,13 +250,30 @@ public(package) fun clear_pause_bits<OTW: drop>(
     blast_admin_events::unpaused<OTW>(self.id.to_inner(), bits, self.paused);
 }
 
-/// Activates a strictly higher compiled version. A repair can skip an unactivated build.
-/// Ordinary calls still require exact equality with the stored version.
+/// Adds new pause bits to the package's mask; each starts clear, so no live flow stops.
+public(package) fun declare_pause_bits<OTW: drop>(self: &mut PackageVersion<OTW>, bits: u8) {
+    assert!(
+        bits != 0 && (bits & self.valid_pause_bits) == 0,
+        blast_admin::errors::invalid_pause_bits!(),
+    );
+
+    self.valid_pause_bits = self.valid_pause_bits | bits;
+
+    blast_admin_events::pause_bits_declared<OTW>(self.id.to_inner(), bits, self.valid_pause_bits);
+}
+
+/// Activates a strictly higher compiled version, at most `MAX_VERSION_STEP` above the stored one. A
+/// repair can skip unactivated builds. Ordinary calls still require exact equality with the stored
+/// version.
 public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_version: u64) {
     let previous_version = self.version;
     assert!(
         compiled_version > previous_version,
         blast_admin::errors::version_not_higher!(),
+    );
+    assert!(
+        compiled_version - previous_version <= MAX_VERSION_STEP,
+        blast_admin::errors::version_step_too_large!(),
     );
 
     self.version = compiled_version;
@@ -260,23 +286,51 @@ public(package) fun advance<OTW: drop>(self: &mut PackageVersion<OTW>, compiled_
     );
 }
 
-/// Records the `UpgradeCap` version that no longer awaits an activation.
+/// Records the `UpgradeCap` version whose release has activated.
 public(package) fun record_activated_cap<OTW: drop>(
     self: &mut PackageVersion<OTW>,
     upgrade_cap_version: u64,
 ) {
-    let _: Option<u64> = dynamic_field::remove_opt(&mut self.id, ActivatedCapVersion());
-    dynamic_field::add(&mut self.id, ActivatedCapVersion(), upgrade_cap_version);
+    self.record_cap_version(ActivatedCapVersion(), upgrade_cap_version);
 }
 
-/// The recorded `UpgradeCap` version, or none before the first record.
-public(package) fun cap_version_at_activation<OTW: drop>(self: &PackageVersion<OTW>): Option<u64> {
-    if (!dynamic_field::exists(&self.id, ActivatedCapVersion())) return option::none();
+/// Records the `UpgradeCap` version whose release was given up.
+public(package) fun record_waived_cap<OTW: drop>(
+    self: &mut PackageVersion<OTW>,
+    upgrade_cap_version: u64,
+) {
+    self.record_cap_version(WaivedCapVersion(), upgrade_cap_version);
+}
 
-    option::some(*dynamic_field::borrow(&self.id, ActivatedCapVersion()))
+/// The activated `UpgradeCap` version, or none before the first record.
+public(package) fun cap_version_at_activation<OTW: drop>(self: &PackageVersion<OTW>): Option<u64> {
+    self.recorded_cap_version(ActivatedCapVersion())
+}
+
+/// The waived `UpgradeCap` version, or none before the first waiver.
+public(package) fun cap_version_at_waiver<OTW: drop>(self: &PackageVersion<OTW>): Option<u64> {
+    self.recorded_cap_version(WaivedCapVersion())
 }
 
 // === Private Functions ===
+
+fun record_cap_version<OTW: drop, Slot: copy + drop + store>(
+    self: &mut PackageVersion<OTW>,
+    slot: Slot,
+    upgrade_cap_version: u64,
+) {
+    let _: Option<u64> = dynamic_field::remove_opt(&mut self.id, slot);
+    dynamic_field::add(&mut self.id, slot, upgrade_cap_version);
+}
+
+fun recorded_cap_version<OTW: drop, Slot: copy + drop + store>(
+    self: &PackageVersion<OTW>,
+    slot: Slot,
+): Option<u64> {
+    if (!dynamic_field::exists(&self.id, slot)) return option::none();
+
+    option::some(*dynamic_field::borrow(&self.id, slot))
+}
 
 fun assert_valid_pause_bits<OTW: drop>(self: &PackageVersion<OTW>, bits: u8) {
     assert!(

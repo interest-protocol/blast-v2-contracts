@@ -307,7 +307,7 @@ await ordinaryOperation('next-operation', next);
 // The adapter activates through its own Protocol, so shared admin has no activation on record.
 tx = new Transaction();
 tx.moveCall({ target: `${admin}::package_admin::waive_activation`, typeArguments: [otw],
-  arguments: [tx.object(custody), witness(tx), tx.object(packageVersion)] });
+  arguments: [tx.object(custody), witness(tx), tx.object(packageVersion), tx.pure.u64(nativeCount)] });
 await execute('waive-shared-activation-record', tx);
 tx = new Transaction();
 tx.moveCall({ target: `${admin}::package_admin::schedule_make_immutable`, typeArguments: [otw],

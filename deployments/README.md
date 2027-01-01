@@ -378,7 +378,8 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   serve at activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
   release that is not active by then can never activate. It aborts with code 35 in that case. Activate the
-  release, or give up a rejected one with `package_admin::waive_activation`.
+  release, or give up a rejected one with `package_admin::waive_activation`, naming the UpgradeCap
+  version. A repair that skipped a release, and every release after it, needs the waiver too.
 - **The launchpad, presale, migrators, Blast SUI and orders stay upgradeable.** None has a `make_immutable`
   wrapper, so its package witness cannot reach `package_admin::make_immutable`. `schedule_make_immutable`
   still accepts each package, but that action can never be applied: cancel it, or replace it by scheduling an
@@ -393,13 +394,14 @@ Three transfers take effect in one step, with no acceptance by the recipient:
 `blast_upgrade_cap_manager::transfer_cap` for the ManagerCap, a transfer of an `AdminCap`, and
 `blast_acl::grant_admin`, which sends a new one. A ManagerCap sent to a wrong address is lost for good,
 and with it every upgrade, cancellation and immutability request for admin, partners, core and the
-vendor. Root and `RestrictedAdminCap` use two steps. Ordinary root transfer takes seven days. Optional recovery
-takes 30 days. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
+vendor. Root and `RestrictedAdminCap` need the recipient's own transaction. A nominated root confirms within seven
+days, which starts the wait, and accepts after it. Ordinary root transfer waits seven days. Optional recovery
+waits 30 days. Nominate root only through the latest Admin package: version 1 starts the wait without a confirmation. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
 Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
-it while pending. Cancellation returns it without any role added since the deposit, so an initial
-grant returns to the root signer with no role. Grant its roles with `blast_acl::grant_restricted_role`
-after the nominee accepts: it names the expected holder and aborts for any other wallet. Never use
-version 1 of `grant_role` for a restricted cap, because it checks neither.
+it while pending, and no role can be added to it. Cancelling an initial
+grant returns it to the root signer with no role. Grant its roles with `blast_acl::grant_restricted_role`
+after the nominee accepts: it names the expected holder and aborts for any other wallet. Version 1 finds no
+restricted cap, so revoke one through the latest Admin package too.
 To retire a pending grant, revoke the ID and call `destroy_revoked_restricted_admin_cap` with
 the receiving input.
 
@@ -422,7 +424,8 @@ the receiving input.
 7. **Recovery starts disabled.** Publishing or upgrading never enrolls a signer. Before any
    enrollment, verify independent signers, keys and custody at least as strong as root, and
    monitor the ACL's recovery events. The live root nominates with `set_recovery_authority`, and
-   the signer enrolls with `accept_recovery_authority`. Acceptance proves the address can sign, not
+   the signer enrolls with `accept_recovery_authority` within seven days. It cannot while the enrolled signer has a
+   recovery in progress; cancel that first. Acceptance proves the address can sign, not
    that its keys are independent. Confirm the signer on chain. Rehearse cancellation
    and acceptance on a disposable network before making Admin immutable. If left off, record
    the signing threshold, succession plan and risk of losing governance permanently.
@@ -501,7 +504,7 @@ Schedule immutability and wait its notice before calling `make_immutable`. Keep 
 check; verify intended release, dependencies and exits before burning the cap.
 A package that links the current Admin aborts while a committed release awaits
 activation. The Boosts adapter activates through its own Protocol, so after any
-adapter upgrade call `package_admin::waive_activation` first. Neither check proves
+adapter upgrade call `package_admin::waive_activation` with the current UpgradeCap version first. Neither check proves
 that the latest installed code is correct. No later repair is possible once the
 cap is destroyed.
 

@@ -47,6 +47,8 @@ fun shared_error_codes_are_stable() {
     assert_eq!(errors::upgrade_not_activated!(), 35);
     assert_eq!(errors::restricted_admin_cap!(), 36);
     assert_eq!(errors::not_restricted_admin_holder!(), 37);
+    assert_eq!(errors::nomination_expired!(), 38);
+    assert_eq!(errors::version_step_too_large!(), 39);
 }
 
 // === Imports ===
