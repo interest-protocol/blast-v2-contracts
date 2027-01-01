@@ -387,13 +387,14 @@ fun removal_leaves_proceeds_liquid_until_sync_splits_them_across_the_rest() {
     assert_eq!(unwound_pool, pools[0]);
     assert_eq!(after_removal, custody);
     let (_, liquid) = custody.vault_custody_liquid();
-    assert_eq!(liquid, BOOTSTRAP);
+    let proceeds = BOOTSTRAP - constants::native_redemption_rounding_margin!();
+    assert_eq!(liquid, proceeds);
 
     let custody = fixture.sync();
-    let share = BOOTSTRAP / 3;
+    let share = proceeds / 3;
     assert_position(&custody.blast_position(pools[1]), share, 0, 0);
     assert_position(&custody.blast_position(pools[2]), share, 0, 0);
-    assert_position(&custody.blast_position(pools[3]), BOOTSTRAP - 2 * share, 0, 0);
+    assert_position(&custody.blast_position(pools[3]), proceeds - 2 * share, 0, 0);
     let (_, blast_liquid) = custody.vault_custody_liquid();
     assert_eq!(blast_liquid, 0);
 
@@ -554,7 +555,7 @@ fun removal_of_a_stale_pool_at_a_reused_address_unwinds_it() {
     let custody = fixture.remove_and_forfeit(pools[0]);
     assert!(custody.vault_custody_pools().is_empty());
     let (_, blast_liquid) = custody.vault_custody_liquid();
-    assert_eq!(blast_liquid, BOOTSTRAP);
+    assert_eq!(blast_liquid, BOOTSTRAP - constants::native_redemption_rounding_margin!());
 
     fixture.end();
 }
@@ -692,7 +693,8 @@ fun after_the_last_validator_leaves_exits_and_recovery_still_work() {
     assert!(custody.vault_custody_pools().is_empty());
 
     let (_, blast_liquid) = custody.vault_custody_liquid();
-    assert!(blast_liquid >= BOOTSTRAP + 4 * MIST_PER_SUI);
+    let written_off = constants::native_redemption_rounding_margin!();
+    assert!(blast_liquid >= BOOTSTRAP + 4 * MIST_PER_SUI - written_off);
 
     fixture.next_tx!(OWNER, |f| {
         f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(1, f.ctx!()));
@@ -1706,6 +1708,40 @@ fun a_pool_short_of_rewards_cannot_be_retired_at_once() {
     fixture.end();
 }
 
+/// Nobody synced after the rewards, so the cached rate is far too low. Removal refreshes it before
+/// it sizes the write-off, which stays within the margin at the rate that native pays.
+#[test]
+fun removal_sizes_its_write_off_at_the_current_rate() {
+    let mut fixture = start(2, 1);
+    let pool = fixture.pools()[0];
+    fixture.advance_epoch();
+    let (_, tokens, _) = fixture.sync().blast_position(pool).position_custody_fields();
+    fixture.advance_epoch_with_rewards(1_000);
+
+    let value;
+    fixture.next_tx!(USER, |f| {
+        let epoch = f.ctx!().epoch();
+        let entry = &f.system!().pool_exchange_rates(&pool)[epoch];
+        assert!(entry.sui_amount() > 2 * entry.pool_token_amount());
+        value = tokens.mul_div(entry.sui_amount(), entry.pool_token_amount());
+    });
+    let (_, liquid) = fixture.remove(pool).vault_custody_liquid();
+    let native_floors = 3;
+    assert!(value - liquid <= constants::native_redemption_rounding_margin!() + native_floors);
+    fixture.end();
+}
+
+#[test]
+fun a_live_pool_short_of_rewards_can_still_be_removed() {
+    assert_short_pool_is_removable(false);
+}
+
+/// No refresh can convert the pool's activated receipt during safe mode.
+#[test]
+fun a_live_pool_short_of_rewards_can_still_be_removed_in_safe_mode() {
+    assert_short_pool_is_removable(true);
+}
+
 /// Two equal holders exit in turn while a third of the backing sits in a pool that cannot be
 /// retired. Exit order must not decide who is left holding it: both receive the same price.
 #[test]
@@ -2587,8 +2623,9 @@ fun a_redemption_spans_every_position_breaking_ties_by_list_order() {
 
     let (net, custody) = fixture.redeem_blast(first + second + third);
     assert!(net > 2 * per_pool);
-    assert_position(&custody.blast_position(pools[0]), 0, 0, 0);
-    assert_position(&custody.blast_position(pools[1]), 0, 0, 0);
+    let kept = constants::min_active_stake_mist!();
+    assert_position(&custody.blast_position(pools[0]), 0, kept, kept);
+    assert_position(&custody.blast_position(pools[1]), 0, kept, kept);
     let (_, tokens_last, _) = custody.blast_position(pools[2]).position_custody_fields();
     assert!(tokens_last > 0);
 
@@ -2629,8 +2666,10 @@ fun the_low_water_mark_unwinds_every_active_position() {
     let custody = fixture.sync();
     let (fun_custody, _, _, fun_supply, _) = custody.vault_custody_fields();
     pools.do!(|pool_id| {
-        let (_, tokens, _) = custody.fun_position(pool_id).position_custody_fields();
-        assert_eq!(tokens, 0);
+        let kept = constants::min_active_stake_mist!();
+        let (_, tokens, active_sui) = custody.fun_position(pool_id).position_custody_fields();
+        assert_eq!(tokens, kept);
+        assert_eq!(active_sui, kept);
     });
     assert!(fun_custody.pool_assets() >= fun_supply);
 
@@ -2654,8 +2693,8 @@ fun a_redemption_across_every_position_at_the_cap_keeps_backing() {
     assert_eq!(fun_supply, MIST_PER_SUI);
     assert!(fun_custody.pool_assets() >= fun_supply);
     let drained = pools.count!(|pool_id| {
-        let (_, tokens, _) = custody.fun_position(*pool_id).position_custody_fields();
-        tokens == 0
+        let (_, _, active_sui) = custody.fun_position(*pool_id).position_custody_fields();
+        active_sui <= constants::min_active_stake_mist!()
     });
     assert!(drained >= max - 1);
     fixture.redeem_fun(MIST_PER_SUI);
@@ -2694,10 +2733,10 @@ fun isolated_retirement_at_the_validator_cap_keeps_exits_whole() {
 }
 
 #[test]
-fun low_water_is_twice_the_cap_times_the_native_margin() {
+fun low_water_is_three_times_the_cap_times_the_native_margin() {
     assert_eq!(
         constants::fun_exit_low_water_mist!(),
-        2 * constants::max_validators!() * constants::native_redemption_rounding_margin!(),
+        3 * constants::max_validators!() * constants::native_redemption_rounding_margin!(),
     );
 }
 
@@ -2928,7 +2967,7 @@ fun a_pool_unwound_event_records_the_pool_and_the_custody_after_it() {
     assert_eq!(pool_id, pools[0]);
     assert_eq!(custody.vault_custody_pools().length(), 1);
     let (_, blast_liquid) = custody.vault_custody_liquid();
-    assert_eq!(blast_liquid, BOOTSTRAP);
+    assert_eq!(blast_liquid, BOOTSTRAP - constants::native_redemption_rounding_margin!());
 
     fixture.end();
 }
@@ -3257,6 +3296,33 @@ fun start_with_active_rate_gap(): (Fixture, ID) {
     (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch());
 
     (fixture, pools[0])
+}
+
+/// Every other staker left the pool, which holds less than the last rewards claim of fun stake that
+/// is half active and half in an activated receipt.
+fun assert_short_pool_is_removable(safe_mode: bool) {
+    let stake = 3_333_333_337;
+    let mut fixture = start(3, 3);
+    let pool = fixture.pools()[1];
+    fixture.mint(pool, stake);
+    fixture.advance_epoch_with_rewards(1_001);
+    fixture.sync();
+    fixture.mint(pool, stake);
+    fixture.advance_epoch_with_rewards(1_001);
+    let validator = fixture.runner.genesis_validator_addresses()[1];
+    fixture.runner.set_sender(validator).unstake(0);
+    while (fixture.runner.scenario_mut().has_most_recent_for_sender<StakedSui>()) {
+        fixture.runner.unstake(0);
+    };
+
+    if (safe_mode) {
+        fixture.advance_epoch_safe_mode();
+        fixture.remove_and_forfeit(pool);
+    } else {
+        fixture.remove(pool);
+    };
+    assert!(!fixture.pools().contains(&pool));
+    fixture.end();
 }
 
 /// USER holds 300 blastSUI over three pools. The second departed and every other staker left it,

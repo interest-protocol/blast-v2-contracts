@@ -155,13 +155,26 @@ macro public(package) fun max_conversion_loss_mist(): u64 {
 /// live system package, and headroom keeps exact redemption alive if a
 /// system upgrade drifts native rounding by a few MIST. Over-requested
 /// residue stays liquid in custody. Retirement writes off an active remainder
-/// worth at most this margin. A full redemption can still lose a few
-/// MIST to native floors. A blastSUI redeemer bears the loss of that exit,
+/// worth at most this margin. A redemption can also lose a few MIST to native
+/// floors. A blastSUI redeemer bears the loss of that exit,
 /// blast custody bears that of a retirement, and fun custody uses its
 /// rounding reserve. An unbounded rate decrease is not a rounding drift and
 /// still fails closed.
 macro public(package) fun native_redemption_rounding_margin(): u64 {
     30
+}
+
+/// Active stake, in MIST, that a protective unwind and the first visit of an exit leave in a
+/// position.
+///
+/// The framework aborts a full redemption when the pool holds a few MIST less than its last
+/// rewards claim. Stake left behind keeps its share of the rewards unclaimed. One thousandth of a
+/// SUI covers a 30 MIST shortage once rewards are 0.003% of the stake's value, less than one epoch
+/// normally adds. Below that it covers less, but always at least one MIST. Remainders in every pool
+/// together stay below the fun rounding reserve, so with a full reserve and no departed pool even an
+/// exit of the whole funSUI supply leaves them in place.
+macro public(package) fun min_active_stake_mist(): u64 {
+    1_000_000
 }
 
 /// Protocol-funded fun exit and rounding reserve, in MIST.
@@ -183,11 +196,11 @@ macro public(package) fun blast_rounding_reserve_mist(): u64 {
 
 /// Buffer at which active fun stake is unwound before another redemption can exhaust backing.
 ///
-/// One redemption touches at most `max_validators` positions and loses at most the native
-/// margin on each. Keeping twice that total lets a redemption across every position and the
-/// protective unwind of every position each absorb it.
+/// One redemption visits at most `max_validators` positions twice and loses at most the native
+/// margin on each visit. Keeping three times that total lets a redemption across every position
+/// and the protective unwind of every position each absorb it.
 macro public(package) fun fun_exit_low_water_mist(): u64 {
-    2 * max_validators!() * native_redemption_rounding_margin!()
+    3 * max_validators!() * native_redemption_rounding_margin!()
 }
 
 /// Maximum epochs advanced per backfill when the current rate is unusable, and searched for the

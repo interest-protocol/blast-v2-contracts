@@ -299,7 +299,7 @@ Minting, requesting or claiming a deposit, redeeming and calling
      It immediately revalues the joined tokens, draws only the shortfall
      below `B` from the reserve and checks the budget again for the next receipt.
    - Fun custody converts only if `A_f - F - L` stays above
-     `fun_exit_low_water_mist` (900 MIST).
+     `fun_exit_low_water_mist` (1,350 MIST).
    - Either ledger keeps a receipt that cannot convert through the
      activation epoch. If it still cannot convert in a later live
      epoch with a current rate, it withdraws principal and rewards to liquid SUI.
@@ -312,8 +312,10 @@ Minting, requesting or claiming a deposit, redeeming and calling
    (emits `FunYieldSwept`). Fun principal never moves, and nothing ever moves from
    blast to fun.
 5. If funSUI exists, fun custody holds active pool tokens, and the fun buffer
-   `A_f - F` is at most 900 MIST, the active pool tokens of every live, current-rate fun
-   position unwind to liquid SUI to protect exact redemptions. A pending receipt is
+   `A_f - F` is at most 1,350 MIST, the active pool tokens of every live, current-rate fun
+   position unwind to liquid SUI to protect exact redemptions. Tokens worth up to
+   0.001 SUI stay in each position, because the framework aborts a full redemption
+   when the pool is a few MIST short of its last rewards. A pending receipt is
    withdrawn only after its activation epoch, so it keeps that epoch's reward.
    With `A_f` below `F` the stake stays, because unwinding could deepen the
    shortfall while its rewards can close it.
@@ -333,15 +335,17 @@ Withdrawals follow the vault's order, never the caller's. Liquid SUI first. Then
 pending receipts, visiting positions by pending principal, largest first (within a
 position newest first, splitting a receipt when both halves stay at least 1 SUI).
 Then active pool tokens, current pools before stale ones, largest `active_sui` first in each group
-(requesting enough for the amount plus a 30-MIST rounding margin, rounded up). Departed
-pools come last, pending receipts before active pool tokens. Ties
+(requesting enough for the amount plus a 30-MIST rounding margin, rounded up). This first
+visit leaves up to 0.001 SUI in each position. Only an exit that still falls short visits
+the live positions again and takes those remainders. Departed pools come last, in the
+same two visits, pending receipts before active pool tokens. Ties
 go by list order. Any excess withdrawn stays liquid in the same ledger.
 
 Departed stake counts in the price, so it also pays exits once everything else is
 used up. An exit that other stake covers never redeems a departed pool's active
 stake. A blastSUI redemption still settles its pending receipts, which cannot fail. If the framework cannot
-pay a departed pool's last rewards, an exit that needs that stake aborts. Draw the
-pool in parts with `blast_sui::vault::withdraw_departed_stake` first.
+pay a departed pool's last rewards, an exit aborts only when it needs that pool's
+remainder too. Draw the pool in parts with `blast_sui::vault::withdraw_departed_stake` first.
 
 Converting a pending receipt rounds the pool tokens down. The vault immediately
 revalues the position. Each conversion can cost up to
@@ -602,7 +606,7 @@ the 10 new shares receive 10/11 of the posting.
    share pricing. The vault has no general reward donation function.
 3. For recovery, run `blast_sui::vault::sync` after funding and check the new
    custody snapshot. With active stake, cover the backing gap plus at least
-   901 MIST to stay above the protective unwind threshold. Partial top-ups
+   1,351 MIST to stay above the protective unwind threshold. Partial top-ups
    accumulate. An existing shortfall closes only funSUI minting and redemption.
 
 #### Top up the blast conversion reserve (anyone)
@@ -915,7 +919,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 9 | `EBlastAssetsDepleted` | claim, instant mint, redeem blastSUI | blast custody holds nothing to price shares |
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
-| 12 | `EFunBackingBelowSupply` | funSUI mint or redeem, recovery that would cause or deepen a shortfall | fun custody fell below supply. Other calls stay open; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 901 MIST |
+| 12 | `EFunBackingBelowSupply` | funSUI mint or redeem, recovery that would cause or deepen a shortfall | fun custody fell below supply. Other calls stay open; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 1,351 MIST |
 | 13 | `EStaleExchangeRate` | claim, instant mint, create, apply or remove validator, mint or redeem funSUI, redeem blastSUI, recovery | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request, instant mint | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |
@@ -1164,10 +1168,11 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/de
 - `max_validators: u64 = 15`: Most validators, admitted and pending together, the vault can track.  Refresh runs inside every exit and visits each pool, so this bounds the worst-case gas of an exit. Every fun safety bound is written against this compile-time value, so a change in the live count can never invalidate it.
 - `max_pending_stakes: u64 = 3`: Most pending native receipts one custody position holds at once.  Same-epoch requests join the newest receipt, refresh drains every arrived receipt at the first current-rate epoch, and delegation is gated by that same current-rate proof, so at most two receipts — one buffer-deferred and one current-epoch — can coexist. Three carries one slot of slack, and delegation skips a full position instead of aborting, so an unexpected third receipt costs deferred yield, never a user abort.
 - `max_conversion_loss_mist: u64 = 1_000`: Most MIST that one conversion of a receipt into pool tokens may lose.  A conversion loses less than the value of one pool token, normally one or two MIST. Rewards or rounding can push that value so high that a receipt of a few SUI yields one token or none, and the framework aborts on none. Above this value a pool gets no new stake, and its receipts are realized as SUI after a full epoch instead of converted.
-- `native_redemption_rounding_margin: u64 = 30`: Extra MIST requested from one native FungibleStakedSui redemption.  Native redemption floors the pool's total SUI value, then floors the principal and reward portions separately, so redeeming `v` pool tokens returns at least `floor(v * sui / tokens) - 3` MIST at the current rate. Requesting ceil pool tokens for `amount + 3` therefore funds `amount`. The constant carries ten times that proven bound: the vault calls the live system package, and headroom keeps exact redemption alive if a system upgrade drifts native rounding by a few MIST. Over-requested residue stays liquid in custody. Retirement writes off an active remainder worth at most this margin. A full redemption can still lose a few MIST to native floors. A blastSUI redeemer bears the loss of that exit, blast custody bears that of a retirement, and fun custody uses its rounding reserve. An unbounded rate decrease is not a rounding drift and still fails closed.
+- `native_redemption_rounding_margin: u64 = 30`: Extra MIST requested from one native FungibleStakedSui redemption.  Native redemption floors the pool's total SUI value, then floors the principal and reward portions separately, so redeeming `v` pool tokens returns at least `floor(v * sui / tokens) - 3` MIST at the current rate. Requesting ceil pool tokens for `amount + 3` therefore funds `amount`. The constant carries ten times that proven bound: the vault calls the live system package, and headroom keeps exact redemption alive if a system upgrade drifts native rounding by a few MIST. Over-requested residue stays liquid in custody. Retirement writes off an active remainder worth at most this margin. A redemption can also lose a few MIST to native floors. A blastSUI redeemer bears the loss of that exit, blast custody bears that of a retirement, and fun custody uses its rounding reserve. An unbounded rate decrease is not a rounding drift and still fails closed.
+- `min_active_stake_mist: u64 = 1_000_000`: Active stake, in MIST, that a protective unwind and the first visit of an exit leave in a position.  The framework aborts a full redemption when the pool holds a few MIST less than its last rewards claim. Stake left behind keeps its share of the rewards unclaimed. One thousandth of a SUI covers a 30 MIST shortage once rewards are 0.003% of the stake's value, less than one epoch normally adds. Below that it covers less, but always at least one MIST. Remainders in every pool together stay below the fun rounding reserve, so with a full reserve and no departed pool even an exit of the whole funSUI supply leaves them in place.
 - `fun_rounding_reserve_mist: u64 = 100_000_000`: Protocol-funded fun exit and rounding reserve, in MIST.  Native conversion floors pool tokens and a full active-position redemption loses up to the redemption margin, so fun custody can fall a few MIST below the funSUI supply between rewarded epochs. The reserve absorbs those losses so exact 1:1 redemption never needs blast custody. One tenth of a SUI also makes adversarial depletion through repeated native rounding impractical.
 - `blast_rounding_reserve_mist: u64 = 10_000_000_000`: Ten SUI of owner-funded rounding capital, separate from priced blast assets. Each conversion still checks the live rate and draws only its shortfall.
-- `fun_exit_low_water_mist: u64 = 2 * max_validators!() * native_redemption_rounding_margin!()`: Buffer at which active fun stake is unwound before another redemption can exhaust backing.  One redemption touches at most `max_validators` positions and loses at most the native margin on each. Keeping twice that total lets a redemption across every position and the protective unwind of every position each absorb it.
+- `fun_exit_low_water_mist: u64 = 3 * max_validators!() * native_redemption_rounding_margin!()`: Buffer at which active fun stake is unwound before another redemption can exhaust backing.  One redemption visits at most `max_validators` positions twice and loses at most the native margin on each visit. Keeping three times that total lets a redemption across every position and the protective unwind of every position each absorb it.
 - `rate_lookback_epochs: u64 = 32`: Maximum epochs advanced per backfill when the current rate is unusable, and searched for the rate that a pool's first recorded posting is measured against.
 - `fun_sui_icon: vector<u8> = b"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAwIDEwMDAiPjxjaXJjbGUgY3g9IjUwMCIgY3k9IjUwMCIgcj0iNTAwIiBmaWxsPSIjZmY0Yzk4Ii8+PHBhdGggZmlsbD0iIzBkMTAxOSIgZD0iTTcyOCA1NUE1MDAgNTAwIDAgMCAxIDgxMSAxMDhMNjU1IDQxOFE2NTIgNDI1IDY1OSA0MjdMODQ1IDQ4MUM4ODEgNDkxIDg4OCA1MzcgODU4IDU1OUwzMjYgOTY5QTUwMCA1MDAgMCAwIDEgMjI2IDkxOEwzNzAgNjQ1UTM3NCA2MzQgMzY0IDYzMEwxODAgNTc3QzE0OSA1NjggMTQzIDUyOSAxNjcgNTA4WiIvPjwvc3ZnPg=="`: The funSUI logo: a dark bolt on a pink disc, as an SVG stored on chain.
 - `blast_sui_icon: vector<u8> = b"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAwIDEwMDAiPjxjaXJjbGUgY3g9IjUwMCIgY3k9IjUwMCIgcj0iNTAwIiBmaWxsPSIjZmY0Yzk4Ii8+PHBhdGggZmlsbD0iIzBkMTAxOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNjQ4IDQxN0M2NzQgNDQ5IDY5MCA0OTAgNjkwIDUzNEM2OTAgNTc5IDY3NCA2MjEgNjQ3IDY1NEw2NDUgNjU2TDY0NCA2NTNDNjQ0IDY1MCA2NDMgNjQ3IDY0MyA2NDRDNjI5IDU4NiA1ODYgNTM2IDUxNSA0OTVDNDY3IDQ2OCA0NDAgNDM1IDQzMiAzOThDNDI4IDM3NCA0MzEgMzUwIDQzOCAzMjlDNDQ1IDMwOCA0NTUgMjkxIDQ2MyAyODBMNDkxIDI0N0M0OTUgMjQxIDUwNSAyNDEgNTA5IDI0N0w2NDggNDE3Wk02OTIgMzgzTDUwNyAxNTZDNTAzIDE1MiA0OTcgMTUyIDQ5MyAxNTZMMzA4IDM4M0wzMDcgMzg0QzI3MyA0MjYgMjUzIDQ4MCAyNTMgNTM4QzI1MyA2NzQgMzYzIDc4NSA1MDAgNzg1QzYzNyA3ODUgNzQ3IDY3NCA3NDcgNTM4Qzc0NyA0ODAgNzI3IDQyNiA2OTMgMzg0Wk0zNTIgNDE2TDM2OSAzOTZMMzY5IDM5OUMzNzAgNDAyIDM3MCA0MDUgMzcxIDQwOEMzODEgNDY1IDQyMCA1MTEgNDg0IDU0OEM1MzkgNTc5IDU3MiA2MTYgNTgxIDY1NkM1ODUgNjcyIDU4NiA2ODkgNTg0IDcwM0w1ODQgNzA0TDU4MyA3MDRDNTU4IDcxNyA1MzAgNzI0IDUwMCA3MjRDMzk1IDcyNCAzMTAgNjM5IDMxMCA1MzRDMzEwIDQ4OSAzMjYgNDQ4IDM1MiA0MTZaIi8+PC9zdmc+"`: The blastSUI logo: a dark Sui drop on a pink disc, as an SVG stored on chain.

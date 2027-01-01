@@ -1102,14 +1102,21 @@ fun admit_pool(
 
 /// Unwinds a pool's positions into ledger liquid and stops tracking it, in one step: a pool
 /// is either a member with positions or gone. The next settlement refills the fun buffer.
+///
+/// Brings this pool's rate up to date first, also in safe mode, because the write-off is sized
+/// from it.
 fun retire_pool(
     self: &mut Vault,
     system_state: &mut SuiSystemState,
     pool_id: ID,
     ctx: &mut TxContext,
 ) {
+    let epoch = ctx.epoch();
+    let entry = system_state.exchange_rate_at(&pool_id, epoch);
+    let departed = self.has_departed(system_state, &pool_id, epoch);
+    self.refresh_pool(system_state, pool_id, entry, departed, epoch);
     self.reward_history.capture_retiring_pool(
-        system_state.pool_exchange_rates(&pool_id), pool_id, ctx.epoch(),
+        system_state.pool_exchange_rates(&pool_id), pool_id, epoch,
     );
     let rate = &self.pool_rates[&pool_id];
     self.fun_custody.retire_position(system_state, &pool_id, rate, ctx);

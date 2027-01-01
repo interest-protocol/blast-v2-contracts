@@ -54,6 +54,18 @@ A native abort requires a smaller withdrawal in a separate transaction.
 Keep the isolated operations available so an unrelated refresh failure cannot
 prevent withdrawal of the departed stake.
 
+A live pool a few MIST short of its last rewards should not block the vault. The protective unwind
+and the first visit of every exit leave tokens worth up to 0.001 SUI in a position. Their share of
+the rewards stays unclaimed. It covers a 30 MIST shortage once rewards are 0.003% of the stake's
+value, which one epoch normally adds, and at least one MIST before that. Remainders in all fifteen
+pools together stay below the 0.1 SUI fun reserve. Only an exit that still falls short takes them,
+at live pools before it turns to departed stake.
+
+Removal cannot leave a position. It first checks the pool's rate through this epoch, also in safe
+mode, and writes off tokens worth at most 30 MIST per ledger instead of claiming them, which leaves
+at least one MIST of rewards unclaimed. With more than 32 unchecked epochs, `sync` must finish the
+search first, or removal attempts the whole claim.
+
 Withdrawal pays at the current epoch's rate, so retirement and admin removal give
 up the reward that the pool's stake is earning in that epoch. Removal of a live
 pool in a normal epoch costs blastSUI holders at most one epoch of yield on that pool's
