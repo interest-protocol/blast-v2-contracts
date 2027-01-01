@@ -566,7 +566,7 @@ fun removal_of_a_stale_pool_at_a_reused_address_unwinds_it() {
 #[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
 fun a_departed_withdrawal_cannot_create_a_fun_shortfall() {
     let (mut fixture, pool) = start_departed_with_spent_fun_buffer(0);
-    fixture.withdraw_departed(pool, 7);
+    fixture.withdraw_with_rounding_loss(pool);
     fixture.end();
 }
 
@@ -607,7 +607,8 @@ fun admin_removal_goes_through_when_it_leaves_fun_short() {
 #[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
 fun a_departed_recovery_cannot_create_a_fun_shortfall() {
     let (mut fixture, pool) = start_departed_with_spent_fun_buffer(0);
-    fixture.recover(pool, 7);
+    let half = fixture.half_of(pool);
+    fixture.recover(pool, half);
     fixture.end();
 }
 
@@ -615,7 +616,7 @@ fun a_departed_recovery_cannot_create_a_fun_shortfall() {
 #[expected_failure(abort_code = errors::EFunBackingBelowSupply, location = blast_sui::vault)]
 fun a_departed_withdrawal_cannot_deepen_a_fun_shortfall() {
     let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
-    fixture.withdraw_departed(pool, 7);
+    fixture.withdraw_with_rounding_loss(pool);
     fixture.end();
 }
 
@@ -626,7 +627,7 @@ fun a_small_top_up_reopens_a_withdrawal_that_rounds() {
     fixture.next_tx!(USER, |f| {
         f.vault!().top_up_fun_reserve(&f.version, coin::mint_for_testing(3, f.ctx!()));
     });
-    fixture.withdraw_departed(pool, 7);
+    fixture.withdraw_with_rounding_loss(pool);
     fixture.end();
 }
 
@@ -649,8 +650,9 @@ fun a_fun_mint_checks_the_shortfall_before_the_pool() {
 #[test]
 fun an_existing_fun_shortfall_does_not_stop_recovery_of_active_stake() {
     let (mut fixture, pool) = start_departed_with_spent_fun_buffer(1);
-    fixture.withdraw_departed(pool, MIST_PER_SUI);
-    fixture.recover(pool, MIST_PER_SUI);
+    fixture.withdraw_half(pool);
+    let half = fixture.half_of(pool);
+    fixture.recover(pool, half);
     fixture.retire_departed(pool);
     assert!(!fixture.pools().contains(&pool));
     fixture.end();
@@ -1015,12 +1017,15 @@ fun address_reuse_followed_by_safe_mode_still_pays_from_the_departed_stake() {
 fun a_partial_withdrawal_remembers_the_departure() {
     let mut fixture = start(5, 1);
     let pool = fixture.pools()[0];
+    fixture.advance_epoch();
+    fixture.sync();
     fixture.depart(0);
     fixture.advance_epoch();
-    fixture.withdraw_departed(pool, 1);
+    fixture.withdraw_half(pool);
+    assert!(fixture.half_of(pool) > 0);
     fixture.rejoin_departed(0);
 
-    fixture.withdraw_departed(pool, 1);
+    fixture.withdraw_half(pool);
     fixture.retire_departed(pool);
     assert!(fixture.pools().is_empty());
     fixture.end();
@@ -1125,7 +1130,7 @@ fun the_rejoined_validators_new_pool_proves_that_its_old_pool_departed() {
 
     fixture.record_departure(pool, witness);
     fixture.record_departure(pool, witness);
-    fixture.withdraw_departed(pool, 1);
+    fixture.withdraw_half(pool);
     fixture.retire_departed(pool);
     assert!(fixture.pools().is_empty());
     fixture.end();
@@ -1613,10 +1618,11 @@ fun recovery_retries_in_parts_and_retires_dust_without_another_native_claim() {
     let (mut fixture, pool) = start_with_stuck_departure();
     let before = fixture.sync();
     let (_, tokens, _) = before.blast_position(pool).position_custody_fields();
-    let first = fixture.recover(pool, MIST_PER_SUI);
+    let half = fixture.half_of(pool);
+    let first = fixture.recover(pool, half);
     assert!(events::collect<events::PoolUnwound>().is_empty());
     let (_, left, _) = first.blast_position(pool).position_custody_fields();
-    assert_eq!(left, tokens - MIST_PER_SUI);
+    assert_eq!(left, tokens - half);
     let (_, pending, _, _) = first.blast_totals().ledger_totals_fields();
     assert!(pending >= MIST_PER_SUI);
     assert_eq!(first, fixture.snapshot());
@@ -1640,8 +1646,8 @@ fun partial_recovery_remembers_the_old_pool_and_defers_delegation_in_safe_mode()
     fixture.depart(1);
     fixture.advance_epoch();
 
-    let partial = fixture.recover(pool, 2 * MIST_PER_SUI);
-    assert_position(&partial.fun_position(pool), 0, 3 * MIST_PER_SUI, 3 * MIST_PER_SUI);
+    let partial = fixture.recover(pool, 3 * MIST_PER_SUI);
+    assert_position(&partial.fun_position(pool), 0, 2 * MIST_PER_SUI, 2 * MIST_PER_SUI);
     assert_position(&partial.blast_position(pool), 0, 0, 0);
     fixture.rejoin_departed(1);
     fixture.advance_epoch_safe_mode();
@@ -1649,7 +1655,7 @@ fun partial_recovery_remembers_the_old_pool_and_defers_delegation_in_safe_mode()
     let after = fixture.recover(pool, std::u64::max_value!());
     assert!(!fixture.pools().contains(&pool));
     let (liquid, _) = after.vault_custody_liquid();
-    assert_eq!(liquid, 3 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!());
+    assert_eq!(liquid, 2 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!());
     fixture.advance_epoch();
     let normal = fixture.sync();
     let (rest, _) = normal.vault_custody_liquid();
@@ -1782,6 +1788,63 @@ fun exit_order_does_not_strand_the_last_holder_behind_a_stuck_pool() {
     // Only the retained fees separate the two prices.
     assert!(second_net.mul_div(shares, shares - MIST_PER_SUI) >= first_net);
 
+    fixture.end();
+}
+
+/// Every native redemption can lose a few MIST, so nobody can recover a position in endless tiny
+/// steps.
+#[test]
+#[expected_failure(abort_code = errors::EPartialWithdrawalTooSmall, location = blast_sui::custody)]
+fun a_withdrawal_of_less_than_half_aborts() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch();
+    let half = fixture.half_of(pool);
+    fixture.withdraw_departed(pool, half + 1);
+    // An odd number of tokens is left, so half of it rounds up.
+    let half = fixture.half_of(pool);
+    fixture.withdraw_departed(pool, half - 1);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EPartialWithdrawalTooSmall, location = blast_sui::custody)]
+fun a_recovery_of_less_than_half_of_the_larger_ledger_aborts() {
+    let (mut fixture, pool) = start_with_stuck_departure();
+    let half = fixture.half_of(pool);
+    fixture.recover(pool, half - 1);
+    fixture.end();
+}
+
+/// The pool cannot pay the last rewards, and half of a tiny remainder can need them too.
+#[test]
+fun a_remainder_worth_a_thousandth_of_a_sui_goes_in_small_steps() {
+    let (mut fixture, pool) = start_with_stuck_departure();
+    let (_, tokens, _) = fixture.sync().blast_position(pool).position_custody_fields();
+    let custody = fixture.withdraw_departed(pool, tokens - 1_000);
+    let (_, _, value) = custody.blast_position(pool).position_custody_fields();
+    assert!(value > 0 && value <= constants::min_active_stake_mist!());
+
+    let custody = fixture.withdraw_departed(pool, 1);
+    let (_, left, _) = custody.blast_position(pool).position_custody_fields();
+    assert_eq!(left, 999);
+    fixture.end();
+}
+
+/// A single token rounds up to itself, so halving always ends.
+#[test]
+fun halving_empties_a_departed_position() {
+    let mut fixture = start_with_active_fun(3);
+    let pool = fixture.pools()[1];
+    fixture.depart(1);
+    fixture.advance_epoch();
+    let mut steps = 0u64;
+    while (fixture.half_of(pool) > 0) {
+        fixture.withdraw_half(pool);
+        steps = steps + 1;
+    };
+    assert_eq!(steps, 33);
     fixture.end();
 }
 
@@ -3617,6 +3680,28 @@ fun retire_departed(self: &mut Fixture, id: ID) {
 }
 
 /// Anyone withdraws up to `pool_tokens` per ledger from a departed pool.
+/// The smallest partial recovery allowed: half of the larger active position, rounded up.
+fun half_of(self: &mut Fixture, pool: ID): u64 {
+    let custody = self.snapshot();
+    let (_, fun_tokens, _) = custody.fun_position(pool).position_custody_fields();
+    let (_, blast_tokens, _) = custody.blast_position(pool).position_custody_fields();
+
+    let tokens = fun_tokens.max(blast_tokens);
+
+    tokens - tokens / 2
+}
+
+/// One token past half, which loses a MIST to native rounding at the spent-buffer fixture's rate.
+fun withdraw_with_rounding_loss(self: &mut Fixture, pool: ID) {
+    let half = self.half_of(pool);
+    self.withdraw_departed(pool, half + 1);
+}
+
+fun withdraw_half(self: &mut Fixture, pool: ID) {
+    let half = self.half_of(pool);
+    self.withdraw_departed(pool, half);
+}
+
 fun withdraw_departed(self: &mut Fixture, id: ID, pool_tokens: u64): events::VaultCustody {
     self.next_tx!(USER, |f| {
         f.vault!().withdraw_departed_stake(&f.version, f.system!(), id, pool_tokens, f.ctx!());

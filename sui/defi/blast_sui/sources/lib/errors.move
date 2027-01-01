@@ -125,6 +125,10 @@ const EPostingEstimateTooLarge: u64 = 28;
 /// The next redemption-fee or validator delay is shorter than the immutable minimum.
 const EDelayBelowMinimum: u64 = 29;
 
+#[test_only]
+/// A partial recovery takes less than half of a position that is worth more than 0.001 SUI.
+const EPartialWithdrawalTooSmall: u64 = 30;
+
 macro public(package) fun zero_amount(): u64 { 0 }
 
 macro public(package) fun invalid_share_amount(): u64 { 1 }
@@ -184,3 +188,5 @@ macro public(package) fun missing_reward_history(): u64 { 27 }
 macro public(package) fun posting_estimate_too_large(): u64 { 28 }
 
 macro public(package) fun delay_below_minimum(): u64 { 29 }
+
+macro public(package) fun partial_withdrawal_too_small(): u64 { 30 }

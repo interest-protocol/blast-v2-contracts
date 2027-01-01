@@ -114,8 +114,8 @@ See [ADR 0149](../../../docs/decisions/0149-upgrades-activate-from-new-bytecode.
    Call `vault::recover_departed_validator` separately for each departed pool.
    Start with the maximum u64 for the active pool-token bound per ledger.
    If a native reward shortfall aborts the transaction, retry with half the
-   larger remaining active token count, reducing the bound on further shortfalls.
-   Use at least one token. For a stale rate, advance the search with separate
+   larger remaining active token count, rounded up. A smaller bound
+   aborts unless both positions are worth at most 0.001 SUI. For a stale rate, advance the search with separate
    `vault::sync` calls. Check the final `VaultSynced` snapshot after each
    success and continue until the pool leaves the list. Recovery delegates
    available proceeds automatically. If unrelated settlement blocks recovery,

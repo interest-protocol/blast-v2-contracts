@@ -86,6 +86,13 @@ After checking through this epoch, retirement may send an active remainder
 worth at most 30 MIST per ledger to `0x0` and free the list slot. With an
 incomplete search, retirement attempts native redemption regardless of size.
 
+A partial withdrawal must take at least half of each ledger's active tokens,
+because every native redemption can lose a few MIST and anyone can call it. A
+position worth at most 0.001 SUI is exempt. That bounds what small steps can lose
+there, and lets an operator drain a remainder whose rewards the pool cannot pay.
+A zero bound and exact exits are not subject to this floor. When a pool's rewards
+are too small for the exemption to help, it stays listed until it can pay.
+
 When the current entry is unusable, check up to 32 epochs after the last
 checked epoch. Preserve the rate epoch separately from search progress.
 A final rate recorded at departure still values active stake. Claims require

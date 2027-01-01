@@ -896,7 +896,9 @@ public fun unpause(
 
 /// Anyone may recover one departed pool and redelegate idle SUI to eligible validators.
 /// Takes all pending receipts and up to `max_pool_tokens` active tokens per ledger. Start with
-/// u64::MAX and retry a native reward shortfall in a new transaction with a smaller bound.
+/// u64::MAX and retry a native reward shortfall in a new transaction with a smaller bound. Aborts
+/// when a partial bound takes less than half of a position worth more than 0.001 SUI, because every
+/// step can lose a few MIST.
 /// Both ledgers must reach the rounding margin before retirement writes off their remainders.
 /// A partial recovery keeps the pool listed. Every successful step refreshes backing and emits
 /// VaultSynced after delegation. Without an eligible destination the SUI stays liquid.
@@ -964,7 +966,8 @@ public fun retire_departed_validator(
 /// Withdraws every pending receipt and up to `pool_tokens` active tokens from each ledger, which
 /// books rewards that pending principal was hiding. A zero bound settles receipts and advances
 /// the rate search for this pool without redeeming active tokens. When
-/// the pool is too short of rewards to redeem an amount, a smaller one succeeds. Aborts if native
+/// the pool is too short of rewards to redeem an amount, try a smaller one. A position worth more
+/// than 0.001 SUI must give up at least half of its tokens. Aborts if native
 /// rounding would leave funSUI short of backing, or shorter than it was.
 public fun withdraw_departed_stake(
     self: &mut Vault,
