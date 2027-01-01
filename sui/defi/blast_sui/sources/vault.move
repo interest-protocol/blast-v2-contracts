@@ -460,7 +460,8 @@ public fun claim_blast_sui(
 /// therefore prices them as if that posting had already landed, estimated from the largest recent
 /// reward growth and all stake now earning for blastSUI, funSUI backing included. A deposit
 /// records up to ten epochs that `record_reward_growth` has not covered yet, and aborts if more
-/// are missing.
+/// are missing. It also aborts while the largest growth is the maximum, because a growth past it is
+/// recorded as that maximum and could price the deposit too low.
 /// The applied instant fee comes on top, as the margin for a posting that beats the estimate.
 /// Beyond that margin a larger posting still dilutes earlier shares, which the per-epoch
 /// deposit limit bounds.
@@ -491,6 +492,7 @@ public fun mint_blast_sui_instant(
     assert!(self.has_claim_rates(ctx.epoch()), blast_sui::errors::stale_exchange_rate!());
     self.record_postings(system_state, constants::instant_catch_up_epochs!(), ctx.epoch());
     let growth = self.recorded_reward_growth(ctx.epoch());
+    assert!(growth < std::u64::max_value!(), blast_sui::errors::reward_growth_capped!());
     self.count_instant_deposit(amount, terms.epoch_limit_bps, ctx.epoch());
 
     let (fee, posting_charge, blast_out) = math::instant_mint_quote(

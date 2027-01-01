@@ -78,7 +78,7 @@ public(package) fun instant_mint_quote(
 /// Returns how much a pool's rate grew between two usable entries, as a fraction of
 /// `reward_growth_scale`, rounding up. A rate that did not grow returns zero. Growth past the
 /// largest `u64`, about 18.4 times the earlier rate, returns that maximum. An abort here would
-/// block the retirement of the pool that posted it.
+/// block the retirement of the pool that posted it, so the instant route refuses it instead.
 public(package) fun reward_growth_up(
     earlier_sui: u64,
     earlier_pool_tokens: u64,
