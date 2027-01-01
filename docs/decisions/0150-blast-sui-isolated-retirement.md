@@ -81,9 +81,12 @@ current rates for live pools and complete rate searches for departed pools.
 Pending stake booked at principal can hide rewards on either ledger. If it
 activated before a departed pool's final rate, claims and instant mints wait
 until it is settled, because an understated price would over-mint. A blastSUI
-redemption settles it. A departed pool with more than 32 unchecked epochs can still
-understate its active stake. Redemption does not wait for that search, because the
-understatement only leaves value with the holders who stay. During safe mode a completed search can also
+redemption settles it. Active stake in any pool pays only after the rate search has reached the
+current epoch, because a later rate could be lower and an early exit would be overpaid. FunSUI
+mints and redemptions wait for the same search on pools with active fun stake, and no fun yield
+moves until it is done. Each successful `sync` keeps up to 32 epochs of progress and never waits
+for the search, so the wait is finite. For a long gap, sync in separate transactions, because an
+exit that still aborts undoes the syncs in its own. During safe mode a completed search can also
 reveal a rate later than a pending activation at a live pool. Delay blastSUI
 redemption until those rewards settle. Stake activating at the latest verified rate has earned no
 later rewards. Round the retained pool tokens up to cover fun backing and
@@ -91,10 +94,10 @@ measure yield by the actual fun debit.
 
 ## Consequences
 
-An unchecked rate gap at a live pool blocks blastSUI redemption if the pool holds
-active stake or pending stake activated before the current epoch. Anyone can
-advance the search with sync, even during a prolonged safe mode. A departed pool
-delays claims and instant mints until its receipts settle, never redemptions.
+An unchecked rate gap blocks blastSUI redemption if a pool holds active stake, or if a
+live pool holds pending stake activated before the current epoch. Anyone can
+advance the search with sync, even during a prolonged safe mode. A departed pool's
+receipts delay claims and instant mints until they settle, never redemptions.
 
 An exit that needs departed stake still aborts if that one native redemption
 fails. The holder then draws the pool in parts in the same or an earlier

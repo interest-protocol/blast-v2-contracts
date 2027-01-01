@@ -294,6 +294,7 @@ public fun mint_fun_sui(
     let amount = sui_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
+    self.assert_fun_rates(ctx.epoch());
     self.assert_fun_backed();
     self.assert_deposit_pool(&pool_id);
 
@@ -316,7 +317,8 @@ public fun mint_fun_sui(
     fun_coin
 }
 
-/// Burns funSUI and returns exactly one MIST per unit from fun custody.
+/// Burns funSUI and returns exactly one MIST per unit from fun custody. Waits for `sync` to finish
+/// the rate search of every pool that holds active fun stake.
 public fun redeem_fun_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -329,6 +331,7 @@ public fun redeem_fun_sui(
     let amount = fun_in.value();
     assert!(amount > 0, blast_sui::errors::zero_amount!());
     self.refresh(system_state, ctx);
+    self.assert_fun_rates(ctx.epoch());
     self.assert_fun_backed();
 
     let sui_out = self
@@ -555,8 +558,8 @@ public fun top_up_blast_reserve(
 /// Every redemption is partial against the total supply because the locked
 /// seed shares can never be presented, so every redemption pays the applied
 /// redemption fee, which stays in blast custody. The deposit pause does not
-/// affect redemption. Pricing waits for live pools' rates to be checked and for
-/// their pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
+/// affect redemption. Pricing waits for the rates of every pool with active stake to be checked
+/// and for pending rewards on both ledgers to settle. Use `min_sui_out` to bound the payout.
 ///
 /// When active stake pays, native rounding costs a few MIST per position. The redeemer bears that
 /// loss: the fee covers it, and rises to it when the quoted fee is smaller. What is left of the
@@ -564,8 +567,9 @@ public fun top_up_blast_reserve(
 ///
 /// Pending receipts of departed pools on both ledgers settle first, so the price includes their
 /// rewards. A receipt always pays at least its principal, so this cannot block an exit. A departed
-/// pool's active stake pays only when liquid SUI and live stake fall short. If the search for its
-/// final rate is incomplete, that stake counts at the last rate found, which can only understate it.
+/// pool's active stake pays only when liquid SUI and live stake fall short. The search for its final
+/// rate must be complete, because a later rate could be lower and remaining holders would bear the
+/// difference. Every successful `sync` keeps up to 32 epochs of progress, so a few calls complete it.
 public fun redeem_blast_sui(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -1612,7 +1616,12 @@ fun is_usable_entry(entry: &Option<PoolRate>): bool {
 /// leave fun custody at or above the supply plus reserve, whereas decrementing by the moved
 /// value could over-sweep. Retained yield is what replenishes the reserve; fun principal never
 /// moves.
+///
+/// Moves nothing while the rate search of a pool with active fun stake is unfinished, because the
+/// surplus could be overstated. It does not abort, so `sync` can keep advancing the search.
 fun sweep_fun_yield(self: &mut Vault, ctx: &mut TxContext) {
+    if (!self.has_fun_rates(ctx.epoch())) return;
+
     let reserve = constants::fun_rounding_reserve_mist!();
     let retained = self.treasury_cap<FUN_SUI>().total_supply() + reserve;
     let assets = self.fun_custody.assets();
@@ -1773,16 +1782,12 @@ fun has_pending_before(self: &Vault, pool_id: &ID, epoch: u64): bool {
 }
 
 /// A completed search bounds rewards by the latest usable rate, even in safe mode.
-/// Until then, only pools without active stake or potentially earned rewards are safe.
-///
-/// A departed pool never refuses an exit, because it can stay that way for good. Its receipts are
-/// already settled, and its active stake counts at the last rate found, which can only understate it.
+/// Until then, only pools without active stake or potentially earned rewards are safe. A departed
+/// pool's receipts are already settled, so only its active stake waits for the search.
 fun has_redemption_rates(self: &Vault, epoch: u64): bool {
     self.pool_rates.keys().all!(|id| {
         let rate = self.pool_rates[id];
-        if (rate.is_departed()) {
-            true
-        } else if (rate.checked_through_epoch() == epoch) {
+        if (rate.checked_through_epoch() == epoch) {
             !self.has_pending_before(id, rate.epoch())
         } else {
             self.blast_custody.active_pool_tokens(id) == 0
@@ -1807,9 +1812,23 @@ fun has_claim_rates(self: &Vault, epoch: u64): bool {
     })
 }
 
+/// Whether the rate search of every pool that holds active fun stake has reached `epoch`. Until
+/// then a later rate could be lower than the one that values this stake.
+fun has_fun_rates(self: &Vault, epoch: u64): bool {
+    self.pool_rates.keys().all!(|id| {
+        self.pool_rates[id].checked_through_epoch() == epoch
+            || self.fun_custody.active_pool_tokens(id) == 0
+    })
+}
+
 /// How far fun custody's conservative assets fall short of the exact 1:1 funSUI claim.
 fun fun_shortfall(self: &Vault): u64 {
     self.treasury_cap<FUN_SUI>().total_supply().saturating_sub(self.fun_custody.assets())
+}
+
+/// Guards funSUI mints and redemptions, whose backing check relies on these rates.
+fun assert_fun_rates(self: &Vault, epoch: u64) {
+    assert!(self.has_fun_rates(epoch), blast_sui::errors::stale_exchange_rate!());
 }
 
 /// Guards funSUI mints and redemptions, which create or pay that claim.

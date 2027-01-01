@@ -1328,8 +1328,8 @@ fun a_native_loss_does_not_reach_into_departed_stake() {
     fixture.end();
 }
 
-/// Nobody synced after the departure, and the search for the final rate is still incomplete. The
-/// redemption finds the departure, settles the receipt and keeps the active stake at its last rate.
+/// Nobody synced after the departure. The redemption finds it, completes the search for the final
+/// rate and settles the receipt before it prices.
 #[test]
 fun the_first_redemption_after_a_departure_settles_its_receipts() {
     let mut fixture = start(3, 2);
@@ -1342,7 +1342,7 @@ fun the_first_redemption_after_a_departure_settles_its_receipts() {
     fixture.advance_epoch();
     fixture.depart(1);
     fixture.advance_epoch_with_rewards(240);
-    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch());
+    3u64.do!(|_| fixture.advance_epoch());
 
     let (net, custody) = fixture.redeem_blast(MIST_PER_SUI);
     let (pending, active, _) = custody.fun_position(pool).position_custody_fields();
@@ -1364,12 +1364,78 @@ fun the_first_redemption_after_a_departure_settles_its_receipts() {
     fixture.end();
 }
 
-/// The search for a departed pool's final rate is one epoch short, yet the exit goes through.
+/// The search for a departed pool's final rate is one epoch short, yet the exit goes through,
+/// because the pool held only a receipt and no active stake depends on that rate.
 #[test]
-fun a_departed_pools_rate_gap_does_not_block_redemption() {
+fun a_departed_pools_rate_gap_does_not_block_redemption_without_active_stake() {
     let mut fixture = start_with_pending_rate_gap();
     let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
     assert_eq!(net, 999_800_000);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun redemption_waits_for_the_final_rate_of_departed_active_stake() {
+    let (mut fixture, _) = start_with_active_rate_gap();
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_fun_mint_waits_for_the_final_rate_of_departed_active_stake() {
+    let (mut fixture, live) = start_with_active_rate_gap();
+    fixture.mint(live, MIST_PER_SUI);
+    fixture.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_fun_redemption_waits_for_the_final_rate_of_departed_active_stake() {
+    let (mut fixture, _) = start_with_active_rate_gap();
+    fixture.redeem_fun(MIST_PER_SUI);
+    fixture.end();
+}
+
+/// Only blastSUI depends on the unchecked rate, so its redemption waits while funSUI stays open.
+#[test]
+#[expected_failure(abort_code = errors::EStaleExchangeRate, location = blast_sui::vault)]
+fun a_gap_without_active_fun_stake_stops_only_blast_redemption() {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(240);
+    // Each of the three calls checks one window, and one more epoch stays unchecked.
+    (3 * constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch());
+
+    fixture.mint(pools[0], 2 * MIST_PER_SUI);
+    let custody = fixture.redeem_fun(MIST_PER_SUI);
+    assert_eq!(
+        custody.fun_totals().pool_assets(),
+        MIST_PER_SUI + constants::fun_rounding_reserve_mist!(),
+    );
+    fixture.redeem_blast(MIST_PER_SUI);
+    fixture.end();
+}
+
+/// The first sync finds rewards but has not checked every epoch, so it keeps them in fun custody.
+/// The second completes the search, sweeps them and reopens every exit.
+#[test]
+fun fun_yield_waits_for_the_final_rate_and_two_syncs_reopen_every_exit() {
+    let (mut fixture, live) = start_with_active_rate_gap();
+    let custody = fixture.sync();
+    let retained = 4 * MIST_PER_SUI + constants::fun_rounding_reserve_mist!();
+    assert!(custody.fun_totals().pool_assets() > retained);
+    assert!(events::collect<events::FunYieldSwept>().is_empty());
+
+    fixture.sync();
+    assert_eq!(events::collect<events::FunYieldSwept>().length(), 1);
+    let (net, _) = fixture.redeem_blast(MIST_PER_SUI);
+    assert!(net > 0);
+    fixture.mint(live, MIST_PER_SUI);
+    fixture.redeem_fun(MIST_PER_SUI);
     fixture.end();
 }
 
@@ -3151,6 +3217,22 @@ fun start_with_pending_rate_gap(): Fixture {
     fixture.advance_epoch();
     constants::rate_lookback_epochs!().do!(|_| fixture.advance_epoch());
     fixture
+}
+
+/// Both ledgers hold active stake at the second pool, which earned a last reward and departed. The
+/// first search finds that reward but stops short of the current epoch. Returns the live pool.
+fun start_with_active_rate_gap(): (Fixture, ID) {
+    let mut fixture = start(3, 2);
+    let pools = fixture.pools();
+    fixture.mint_blast(pools[1], 10 * MIST_PER_SUI);
+    fixture.mint(pools[1], 4 * MIST_PER_SUI);
+    fixture.advance_epoch();
+    fixture.sync();
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(240);
+    (constants::rate_lookback_epochs!() + 1).do!(|_| fixture.advance_epoch());
+
+    (fixture, pools[0])
 }
 
 /// USER holds 300 blastSUI over three pools. The second departed and every other staker left it,

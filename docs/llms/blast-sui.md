@@ -128,7 +128,8 @@ Minting, requesting or claiming a deposit, redeeming and calling
      activation epoch. If the budget is still insufficient in a later live
      epoch with a current rate, it withdraws principal and rewards to liquid SUI.
 4. **Fun yield sweep**: SUI drawn in step 3 that is now above `F + R` returns to
-   standby. Remaining fun assets above `F + R` move to blast custody, liquid
+   standby. Nothing is swept while the rate search of a pool with active fun stake
+   is incomplete. Otherwise, remaining fun assets above `F + R` move to blast custody, liquid
    SUI first (keeping `R` liquid), then active pool tokens, pool by pool in list
    order. Round retained tokens up to cover backing. The swept active amount
    measures the debit to fun custody. The blast credit may differ by one MIST per pool
@@ -229,7 +230,10 @@ must be listed.
 1. `blast_sui::vault::redeem_fun_sui` with a `Coin<FUN_SUI>` (positive value).
    Returns `Coin<SUI>` of exactly the same value and emits `FunSuiRedeemed`.
    There is no fee or minimum output. Safe mode allows redemption. If liquid
-   SUI and all positions cannot cover the full amount, the call aborts.
+   SUI and all positions cannot cover the full amount, the call aborts. Minting
+   and redeeming abort with code 13 while the rate search of a pool with active
+   fun stake is incomplete, which takes more than 32 unchecked epochs without a
+   current rate. Call `sync` in separate transactions until they pass.
 
 #### Deposit SUI for blastSUI (anyone)
 
@@ -340,16 +344,16 @@ the 10 new shares receive 10/11 of the posting.
 2. `blast_sui::vault::redeem_blast_sui` with a `Coin<BLAST_SUI>` and
    `min_sui_out`. Returns `Coin<SUI>`; emits `BlastSuiRedeemed` with
    `gross_sui`, `fee_sui`, and `net_sui`. An empty list is fine. Code 13 preserves
-   the shares if either ledger has active stake or stake activated before the
-   current epoch in a live pool with an incomplete rate search. Call `sync` in
-   separate transactions to advance the search. Once complete, code 13 still
+   the shares if either ledger has active stake in any pool, or stake activated
+   before the current epoch in a live pool, with an incomplete rate search. Call
+   `sync` in separate transactions to advance the search by up to 32 epochs each.
+   Once complete, code 13 still
    applies if a live pool's pending stake activated before its latest usable
    rate. Wait for a live rate.
-3. A departed pool never causes code 13 here. The redemption settles its pending
-   receipts on both ledgers and sweeps their yield before pricing, so the payout
-   includes them. Its active stake counts at the last rate found. If more than 32
-   epochs of its rates are unchecked, that can understate the payout. Call `sync`
-   first to advance the search.
+3. The redemption settles a departed pool's pending receipts on both ledgers and
+   sweeps their yield before pricing, so the payout includes them. Its active
+   stake waits for the complete search like any other, because a later rate could
+   be lower and the remaining holders would bear the difference.
 
 #### Sync (anyone)
 
@@ -371,7 +375,8 @@ the 10 new shares receive 10/11 of the posting.
 3. When both active positions are worth at most 30 MIST each, the vault
    writes off any remainder, removes the pool and emits `PoolUnwound`.
    Otherwise it keeps the pool listed for another recovery step.
-4. Every successful step settles yield and delegates available SUI across
+4. Every successful step settles yield, unless another pool with active fun stake
+   has an incomplete rate search, and delegates available SUI across
    eligible live pools. SUI that cannot be delegated stays liquid and counts
    toward backing. The call returns no assets. Use the final `VaultSynced`
    snapshot for balances and repeat if the departed pool remains listed.
@@ -733,7 +738,7 @@ Codes are plain `u64` values, raised in the `blast_sui` module that detects them
 | 10 | `EBootstrapBelowNativeMinimum` | create | seed at least 11.1 SUI |
 | 11 | `ERedeemFeeAboveMaximum` | schedule fee | at most 100 BPS |
 | 12 | `EFunBackingBelowSupply` | funSUI mint or redeem, recovery that would cause or deepen a shortfall | fun custody fell below supply. Other calls stay open; fund `blast_sui::vault::top_up_fun_reserve` separately, then sync. With active stake cover the gap plus at least 901 MIST |
-| 13 | `EStaleExchangeRate` | claim, instant mint, create, apply or remove validator, redeem blastSUI, recovery | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
+| 13 | `EStaleExchangeRate` | claim, instant mint, create, apply or remove validator, mint or redeem funSUI, redeem blastSUI, recovery | sync to cover skipped epochs or wait for a current rate. For a claim or instant mint, also settle or retire a departed pool |
 | 14 | `EBlastDepositBelowNativeMinimum` | request, instant mint | deposit at least 1 SUI |
 | 15 | `EBlastDepositNotActive` | claim | wait for `activation_epoch` |
 | 16 | `EWrongReceiptVault` | claim | the receipt belongs to another vault |
