@@ -73,9 +73,10 @@ When fun custody is below `F + R`, the vault draws the smaller of the gap
 and the available standby balance. It checks after revaluation before processing
 receipts and before the protective unwind check (including on redemption). Removing or retiring a
 pool and withdrawing departed stake leave the buffer to the next settlement. The permissionless
-ones draw only what their own rounding took from funSUI backing. If rewards realized
-by the receipts then lift fun custody above the target, the draw goes back to standby
-first. Unused SUI stays outside both ledgers. Only earnings above the target can be swept.
+ones draw only what their own rounding took from funSUI backing. `fun_standby_owed` records
+every draw until it is repaid. Whenever fun custody is above the target, in this
+settlement or a later one, its liquid SUI repays the standby before any yield is swept, and the
+sweep leaves what is still owed. Unused SUI stays outside both ledgers.
 
 The owner also supplies 10 SUI (10,000,000,000 MIST) for blast conversion
 rounding. The vault keeps this balance outside both ledgers until needed.
@@ -128,9 +129,9 @@ Minting, requesting or claiming a deposit, redeeming and calling
    - Either ledger keeps a receipt that cannot convert through the
      activation epoch. If it still cannot convert in a later live
      epoch with a current rate, it withdraws principal and rewards to liquid SUI.
-4. **Fun yield sweep**: SUI drawn in step 3 that is now above `F + R` returns to
-   standby. Nothing is swept while the rate search of a pool with active fun stake
-   is incomplete. Otherwise, remaining fun assets above `F + R` move to blast custody, liquid
+4. **Fun yield sweep**: liquid fun assets above `F + R` first repay what the standby
+   is owed, up to `fun_standby_owed`. Nothing is swept while the rate search of a pool with active fun stake
+   is incomplete. Otherwise, fun assets above `F + R` and the remaining debt move to blast custody, liquid
    SUI first (keeping `R` liquid), then active pool tokens, pool by pool in list
    order. Round retained tokens up to cover backing. The swept active amount
    measures the debit to fun custody. The blast credit may differ by one MIST per pool
@@ -618,7 +619,7 @@ blastSUI). BPS are out of 10,000.
 - **Picks**: a pick directs stake only. Yield from every pool is shared by every
   blastSUI holder, and a pick pays no one.
 - **Yield**: blast custody keeps its own staking rewards, what is left of every
-  redemption fee after native rounding, and fun custody's yield above `F + R`. The locked
+  redemption fee after native rounding, and fun custody's yield above `F + R` and the standby's debt. The locked
   seed shares earn their pro-rata part forever.
 - Example: `A_b` = 1,050 SUI, `B` = 1,000 blastSUI, fee 2 BPS. Redeeming 10
   blastSUI gives `gross` = 10,500,000,000 MIST, `fee` = 2,100,000 MIST, `net` =
@@ -650,7 +651,7 @@ The vault has no public getters; read object content over RPC, or use events.
 - Vault fields: `validators` (the listed pools, any pending admissions, and the
   delay), `pool_rates`, `fun_custody` and
   `blast_custody` (`liquid_sui`, and `positions`, each with `pending_stakes`,
-  `active_stake`, `active_sui`), `fun_standby`, `blast_reserve`, `redeem_fee` and `instant_terms` (each
+  `active_stake`, `active_sui`), `fun_standby`, `fun_standby_owed`, `blast_reserve`, `redeem_fee` and `instant_terms` (each
   with `value`, `delay_ms` and any pending change), `instant_epoch`, `instant_epoch_sui`,
   and `reward_history` (`from_epoch`,
   `checked_through_epoch`, `rates`, the latest usable rate of each pool, `gaps`, up to one verified interval without a usable rate per listed pool, and `postings`, each

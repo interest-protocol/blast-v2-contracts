@@ -19,6 +19,7 @@ module blast_sui::vault;
 /// users may pick: admission waits its delay and removal is immediate. `pool_rates` caches each
 /// admitted pool's last usable exchange-rate entry; its keys always equal the admitted members,
 /// and refresh can backfill a missing rate without treating it as current.
+/// `fun_standby_owed` is what buffer refills drew from `fun_standby` and later surplus still owes it.
 /// `redeem_fee` is the blastSUI redemption fee; every change waits its applied delay.
 /// `instant_terms` price and limit the instant route; every change waits a fixed delay.
 /// `instant_epoch_sui` totals the instant deposits made in `instant_epoch`, against the
@@ -30,6 +31,7 @@ public struct Vault has key {
     fun_custody: Custody,
     blast_custody: Custody,
     fun_standby: Balance<SUI>,
+    fun_standby_owed: u64,
     blast_reserve: Balance<SUI>,
     instant_terms: Delayed<BlastSuiInstantTermsKey, BlastSuiInstantTerms>,
     instant_epoch: u64,
@@ -173,6 +175,7 @@ public fun create(
         fun_custody: custody::new(),
         blast_custody: custody::new(),
         fun_standby: balance::zero(),
+        fun_standby_owed: 0,
         blast_reserve,
         instant_terms,
         instant_epoch: 0,
@@ -1140,16 +1143,16 @@ fun refresh(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxCon
 
 /// Settle against the revalued positions and any proceeds recovered from a departed pool.
 ///
-/// The standby funds the buffer first, because conversions need it. The rewards that receipts then
-/// realize replace that draw before anything is swept.
+/// The standby funds the buffer first, because conversions need it. Later surplus repays every such
+/// draw before anything is swept, in this settlement or a later one: the rewards that replace it can
+/// stay hidden while a pool has no current rate or a departed pool's receipt is unsettled.
 ///
 /// A funSUI shortfall does not abort here. Only assets above the funSUI supply and its reserve ever
 /// reach blast custody, and blastSUI exits and validator removal must not depend on that ledger.
 fun settle_ledgers(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut TxContext) {
-    let drawn = self.refill_fun_buffer();
+    self.refill_fun_buffer();
     self.resolve_receipts(system_state, ctx);
-    self.return_fun_draw(system_state, drawn, ctx);
-
+    self.repay_fun_standby();
     self.sweep_fun_yield(ctx);
     self.protect_fun_exit_liquidity(system_state, ctx);
 }
@@ -1616,7 +1619,8 @@ fun is_usable_entry(entry: &Option<PoolRate>): bool {
     entry.is_some_and!(|rate| math::is_usable_rate(rate.sui(), rate.pool_tokens()))
 }
 
-/// Moves fun assets above the funSUI supply plus the rounding reserve into blast custody.
+/// Moves fun assets above the funSUI supply, the rounding reserve and what the standby is still owed
+/// into blast custody.
 ///
 /// Liquid SUI above the reserve moves first, so the reserve stays liquid. The remainder moves
 /// as active pool tokens, position by position in list order, each worth at most the surplus
@@ -1631,7 +1635,7 @@ fun sweep_fun_yield(self: &mut Vault, ctx: &mut TxContext) {
     if (!self.has_fun_rates(ctx.epoch())) return;
 
     let reserve = constants::fun_rounding_reserve_mist!();
-    let retained = self.treasury_cap<FUN_SUI>().total_supply() + reserve;
+    let retained = self.fun_buffer_target() + self.fun_standby_owed;
     let assets = self.fun_custody.assets();
     if (assets <= retained) return;
 
@@ -1686,45 +1690,43 @@ fun stake_idle(self: &mut Vault, system_state: &mut SuiSystemState, ctx: &mut Tx
     self.blast_custody.stake_idle(system_state, &self.pool_rates, 0, ctx);
 }
 
-/// Restore only the missing backing and rounding buffer, and return the amount drawn.
-fun refill_fun_buffer(self: &mut Vault): u64 {
-    let supply = self.treasury_cap<FUN_SUI>().total_supply();
-    let target = supply + constants::fun_rounding_reserve_mist!();
-    let gap = target.saturating_sub(self.fun_custody.assets());
-    let draw = gap.min(self.fun_standby.value());
-    if (draw > 0) self.fun_custody.deposit(self.fun_standby.split(draw));
+/// Restore only the missing backing and rounding buffer.
+fun refill_fun_buffer(self: &mut Vault) {
+    let gap = self.fun_buffer_target().saturating_sub(self.fun_custody.assets());
+    self.draw_fun_standby(gap);
+}
 
-    draw
+/// Moves up to `amount` from the standby into fun custody and records it as owed.
+fun draw_fun_standby(self: &mut Vault, amount: u64) {
+    let draw = amount.min(self.fun_standby.value());
+    if (draw == 0) return;
+
+    self.fun_custody.deposit(self.fun_standby.split(draw));
+    self.fun_standby_owed = self.fun_standby_owed + draw;
 }
 
 /// Covers what a permissionless recovery took from funSUI backing, then requires the shortfall to be
-/// no deeper than `limit`. It draws no more than that, because later rewards could refill the buffer
-/// and sweep the draw to blastSUI. The next settlement tops up the rest and can give it back.
+/// no deeper than `limit`. It draws no more than that. The next settlement tops up the buffer.
 fun restore_fun_shortfall(self: &mut Vault, limit: u64) {
     let loss = self.fun_shortfall().saturating_sub(limit);
-    let draw = loss.min(self.fun_standby.value());
-    if (draw > 0) self.fun_custody.deposit(self.fun_standby.split(draw));
-
+    self.draw_fun_standby(loss);
     self.assert_fun_shortfall_within(limit);
 }
 
-/// Gives back what a draw left above the buffer target, so it never becomes sweepable yield. The
-/// draw is still liquid, because nothing between the two spends fun custody's liquid SUI.
-fun return_fun_draw(
-    self: &mut Vault,
-    system_state: &mut SuiSystemState,
-    drawn: u64,
-    ctx: &mut TxContext,
-) {
-    let supply = self.treasury_cap<FUN_SUI>().total_supply();
-    let target = supply + constants::fun_rounding_reserve_mist!();
-    let unused = drawn.min(self.fun_custody.assets().saturating_sub(target));
-    if (unused == 0) return;
+/// Repays the standby from fun assets above the buffer target, so a draw never becomes sweepable
+/// yield. Only liquid SUI moves, which needs no native withdrawal. The sweep leaves the rest alone.
+fun repay_fun_standby(self: &mut Vault) {
+    let surplus = self.fun_custody.assets().saturating_sub(self.fun_buffer_target());
+    let repaid = self.fun_standby_owed.min(surplus).min(self.fun_custody.liquid_sui());
+    if (repaid == 0) return;
 
-    let returned = self
-        .fun_custody
-        .withdraw_exact(system_state, unused, &self.pool_rates, ctx);
-    self.fun_standby.join(returned);
+    self.fun_standby.join(self.fun_custody.take_liquid(repaid));
+    self.fun_standby_owed = self.fun_standby_owed - repaid;
+}
+
+/// The funSUI supply plus the rounding reserve.
+fun fun_buffer_target(self: &Vault): u64 {
+    self.treasury_cap<FUN_SUI>().total_supply() + constants::fun_rounding_reserve_mist!()
 }
 
 /// Unwinds fun stake before another native rounding loss could consume its 1:1 backing.

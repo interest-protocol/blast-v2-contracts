@@ -1550,6 +1550,28 @@ fun a_departed_retirement_leaves_the_standby_for_the_next_settlement() {
     assert_standby_survives_a_sweep(fixture, standby);
 }
 
+/// A sync draws the standby while a departed pool's receipt still counts at principal. The rewards
+/// that settle later repay it before the rest is swept.
+#[test]
+fun rewards_of_a_departed_receipt_repay_an_earlier_standby_draw() {
+    let (mut fixture, pools, standby) = start_with_funded_standby();
+    fixture.depart(1);
+    fixture.advance_epoch_with_rewards(240);
+    assert_eq!(fixture.sync().fun_standby_sui(), 0);
+    fixture.withdraw_departed(pools[1], 0);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
+/// In safe mode the live receipt counts at principal. The next normal epoch books its rewards.
+#[test]
+fun rewards_hidden_by_safe_mode_repay_an_earlier_standby_draw() {
+    let (mut fixture, _, standby) = start_with_funded_standby();
+    fixture.advance_epoch_safe_mode();
+    assert_eq!(fixture.sync().fun_standby_sui(), 0);
+    fixture.advance_epoch_with_rewards(240);
+    assert_standby_survives_a_sweep(fixture, standby);
+}
+
 /// The standby pays what a retirement writes off, and the event shows the vault after that.
 #[test]
 fun a_departed_retirement_reports_the_backing_it_restored() {
