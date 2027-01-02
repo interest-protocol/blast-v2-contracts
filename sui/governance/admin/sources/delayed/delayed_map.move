@@ -10,7 +10,7 @@ module blast_admin::delayed_map;
 
 /// Applied values by entry, one applied delay, at most one pending change per entry, and at
 /// most one proposed delay. Values live in a Table, so reads cost one entry and the map
-/// grows without bound; pending changes are few and live inline.
+/// grows without bound. Up to 32 distinct entry changes can wait inline at once.
 public struct DelayedMap<
     K: copy + drop + store,
     E: copy + drop + store,
@@ -93,16 +93,25 @@ public fun pending_delay<K: copy + drop + store, E: copy + drop + store, V: copy
 }
 
 /// Proposes setting `entry` to `value` (none clears it) after the applied delay, and
-/// returns when. A replaced change is cancelled and the full delay restarts. Aborts when
-/// `value` is already the applied value.
+/// returns when. A different value cancels the pending change and restarts the full delay.
+/// Aborts when `value` is already applied or pending for `entry`, so a repeated call cannot
+/// postpone it, or when a new entry would exceed 32 pending changes.
 public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: &mut DelayedMap<K, E, V>,
     entry: E,
     value: Option<V>,
     clock: &Clock,
 ): u64 {
-    assert!(value != self.value(&entry), blast_admin::errors::unchanged!());
+    assert!(
+        value != self.value(&entry)
+            && !self.pending(&entry).is_some_and!(|proposal| proposal.value == value),
+        blast_admin::errors::unchanged!(),
+    );
     let ready_at_ms = delayed::ready_at_ms_after(self.delay_ms, 0, clock);
+    assert!(
+        self.pending.length() < MAX_PENDING_ENTRIES || self.pending.contains(&entry),
+        blast_admin::errors::pending_entry_capacity_reached!(),
+    );
     let deadline = delayed::new_deadline(self.delay_ms, ready_at_ms);
 
     self.cancel_entry_if_pending(entry);
@@ -203,8 +212,9 @@ public fun cancel_delay<K: copy + drop + store, E: copy + drop + store, V: copy 
     self.cancel_delay_if_pending();
 }
 
-/// Deletes a map with no pending entry or delay change and records its end, which also
-/// ends every remaining entry.
+/// Deletes an empty map. Resolve pending proposals first, then clear each applied
+/// entry by scheduling `none` and applying it after the delay. The map cannot list its
+/// keys, so the embedder must be able to supply every applied one.
 public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: DelayedMap<K, E, V>,
 ) {
@@ -214,7 +224,7 @@ public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + dro
     );
 
     let DelayedMap { parent, key, entries, .. } = self;
-    entries.drop();
+    entries.destroy_empty();
 
     sui::event::emit(MapDestroyed<K, E, V> { parent, key });
 }
@@ -445,7 +455,7 @@ public struct MapApplied<K: copy + drop + store, E: copy + drop + store, V: copy
     delay_ms: u64,
 }
 
-/// A map was deleted with nothing pending, ending every remaining entry.
+/// An empty map was deleted with no pending changes.
 public struct MapDestroyed<
     K: copy + drop + store,
     phantom E: copy + drop + store,
@@ -454,6 +464,10 @@ public struct MapDestroyed<
     parent: ID,
     key: K,
 }
+
+// === Constants ===
+
+const MAX_PENDING_ENTRIES: u64 = 32;
 
 // === Imports ===
 

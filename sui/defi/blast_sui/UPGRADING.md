@@ -15,7 +15,7 @@ as required by [`deployments/README.md`](../../../deployments/README.md).
    it back. The old version keeps serving, user exits included.
 4. In a second transaction sign in again and call the new package's
    `blast_sui_package::activate_upgrade`. It aborts and changes nothing unless the
-   new bytecode compiles the stored version plus one.
+   new bytecode compiles a version higher than the stored one.
 5. Verify old-version mutations fail, new-version mutations succeed, both coin
    redemptions remain usable, and deposit receipts still cancel without the shared
    vault.

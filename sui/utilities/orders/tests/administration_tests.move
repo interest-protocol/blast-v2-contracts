@@ -140,7 +140,7 @@ fun orders_activate_their_own_next_version() {
 
 #[test]
 #[expected_failure(
-    abort_code = blast_admin::errors::ENotNextVersion,
+    abort_code = blast_admin::errors::EVersionNotHigher,
     location = blast_admin::package_version,
 )]
 /// Bytecode that kept the live version cannot take over.

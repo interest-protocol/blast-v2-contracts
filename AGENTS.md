@@ -36,8 +36,9 @@ network from the deployed version to the reviewed candidate. Follow
 published API and stored layouts, then exercise the actual upgrade flow
 against existing objects.
 
-- Verify the candidate's compiled version equals the live `PackageVersion` plus
-  one before scheduling. After `commit_upgrade`, verify the old version still
+- Before scheduling, verify the compiled version exceeds the live `PackageVersion`
+  and has never been committed. Recheck the version and scheduled digest before
+  execution. After `commit_upgrade`, verify the old version still
   serves. After the new package's `activate_upgrade`, verify the stored version
   matches and old version-gated calls fail.
 - Exercise user exits and affected dependent calls through the intended

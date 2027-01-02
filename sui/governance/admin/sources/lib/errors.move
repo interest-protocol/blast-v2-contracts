@@ -89,10 +89,43 @@ const EWrongUnpauseWitness: u64 = 25;
 const EWrongPackageWitness: u64 = 26;
 
 #[test_only]
-const ENotNextVersion: u64 = 27;
+const EVersionNotHigher: u64 = 27;
 
 #[test_only]
 const EDeprecatedFunction: u64 = 28;
+
+#[test_only]
+const ENotPendingRestrictedAdminRecipient: u64 = 29;
+
+#[test_only]
+const ENotPendingRestrictedAdminSender: u64 = 30;
+
+#[test_only]
+const EAdminCapStillActive: u64 = 31;
+
+#[test_only]
+const ERecoveryDisabled: u64 = 32;
+
+#[test_only]
+const EInvalidRecoveryAuthority: u64 = 33;
+
+#[test_only]
+const EPendingEntryCapacityReached: u64 = 34;
+
+#[test_only]
+const EUpgradeNotActivated: u64 = 35;
+
+#[test_only]
+const ERestrictedAdminCap: u64 = 36;
+
+#[test_only]
+const ENotRestrictedAdminHolder: u64 = 37;
+
+#[test_only]
+const ENominationExpired: u64 = 38;
+
+#[test_only]
+const EVersionStepTooLarge: u64 = 39;
 
 macro public(package) fun invalid_super_admin_cap(): u64 { 0 }
 
@@ -148,6 +181,28 @@ macro public(package) fun wrong_unpause_witness(): u64 { 25 }
 
 macro public(package) fun wrong_package_witness(): u64 { 26 }
 
-macro public(package) fun not_next_version(): u64 { 27 }
+macro public(package) fun version_not_higher(): u64 { 27 }
 
 macro public(package) fun deprecated_function(): u64 { 28 }
+
+macro public(package) fun not_pending_restricted_admin_recipient(): u64 { 29 }
+
+macro public(package) fun not_pending_restricted_admin_sender(): u64 { 30 }
+
+macro public(package) fun admin_cap_still_active(): u64 { 31 }
+
+macro public(package) fun recovery_disabled(): u64 { 32 }
+
+macro public(package) fun invalid_recovery_authority(): u64 { 33 }
+
+macro public(package) fun pending_entry_capacity_reached(): u64 { 34 }
+
+macro public(package) fun upgrade_not_activated(): u64 { 35 }
+
+macro public(package) fun restricted_admin_cap(): u64 { 36 }
+
+macro public(package) fun not_restricted_admin_holder(): u64 { 37 }
+
+macro public(package) fun nomination_expired(): u64 { 38 }
+
+macro public(package) fun version_step_too_large(): u64 { 39 }

@@ -216,7 +216,7 @@ fi
 
 grep -q '^public struct BLAST_BOOSTS_AFTERMATH() has drop;$' "$package_dir/sources/blast_boosts_aftermath.move" \
   || fail "The package one-time witness must be BLAST_BOOSTS_AFTERMATH."
-grep -q 'package_version::new_publication<_, PackageWitness>(otw, deposits!(), ctx).keep(ctx);' "$package_dir/sources/blast_boosts_aftermath.move" \
+grep -Fq 'package_version::new_publication_with_witness(otw, package_witness(), deposits!(), ctx).keep(ctx);' "$package_dir/sources/blast_boosts_aftermath.move" \
   || fail "Adapter initialization must keep the canonical typed Publication."
 if grep -rnE 'BlastBoost(<[^>]*>)? *[({]' "$package_dir/sources"; then
   fail "BlastBoost is a never-constructed currency marker."

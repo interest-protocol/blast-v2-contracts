@@ -22,20 +22,19 @@ module blast_migrators::blast_migrators;
 public struct BLAST_MIGRATORS() has drop;
 
 /// The package witness `blast_admin` pins at publication, the one type that authorizes this
-/// package's own administration calls. Only this module constructs it, to activate an upgrade, and
-/// it is never stored or returned.
+/// package's own administration calls. Only this module constructs it, at publication and upgrade
+/// activation. It is never stored or returned.
 public struct PackageWitness() has drop;
 
 // === Private Initialization ===
 
 fun init(otw: BLAST_MIGRATORS, ctx: &mut TxContext) {
-    package_version::new_publication<_, PackageWitness>(otw, 0, ctx).keep(ctx);
+    package_version::new_publication_with_witness(otw, PackageWitness(), 0, ctx).keep(ctx);
 }
 
 // === Public Functions ===
 
-/// Makes this bytecode the live version after its upgrade is committed. It passes its own compiled
-/// version, so it aborts, and the previous bytecode keeps serving, unless that is the next one.
+/// Activates this bytecode after commit. Its compiled version must exceed the shared version.
 public fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_MIGRATORS>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_MIGRATORS>>,
