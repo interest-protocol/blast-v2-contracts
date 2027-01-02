@@ -31,7 +31,7 @@ fun new(
         b"blastSUI".to_string(),
         b"blastSUI".to_string(),
         b"Yield-bearing residual share of the Blast SUI staking vault".to_string(),
-        b"https://www.blast.fun/art/generated/blast-sui-mark-gpt-v4.png".to_string(),
+        constants::blast_sui_icon!().to_string(),
         ctx,
     );
 
@@ -54,5 +54,7 @@ public fun new_for_testing(
 }
 
 // === Imports ===
+
+use blast_sui::constants;
 
 use sui::{coin::TreasuryCap, coin_registry::{Self, MetadataCap}};

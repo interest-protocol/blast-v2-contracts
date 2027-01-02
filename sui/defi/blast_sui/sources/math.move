@@ -9,9 +9,9 @@
 /// All inputs are atomic MIST, atomic share units, or native pool tokens held
 /// in `u64`. Products use the framework `u128` intermediates of `mul_div` and
 /// `mul_div_ceil`; every result is a real MIST, share, or pool-token amount,
-/// bounded by total network SUI under the vault invariants (blast assets are
-/// always at least the supply, pool rates start one-to-one), so the `u64`
-/// narrowing cannot overflow on any reachable input.
+/// with checked narrowing. Both ledgers budget native conversion floors
+/// before activation. Share quotes use observed assets because native
+/// redemption and changes in pool value can still affect backing.
 module blast_sui::math;
 
 // === Package Functions ===
@@ -38,6 +38,71 @@ public(package) fun blast_shares_out_down(
     shares
 }
 
+/// Returns the instant fee, the posting charge, both in MIST, and the new atomic shares.
+///
+/// `posting` is the credit that earlier stake is expected to post at the next epoch change. The
+/// deposit shares in it without having earned any. With `net` left after the fee, the charge
+///
+/// ```text
+/// ceil(net × posting / (assets + net + posting))
+/// ```
+///
+/// prices the new shares as if that credit were already in `assets`, so earlier shares keep what
+/// waiting would have given them. The fee comes on top: it absorbs a posting that beats the
+/// estimate by up to about `assets × fee_bps / 10,000`.
+///
+/// A posting that leaves no room for the sum is refused, because no such deposit can be priced.
+/// The vault checks the one-SUI minimum and limits the fee to 100 bps. The net is priced against old
+/// assets plus both charges, so the new shares receive none of their own payment.
+public(package) fun instant_mint_quote(
+    amount: u64,
+    assets: u64,
+    supply: u64,
+    fee_bps: u64,
+    posting: u64,
+): (u64, u64, u64) {
+    assert!(assets > 0, blast_sui::errors::blast_assets_depleted!());
+    let fee = amount.mul_div_ceil(fee_bps, constants::basis_points_denominator!());
+    let net = amount - fee;
+    let backing = assets + net;
+    assert!(
+        posting <= std::u64::max_value!() - backing,
+        blast_sui::errors::posting_estimate_too_large!(),
+    );
+    let charge = net.mul_div_ceil(posting, backing + posting);
+    let shares = blast_shares_out_down(net - charge, assets + fee + charge, supply);
+
+    (fee, charge, shares)
+}
+
+/// Returns how much a pool's rate grew between two usable entries, as a fraction of
+/// `reward_growth_scale`, rounding up. A rate that did not grow returns zero. Growth past the
+/// largest `u64`, about 18.4 times the earlier rate, returns that maximum. An abort here would
+/// block the retirement of the pool that posted it, so the instant route refuses it instead.
+public(package) fun reward_growth_up(
+    earlier_sui: u64,
+    earlier_pool_tokens: u64,
+    later_sui: u64,
+    later_pool_tokens: u64,
+): u64 {
+    let scale = constants::reward_growth_scale!();
+    let grown = (scale as u256) * (later_sui as u256) * (earlier_pool_tokens as u256);
+    let base = (later_pool_tokens as u256) * (earlier_sui as u256);
+
+    grown.div_ceil(base).saturating_sub(scale as u256).min(std::u64::max_value!() as u256) as u64
+}
+
+/// Returns the credit that `stake_sui` earns at `growth` times the multiplier, rounding up. A
+/// credit past the largest `u64` returns that maximum, which `instant_mint_quote` refuses.
+public(package) fun expected_posting_up(stake_sui: u64, growth: u64, multiplier_bps: u64): u64 {
+    let credit = (stake_sui as u256) * (growth as u256) * (multiplier_bps as u256);
+    let base =
+        (constants::reward_growth_scale!() as u256)
+            * (constants::basis_points_denominator!() as u256);
+
+    credit.div_ceil(base).min(std::u64::max_value!() as u256) as u64
+}
+
 /// Returns the gross SUI claim of blastSUI shares on blast custody, rounding down.
 ///
 /// `shares` never reaches `blast_supply` in production because the locked seed
@@ -59,20 +124,21 @@ public(package) fun blast_gross_sui_out_down(
 
 /// Returns the redemption fee at `redeem_fee_bps`, rounding up to the next MIST.
 ///
-/// `redeem_fee_bps` is at most `max_redeem_fee_bps` (100), so the fee never
-/// exceeds one percent of `gross_sui`; a zero rate yields a zero fee, which is
-/// the only fee-free user redemption.
+/// `redeem_fee_bps` is at most `max_redeem_fee_bps` (100), so the fee is at most
+/// one percent of `gross_sui`, rounded up; a zero rate yields a zero fee. A redemption
+/// deducts its native rounding loss instead when that is larger.
 public(package) fun blast_redeem_fee_up(gross_sui: u64, redeem_fee_bps: u64): u64 {
     assert!(gross_sui > 0, blast_sui::errors::zero_amount!());
 
     gross_sui.mul_div_ceil(redeem_fee_bps, constants::basis_points_denominator!())
 }
 
-/// Returns `(gross_sui, retained_fee, net_sui)` for a blastSUI redemption.
+/// Returns `(gross_sui, fee, net_sui)` for a blastSUI redemption before native rounding.
 ///
 /// The gross claim is the floor pro-rata share of blast custody. Every
-/// redemption pays the live fee, rounded up, which stays in blast custody for
-/// the remaining holders; the locked seed supply guarantees that some remain.
+/// redemption pays the live fee, rounded up, which stays in blast custody and
+/// covers the native loss of that exit first. The rest is for the remaining
+/// holders; the locked seed supply guarantees that some remain.
 public(package) fun blast_redemption_quote(
     shares: u64,
     blast_assets: u64,
@@ -98,20 +164,21 @@ public(package) fun sui_at_rate_down(pool_tokens: u64, rate_sui: u64, rate_pool_
     pool_tokens.mul_div(rate_sui, rate_pool_tokens)
 }
 
-/// Mirrors native `get_token_amount` at a usable rate: pool tokens worth at most `sui_amount`.
-public(package) fun pool_tokens_at_rate_down(
-    sui_amount: u64,
-    rate_sui: u64,
-    rate_pool_tokens: u64,
-): u64 {
-    sui_amount.mul_div(rate_pool_tokens, rate_sui)
+/// Keep exactly enough tokens to back the retained value. Using the
+/// ceiling on the retained side makes this sweep idempotent and ensures
+/// the conversion always fits within the held tokens.
+public(package) fun sweepable_tokens(held: u64, surplus: u64, sui: u64, tokens: u64): u64 {
+    let value = sui_at_rate_down(held, sui, tokens);
+    let keep = value.saturating_sub(surplus).mul_div_ceil(tokens, sui);
+
+    held - keep
 }
 
 /// Maximum MIST that one StakedSui-to-pool-token conversion can lose at a usable rate.
 ///
 /// Native conversion floors pool tokens, so valuing those tokens back loses
 /// less than one SUI-per-token unit. The ceiling is conservative.
-public(package) fun fun_conversion_loss_bound_up(
+public(package) fun conversion_loss_bound_up(
     rate_sui: u64,
     rate_pool_tokens: u64,
 ): u64 {

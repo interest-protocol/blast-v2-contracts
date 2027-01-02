@@ -146,8 +146,8 @@ PRODUCTS = [
     Product(
         "blast-sui",
         "blastSUI and funSUI",
-        "the funSUI/blastSUI liquid-staking vault on Sui: stake SUI with one validator, hold funSUI, "
-        "and convert between funSUI and blastSUI",
+        "the funSUI/blastSUI liquid-staking vault on Sui. Choose one of up to 15 validators "
+        "per deposit, mint funSUI or blastSUI and redeem either coin for SUI",
         ["blast-sui.md"],
         ["sui/defi/blast_sui"],
         ["sui/governance/admin"],

@@ -5,6 +5,11 @@
 - Date: 2026-08-29
 - Amended by: [0056](0056-bounded-pending-stake-vector.md), [0060](0060-blastsui-metadata-cap-custody.md), [0061](0061-blastsui-routine-admin-and-composable-package-custody.md), [0065](0065-discoverable-blastsui-treasury-caps.md), [0097](0097-one-singleton-acl-with-typed-roles.md), [0136](0136-blast-sui-custody-before-activation-and-delayed-administration.md), [0141](0141-blast-sui-validator-list.md)
 
+> Reserve update (2026-12-21)
+> [ADR 0151](0151-blast-sui-conversion-budget-and-metadata.md) supersedes
+> the general reward input and the original restriction on reserve funding.
+> Anyone may fund the two reserves. There is no direct gift to shareholders.
+
 > Validator list update (2026-11-11):
 > [ADR 0141](0141-blast-sui-validator-list.md) replaces the one fixed pool with a
 > short delayed list that users pick from. Its unwind-only terminal state is gone: a
@@ -111,34 +116,29 @@ mint funSUI with x SUI:             fun custody += x;  F += x
 redeem x funSUI:                    fun custody -= x;  F -= x   (exact, fee-free)
 refresh sweep:                      if A_f > F + R, move A_f - F - R from fun to blast
 request blastSUI with y SUI:        user receipt owns one StakedSui; vault unchanged
-claim activated receipt worth y':  mint floor(y' * B / A_b), then add its pool tokens
-                                    to blast custody
-donate d SUI:                       blast custody += d; B unchanged
+claim activated receipt worth y':  mint floor(y' * B / (A_b + Y)), then add its pool tokens
+                                    to blast custody. Y is fun yield that the sweep left behind
 blastSUI redemption s < B:          gross = floor(s * A_b / B)
                                     fee = ceil(gross * redeem_fee_bps / 10_000)
-                                    user receives gross - fee; fee stays in blast custody
+                                    user receives gross - fee, or gross - loss if native
+                                    rounding takes more; the rest stays in blast custody
                                     (always partial: the locked shares are never presented)
 ```
 
 `funSUI` mints and redeems exactly 1:1 against fun custody only. Its mint has
 no runtime requirement that `blastSUI` supply is positive; the bootstrap seed
-never backs `funSUI`. `blastSUI` pricing uses only blast custody and blast
-supply. Blast custody's own staking yield accrues there directly. The refresh
+never backs `funSUI`. A `blastSUI` redemption is priced only on blast custody and blast
+supply. New shares are priced on blast custody plus the few MIST of fun yield that rounding kept
+from the sweep, because the next sweep pays them to every share. Blast custody's own staking yield accrues there directly. The refresh
 that precedes every mutation revalues both active positions at the applied
 rate, then moves only fun yield — fun assets above the `funSUI` supply plus the
 reserve — from fun custody into blast custody. It moves liquid SUI above the
 reserve first and otherwise splits active pool tokens worth at most the
 remaining surplus at the same rate and joins them into the blast position; it
 never moves fun principal and never moves value from blast to fun. Every
-refresh, fun mint, and fun redemption asserts that fun custody's conservative
-assets are at least the `funSUI` supply.
-
-`donate_sui` is a permissionless reward input. It refreshes the vault, adds a
-positive `Coin<SUI>` only to blast custody, mints no share or receipt, delegates
-idle SUI when possible, and emits the donation amount with the final custody
-snapshot. The donation therefore raises assets per existing share. The locked
-bootstrap shares receive and retain their pro-rata part permanently. A donor
-must account for that allocation when it chooses a reward amount and time.
+fun mint and fun redemption asserts that fun custody's conservative
+assets are at least the `funSUI` supply. A refresh alone does not
+([ADR 0136](0136-blast-sui-custody-before-activation-and-delayed-administration.md)).
 
 ### blastSUI activation receipt
 
@@ -155,8 +155,8 @@ The receipt and its native stake remain outside both custody ledgers and every
 coin supply. A claim is available from the native activation epoch onward and
 requires a current pool exchange rate. It refreshes the vault first, converts
 the receipt's `StakedSui` to `FungibleStakedSui`, values those pool tokens at
-the current rate, computes `floor(contributed_value * B / A_b)` against blast
-custody before the contribution, checks slippage, joins the pool tokens, mints
+the current rate, computes `floor(contributed_value * B / (A_b + Y))` against blast
+custody and the unswept fun yield before the contribution, checks slippage, joins the pool tokens, mints
 the shares, and consumes the receipt. This gives the depositor all rewards
 earned by its own stake after activation without sharing rewards earned before
 activation by existing blast or fun stake.
@@ -224,8 +224,7 @@ consume the buffer to the low-water mark, the vault unwinds the remaining
 active fun stake. Future fun principal is delegated above the retained liquid
 reserve, so a depleted buffer cannot permanently disable staking or yield.
 The 0.1-SUI reserve makes deliberate depletion through repeated few-MIST
-native rounding impractical. There is no public reserve top-up and no
-administrative claim on it.
+native rounding impractical. There is no administrative claim on it.
 
 ### Bootstrap and locked seed supply
 
@@ -249,8 +248,7 @@ first-depositor attack.
 
 If the validator leaves the active set, refresh unwinds both ledgers separately
 into liquid SUI, rejects new fun mints and new blast deposit requests, and keeps
-both coin redemption paths, receipt cancellation, and donation live. A donation
-remains liquid after unwind. An outstanding receipt cannot be claimed into an
+both coin redemption paths and receipt cancellation live. An outstanding receipt cannot be claimed into an
 unwind-only vault, but its native cancellation remains available. The vault
 does not select another validator. Only the pool ID is stored; the framework's
 canonical pool-to-validator mapping derives the validator address when it is
@@ -261,7 +259,7 @@ therefore does not authorize conversion or idle delegation by itself. Every
 native stake request must return the vault's immutable pool ID or the complete
 transaction aborts. If address reuse occurs before refresh observes departure,
 the old pool remains on its conservative cached rate: both redemptions,
-donations, funSUI mints, `sync`, and receipt cancellation stay live, while a
+funSUI mints, `sync`, and receipt cancellation stay live, while a
 blastSUI request to the replacement pool is rejected. The operational path is
 to call `sync` during departure and use a different address for a replacement.
 
@@ -274,7 +272,8 @@ supply. There is no admin fee balance and no claim path. The active
 `SuperAdminCap` may change it through the package version gate; the setter
 rejects an unchanged value and any value above the immutable maximum of 100
 bps, and emits the old and new rate. A 0-bps setting is the only fee-free user
-redemption.
+redemption. A redemption deducts its native rounding loss when that exceeds this fee
+([ADR 0151](0151-blast-sui-conversion-budget-and-metadata.md)).
 
 ### Package-local authority
 
@@ -355,12 +354,9 @@ to earn native rewards until it is claimed or cancelled.
 - Delayed blast issuance prevents an epoch-boundary deposit from taking rewards
   earned by older blast or fun stake. The redemption fee remains an exit cost
   and a benefit to remaining holders; it is not the anti-sniping proof.
-- A parked activated receipt can claim before a predictable external donation
-  and share that donation as an existing holder. This is the ordinary timing
-  exposure of a discrete reward injection, not native epoch-reward sniping.
-  Operators should inject rewards atomically with their source when possible
-  and avoid publicly scheduled large cliffs; a streamed reward design is
-  required if large predictable distributions become a product requirement.
+- Direct reward gifts would include shares issued just before payment.
+  The vault supports only dedicated reserve contributions. A separate staking
+  product would need its own eligibility rules for external rewards.
 - One validator deliberately concentrates performance and inactivity risk.
   Automatic unwind preserves exits but not deposits.
 - The active `SuperAdminCap` holds full code and fee authority within the

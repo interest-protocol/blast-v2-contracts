@@ -35,7 +35,8 @@ fun init(otw: BLAST_SUI_PACKAGE, ctx: &mut TxContext) {
 // === Public Functions ===
 
 /// Activates this bytecode after commit. Its compiled version must be strictly higher
-/// than the stored version. A repair can skip an unactivated build.
+/// than the stored version. A repair can skip an unactivated build. Vault calls require
+/// exact equality.
 public fun activate_upgrade(
     package_admin: &PackageAdmin<BLAST_SUI_PACKAGE>,
     upgrade_admin: &AdminWitness<UpgradeAdmin<BLAST_SUI_PACKAGE>>,
@@ -80,6 +81,13 @@ public fun package_admin_for_testing(
         sui::package::test_publish(@blast_sui.to_id(), ctx),
         ctx,
     )
+}
+
+#[test_only]
+public fun narrowed_admin_for_testing(ctx: &mut TxContext): PackageAdmin<BLAST_SUI_PACKAGE> {
+    let mut cap = sui::package::test_publish(@blast_sui.to_id(), ctx);
+    cap.only_additive_upgrades();
+    package_admin::new_for_testing(sui::package::test_claim(BLAST_SUI_PACKAGE(), ctx), cap, ctx)
 }
 
 // === Imports ===

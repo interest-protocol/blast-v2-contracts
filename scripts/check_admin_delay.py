@@ -364,22 +364,41 @@ acl = (ROOT / 'sui/governance/admin/sources/blast_acl.move').read_text()
 require(acl, 'admins: Table<ID, VecSet<TypeName>>,', 'super_admin_transfer: DelayedAction<SuperAdminTransfer, address>,')
 assert 'MAX_ADMINS' not in acl and 'Timelocked' not in acl
 
-# Blast SUI uses the same generic administration: a delayed fee, deposit-only pause, and a
-# release that refuses while the fee delay is unguarded.
+# Blast SUI uses the same generic administration: a delayed fee whose delay has a minimum,
+# deposit-only pause, and a release that refuses while the validator delay is unguarded.
 governed('blast_sui', 'vault', {'redeem_fee': 'FeeAdmin'}, current='(constants::version!());')
 blast_sui_vault = functions('blast_sui', 'vault')
+body = blast_sui_vault['schedule_redeem_fee'][1]
+assert body.index('delay_ms >= constants::min_delay_ms!()') < body.index('self.redeem_fee.schedule('), body
+require(blast_sui_vault['create'][1], 'constants::min_delay_ms!()')
 blast_sui_current = 'package_version.assert_current(constants::version!());'
 for name, bit in [('mint_fun_sui', 'fun_mint'), ('request_blast_sui', 'blast_request'), ('claim_blast_sui', 'blast_claim')]:
     assert blast_sui_vault[name][1].startswith(
         f'{blast_sui_current} package_version.assert_not_paused(constants::{bit}_pause_bit!());'), name
+assert blast_sui_vault['mint_blast_sui_instant'][1].startswith(
+    f'{blast_sui_current} package_version.assert_not_paused(constants::instant_mint_pause_mask!());')
+for phase, role, action in [('schedule', 'FeeAdmin', 'schedule_value(terms, clock)'),
+                            ('apply', None, 'apply(clock)'), ('cancel', 'CancelAdmin', 'cancel()')]:
+    signature, body = blast_sui_vault[f'{phase}_instant_terms']
+    assert body.startswith(blast_sui_current) and 'delay_ms' not in signature, signature
+    if role:
+        require(signature, f'&AdminWitness<{role}>')
+    else:
+        assert 'AdminWitness' not in signature, signature
+    require(body, f'self.instant_terms.{action}')
+require(blast_sui_vault['schedule_instant_terms'][1], 'constants::max_instant_fee_bps!()',
+        'constants::max_instant_epoch_limit_bps!()', 'constants::max_reward_multiplier_bps!()',
+        'constants::min_reward_lookback_epochs!()', 'constants::max_reward_lookback_epochs!()')
+signature, body = blast_sui_vault['record_reward_growth']
+assert 'AdminWitness' not in signature and body.startswith(blast_sui_current), signature
 for name, (_, body) in blast_sui_vault.items():
-    if name not in ('mint_fun_sui', 'request_blast_sui', 'claim_blast_sui'):
+    if name not in ('mint_fun_sui', 'request_blast_sui', 'claim_blast_sui', 'mint_blast_sui_instant'):
         assert 'assert_not_paused' not in body, name
 signature, body = blast_sui_vault['unpause']
 require(signature, '&AdminWitness<UnpauseAdmin<BLAST_SUI_PACKAGE>>', '&PackageAdmin<BLAST_SUI_PACKAGE>',
         'package_version: &mut PackageVersion<BLAST_SUI_PACKAGE>')
 assert body.startswith(blast_sui_current), body
-assert body.index('self.redeem_fee.is_guarded()') < body.index('clear_pause_bits('), body
+assert body.index('package_admin.upgrade_policy()') < body.index('clear_pause_bits('), body
 assert body.index('self.validators.is_guarded()') < body.index('clear_pause_bits('), body
 require(body, 'package_admin.clear_pause_bits(unpause_admin, package_witness(), package_version, bits)')
 # Validator admissions wait a shared delay; removal reduces risk, so it is immediate.
@@ -402,6 +421,8 @@ for name, role, call in [('cancel_validator', 'CancelAdmin', 'self.validators.ca
     require(signature, f'&AdminWitness<{role}>')
     assert body.startswith(blast_sui_current), name
     require(body, call)
+body = blast_sui_vault['schedule_validator_delay'][1]
+assert body.index('delay_ms >= constants::min_delay_ms!()') < body.index('schedule_delay('), body
 signature, body = blast_sui_vault['apply_validator_delay']
 assert 'AdminWitness' not in signature and body.startswith(blast_sui_current), signature
 require(body, 'self.validators.apply_delay(clock)')
@@ -409,6 +430,9 @@ signature, body = blast_sui_vault['remove_validator']
 require(signature, '&AdminWitness<ValidatorAdmin>')
 assert 'clock' not in signature and body.startswith(blast_sui_current), signature
 require(body, 'self.retire_pool(system_state, pool_id, ctx)', 'self.validators.remove(pool_id)')
+signature, body = blast_sui_vault['remove_validator_and_forfeit_rewards']
+require(signature, '&AdminWitness<EmergencyRemovalAdmin>')
+assert 'clock' not in signature and body.startswith(blast_sui_current), signature
 blast_sui_init = functions('blast_sui', 'blast_sui_package')['init']
 require(blast_sui_init[1], '.keep(ctx)')
 assert 'share_object' not in blast_sui_init[1] and blast_sui_init[0].startswith('fun init(')

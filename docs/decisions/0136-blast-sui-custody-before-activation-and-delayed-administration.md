@@ -27,8 +27,8 @@ The package also built against a pinned pre-fold `blast_admin` source, so it cou
 to the live administration package
 ([#223](https://github.com/interest-protocol/blast-v2-contracts/issues/223)).
 
-Two recoverable freezes also needed closing in source. `assert_fun_backed` closes every call,
-exits included, if fun custody ever falls below the funSUI supply, and every entry point
+Two recoverable freezes also needed closing in source. `assert_fun_backed` closed every call,
+exits included, if fun custody ever fell below the funSUI supply, and every entry point
 refreshes first. And a native exchange-rate entry with a zero component prices at one MIST per
 pool token, possibly below the cached rate, which could trip that same check.
 
@@ -54,22 +54,35 @@ it after the applied delay; `CancelAdmin` cancels. The immediate setter and its 
 removed. `blast_admin` emits the lifecycle facts, keyed by the vault ID.
 
 **A guarded delay at creation.** The 48-hour initial delay applies to the first fee or delay
-change and lets Blast release deposits as soon as the vault is created. `vault::unpause` still
-refuses to release any bit while the delay is zero or a pending change would make it zero.
+change and is also the minimum: `schedule_redeem_fee` rejects a shorter next delay, so one
+`FeeAdmin` cannot remove the notice holders get. The fee delay therefore needs no setup before
+release, and `vault::unpause` checks only the validator delay.
 
 **Deposit-only pause.** `PackageVersion` carries three pause bits, one each for `mint_fun_sui`,
 `request_blast_sui`, and `claim_blast_sui`. `PauseAdmin<BLAST_SUI_PACKAGE>` sets them
-immediately. Redemptions, receipt cancellation, donations, `top_up_fun_reserve`, `sync`, and
+immediately. Redemptions, receipt cancellation, reserve top-ups, `sync`, and
 `create` never read them, so exits never pause. A paused claim strands nobody, because `cancel`
 needs neither the vault nor the version.
 
-**Fun-reserve recovery.** `vault::top_up_fun_reserve` adds SUI to fun custody without refreshing,
-minting, or delegating. If fun custody falls below the funSUI supply, anyone can cover the gap in
-one call and every exit reopens without an upgrade. While fun custody holds active stake, the
-top-up must exceed the gap by more than `fun_exit_low_water_mist` (61 MIST over the gap), so the
-next refresh skips the protective unwind, whose rounding could drop custody below the supply
-again. A smaller top-up loses nothing, and a larger one still recovers. Any excess above the
-supply plus the reserve moves to blast custody at the next refresh.
+**Fun-reserve recovery.** As amended by [ADR 0151](0151-blast-sui-conversion-budget-and-metadata.md),
+`vault::top_up_fun_reserve` funds a separate balance without refreshing, minting
+or delegating. Anyone may add funds before or after a loss. A shortfall closes only funSUI minting and
+redemption. blastSUI and validator removal draw on nothing in fun custody, so they stay open.
+Anyone can recover a departed pool during a shortfall, but recovery that would itself cause
+or deepen one aborts, because a caller could otherwise repeat small withdrawals and turn native
+rounding into a deficit. A donation of a few MIST pays for that rounding. Removal by a
+`ValidatorAdmin` or `EmergencyRemovalAdmin` has no such check, so funSUI backing never blocks it. If
+it leaves a shortfall, the whole gap is closed at once from the standby and then from the blast
+conversion reserve, as far as both allow. The draw stops one MIST above the low-water mark: less
+would let the next refresh unwind stake and reopen the gap, and more could be swept to blastSUI.
+The standby is repaid from later surplus. The blast reserve is not. A protective unwind that starts
+with a smaller buffer than it loses can still leave a shortfall of a few MIST. With a shortfall already there, no unwind runs. A donation closes both.
+The next settlement covers missing backing and restores the rounding buffer as
+far as funds allow. The vault records that draw, and later surplus repays it before any yield is
+swept, because the rewards that replace it can stay hidden behind a missing rate or a departed
+pool's unsettled receipt. This also repays a draw that covered a real loss. Until then those calls draw at most
+the backing that their own rounding took, which later surplus also repays. With active stake, cover the gap plus the low-water mark
+and one additional MIST to avoid a protective unwind. Unused SUI stays in reserve.
 
 **Unusable rate entries.** An entry with a zero component counts as missing, exactly like a
 safe-mode epoch. `create` rejects it and refresh keeps the cached rate.

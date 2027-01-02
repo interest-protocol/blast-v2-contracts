@@ -23,7 +23,7 @@ const EZeroBlastShares: u64 = 2;
 const EZeroSuiRedemption: u64 = 3;
 
 #[test_only]
-/// The picked validator pool is not admitted by the vault.
+/// The pool is unlisted or a deposit targets a confirmed departure.
 const EValidatorNotAccepted: u64 = 4;
 
 #[test_only]
@@ -39,7 +39,7 @@ const ENonzeroInitialSupply: u64 = 6;
 const ESlippageExceeded: u64 = 7;
 
 #[test_only]
-/// Native redemption returned less SUI than the custody ledger's conservative valuation.
+/// Liquid SUI and every native position together cannot cover the requested amount.
 const EInsufficientNativeRedemption: u64 = 8;
 
 #[test_only]
@@ -59,7 +59,7 @@ const ERedeemFeeAboveMaximum: u64 = 11;
 const EFunBackingBelowSupply: u64 = 12;
 
 #[test_only]
-/// A staking pool has no usable exchange-rate entry for the current epoch.
+/// A required rate or pending reward remains unsettled.
 const EStaleExchangeRate: u64 = 13;
 
 #[test_only]
@@ -89,6 +89,49 @@ const EUnguardedDelay: u64 = 19;
 #[test_only]
 /// Admitted and pending validators already fill the hard cap.
 const EMaxValidatorsReached: u64 = 20;
+
+#[test_only]
+/// Permissionless withdrawal or retirement requires a departed validator.
+const EValidatorStillActive: u64 = 21;
+
+#[test_only]
+const EIncompatibleUpgradePolicy: u64 = 22;
+
+#[test_only]
+/// The instant fee, per-epoch limit, reward multiplier or lookback is outside its bounds.
+const EInvalidInstantTerms: u64 = 23;
+
+#[test_only]
+/// A wallet text or URL is empty.
+const EEmptyMetadataField: u64 = 24;
+
+#[test_only]
+/// A wallet field requires a web URL or, for images only, a Base64 image data URL.
+const EInvalidMetadataUrl: u64 = 25;
+
+#[test_only]
+/// Instant deposits this epoch would exceed their share of earlier blast backing.
+const EInstantDepositLimitExceeded: u64 = 26;
+
+#[test_only]
+/// The reward history is not recorded through this epoch, or no pool shows two recent rates.
+const EMissingRewardHistory: u64 = 27;
+
+#[test_only]
+/// The estimated next reward posting is too large to price an instant deposit.
+const EPostingEstimateTooLarge: u64 = 28;
+
+#[test_only]
+/// The next redemption-fee or validator delay is shorter than the immutable minimum.
+const EDelayBelowMinimum: u64 = 29;
+
+#[test_only]
+/// A partial recovery takes less than half of a position that is worth more than 0.001 SUI.
+const EPartialWithdrawalTooSmall: u64 = 30;
+
+#[test_only]
+/// The largest reward growth of the lookback was recorded at its cap, so its real size is unknown.
+const ERewardGrowthCapped: u64 = 31;
 
 macro public(package) fun zero_amount(): u64 { 0 }
 
@@ -131,3 +174,25 @@ macro public(package) fun wrong_delegation_pool(): u64 { 18 }
 macro public(package) fun unguarded_delay(): u64 { 19 }
 
 macro public(package) fun max_validators_reached(): u64 { 20 }
+
+macro public(package) fun validator_still_active(): u64 { 21 }
+
+macro public(package) fun incompatible_upgrade_policy(): u64 { 22 }
+
+macro public(package) fun invalid_instant_terms(): u64 { 23 }
+
+macro public(package) fun empty_metadata_field(): u64 { 24 }
+
+macro public(package) fun invalid_metadata_url(): u64 { 25 }
+
+macro public(package) fun instant_deposit_limit_exceeded(): u64 { 26 }
+
+macro public(package) fun missing_reward_history(): u64 { 27 }
+
+macro public(package) fun posting_estimate_too_large(): u64 { 28 }
+
+macro public(package) fun delay_below_minimum(): u64 { 29 }
+
+macro public(package) fun partial_withdrawal_too_small(): u64 { 30 }
+
+macro public(package) fun reward_growth_capped(): u64 { 31 }

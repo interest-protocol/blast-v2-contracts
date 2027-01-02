@@ -12,11 +12,17 @@ module blast_sui::blast_sui_domain;
 
 // === Public Types ===
 
-/// Schedules the blastSUI redemption fee and its delay.
+/// Schedules the blastSUI redemption fee and its delay, and the separate instant terms.
 public struct FeeAdmin()
 
 /// Cancels a scheduled change to the vault's delayed values.
 public struct CancelAdmin()
 
-/// Admits and removes the validators users may pick.
+/// Corrects wallet metadata for both currencies and the receipt Display.
+public struct MetadataAdmin()
+
+/// Admits validators users may pick, and removes them without giving up deferred rewards.
 public struct ValidatorAdmin()
+
+/// Removes an admitted validator at once, even when that gives up rewards not yet posted.
+public struct EmergencyRemovalAdmin()
