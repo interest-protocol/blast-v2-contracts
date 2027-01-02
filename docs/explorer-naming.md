@@ -65,6 +65,7 @@ is what an auditor reads on every package-administration object.
 | `blast_admin` | `acl::Authority<Domain>` | `blast_acl::ACL`, one shared singleton | module |
 | `blast_admin` | `acl::SuperAdminCap<Domain>` | `blast_acl::SuperAdminCap` | module |
 | `blast_admin` | `acl::AdminCap<Domain>` | `blast_acl::AdminCap`; its roles are listed in the ACL | module |
+| `blast_admin` | new | `blast_acl::RestrictedAdminCap` for two-step transfers | module |
 | `blast_sui` | `vault::Vault` | unchanged | *residual*; package OTW |
 | `blast_sui` | `deposit_receipt::BlastSuiDepositReceipt` | unchanged | struct |
 | `blast_sui` | `package_admin::PackageAdmin` | `blast_admin::package_admin::PackageAdmin<BLAST_SUI_PACKAGE>` | generic administration, ADR 0136 |

@@ -92,8 +92,8 @@ until the call that must consume each one has run.
 
 | Component | Responsibility | Must not own |
 | --- | --- | --- |
-| Package bootstrap | canonical OTW and the package witness, which `blast_admin::package_version::new_publication` pins in an owned `Publication` beside the claimed `Publisher` | protocol administration, feature state, or upgrade authority |
-| Package administration (`blast_admin`) | the generic `PackageVersion<OTW>` and `PackageAdmin<OTW>`: sealed `Publisher` and `UpgradeCap` custody, pause bits, exact-digest upgrades under the compatible policy with the version advanced in the same commit, and deliberate `make_immutable` | ACL membership storage, feature configuration, or state migration |
+| Package bootstrap | canonical OTW and the package witness, which `blast_admin::package_version::new_publication_with_witness` pins in an owned `Publication` beside the claimed `Publisher` | protocol administration, feature state, or upgrade authority |
+| Package administration (`blast_admin`) | the generic `PackageVersion<OTW>` and `PackageAdmin<OTW>`: sealed `Publisher` and `UpgradeCap` custody, pause bits, exact-digest upgrades under the compatible policy, which `commit_upgrade` installs and the new bytecode's `activate_upgrade` switches on by advancing the version, and deliberate `make_immutable` | ACL membership storage, feature configuration, or state migration |
 | Protocol ACL | root rotation and revocable routine-admin membership | feature configuration, backend keys, creator recipients, or fees |
 | Runtime config | the creator-claim backend keys and the live bonding-curve trade protocol fee share | admin delegation, creator recipient or issuance, cold launch policy, accrued balances, total trade-fee rates, the treasury (`blast_core`), or claim authority |
 | Launch config | a table of admitted Quote types (the creator picks each launch's virtual Quote reserve), mutable generated-Meme decimal admission, Quote/Meme trade-fee rates, a delayed future-launch migration-fee allocation, Blast's delayed LP-fee share each new vault takes at migration, and the delayed venue allowlist that gates which venue's ticket may start a launch | live launch repricing, per-launch project allocation choices, quote currency-registry objects, DEX costs or dependencies, user balances, derived valuations, or hot trade configuration |
@@ -351,7 +351,7 @@ Upgradeability is a product/security decision, not a default convenience.
   shared `PackageVersion` required by launch creation and routine configuration setters
   (ADR 0137).
   Committing an upgrade leaves the version alone. The new bytecode then activates
-  itself with its own compiled version, which must be exactly the next one
+  itself with its own compiled version, which must exceed the shared version
   (ADR 0149).
 - `blast_migrators` keeps its `UpgradeCap` in its generic
   `PackageAdmin<BLAST_MIGRATORS>` and stays upgradeable: Cetus and Bluefin gate
@@ -380,8 +380,9 @@ deployment of the fresh stack.
 Presale uses the same custody-before-activation (ADR 0137): an owned
 Publication precedes the shared PackageVersion. Its separate provenance module
 `blast_presale_package` avoids policy/economics module cycles. SDK callers pass
-the same version to each operational mutation; upgrade commit advances it
-atomically and makes prior-version bytecode unusable.
+the same version to each operational mutation; `commit_upgrade` installs an
+upgrade without moving it, and the new package's `activate_upgrade` advances it
+and makes prior-version bytecode unusable.
 
 Launchpad, presale, migrators and the vault retain the canonical Publisher and
 version in a unique owned Publication until validated custody wrap consumes

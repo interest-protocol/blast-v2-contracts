@@ -5284,8 +5284,19 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 24 | `EInvalidPackageWitness` |  |
 | 25 | `EWrongUnpauseWitness` |  |
 | 26 | `EWrongPackageWitness` |  |
-| 27 | `ENotNextVersion` |  |
+| 27 | `EVersionNotHigher` |  |
 | 28 | `EDeprecatedFunction` |  |
+| 29 | `ENotPendingRestrictedAdminRecipient` |  |
+| 30 | `ENotPendingRestrictedAdminSender` |  |
+| 31 | `EAdminCapStillActive` |  |
+| 32 | `ERecoveryDisabled` |  |
+| 33 | `EInvalidRecoveryAuthority` |  |
+| 34 | `EPendingEntryCapacityReached` |  |
+| 35 | `EUpgradeNotActivated` |  |
+| 36 | `ERestrictedAdminCap` |  |
+| 37 | `ENotRestrictedAdminHolder` |  |
+| 38 | `ENominationExpired` |  |
+| 39 | `EVersionStepTooLarge` |  |
 
 ### `blast_admin::blast_acl`
 
@@ -5297,7 +5308,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/go
 
 ```move
 /// The shared singleton that lists the active root and every live administrator's roles. It has
-/// no destructor: every consumer's sign-in reads it for the life of the protocol.
+/// no destructor: every consumer's sign-in reads it for the life of the protocol. Restricted
+/// administrators sit in a dynamic field, under `RestrictedAdminsSlot`.
 public struct ACL has key {
     id: UID,
     super_admin_cap_id: ID,
@@ -5316,11 +5328,57 @@ public struct AdminCap has key, store {
     id: UID,
 }
 
+/// Held by one operator or by the ACL while a handover is pending.
+public struct RestrictedAdminCap has key {
+    id: UID,
+    pending_transfer: Option<RestrictedAdminTransfer>,
+}
+
+/// Only the sender can cancel and only the recipient can accept.
+public struct RestrictedAdminTransfer has drop, store {
+    sender: address,
+    recipient: address,
+}
+
+/// One live restricted administrator.
+public struct RestrictedAdmin has store {
+    /// The wallet that holds the cap, or none while the ACL holds it.
+    holder: Option<address>,
+    roles: VecSet<TypeName>,
+}
+
+/// Names the `Table<ID, RestrictedAdmin>` on the published ACL. Restricted caps stay out of
+/// `ACL.admins` so that earlier package versions, which cannot check the holder, abort for them.
+public struct RestrictedAdminsSlot() has copy, drop, store;
+
 /// Keys the root transfer's delayed lifecycle events.
 public struct SuperAdminTransfer() has copy, drop, store;
 
-/// Transaction-local proof that a live `AdminCap` holding `Role` signed in.
+/// Transaction-local proof that a live administrator holding `Role` signed in.
 public struct AdminWitness<phantom Role>() has drop;
+
+/// Names the single optional recovery field on the published ACL.
+public struct RecoverySlot() has copy, drop, store;
+
+/// Names the path that enrolls a recovery signer.
+public struct RecoveryAuthority {}
+
+/// Names the one unconfirmed nomination on `Path`: `SuperAdminTransfer`, `SuperAdminRecovery` or
+/// `RecoveryAuthority`.
+public struct NominationSlot<phantom Path>() has copy, drop, store;
+
+/// An address that has not yet proved it can sign. Void once its window ends or the root changes.
+public struct Nomination has drop, store {
+    root_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+}
+
+/// The delayed action key binds the independent signer to the root that nominated it.
+public struct SuperAdminRecovery has copy, drop, store {
+    root_id: ID,
+    authority: address,
+}
 ```
 
 #### Functions
@@ -5334,11 +5392,22 @@ public fun grant_admin(
     ctx: &mut TxContext,
 )
 
-/// Revokes one live administrator and all its roles without requiring possession of its cap.
+/// Revokes one live administrator and all its roles without requiring possession of its cap. Earlier
+/// package versions abort for a restricted cap, so revoke through the latest one.
 public fun revoke_admin(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
 
-/// Adds `Role` to a live administrator.
+/// Adds `Role` to the live administrator of an `AdminCap`. A restricted cap takes its roles from
+/// `grant_restricted_role`, which names the holder.
 public fun grant_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
+
+/// Adds `Role` to a live restricted administrator only while `holder`'s wallet holds its cap, so a
+/// cancelled handover cannot redirect the role. Aborts while the ACL holds the cap.
+public fun grant_restricted_role<Role>(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    admin_cap_id: ID,
+    holder: address,
+)
 
 /// Removes `Role` from a live administrator; an administrator with no role signs in to nothing.
 public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id: ID)
@@ -5346,8 +5415,8 @@ public fun revoke_role<Role>(self: &mut ACL, root: &SuperAdminCap, admin_cap_id:
 /// Deletes an active or already-revoked administrator cap and reports what it still held.
 public fun destroy_admin_cap(self: &mut ACL, admin_cap: AdminCap)
 
-/// Nominates `recipient` as the next super admin; it may accept once the transfer delay
-/// passes. A new nomination cancels a pending one and restarts the delay.
+/// Nominates `recipient` as the next super admin. The transfer delay starts only once `recipient`
+/// confirms, so a mistyped address costs no wait. A new nomination cancels a pending one.
 public fun begin_super_admin_transfer(
     self: &mut ACL,
     root: &SuperAdminCap,
@@ -5356,14 +5425,102 @@ public fun begin_super_admin_transfer(
     ctx: &mut TxContext,
 )
 
-/// Cancels the pending root transfer at once, even after its delay has passed.
+/// The nominee proves that its address can sign, which starts the full transfer delay. Aborts when
+/// an earlier package version has scheduled a transfer since this nomination.
+public fun confirm_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
+
+/// Cancels the root transfer at once, whether unconfirmed, waiting or ready.
 public fun cancel_super_admin_transfer(self: &mut ACL, root: &SuperAdminCap)
 
 /// Accepts a ready root transfer as its nominated recipient and invalidates the old cap.
 public fun accept_super_admin_transfer(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
 
+/// Nominates an independent recovery signer, who takes over once it accepts. Until then the
+/// enrolled signer and its pending recovery stay live. A new nomination replaces the last one.
+/// Naming the enrolled signer withdraws the outstanding nomination and changes nothing else.
+/// Pass none to disable recovery at once: it drops the nomination, the enrolled signer and its
+/// pending recovery, including any that an earlier package version left behind after a root change.
+public fun set_recovery_authority(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    authority: Option<address>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+)
+
+/// Only the signer the current root nominated may accept, which proves the address can sign. It
+/// replaces the enrolled signer. Aborts while that signer has a recovery in progress, which only it
+/// or the live root may cancel: after a root loss a late acceptance must not stop the recovery.
+public fun accept_recovery_authority(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
+
+/// The enrolled signer may nominate a successor, whose confirmation starts a full 30 days. A new
+/// nomination cancels a pending one.
+public fun begin_super_admin_recovery(
+    self: &mut ACL,
+    recipient: address,
+    clock: &Clock,
+    ctx: &mut TxContext,
+)
+
+/// The nominated successor proves that its address can sign, which starts the full 30 days.
+public fun confirm_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
+
+/// The active root can veto a recovery until the nominee accepts, even after 30 days.
+public fun cancel_super_admin_recovery(self: &mut ACL, root: &SuperAdminCap)
+
+/// The enrolled signer can withdraw its own nomination until acceptance.
+public fun withdraw_super_admin_recovery(self: &mut ACL, ctx: &mut TxContext)
+
+/// Only the nominee may accept a ready recovery. Supersedes any ordinary nomination.
+/// The new root starts with recovery disabled and the previous cap becomes inert.
+public fun accept_super_admin_recovery(self: &mut ACL, clock: &Clock, ctx: &mut TxContext)
+
 /// Deletes a root capability only after an accepted replacement made it inert.
 public fun destroy_retired_super_admin_cap(self: &ACL, root: SuperAdminCap)
+
+/// Deposits a roleless cap with the ACL. The recipient must accept even the first grant, and root
+/// adds roles only after that.
+public fun grant_restricted_admin(
+    self: &mut ACL,
+    root: &SuperAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+)
+
+/// Issues the same transaction-local role proof as sign_in, using a restricted cap.
+public fun sign_in_restricted<Role>(self: &ACL, cap: &RestrictedAdminCap): AdminWitness<Role>
+
+/// Surrenders the cap to the ACL immediately. Neither wallet can sign in while it is held there.
+public fun begin_restricted_admin_transfer(
+    self: &mut ACL,
+    cap: RestrictedAdminCap,
+    recipient: address,
+    ctx: &mut TxContext,
+)
+
+/// Returns the same cap to the depositor, including the root signer on initial cancellation. No
+/// version can add a role during custody, and roles revoked during custody stay revoked.
+public fun cancel_restricted_admin_transfer(
+    self: &mut ACL,
+    ticket: transfer::Receiving<RestrictedAdminCap>,
+    ctx: &mut TxContext,
+)
+
+/// Delivers the deposited cap without changing its ID or touching its registered roles.
+public fun accept_restricted_admin_transfer(
+    self: &mut ACL,
+    ticket: transfer::Receiving<RestrictedAdminCap>,
+    ctx: &mut TxContext,
+)
+
+/// Deletes a wallet-held restricted cap and retires any remaining roles.
+public fun destroy_restricted_admin_cap(self: &mut ACL, cap: RestrictedAdminCap)
+
+/// Anyone may clean up a revoked cap stranded in ACL custody. No delivery is possible.
+public fun destroy_revoked_restricted_admin_cap(
+    self: &mut ACL,
+    ticket: transfer::Receiving<RestrictedAdminCap>,
+)
 
 /// Proves that `admin_cap` is live and holds `Role`; the witness type is what consumers require.
 public fun sign_in<Role>(self: &ACL, admin_cap: &AdminCap): AdminWitness<Role>
@@ -5380,10 +5537,10 @@ public fun has_role<Role>(self: &ACL, admin_cap_id: ID): bool
 /// The role type names, with defining IDs, a live administrator holds.
 public fun admin_roles(self: &ACL, admin_cap_id: ID): vector<TypeName>
 
-/// How many live administrators exist.
+/// How many live administrators exist, restricted ones included.
 public fun admin_count(self: &ACL): u64
 
-/// The root transfer's delayed slot: its fixed delay and any pending nominee.
+/// The root transfer's delayed slot: its fixed delay and any confirmed nominee.
 public fun super_admin_transfer(
     self: &ACL,
 ): &delayed_action::DelayedAction<SuperAdminTransfer, address>
@@ -5399,6 +5556,8 @@ public fun super_admin_transfer_delay_ms(): u64
 
 - `MAX_ROLES_PER_ADMIN: u64 = 32`
 - `SUPER_ADMIN_TRANSFER_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1_000`: The wait before a nominated super admin may accept the root.
+- `RECOVERY_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1_000`: Recovery has its own fixed delay, independent of the seven-day ordinary handover.
+- `NOMINATION_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000`: How long a nominee may take to prove that its address can sign.
 
 ### `blast_admin::blast_admin_events`
 
@@ -5435,6 +5594,21 @@ public struct AdminDestroyed has copy, drop {
     was_active: bool,
 }
 
+public struct RestrictedAdminNominated has copy, drop {
+    admin_cap_id: ID,
+    sender: address,
+    recipient: address,
+}
+
+public struct RestrictedAdminTransferCancelled has copy, drop {
+    admin_cap_id: ID,
+}
+
+public struct RestrictedAdminTransferred has copy, drop {
+    admin_cap_id: ID,
+    recipient: address,
+}
+
 public struct SuperAdminTransferred has copy, drop {
     previous_super_admin_cap_id: ID,
     new_super_admin_cap_id: ID,
@@ -5445,7 +5619,21 @@ public struct SuperAdminCapDestroyed has copy, drop {
     super_admin_cap_id: ID,
 }
 
-/// A package version moved to its next version; `container_id` is that `PackageVersion`.
+/// `nominee` may confirm the nomination on `Path` before `expires_at_ms`. The root that was active
+/// when it was made is `super_admin_cap_id`.
+public struct SignerNominated<phantom Path> has copy, drop {
+    super_admin_cap_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+}
+
+/// The nomination on `Path` ended: confirmed, replaced, withdrawn or dropped with a root change.
+public struct SignerNominationRemoved<phantom Path> has copy, drop {
+    super_admin_cap_id: ID,
+    nominee: address,
+}
+
+/// A package activated a higher compiled version. `container_id` is that `PackageVersion`.
 public struct VersionAdvanced<phantom OTW: drop> has copy, drop {
     container_id: ID,
     original_package_id: address,
@@ -5497,6 +5685,21 @@ public struct UpgradeCapDestroyed<phantom OTW: drop> has copy, drop {
     original_package_id: address,
     final_upgrade_cap_version: u64,
     final_policy: u8,
+}
+
+/// The upgrade administrator gave up activation of the release committed at `upgrade_cap_version`.
+public struct ActivationWaived<phantom OTW: drop> has copy, drop {
+    package_admin_id: ID,
+    upgrade_cap_id: ID,
+    original_package_id: address,
+    upgrade_cap_version: u64,
+}
+
+/// A package declared new pause bits, which start clear; `valid_pause_bits` is the resulting mask.
+public struct PauseBitsDeclared<phantom OTW: drop> has copy, drop {
+    package_version_id: ID,
+    bits: u8,
+    valid_pause_bits: u8,
 }
 
 /// Pause bits were set on a package version; `paused` is the resulting mask.
@@ -5882,7 +6085,7 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/go
 ```move
 /// Applied values by entry, one applied delay, at most one pending change per entry, and at
 /// most one proposed delay. Values live in a Table, so reads cost one entry and the map
-/// grows without bound; pending changes are few and live inline.
+/// grows without bound. Up to 32 distinct entry changes can wait inline at once.
 public struct DelayedMap<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store> has store {
     parent: ID,
     key: K,
@@ -5944,8 +6147,9 @@ public fun pending_delay<K: copy + drop + store, E: copy + drop + store, V: copy
 ): Option<delayed::PendingDelay>
 
 /// Proposes setting `entry` to `value` (none clears it) after the applied delay, and
-/// returns when. A replaced change is cancelled and the full delay restarts. Aborts when
-/// `value` is already the applied value.
+/// returns when. A different value cancels the pending change and restarts the full delay.
+/// Aborts when `value` is already applied or pending for `entry`, so a repeated call cannot
+/// postpone it, or when a new entry would exceed 32 pending changes.
 public fun schedule<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: &mut DelayedMap<K, E, V>,
     entry: E,
@@ -5985,8 +6189,9 @@ public fun cancel_delay<K: copy + drop + store, E: copy + drop + store, V: copy 
     self: &mut DelayedMap<K, E, V>,
 )
 
-/// Deletes a map with no pending entry or delay change and records its end, which also
-/// ends every remaining entry.
+/// Deletes an empty map. Resolve pending proposals first, then clear each applied
+/// entry by scheduling `none` and applying it after the delay. The map cannot list its
+/// keys, so the embedder must be able to supply every applied one.
 public fun destroy<K: copy + drop + store, E: copy + drop + store, V: copy + drop + store>(
     self: DelayedMap<K, E, V>,
 )
@@ -6107,12 +6312,16 @@ public struct MapApplied<K: copy + drop + store, E: copy + drop + store, V: copy
     delay_ms: u64,
 }
 
-/// A map was deleted with nothing pending, ending every remaining entry.
+/// An empty map was deleted with no pending changes.
 public struct MapDestroyed<K: copy + drop + store, phantom E: copy + drop + store, phantom V: copy + drop + store> has copy, drop {
     parent: ID,
     key: K,
 }
 ```
+
+#### Constants
+
+- `MAX_PENDING_ENTRIES: u64 = 32`
 
 ### `blast_admin::delayed_set`
 
@@ -6371,8 +6580,8 @@ public struct CancelAdmin<phantom OTW> {}
 #### Functions
 
 ```move
-/// Consumes the unique publication proof, seals the never-upgraded native cap of the OTW's
-/// package beside its Publisher, and shares both the administration and the package version.
+/// Requires the OTW's original, never-upgraded cap with the compatible policy. Consumes the
+/// publication proof, seals the cap beside its Publisher and shares the administration and version.
 /// The version starts with every defined bit paused; an `UnpauseAdmin` releases it through the
 /// package's own unpause.
 public fun wrap<OTW: drop>(
@@ -6391,8 +6600,9 @@ public fun schedule_upgrade<OTW: drop>(
     clock: &Clock,
 )
 
-/// Schedules the irreversible destruction of upgrade authority under the applied delay.
-/// Aborts once the package is immutable.
+/// Schedules the irreversible destruction of upgrade authority under the applied delay. Replaces
+/// any pending upgrade or delay proposal and restarts the applied delay. A package without its own
+/// `make_immutable` wrapper can never execute this action. Aborts once the package is immutable.
 public fun schedule_make_immutable<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
@@ -6432,10 +6642,11 @@ public fun commit_upgrade<OTW: drop>(
     receipt: UpgradeReceipt,
 )
 
-/// Advances the version by one for the new bytecode, which passes its own compiled version and
-/// its package witness from a thin function of its own. Aborts unless that version is the next
-/// one, so a release built with the wrong version never replaces the one that serves. Aborts once
-/// the package is immutable, so a committed upgrade nobody activated can no longer take over.
+/// The package passes its pinned witness and its own compiled version. Activation requires
+/// a strictly higher version and a live upgrade cap. A repair can skip a rejected release.
+/// The upgrade administrator must select the reviewed package ID. Nothing here proves which committed
+/// release is calling, so the activation counts for `make_immutable` only when exactly one release has
+/// been committed since the last one that counted. Otherwise `waive_activation` must settle it.
 public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
@@ -6444,12 +6655,26 @@ public fun activate_upgrade<OTW: drop, PackageWitness: drop>(
     compiled_version: u64,
 )
 
+/// Gives up activation of every committed release up to `expected_upgrade_cap_version` so that
+/// `make_immutable` can proceed: for a rejected build, after a repair that skipped one, or for a package
+/// that activates through its own state. Aborts unless the sealed cap is still at that version, so a
+/// late waiver cannot cover a newer release. Nothing else changes: a release can still activate until
+/// upgrades end. Aborts when no committed release awaits activation.
+public fun waive_activation<OTW: drop>(
+    self: &PackageAdmin<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    package_version: &mut package_version::PackageVersion<OTW>,
+    expected_upgrade_cap_version: u64,
+)
+
 /// Consumes the ready immutability action and irreversibly destroys native upgrade authority;
 /// the Publisher stays sealed. This is the one terminal upgrade action: the cap's policy is
 /// never narrowed in between. The package itself must pass its package witness (aborts with
 /// `EWrongPackageWitness` otherwise), so only its own code can end its upgrades. Each package
 /// that may end its upgrades wraps this call in a thin function that first runs
-/// `package_version.assert_current(constants::version!())`, so only its live bytecode can.
+/// `package_version.assert_current(constants::version!())`, so only its live bytecode can. Aborts
+/// while a committed release awaits activation, which would be lost for good; activate it or call
+/// `waive_activation` first.
 public fun make_immutable<OTW: drop, PackageWitness: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
@@ -6458,8 +6683,8 @@ public fun make_immutable<OTW: drop, PackageWitness: drop>(
     clock: &Clock,
 )
 
-/// Proposes only a new upgrade delay, ready after the applied one; replaces any pending
-/// upgrade or immutability action.
+/// While the package is upgradeable, proposes a new delay that takes effect after the
+/// current delay. Replaces any pending upgrade or immutability action.
 public fun schedule_upgrade_delay<OTW: drop>(
     self: &mut PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
@@ -6467,7 +6692,8 @@ public fun schedule_upgrade_delay<OTW: drop>(
     clock: &Clock,
 )
 
-/// Applies a ready delay-only proposal; anyone may call it, and it cannot consume an action.
+/// Anyone can apply a ready delay-only proposal while the package is upgradeable.
+/// An immutable package rejects even a proposal left by an earlier Admin version.
 public fun apply_upgrade_delay<OTW: drop>(self: &mut PackageAdmin<OTW>, clock: &Clock)
 
 /// Sets the requested pause bits immediately.
@@ -6477,10 +6703,20 @@ public fun pause<OTW: drop>(
     bits: u8,
 )
 
+/// Declares pause bits that the package's upgraded code guards new flows with. None may exist
+/// already, and each starts clear. The package itself must pass its package witness, and wraps this
+/// call in a thin function that first runs `package_version.assert_current(constants::version!())`.
+public fun declare_pause_bits<OTW: drop, PackageWitness: drop>(
+    package_version: &mut package_version::PackageVersion<OTW>,
+    _: &blast_acl::AdminWitness<UpgradeAdmin<OTW>>,
+    _: PackageWitness,
+    bits: u8,
+)
+
 /// Clears the requested pause bits for the package's own unpause, which first checks its own
 /// configuration delays and then passes a value of its package witness, the type pinned at
-/// publication. Aborts while any upgrade delay still to come could be zero. Only the package's
-/// own code constructs that type, so a role alone cannot skip its checks.
+/// publication. While the package is upgradeable, both the applied and proposed upgrade
+/// delays must be positive. Only the package's own code constructs the witness.
 public fun clear_pause_bits<OTW: drop, PackageWitness: drop>(
     self: &PackageAdmin<OTW>,
     _: &blast_acl::AdminWitness<UnpauseAdmin<OTW>>,
@@ -6518,7 +6754,7 @@ public fun pending_upgrade<OTW: drop>(
     self: &PackageAdmin<OTW>,
 ): Option<delayed::Proposal<delayed_action::Change<UpgradeAction>>>
 
-/// True when every upgrade action still to come waits a nonzero delay.
+/// True once immutable or when every future upgrade must wait a nonzero delay.
 public fun is_upgrade_delay_guarded<OTW: drop>(self: &PackageAdmin<OTW>): bool
 
 /// Whether native upgrade authority remains; false once the package is immutable.
@@ -6574,7 +6810,8 @@ public struct Publication<phantom OTW: drop> has key {
 /// version-gated call of the package reads it.
 public struct PackageVersion<phantom OTW: drop> has key {
     id: UID,
-    /// The bits this package defines; every pause or unpause request must fall within them.
+    /// The bits this package defines; every pause or unpause request must fall within them. The
+    /// package can declare more after an upgrade, never fewer.
     valid_pause_bits: u8,
     paused: u8,
     /// The package witness: the exact type, with defining IDs, whose value only the package's own
@@ -6584,19 +6821,31 @@ public struct PackageVersion<phantom OTW: drop> has key {
     /// The only version whose compiled bytecode passes `assert_current`.
     version: u64,
 }
+
+/// Names the `UpgradeCap` version up to which every committed release has activated in turn. A
+/// dynamic field keeps the published `PackageVersion` layout.
+public struct ActivatedCapVersion() has copy, drop, store;
+
+/// Names the `UpgradeCap` version whose activation the upgrade administrator last gave up.
+public struct WaivedCapVersion() has copy, drop, store;
 ```
 
 #### Functions
 
 ```move
-/// Claims the Publisher from the package's one-time witness, so a publication can only come into
-/// existence inside that package's initializer; the framework rejects any other witness.
-/// `valid_pause_bits` fixes the bits the package defines, and zero defines none.
-/// `PackageWitness` pins the package witness, the one type that clears those bits and borrows the
-/// Publisher: a struct the package defines, other than its OTW, that only the package's own
-/// code constructs and that it never returns or stores.
+/// Deprecated: always aborts. The published signature requires both type parameters.
 public fun new_publication<OTW: drop, PackageWitness: drop>(
+    _: OTW,
+    _: u8,
+    _: &mut TxContext,
+): Publication<OTW>
+
+/// Claims the Publisher with the initializer's one-time witness. The package also supplies
+/// a witness it can construct again for activation, unpausing and other administration.
+/// Only its exact type is stored. Zero valid pause bits means the package cannot be paused.
+public fun new_publication_with_witness<OTW: drop, PackageWitness: drop>(
     otw: OTW,
+    witness: PackageWitness,
     valid_pause_bits: u8,
     ctx: &mut TxContext,
 ): Publication<OTW>
@@ -6609,7 +6858,8 @@ public fun keep<OTW: drop>(self: Publication<OTW>, ctx: &mut TxContext)
 public fun assert_current<OTW: drop>(self: &PackageVersion<OTW>, compiled_version: u64)
 
 /// Rejects an operation whose pause bit is set, before its lifecycle or economic checks. This is a
-/// mask check only: a bit the package never defined is never set, so it never aborts.
+/// mask check only: a bit the package never defined is never set, so it never aborts. An upgrade that
+/// guards a flow with a new bit must declare it with `package_admin::declare_pause_bits`.
 public fun assert_not_paused<OTW: drop>(self: &PackageVersion<OTW>, bit: u8)
 
 /// The active version; only bytecode compiling it passes `assert_current`.
@@ -6640,3 +6890,4 @@ public fun publication_package_witness<OTW: drop>(self: &Publication<OTW>): Type
 #### Constants
 
 - `INITIAL_VERSION: u64 = 1`
+- `MAX_VERSION_STEP: u64 = 100`: The furthest one activation may move the version: far more than any run of rejected builds, and far too little to reach a number that leaves no room for a successor.

@@ -76,7 +76,7 @@ for name in ('package_admin', 'blast_fun_domain', 'fees', 'blast_events'):
     assert not list((ROOT / 'sui/launch/launchpad/sources').rglob(f'{name}.move')), name
 otw_source = (ROOT / 'sui/launch/launchpad/sources/blast_fun.move').read_text()
 require(otw_source, 'public struct BLAST_FUN() has drop;', 'public struct PackageWitness() has drop;',
-        'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
+        'package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)')
 otw_fs = functions('launchpad', 'blast_fun')
 assert set(otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, otw_fs
 assert otw_fs['package_witness'][1] == 'PackageWitness()', otw_fs['package_witness']
@@ -108,7 +108,7 @@ for name in ('package_admin', 'blast_presale_domain', 'cetus', 'bluefin', 'after
     assert not list((ROOT / 'sui/launch/presale/sources').rglob(f'{name}.move')), name
 presale_otw_source = (ROOT / 'sui/launch/presale/sources/blast_presale_package.move').read_text()
 require(presale_otw_source, 'public struct BLAST_PRESALE_PACKAGE() has drop;', 'public struct PackageWitness() has drop;',
-        'package_version::new_publication<_, PackageWitness>(otw, constants::valid_pause_bits!(), ctx)')
+        'package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)')
 presale_otw_fs = functions('presale', 'blast_presale_package')
 assert set(presale_otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, presale_otw_fs
 assert presale_otw_fs['package_witness'][1] == 'PackageWitness()', presale_otw_fs['package_witness']
@@ -231,6 +231,7 @@ for name in ('schedule_upgrade', 'schedule_make_immutable', 'authorize_upgrade',
     require(generic[name][0], '&AdminWitness<UpgradeAdmin<OTW>>', 'clock: &Clock')
 for name in ('schedule_upgrade', 'schedule_make_immutable'):
     assert 'delay_ms: u64' not in generic[name][0], name
+for name in ('schedule_upgrade', 'schedule_make_immutable', 'schedule_upgrade_delay', 'apply_upgrade_delay'):
     assert generic[name][1].startswith('assert!(self.upgrade_cap.is_some(), blast_admin::errors::upgrade_cap_unavailable!());'), name
 require(generic['schedule_upgrade'][1], 'digest.length() == PACKAGE_DIGEST_LENGTH', 'self.upgrade.schedule(UpgradeAction::Upgrade(digest), clock)')
 require(generic['schedule_make_immutable'][1], 'self.upgrade.schedule(UpgradeAction::MakeImmutable, clock)')
@@ -305,7 +306,7 @@ assert (activate[1].index('package_version.assert_package_witness<_, PackageWitn
         < activate[1].index('package_version.advance(compiled_version);')), activate
 assert {name for name, (_, body) in generic.items() if '.advance(' in body} == {'activate_upgrade'}
 advance = functions('admin', 'package_version')['advance'][1]
-assert advance.index('compiled_version == previous_version + 1') < advance.index('self.version = previous_version + 1;'), advance
+assert advance.index('compiled_version > previous_version') < advance.index('self.version = compiled_version;'), advance
 # Every package with a version must ship the call, or its next upgrade could never take over.
 for package, module, otw, witness, version in (
     ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()', 'constants::version!()'),
@@ -315,7 +316,11 @@ for package, module, otw, witness, version in (
     ('blast_sui', 'blast_sui_package', 'BLAST_SUI_PACKAGE', 'package_witness()', 'constants::version!()'),
     ('orders', 'blast_orders', 'BLAST_ORDERS', 'PackageWitness()', 'constants::version!()'),
 ):
-    signature, body = functions(package, module)['activate_upgrade']
+    module_functions = functions(package, module)
+    bits = '0' if package == 'migrators' else 'constants::valid_pause_bits!()'
+    require(module_functions['init'][1],
+            f'package_version::new_publication_with_witness(otw, {witness}, {bits}, ctx)')
+    signature, body = module_functions['activate_upgrade']
     require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &mut PackageVersion<{otw}>')
     assert ' '.join(body.split()) == (
         f'package_admin.activate_upgrade( upgrade_admin, {witness}, package_version, {version}, );'), body
@@ -329,7 +334,8 @@ require(generic['publisher_mut'][0], 'self: &mut PackageAdmin<OTW>', '_: Package
 for name in ('publisher', 'publisher_mut'):
     assert generic[name][1].startswith('package_version.assert_package_witness<_, PackageWitness>();'), name
 clear = generic['clear_pause_bits'][1]
-assert clear.index('assert_unpause_witness') < clear.index('self.upgrade.is_guarded()') < clear.index('package_version.clear_pause_bits(bits)')
+assert generic['is_upgrade_delay_guarded'][1].strip() == 'self.upgrade_cap.is_none() || self.upgrade.is_guarded()'
+assert clear.index('assert_unpause_witness') < clear.index('assert!(self.is_upgrade_delay_guarded()') < clear.index('package_version.clear_pause_bits(bits)')
 require(generic['wrap'][0], 'publication: Publication<OTW>', 'upgrade_cap: UpgradeCap')
 require(generic['new'][1], 'delayed_action::new(UpgradeKey<OTW>(), &id, INITIAL_UPGRADE_DELAY_MS)')
 assert {name for name, (_, body) in generic.items() if 'PackageAdmin {' in body} == {'new'}
@@ -397,7 +403,7 @@ for package, otw_module in [('launchpad', 'blast_fun')]:
     otw_fs = functions(package, otw_module)
     source = module_path(package, otw_module).read_text()
     assert 'admin_delay' not in source
-    # The generic `package_version::new_publication` claims the Publisher and seeds the version.
+    # The generic `package_version::new_publication_with_witness` claims the Publisher and seeds the version.
     require(otw_fs['init'][1], '.keep(ctx)')
     assert 'share_object' not in otw_fs['init'][1] and 'public struct Publication' not in source
     assert otw_fs['init'][0].startswith('fun init(')
@@ -560,19 +566,19 @@ require(signer['cancel_creator_claim_signer_delay'][1], 'self.creator_claim_sign
 for name in ('apply_creator_claim_signer', 'apply_creator_claim_signer_delay'):
     assert 'AdminWitness' not in signer[name][0], name
 assert 'set_creator_claim_signer' not in signer
-# The migrators adopt blast_admin's generic administration: the publication defines no pause bits
-# and pins a package witness only the activation constructs, no local custody or version copy exists, and
-# every public venue route checks this package's compiled version before anything else.
+# Migrators defines no pause bits. Only init and activate_upgrade construct the package witness.
+# Shared administration owns custody and versioning. Each public venue route checks the compiled
+# version before doing anything else.
 migrators_sources = ROOT / 'sui/launch/migrators/sources'
 assert not (migrators_sources / 'package_admin.move').exists()
 otw_fs = functions('migrators', 'blast_migrators')
 assert set(otw_fs) == {'init', 'activate_upgrade'}, set(otw_fs)
-assert otw_fs['init'][1] == 'package_version::new_publication<_, PackageWitness>(otw, 0, ctx).keep(ctx);', otw_fs['init'][1]
+assert otw_fs['init'][1] == 'package_version::new_publication_with_witness(otw, PackageWitness(), 0, ctx).keep(ctx);', otw_fs['init'][1]
 for path in migrators_sources.rglob('*.move'):
     production = path.read_text().split('// === Test-Only Functions ===')[0]
     assert not re.search(r'\b(OperationalVersion|UpgradeCustody|DelayedAction|operational_version|upgrade_custody)\b', production), path
     uses = production.replace('public struct PackageWitness() has drop;', '').count('PackageWitness()')
-    assert uses == (path.stem == 'blast_migrators'), path
+    assert uses == (2 if path.stem == 'blast_migrators' else 0), path
 for venue in ('bluefin', 'cetus'):
     routes = [row for row in facts('migrators', venue) if row[0] == 'FN' and (row[2] == 'public' or row[3] == '1') and row[5] == '0']
     assert sorted(row[1] for row in routes) == [

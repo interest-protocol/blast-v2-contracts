@@ -193,7 +193,9 @@ immutable after its audit. An `UpgradeAdmin<BLAST_VAULT_PACKAGE>` schedules that
 passed, executes it with `blast_vault::blast_vault_package::make_immutable` (the shared
 `PackageAdmin`, the role witness, the `PackageVersion` and `Clock`). The call runs only on the
 current vault version (code 9 from `blast_admin::package_version` otherwise) and then destroys
-the `UpgradeCap`; no later upgrade or repair is possible.
+the `UpgradeCap`; no later upgrade or repair is possible. A vault linked to this Admin
+version then ignores any stored upgrade notice during unpause. The current version,
+role, package witness, admission, treasury and pause bit checks still apply.
 
 ### Reading state
 

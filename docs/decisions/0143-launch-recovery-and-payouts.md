@@ -61,10 +61,36 @@ mask without a history of pauses.
   record through its published signature, so it keeps only the unconditional exit.
 - Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
   for already funded rounds.
-- Keep the existing ACL and upgrade manager. Verify recipients before sending
-  either cap. The root can revoke a misplaced `AdminCap` by ID and grant a new
-  one. The immutable manager has no replacement path for a lost `ManagerCap`.
+- Keep the existing ACL and upgrade manager. Add an optional key-only
+  `RestrictedAdminCap`. Use Transfer to Object for initial grants and subsequent
+  handovers so the ACL holds the same cap until the nominee accepts or the
+  depositor cancels. This suspends use while preserving the ID and role history.
+  Roles revoked during custody stay revoked. Record which wallet holds each restricted cap. `grant_restricted_role` names the expected holder
+  and aborts for any other wallet or during custody, and `grant_role` refuses a restricted cap, so a
+  role meant for the nominee cannot reach a depositor that cancelled first. The first release's
+  `grant_role` stays callable with neither check, so restricted caps and their roles sit in a table of
+  their own, outside `ACL.admins`, where the first release finds no such administrator. Its
+  `revoke_role` and `revoke_admin` therefore abort too: root revokes through the latest package.
+  Root can revoke the ID during custody. Keep `AdminCap` transferable and verify
+  recipients before sending either cap. Root can revoke a misplaced `AdminCap`
+  by ID and grant a new one. The immutable manager has no replacement path for
+  a lost `ManagerCap`.
   Keep it in multisig custody.
+- Allow the active root to opt into independent recovery before access is lost.
+  Keep one delayed action in a dynamic field to preserve the published ACL layout.
+  Bind enrollment to the active cap ID because earlier package versions can
+  still rotate root. The root nominates the signer, which must accept before it is enrolled,
+  so an address that cannot sign is found before it is needed. Its nomination lapses after seven
+  days, and it cannot be accepted while the enrolled signer has a recovery in progress: once the
+  root is lost nobody could withdraw it, and a late acceptance would stop the recovery. Naming the
+  enrolled signer again withdraws only the nomination. Disabling takes effect at once.
+  A separate signer can nominate a successor after enrollment.
+  Require 30 days of notice and nominee acceptance. The notice, and the seven days of an ordinary
+  transfer, start when the nominee confirms within seven days of its nomination, so an address nobody can sign for costs
+  no wait. Root can veto and the
+  signer can withdraw until acceptance. The first accepted handover ends both
+  proposals and enrollment. Ordinary transfers still take seven days. This
+  addresses loss of access. A live root can always prevent recovery.
 
 - Require a new treasury destination to accept by signing before it can be scheduled. Core has no
   version gate, so the check sits at scheduling and not at the open `apply_destination`, where a

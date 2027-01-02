@@ -249,10 +249,14 @@ grep -Fqx 'public struct SuperAdminCap has key {' "$acl_file" \
   || fail "SuperAdminCap must be untyped and must not have store."
 grep -Fqx 'public struct AdminCap has key, store {' "$acl_file" \
   || fail "AdminCap must remain transferable and untyped; roles live in the ACL."
+grep -Fqx 'public struct RestrictedAdminCap has key {' "$acl_file" \
+  || fail "RestrictedAdminCap must have key only."
 grep -Fqx 'public struct AdminWitness<phantom Role>() has drop;' "$acl_file" \
   || fail "AdminWitness must be a drop-only, role-typed proof."
 grep -Fqx '    admins: Table<ID, VecSet<TypeName>>,' "$acl_file" \
   || fail "ACL must store each live admin and its roles in a Table."
+[[ "$(grep -Fc 'self.admins.add(' "$acl_file")" -eq 1 ]] \
+  || fail "Only grant_admin may register in ACL.admins; earlier versions grant roles to every entry there."
 grep -Fqx '    super_admin_transfer: DelayedAction<SuperAdminTransfer, address>,' "$acl_file" \
   || fail "A nominated super admin must wait out the fixed delay before it can accept."
 if grep -qE '\.schedule_delay\(|\.apply_delay\(|schedule_action_delay|apply_action_delay' "$acl_file"; then
@@ -268,24 +272,40 @@ actual_acl_public="$({
   externally_callable_function_names "$acl_file"
 } | sort)"
 expected_acl_public="$(printf '%s\n' \
+  accept_recovery_authority \
+  accept_restricted_admin_transfer \
+  accept_super_admin_recovery \
   accept_super_admin_transfer \
   admin_count \
   admin_roles \
+  begin_restricted_admin_transfer \
+  begin_super_admin_recovery \
   begin_super_admin_transfer \
+  cancel_restricted_admin_transfer \
+  cancel_super_admin_recovery \
   cancel_super_admin_transfer \
+  confirm_super_admin_recovery \
+  confirm_super_admin_transfer \
   destroy_admin_cap \
+  destroy_restricted_admin_cap \
   destroy_retired_super_admin_cap \
+  destroy_revoked_restricted_admin_cap \
   grant_admin \
+  grant_restricted_admin \
+  grant_restricted_role \
   grant_role \
   has_role \
   is_admin \
   max_roles_per_admin \
   revoke_admin \
   revoke_role \
+  set_recovery_authority \
   sign_in \
+  sign_in_restricted \
   super_admin_cap_id \
   super_admin_transfer \
   super_admin_transfer_delay_ms \
+  withdraw_super_admin_recovery \
   | sort)"
 [[ "$actual_acl_public" == "$expected_acl_public" ]] \
   || fail "The production ACL surface changed without boundary review."
@@ -334,6 +354,7 @@ expected_package_version_public="$(printf '%s\n' \
   version \
   is_paused \
   keep \
+  new_publication_with_witness \
   new_publication \
   package_witness \
   paused \
@@ -357,12 +378,14 @@ grep -Fq 'sui::package::claim(otw, ctx)' "$package_version_file" \
 if production_lines "$package_version_file" | grep -E 'fun[[:space:]]+(activate|set_version|set_version)' >/dev/null; then
   fail "The version must expose no separate activation or arbitrary setter."
 fi
-grep -Fq 'compiled_version == previous_version + 1,' "$package_version_file" \
-  || fail "advance must require the caller to compile exactly the next version."
+grep -Fq 'compiled_version > previous_version,' "$package_version_file" \
+  || fail "advance must require the caller to compile a strictly higher version."
+grep -Fq 'compiled_version - previous_version <= MAX_VERSION_STEP,' "$package_version_file" \
+  || fail "advance must bound how far one activation moves the version."
 [[ "$(non_test_lines "$package_version_file" | grep -cE 'self\.version[[:space:]]*=[^=]')" -eq 1 ]] \
-  || fail "Only advance may move the version, by exactly one."
-grep -Fq 'self.version = previous_version + 1;' "$package_version_file" \
-  || fail "advance must move the version by exactly one."
+  || fail "Only advance may move the version."
+grep -Fq 'self.version = compiled_version;' "$package_version_file" \
+  || fail "advance must store the compiled version."
 
 actual_package_admin_public="$(externally_callable_function_names "$package_admin_file" | sort)"
 expected_package_admin_public="$(printf '%s\n' \
@@ -374,6 +397,7 @@ expected_package_admin_public="$(printf '%s\n' \
   commit_upgrade \
   commit_upgrade_and_advance \
   current_package_id \
+  declare_pause_bits \
   has_upgrade_cap \
   initial_upgrade_delay_ms \
   is_upgrade_delay_guarded \
@@ -391,6 +415,7 @@ expected_package_admin_public="$(printf '%s\n' \
   upgrade_delay_ms \
   upgrade_digest \
   upgrade_policy \
+  waive_activation \
   wrap \
   | sort)"
 [[ "$actual_package_admin_public" == "$expected_package_admin_public" ]] \
@@ -403,8 +428,8 @@ grep -Fq 'package_version.assert_unpause_witness<_, PackageWitness>();' "$packag
   || fail "Only publisher (and its test-only twin) may return the Publisher by immutable reference."
 [[ "$(function_declarations "$package_admin_file" | grep -cE '\)[[:space:]]*:[[:space:]]*&mut[[:space:]]+Publisher[[:space:]]*\{')" -eq 1 ]] \
   || fail "Only publisher_mut may return the Publisher by mutable reference."
-[[ "$(grep -Fc 'package_version.assert_package_witness<_, PackageWitness>();' "$package_admin_file")" -eq 4 ]] \
-  || fail "publisher, publisher_mut, activate_upgrade and make_immutable must each check the pinned package witness."
+[[ "$(grep -Fc 'package_version.assert_package_witness<_, PackageWitness>();' "$package_admin_file")" -eq 5 ]] \
+  || fail "publisher, publisher_mut, activate_upgrade, declare_pause_bits and make_immutable must each check the pinned package witness."
 sed -n '/^public fun activate_upgrade</,/^}/p' "$package_admin_file" \
   | grep -F 'package_version.assert_package_witness<_, PackageWitness>();' >/dev/null \
   || fail "activate_upgrade must check the pinned package witness before it moves the version."
@@ -414,6 +439,9 @@ sed -n '/^public fun activate_upgrade</,/^}/p' "$package_admin_file" \
 sed -n '/^public fun make_immutable</,/^}/p' "$package_admin_file" \
   | grep -F 'package_version.assert_package_witness<_, PackageWitness>();' >/dev/null \
   || fail "make_immutable must check the pinned package witness before ending upgrades."
+sed -n '/^public fun make_immutable</,/^}/p' "$package_admin_file" \
+  | grep -F 'is_cap_version_settled(package_version, upgrade_cap.version()),' >/dev/null \
+  || fail "make_immutable must refuse a committed release that was neither activated nor waived."
 for role in UpgradeAdmin PauseAdmin UnpauseAdmin CancelAdmin; do
   grep -Fqx "public struct $role<phantom OTW>()" "$package_admin_file" \
     || fail "$role must be an ability-free role typed by its package one-time witness (OTW)."

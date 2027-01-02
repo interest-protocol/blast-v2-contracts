@@ -50,8 +50,8 @@ if rg -n '^[^/]*AdminWitness<' "$sources" \
 fi
 
 # 4. Publication hands over a generic Publication pinned to the package witness, and only
-#    the vault's guarded release and the package's own activation use that witness.
-rg -q 'package_version::new_publication<_, PackageWitness>\(otw, constants::valid_pause_bits!\(\), ctx\)' \
+#    publication, the vault's guarded release and upgrade activation use that witness.
+rg -q 'package_version::new_publication_with_witness\(otw, package_witness\(\), constants::valid_pause_bits!\(\), ctx\)' \
   "$sources/blast_sui_package.move" || fail "init must create the generic publication."
 rg -q '^public\(package\) fun package_witness\(\): PackageWitness \{$' "$sources/blast_sui_package.move" \
   || fail "The package witness must stay package-only."

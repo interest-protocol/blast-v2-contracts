@@ -846,7 +846,7 @@ fi
 # === Shared administration boundary ===
 #
 # Migrators adopts `blast_admin`'s generic administration: `init` hands the one-time witness to
-# `package_version::new_publication` with no pause bits and keeps the publication for the
+# `package_version::new_publication_with_witness` with no pause bits and keeps the publication for the
 # publisher, who wraps it with the package's UpgradeCap through `package_admin::wrap`. The package
 # declares no local custody, version, pause, or upgrade copy, no role of its own, and no
 # unpause; the vault checks the core domain's `BuybackAdmin` witness, and private compounding
@@ -877,13 +877,13 @@ otw_facts="$(move_facts "$SOURCE_DIR/blast_migrators.move")"
     == 'struct BLAST_MIGRATORS() has drop;;struct PackageWitness() has drop;;' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $6 == 0 { print $2 ":" $3 }' <<<"$otw_facts" | tr '\n' ' ')" == 'init:private activate_upgrade:public ' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $2 == "init" { print $10 }' <<<"$otw_facts" | tr -d '[:space:]')" \
-        == 'package_version::new_publication<_,PackageWitness>(otw,0,ctx).keep(ctx);' ]] \
+        == 'package_version::new_publication_with_witness(otw,PackageWitness(),0,ctx).keep(ctx);' ]] \
     && [[ "$(awk -F'\t' '$1 == "FN" && $2 == "activate_upgrade" { print $10 }' <<<"$otw_facts" | tr -d '[:space:]')" \
         == 'package_admin.activate_upgrade(upgrade_admin,PackageWitness(),package_version,blast_migrators::constants::version!(),);' ]] || \
     fail "blast_migrators must declare only its one-time witness (OTW) and package witness, init must keep a zero-bit publication, and activate_upgrade must pass its own compiled version"
 if rg -q 'PackageWitness\(\)' "$SOURCE_DIR" --glob '!blast_migrators.move' \
-    || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 2 ]]; then
-    fail "only activate_upgrade may construct the package witness; the package defines no pause bits"
+    || [[ "$(production_section "$SOURCE_DIR/blast_migrators.move" | grep -o 'PackageWitness()' | wc -l)" -ne 3 ]]; then
+    fail "only init and activate_upgrade may construct the package witness; the package defines no pause bits"
 fi
 [[ "$(constant_body version)" == '2' ]] || fail "Migrators must compile version two"
 
