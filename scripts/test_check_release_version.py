@@ -97,6 +97,11 @@ class CounterTests(unittest.TestCase):
             with self.subTest(compiled=compiled), self.assertRaisesRegex(ValueError, "next unused version is 3"):
                 check_upgrade(compiled, stored=1, committed={"0x1": 1, "0x2": 2})
 
+    def test_refuses_a_step_that_activation_would_refuse(self):
+        check_upgrade(compiled=101, stored=1, committed={"0x1": 1, "0x2": 100})
+        with self.assertRaisesRegex(ValueError, "more than 100 above the live counter 1"):
+            check_upgrade(compiled=102, stored=1, committed={"0x1": 1, "0x2": 101})
+
     def test_the_history_must_be_complete(self):
         def response(*versions, more=False):
             nodes = [{"address": f"0x{version}", "version": version} for version in versions]
