@@ -5,7 +5,8 @@ number could already serve after commit. A repair may skip an unactivated versio
 Use a fresh number above the live version that no committed build compiles.
 
   upgrade <package>              require a fresh compiled version, higher than the live one but not
-                                 past the next unused number, and an activation call
+                                 past the next unused number or 100 above the live
+                                 one, and an activation call
   upgrade <package> --scheduled  and the digest scheduled on mainnet must be this build's
   upgrade <package> --relink LIVE=NEXT
                                  the digest this build will have once the dependency at LIVE is
@@ -44,6 +45,7 @@ PACKAGES = {
 }
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 FRESH_VERSION = 1
+MAX_VERSION_STEP = 100  # blast_admin::package_version refuses a larger activation
 COMPATIBLE = 0
 GATE = re.compile(r"\bCall (?:\w+::)*\w*package_(?:version::assert_current|admin::activate_upgrade)<")
 ACTIVATION = re.compile(r"\bCall (?:\w+::)*\w*package_admin::activate_upgrade<")
@@ -108,6 +110,11 @@ def check_upgrade(compiled, stored, committed):
     following = max(stored, *committed.values()) + 1
     if compiled > following:
         raise ValueError(f"the build compiles version {compiled}, but the next unused version is {following}")
+    if compiled - stored > MAX_VERSION_STEP:
+        raise ValueError(
+            f"the build compiles version {compiled}, more than {MAX_VERSION_STEP} above the live "
+            f"counter {stored}: activation would abort"
+        )
 
 
 def check_activation(listings):
