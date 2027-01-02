@@ -518,10 +518,12 @@ fn a_departed_validator_leaves_the_list_and_the_rest_keep_running() -> Result<()
     assert_failed_with(&departed, "MoveAbort");
     stack.mint_and_keep(&mut h, pools[2].pool_id, 2 * MIST_PER_SUI)?.assert_success();
 
-    // Anyone can take part of the stake first. The pool stays listed until it is retired.
+    // Anyone can take at least half of the stake first. The pool stays listed until it is retired.
     let live = stack.withdraw_departed(&mut h, pools[2].pool_id, MIST_PER_SUI)?;
     assert_failed_with(&live, "MoveAbort");
-    let partial = stack.withdraw_departed(&mut h, pools[1].pool_id, MIST_PER_SUI)?;
+    let below_half = stack.withdraw_departed(&mut h, pools[1].pool_id, MIST_PER_SUI)?;
+    assert_failed_with(&below_half, "MoveAbort");
+    let partial = stack.withdraw_departed(&mut h, pools[1].pool_id, 2 * MIST_PER_SUI)?;
     partial.assert_success();
     assert_eq!(emitted(&partial, "VaultSynced"), 1);
     assert_eq!(emitted(&partial, "PoolUnwound"), 0);
