@@ -542,7 +542,8 @@ public fun top_up_fun_reserve(
 }
 
 /// Anyone may permanently add SUI to the blast conversion reserve, even while deposits are paused.
-/// The balance stays outside both ledgers until a conversion needs it. No shares or claim accrue.
+/// The balance stays outside both ledgers until a conversion needs it, or an admin removal leaves
+/// funSUI short. No shares or claim accrue.
 public fun top_up_blast_reserve(
     self: &mut Vault,
     package_version: &PackageVersion<BLAST_SUI_PACKAGE>,
@@ -808,6 +809,7 @@ public fun remove_validator(
             blast_sui::errors::stale_exchange_rate!(),
         );
         self.retire_pool(system_state, pool_id, ctx);
+        self.cover_fun_shortfall();
         events::pool_unwound(pool_id, self.custody());
     };
 
@@ -831,6 +833,7 @@ public fun remove_validator_and_forfeit_rewards(
 
     self.assert_accepted(&pool_id);
     self.retire_pool(system_state, pool_id, ctx);
+    self.cover_fun_shortfall();
 
     events::pool_unwound(pool_id, self.custody());
     events::vault_synced(self.custody());
@@ -1716,6 +1719,24 @@ fun restore_fun_shortfall(self: &mut Vault, limit: u64) {
     let loss = self.fun_shortfall().saturating_sub(limit);
     self.draw_fun_standby(loss);
     self.assert_fun_shortfall_within(limit);
+}
+
+/// Closes a funSUI shortfall left after an admin removal, from the standby and then the blast
+/// conversion reserve. Never aborts, so low reserves cannot block a removal.
+///
+/// The target is one MIST above the low-water mark. Less would let the next refresh unwind stake and
+/// reopen the gap. More could later be swept to blastSUI as yield.
+fun cover_fun_shortfall(self: &mut Vault) {
+    if (self.fun_shortfall() == 0) return;
+
+    let supply = self.treasury_cap<FUN_SUI>().total_supply();
+    let target = supply + constants::fun_exit_low_water_mist!() + 1;
+    let missing = target - self.fun_custody.assets();
+    self.draw_fun_standby(missing);
+
+    let missing = target - self.fun_custody.assets();
+    let draw = missing.min(self.blast_reserve.value());
+    if (draw > 0) self.fun_custody.deposit(self.blast_reserve.split(draw));
 }
 
 /// Repays the standby from fun assets above the buffer target, so a draw never becomes sweepable

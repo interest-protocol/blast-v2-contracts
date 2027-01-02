@@ -71,9 +71,12 @@ redemption. blastSUI and validator removal draw on nothing in fun custody, so th
 Anyone can recover a departed pool during a shortfall, but recovery that would itself cause
 or deepen one aborts, because a caller could otherwise repeat small withdrawals and turn native
 rounding into a deficit. A donation of a few MIST pays for that rounding. Removal by a
-`ValidatorAdmin` has no such check, so funSUI backing never blocks it. With an exhausted buffer it
-can leave a shortfall of a few MIST, and so can a protective unwind that starts with a
-smaller buffer than it loses. With a shortfall already there, no unwind runs. A donation closes both.
+`ValidatorAdmin` or `EmergencyRemovalAdmin` has no such check, so funSUI backing never blocks it. If
+it leaves a shortfall, the whole gap is closed at once from the standby and then from the blast
+conversion reserve, as far as both allow. The draw stops one MIST above the low-water mark: less
+would let the next refresh unwind stake and reopen the gap, and more could be swept to blastSUI.
+The standby is repaid from later surplus. The blast reserve is not. A protective unwind that starts
+with a smaller buffer than it loses can still leave a shortfall of a few MIST. With a shortfall already there, no unwind runs. A donation closes both.
 The next settlement covers missing backing and restores the rounding buffer as
 far as funds allow. The vault records that draw, and later surplus repays it before any yield is
 swept, because the rewards that replace it can stay hidden behind a missing rate or a departed
