@@ -21,5 +21,8 @@ public struct CancelAdmin()
 /// Corrects wallet metadata for both currencies and the receipt Display.
 public struct MetadataAdmin()
 
-/// Admits and removes the validators users may pick.
+/// Admits validators users may pick, and removes them without giving up deferred rewards.
 public struct ValidatorAdmin()
+
+/// Removes an admitted validator at once, even when that gives up rewards not yet posted.
+public struct EmergencyRemovalAdmin()

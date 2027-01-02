@@ -41,12 +41,13 @@ if rg -n 'fun init\(|acl::new\(' "$sources/blast_sui_domain.move"; then
 fi
 [ "$(rg '^public struct ' "$sources/blast_sui_domain.move" | sort)" == "$(printf '%s\n' \
   'public struct CancelAdmin()' \
+  'public struct EmergencyRemovalAdmin()' \
   'public struct FeeAdmin()' \
   'public struct MetadataAdmin()' \
   'public struct ValidatorAdmin()' | sort)" ] \
   || fail "blast_sui_domain must declare exactly the reviewed ability-free roles."
 if rg -n '^[^/]*AdminWitness<' "$sources" \
-  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|MetadataAdmin|ValidatorAdmin|(UnpauseAdmin|UpgradeAdmin)<BLAST_SUI_PACKAGE>)>'; then
+  | rg -v 'AdminWitness<(FeeAdmin|CancelAdmin|EmergencyRemovalAdmin|MetadataAdmin|ValidatorAdmin|(UnpauseAdmin|UpgradeAdmin)<BLAST_SUI_PACKAGE>)>'; then
   fail "Every administrator witness must name one concrete blast_sui role."
 fi
 

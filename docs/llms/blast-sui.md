@@ -42,6 +42,8 @@ Roles in Blast's shared ACL (see the administration guide):
 - `blast_sui_domain::MetadataAdmin` corrects both coins and the receipt Display.
 - `blast_sui_domain::ValidatorAdmin`: schedules validator admissions and their
   delay, and removes validators immediately.
+- `blast_sui_domain::EmergencyRemovalAdmin`: removes an admitted validator in any
+  epoch, even when that gives up rewards not yet posted.
 - `blast_sui_domain::CancelAdmin`: cancels a pending fee change, validator
   admission, or validator delay.
 - `blast_admin::package_admin::PauseAdmin<BLAST_SUI_PACKAGE>`: pauses deposits.
@@ -507,8 +509,8 @@ The fee's lifecycle events come from `blast_admin::delayed`, typed by
    pool's stake. An admitted pool without a rate for the current epoch aborts with
    code 13 unless it has departed, because safe mode defers rewards that removal
    would lose. Wait for a normal epoch. If removal cannot wait,
-   `blast_sui::vault::remove_validator_and_forfeit_rewards` takes the same inputs,
-   accepts only an admitted pool and gives up everything that is deferred.
+   `blast_sui::vault::remove_validator_and_forfeit_rewards` takes the same inputs
+   with an `AdminWitness<blast_sui_domain::EmergencyRemovalAdmin>` instead. It accepts only an admitted pool and gives up everything that is deferred.
 5. `blast_sui::vault::schedule_validator_delay`,
    `blast_sui::vault::apply_validator_delay`, and
    `blast_sui::vault::cancel_validator_delay` change the delay. It is zero only

@@ -3675,11 +3675,12 @@ fun backing_after_safe_mode_removal(urgent: bool): u64 {
     custody.blast_totals().pool_assets()
 }
 
-/// `ValidatorAdmin` removes `pool_id` whatever it forfeits and returns the final snapshot.
+/// `EmergencyRemovalAdmin` removes `pool_id` whatever it forfeits and returns the final snapshot.
 fun remove_and_forfeit(self: &mut Fixture, pool_id: ID): events::VaultCustody {
     self.next_tx!(OWNER, |f| {
         f.vault!().remove_validator_and_forfeit_rewards(
-            &f.version, &validator_admin(), f.system!(), pool_id, f.ctx!(),
+            &f.version, &blast_acl::witness_for_testing<EmergencyRemovalAdmin>(), f.system!(),
+            pool_id, f.ctx!(),
         );
     });
 
@@ -4128,7 +4129,7 @@ use blast_admin::{
 
 use blast_sui::{
     blast_sui::{Self as blast_coin, BLAST_SUI},
-    blast_sui_domain::{CancelAdmin, FeeAdmin, ValidatorAdmin},
+    blast_sui_domain::{CancelAdmin, EmergencyRemovalAdmin, FeeAdmin, ValidatorAdmin},
     blast_sui_package::{Self, BLAST_SUI_PACKAGE},
     constants,
     deposit_receipt::BlastSuiDepositReceipt,
