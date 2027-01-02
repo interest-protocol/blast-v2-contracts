@@ -302,7 +302,7 @@ public fun accept_recovery_authority(self: &mut ACL, clock: &Clock, ctx: &mut Tx
         self.is_nominee<RecoveryAuthority>(authority),
         blast_admin::errors::invalid_recovery_authority!(),
     );
-    assert!(!self.is_recovery_pending(), blast_admin::errors::proposal_pending!());
+    assert!(!self.is_recovery_pending(clock), blast_admin::errors::proposal_pending!());
 
     self.confirm_nomination<RecoveryAuthority>(clock);
     self.clear_recovery();
@@ -552,11 +552,15 @@ fun recovery(self: &ACL): &DelayedAction<SuperAdminRecovery, address> {
     self.id.dynamic_field(RecoverySlot())
 }
 
-/// Whether the enrolled signer has nominated a successor, confirmed or not.
-fun is_recovery_pending(self: &ACL): bool {
-    self.recovery_authority().is_some()
-        && (self.id.has_dynamic_field(NominationSlot<SuperAdminRecovery>())
-            || self.recovery().pending().is_some())
+/// Whether the enrolled signer's successor has confirmed, or still can. An expired nomination does
+/// not count: nobody could clear it once the root and the enrolled signer are both lost.
+fun is_recovery_pending(self: &ACL, clock: &Clock): bool {
+    if (self.recovery_authority().is_none()) return false;
+    if (self.recovery().pending().is_some()) return true;
+    if (!self.id.has_dynamic_field(NominationSlot<SuperAdminRecovery>())) return false;
+
+    let nomination: &Nomination = self.id.dynamic_field(NominationSlot<SuperAdminRecovery>());
+    clock.timestamp_ms() < nomination.expires_at_ms
 }
 
 /// Drops the recovery in progress, confirmed or not; aborts when there is none.
@@ -807,6 +811,12 @@ public fun legacy_begin_super_admin_transfer_for_testing(
     clock: &Clock,
 ) {
     self.super_admin_transfer.schedule(recipient, clock);
+}
+
+#[test_only]
+/// Models the original package, which cancels only the delayed slot.
+public fun legacy_cancel_super_admin_transfer_for_testing(self: &mut ACL) {
+    self.super_admin_transfer.cancel();
 }
 
 #[test_only]

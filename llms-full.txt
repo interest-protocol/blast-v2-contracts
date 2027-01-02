@@ -6392,9 +6392,10 @@ map from `AdminCap` ID to a set of role type names), and `super_admin_transfer`
 fixed seven-day notice; see "Delayed values, actions, sets and maps"). Restricted
 caps are not in `admins`. The dynamic field named by `blast_acl::RestrictedAdminsSlot`,
 created with the first restricted grant, holds a table from cap ID to a
-`blast_acl::RestrictedAdmin` with the holder and roles. Version 1 of this package reads only `admins`, so
-its calls abort with code 1 for a restricted cap. `is_admin`, `has_role`,
-`admin_roles` and `admin_count` of the latest package cover both.
+`blast_acl::RestrictedAdmin` with the holder and roles. Version 1 of this package reads only `admins`. For a
+restricted cap its `grant_role`, `revoke_role`, `revoke_admin` and `admin_roles` abort with
+code 1, its `is_admin` and `has_role` return false, and its `admin_count` leaves the cap out.
+`is_admin`, `has_role`, `admin_roles` and `admin_count` of the latest package cover both.
 
 Root manages membership, roles, its delayed transfer and optional recovery. Root
 cannot sign in to any role and cannot call any consumer function. Every
@@ -6556,7 +6557,9 @@ what each transaction leaves on chain.
    nominee and `ready_at_ms`. For delayed events, require the Admin package
    and the shared ACL's object ID in `parent` before acting on the nomination.
    Version 1 of `begin_super_admin_transfer` stays callable and schedules without a
-   confirmation; root must call the latest package.
+   confirmation. Version 1 of `cancel_super_admin_transfer` leaves an unconfirmed
+   nomination open, so its nominee can still confirm before `expires_at_ms`. Root must
+   call the latest package for both; its cancellation ends the nomination too.
 3. At or after `ready_at_ms`, the nominee's address calls
    `blast_acl::accept_super_admin_transfer` with the `ACL` and `Clock`. Emits
    `delayed_action::ActionApplied`. Confirm the handover with the Admin package's
@@ -6574,7 +6577,7 @@ what each transaction leaves on chain.
    to enroll, which proves the address can sign. Until it accepts, any signer already
    enrolled stays live. Acceptance replaces that signer. It aborts with code 17 while
    that signer has a recovery in progress, so a late acceptance cannot stop a recovery
-   after the root is lost. A live root cancels that recovery first, or disables recovery.
+   after the root is lost. A successor nomination that lapsed unconfirmed does not count. A live root cancels that recovery first, or disables recovery.
    Name the enrolled signer again to withdraw the outstanding nomination and change
    nothing else. Nominating and ending a nomination emit
    `blast_admin_events::SignerNominated` and `blast_admin_events::SignerNominationRemoved`
@@ -6907,8 +6910,9 @@ revocations are immediate. ACL administrator and role grants remain immediate.
   answer within 604,800,000 ms (seven days). From `expires_at_ms` on, the call aborts
   with code 38 and a new nomination is needed.
 - The root transfer is a `DelayedAction` with no notice-change path. Accepting
-  consumes the nomination; cancelling or replacing it discards the old nominee,
-  so a replaced, cancelled, or already accepted nominee can never accept.
+  consumes the nomination; cancelling or replacing it through the latest package
+  discards the old nominee, so a replaced, cancelled, or already accepted nominee can
+  never accept. Version 1 cancels or replaces only a scheduled transfer.
 - Upgrade and immutability actions wait the package's upgrade notice, 172,800,000
   ms (48 hours) from wrap until an applied notice change.
 - Grants, revocations, role changes and pauses take effect in the same transaction,

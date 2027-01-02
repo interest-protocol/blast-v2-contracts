@@ -307,6 +307,56 @@ fun a_late_acceptance_cannot_stop_an_unconfirmed_recovery() {
 }
 
 #[test]
+#[expected_failure(abort_code = errors::EProposalPending, location = blast_admin::blast_acl)]
+fun an_unconfirmed_recovery_blocks_a_new_signer_until_its_last_millisecond() {
+    let mut f = enrolled();
+    f.nominate_successor(RECOVERY, NOMINEE);
+    f.clock.set_for_testing(START_AT_MS + WINDOW_MS - 1);
+    f.set(option::some(OTHER));
+    f.accept_authority(OTHER);
+    f.end();
+}
+
+#[test]
+/// With the root and the enrolled signer both lost, nobody else could clear the expired successor.
+fun an_expired_recovery_nomination_does_not_block_a_new_signer() {
+    let mut f = enrolled();
+    f.nominate_successor(RECOVERY, NOMINEE);
+    f.clock.set_for_testing(START_AT_MS + 1);
+    f.set(option::some(OTHER));
+    f.clock.set_for_testing(START_AT_MS + WINDOW_MS);
+    f.accept_authority(OTHER);
+    f.assert_successor_removed(NOMINEE);
+    assert_eq!(f.acl.recovery_authority_for_testing(), option::some(OTHER));
+    assert!(f.acl.nominee_for_testing<SuperAdminRecovery>().is_none());
+    f.end();
+}
+
+#[test]
+fun successor_nominations_are_recorded_when_made_replaced_confirmed_and_withdrawn() {
+    let mut f = enrolled();
+    f.nominate_successor(RECOVERY, OTHER);
+    let nominated = events::collect_one<SignerNominated<SuperAdminRecovery>>(0);
+    let (root_id, nominee, expires_at_ms) = nominated.signer_nominated_fields();
+    assert_eq!(root_id, object::id(&f.root));
+    assert_eq!(nominee, OTHER);
+    assert_eq!(expires_at_ms, START_AT_MS + WINDOW_MS);
+
+    f.nominate_successor(RECOVERY, NOMINEE);
+    f.assert_successor_removed(OTHER);
+    let nominated = events::collect_one<SignerNominated<SuperAdminRecovery>>(0);
+    let (_, nominee, _) = nominated.signer_nominated_fields();
+    assert_eq!(nominee, NOMINEE);
+    f.confirm(NOMINEE);
+    f.assert_successor_removed(NOMINEE);
+
+    f.nominate_successor(RECOVERY, OTHER);
+    f.withdraw(RECOVERY);
+    f.assert_successor_removed(OTHER);
+    f.end();
+}
+
+#[test]
 fun the_live_root_can_cancel_a_recovery_and_then_replace_its_signer() {
     let mut f = pending();
     f.set(option::some(OTHER));
@@ -748,6 +798,14 @@ fun propose(self: &mut Fixture, sender: address, nominee: address) {
 fun nominate_successor(self: &mut Fixture, sender: address, nominee: address) {
     self.scenario.next_tx(sender);
     self.acl.begin_super_admin_recovery(nominee, &self.clock, self.scenario.ctx());
+}
+
+/// Exactly one successor nomination ended in this transaction, and it named `nominee`.
+fun assert_successor_removed(self: &Fixture, nominee: address) {
+    let removed = events::collect_one<SignerNominationRemoved<SuperAdminRecovery>>(0);
+    let (root_id, removed_nominee) = removed.signer_nomination_removed_fields();
+    assert_eq!(root_id, object::id(&self.root));
+    assert_eq!(removed_nominee, nominee);
 }
 
 fun confirm(self: &mut Fixture, nominee: address) {
