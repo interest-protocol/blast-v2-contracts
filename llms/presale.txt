@@ -4082,8 +4082,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 public struct BLAST_MIGRATORS() has drop;
 
 /// The package witness `blast_admin` pins at publication, the one type that authorizes this
-/// package's own administration calls. Only this module constructs it, to activate an upgrade, and
-/// it is never stored or returned.
+/// package's own administration calls. Only this module constructs it, at publication and upgrade
+/// activation. It is never stored or returned.
 public struct PackageWitness() has drop;
 ```
 
