@@ -116,11 +116,6 @@ public(package) fun fees(self: &FeePolicy): ProtocolFees {
     self.fees.value()
 }
 
-/// These rates without Blast's LP-fee shares, for a sale whose venue creates no vault.
-public(package) fun without_lp_fees(self: ProtocolFees): ProtocolFees {
-    protocol_fees(self.raise_bps, self.token_bps, bps::new(0), bps::new(0))
-}
-
 public(package) fun raise_bps(self: &ProtocolFees): Bps {
     self.raise_bps
 }

@@ -2107,6 +2107,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 14 | `EVenueNotAdmitted` | A venue borrows a sealed treasury cap only with the sealing product's admission of that venue. |
 | 15 | `EDestinationNotAccepted` | A new treasury destination must first sign `accept_destination`. |
 | 16 | `EAlreadyAccepted` | The sender already holds an unused acceptance of the treasury role. |
+| 17 | `EMerkleNodeLengthMismatch` | The two inputs to a Merkle node must have the same byte length. |
 
 ### `blast_core::blast_core_events`
 
@@ -2158,7 +2159,7 @@ public struct FeeAdmin {}
 /// Admits or removes the Quotes and Meme decimals new sales may use.
 public struct ListingAdmin {}
 
-/// Admits or removes venues and vault issuers.
+/// Admits or removes venues and vault terms witnesses.
 public struct VenueAdmin {}
 
 /// Schedules holder-reward rounds and settles their gas reserves.
@@ -2419,7 +2420,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 /// such as `b"blast-holder-rewards-v1"`; `payload` is the leaf's BCS-encoded fields.
 public fun leaf(domain: vector<u8>, payload: vector<u8>): vector<u8>
 
-/// Hashes one ordered pair as an internal node: `blake2b256(0x01 || left || right)`.
+/// Hashes an ordered pair as `blake2b256(0x01 || left || right)`.
+/// Aborts if the inputs differ in byte length.
 public fun node(left: vector<u8>, right: vector<u8>): vector<u8>
 
 /// Verifies a positional proof of `digest` at `index` among `leaf_count` leaves under `root`.

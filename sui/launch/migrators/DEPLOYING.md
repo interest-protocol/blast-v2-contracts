@@ -22,7 +22,11 @@ before or after this package. This package compiles no treasury address:
 Blast's LP fees and migration residuals go to the core `Treasury`.
 
 Run `node scripts/check_mainnet_abi.mjs` and record its PASS line: it proves the
-Cetus CLMM, Cetus LP Burn and Bluefin Spot revisions this package links to. Then
+Cetus CLMM, Cetus LP Burn and Bluefin Spot revisions this package links to. A new lineage
+starts its stored version at 1, so it must compile `constants::version!()` = 1; the source compiles 2
+today, for the upgrade of the live package. Set it to 1 and require
+`python3 scripts/check_release_version.py publish migrators` to pass. A package already wrapped with a
+higher compiled version refuses gated calls until one governed `activate_upgrade` call. Then
 publish from a reviewed commit with the pinned dependencies. The deployer
 receives the raw `UpgradeCap` and an owned
 `blast_admin::package_version::Publication<BLAST_MIGRATORS>`. **Do not upgrade,
@@ -59,10 +63,11 @@ upgrade. Record the `PackageAdmin` and `PackageVersion` IDs.
 Migrators holds no policy and defines no pause bits, so there is nothing to
 release here. That is a residual risk to accept at deployment: the package has no
 emergency stop of its own. Migration stops with each product's migration pause
-bit and `buyback_and_burn` with the vault's admin bit, but `prepare`,
-`collect_fees` and `settle_and_apply_fee_split` can be stopped only by advancing
-this package's version through a delayed upgrade, which retires every call
-to the old bytecode after the upgrade notice. Package upgrades take `blast_admin::package_admin`'s
+bit, and `collect_fees`, `collect_reward`, `settle_and_apply_fee_split`,
+`compound_auto_lp` and `buyback_and_burn` with the vault's admin bit, which leaves uncollected fees in
+the pool position. `prepare` can be stopped only by advancing this package's
+version through a delayed upgrade, whose activation retires every call to the
+old bytecode. Package upgrades take `blast_admin::package_admin`'s
 `UpgradeAdmin<BLAST_MIGRATORS>` and `CancelAdmin<BLAST_MIGRATORS>` roles, and
 buybacks the shared `blast_core::blast_domain::BuybackAdmin`. Blast's LP share
 for new sales is each product's own LP-fee policy, sealed into the `Migration`.
@@ -81,29 +86,58 @@ offer it, and in the vault:
    ticket from any other venue.
 2. **Vault.** With the core `blast_domain::VenueAdmin`, schedule
    `blast_vault_package::schedule_witness<Witness>` on the `VaultRegistry` for
-   each venue witness and `blast_vault_package::schedule_issuer<Issuer>` for
-   each product's `PackageWitness` (the issuer of its sales' vault terms), and
-   apply each with `apply_witness` or `apply_issuer`; without them, migration
-   aborts in `blast_vault::vault::new`. Never admit a venue as an issuer or a
-   product as a venue. Removing a venue or a product from its list
-   strands every sale that depends on it until it is listed again; reserve that
-   for a witness found unsafe. The vault publishes fully paused with a zero
+   each venue witness and `blast_vault_package::schedule_terms_witness<Witness>`
+   for each product's `PackageWitness` (the terms witness that seals its sales'
+   vault terms), and apply each with `apply_witness` or `apply_terms_witness`;
+   without them, migration aborts in `blast_vault::vault::new`. Never admit a
+   venue as a terms witness or a product as a venue. Removing a venue or a product from its list
+   strands every sale that depends on it until it is listed again, even when it was
+   the last one; reserve removal for a witness found unsafe. The vault publishes fully paused with a zero
    admission notice and admissions ignore the pause, so admit every witness
    that should start admitted, then schedule and apply a 172,800,000 ms
    (48-hour) notice on each list with `schedule_witness_delay` and
-   `apply_witness_delay`, and `schedule_issuer_delay` and `apply_issuer_delay`.
+   `apply_witness_delay`, and `schedule_terms_witness_delay` and
+   `apply_terms_witness_delay`.
    Only then does `blast_vault_package::unpause` (signed in as
-   `UnpauseAdmin<BLAST_VAULT_PACKAGE>`) release the vault. A venue admitted
-   later waits the 48-hour notice.
+   `UnpauseAdmin<BLAST_VAULT_PACKAGE>`) release the vault. Before it, read back
+   each list's applied notice, that no proposal is pending, and that every
+   admitted type on both lists is one you meant to admit: anything admitted at
+   zero notice passed no public wait. A venue admitted later waits the 48-hour notice.
 
-   **Upgrading the live registry from version 1.** It holds one list for both
-   roles. As soon as the vault upgrade is active, the `VenueAdmin` calls
-   `blast_vault_package::separate_issuers<LaunchpadIssuer, PresaleIssuer>` once,
-   with `blast_fun::blast_fun::PackageWitness` and
-   `blast_presale::blast_presale_package::PackageWitness` at their original
-   package IDs. It needs no notice. Migrations work before and after the call;
-   only the role separation waits for it. Then read back that the `witnesses`
-   field holds only the two venues and the `IssuersKey` field the two products.
+   Before releasing it, grant `PauseAdmin<BLAST_VAULT_PACKAGE>` as well, and
+   record the holder of both roles. Without it nobody can stop the vault's
+   fee collection, buybacks, compounding and round publication.
+
+   **Upgrading the live registry from version 1.** It holds only the venue
+   list, with both products on it. Version 2 reads products only from the
+   terms-witness list, so from the moment it is active no migration completes
+   until both products are on that list. Publishing and committing the new
+   package changes nothing for users. Then one transaction does all of this, in
+   order:
+
+   1. Activate the new versions with each package's `activate_upgrade`. The
+      registry calls below abort before it.
+   2. As `VenueAdmin`, call
+      `blast_vault_package::schedule_terms_witness<Witness>` and then
+      `apply_terms_witness<Witness>` for `blast_fun::blast_fun::PackageWitness`
+      and for `blast_presale::blast_presale_package::PackageWitness`, at their
+      original package IDs. The first call creates the list at zero notice, so
+      each applies at once.
+   3. Call `remove_witness` for both products, so neither can act as a venue.
+   4. Call `schedule_terms_witness_delay` with 172,800,000 ms (48 hours) and
+      then `apply_terms_witness_delay`.
+
+   Never split it. Activating without step 2 stops every migration, and until
+   step 4 a `VenueAdmin` can admit a product with no notice. Simulate the whole
+   transaction first, with a migration of each product after it. Then read back
+   that the `TermsWitnessesKey` field holds the two products at the 48-hour
+   notice with nothing pending, and that `witnesses` holds only the two venues.
+
+   The two notices are independent: raising one list's notice later does not
+   raise the other's. `blast_vault_package::unpause` refuses while either list
+   has no notice or a pending admission; apply or cancel it first.
+
+   To stop one product, call `remove_terms_witness`.
 
 ## 5. Record and upgrade later
 
@@ -120,6 +154,9 @@ the old code keeps serving while a repair waits a whole notice. Run the
 before scheduling and again before the commit, and stop if it does not pass.
 
 A vault upgrade requires a relink of this package, because the venues call
-version-gated vault functions; activate both in one transaction. A delayed `UpgradeAdmin` action can instead make the package
-immutable, which ends venue relinking for good
-([ADR 0088](../../../docs/decisions/0088-reusable-launch-accounting-and-atomic-migration.md)).
+version-gated vault functions. Commit the vault, then the relinked migrators, and
+only then activate both in one transaction: activating the vault alone stops
+migration, collection, buybacks and compounding until the relink is active. This package
+stays upgradeable: it has no `make_immutable` wrapper, so its package witness
+cannot reach `package_admin::make_immutable`. `UpgradeAdmin` can still schedule
+that action, but it can never be applied until an upgrade adds the wrapper.

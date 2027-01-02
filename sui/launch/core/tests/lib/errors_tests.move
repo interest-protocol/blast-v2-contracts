@@ -27,8 +27,9 @@ fun error_registry_is_stable() {
         errors::venue_not_admitted!(),
         errors::destination_not_accepted!(),
         errors::already_accepted!(),
+        errors::merkle_node_length_mismatch!(),
     ];
-    assert_eq!(codes.length(), 17);
+    assert_eq!(codes.length(), 18);
     codes.length().do!(|i| assert_eq!(codes[i], i));
 }
 

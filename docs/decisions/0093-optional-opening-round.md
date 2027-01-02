@@ -36,23 +36,33 @@ can be withdrawn, so a large bid cannot fake demand and leave.
 **Nothing trades.** `buy` and `sell` need `Live`, so no one can trade before
 or ahead of the pot, including the creator before share.
 
-**Settlement.** From the round's end, anyone may `settle_opening_round`: it
-moves the launch to `Live` and buys from the curve once with the whole pot,
-through the same path, fees, and graduation cap as `buy`. The Meme bought and
-any Quote refunded past the target are held for delivery. A pot that would buy
-less than one Meme atom (an empty or dust pot, or an extreme virtual reserve)
-buys nothing and is held whole for refund unless its net Quote fills the target.
-Following ADR 0043's terminal exception, a target-reaching pot is charged even
-when net Meme is zero, emits `Bought`, and makes the launch `MigrationReady`.
-Only its excess Quote is then held for delivery.
+**Minimum output at the target.** For a new opening round, finalization
+checks that the target buys at least one Meme atom after fees on the initial
+curve. The target is already net of the Quote fee. This check applies to the
+whole round. Individual shares still round down. Launches without a round
+keep their existing rules.
+
+**Settlement.** Once the round ends, anyone may call `settle_opening_round`.
+The launch quotes the whole pot once with the usual fees and graduation cap.
+If net Meme is zero, the launch holds the entire pot for refund, charges no
+fees, emits no `Bought` and opens for trading in `Live`. This applies even
+when the pot could fill the target. Bidders cannot choose a minimum output,
+so only a public buyer may accept zero Meme to complete graduation.
+
+With positive net Meme, the launch holds the tokens and any excess Quote for
+delivery. It becomes `MigrationReady` if the reserve reaches the target and
+`Live` otherwise.
 
 **Delivery.** Anyone may `deliver_opening_round(bidder)` after settlement, in
 any later lifecycle, including after migration. It retires the bid record and
 sends the bidder its bid's share of the held Meme and Quote among the
 undelivered bids, rounded down; the last delivery takes the remainder, so no
-dust is stranded and each bidder's share moves by at most rounding across
-delivery orders. Delivery transfers to the bidder, never to the caller, and one
-bidder whose transfer fails cannot block the others.
+dust is stranded and each bidder's share moves only by rounding across delivery
+orders. No bidder receives a full atomic unit less than its exact share of
+either asset. With `n` bidders the last one delivered can receive a remainder of
+under `n - 1` atomic units above its own, and the callers choose that order.
+Delivery transfers to the bidder, never to the caller, and one bidder whose
+transfer fails cannot block the others.
 
 **Removed.** The per-transaction and cumulative limits, their errors, and the
 per-sender purchase records. `buy` no longer takes the `Clock`. The launch

@@ -20,7 +20,8 @@ public enum CreatorRecipient has copy, drop, store {
     Account(vector<u8>),
 }
 
-/// Authority over one launch's curve creator fees; the launch honors only the cap ID it records.
+/// Authority over one launch's creator fees, replacement migration and vault owner actions.
+/// The launch honors only the cap ID it records.
 public struct CurveFeeCap<phantom Meme> has key, store {
     id: UID,
 }

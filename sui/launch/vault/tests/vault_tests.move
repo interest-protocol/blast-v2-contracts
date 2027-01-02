@@ -267,10 +267,10 @@ fun terms_at_the_blast_share_maximum_create_a_vault() {
     abort_code = blast_vault::errors::EUnadmittedPackageWitness,
     location = blast_vault::blast_vault_package,
 )]
-fun terms_sealed_by_an_unadmitted_issuer_cannot_create_a_vault() {
+fun terms_sealed_by_an_unadmitted_terms_witness_cannot_create_a_vault() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
-    let terms = f.terms_sealed_by(vault_fixture::stranger_issuer(), owner_split());
+    let terms = f.terms_sealed_by(vault_fixture::stranger_witness(), owner_split());
 
     destroy(f.new_vault(terms, scenario.ctx()));
     f.end();
@@ -279,10 +279,10 @@ fun terms_sealed_by_an_unadmitted_issuer_cannot_create_a_vault() {
 
 #[test]
 /// A package that needs both roles is admitted to both lists on purpose.
-fun a_venue_also_admitted_as_an_issuer_seals_its_own_standalone_terms() {
+fun a_venue_also_admitted_as_a_terms_witness_seals_its_own_standalone_terms() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
-    f.admit_issuer<TestVenue>();
+    f.admit_terms_witness<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
 
     destroy(f.new_vault(terms, scenario.ctx()));
@@ -295,14 +295,14 @@ fun a_venue_also_admitted_as_an_issuer_seals_its_own_standalone_terms() {
     abort_code = blast_vault::errors::EUnadmittedPackageWitness,
     location = blast_vault::blast_vault_package,
 )]
-fun a_removed_issuer_cannot_create_vaults_for_its_sales() {
+fun a_removed_terms_witness_cannot_create_vaults_for_its_sales() {
     let mut scenario = vault_fixture::begin();
     let f = vault_fixture::start(&mut scenario);
     let terms = f.terms_for(owner_split(), 1_500, 1_500, false, false);
     let mut registry = blast_vault_package::registry_for_testing<TestVenue, SaleWitness>(
         scenario.ctx(),
     );
-    registry.remove_issuer<SaleWitness>(&venue_admin(), f.version());
+    registry.remove_terms_witness<SaleWitness>(&venue_admin(), f.version());
 
     destroy(
         vault::new<VAULT_FIXTURE, QUOTE, _>(
@@ -324,10 +324,10 @@ fun a_removed_issuer_cannot_create_vaults_for_its_sales() {
     abort_code = blast_vault::errors::EUnadmittedVenue,
     location = blast_vault::blast_vault_package,
 )]
-fun an_unadmitted_venue_is_reported_before_an_unadmitted_issuer() {
+fun an_unadmitted_venue_is_reported_before_an_unadmitted_terms_witness() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
-    let terms = f.terms_sealed_by(vault_fixture::stranger_issuer(), owner_split());
+    let terms = f.terms_sealed_by(vault_fixture::stranger_witness(), owner_split());
 
     destroy(f.new_vault_through(&vault_fixture::other_venue(), terms, scenario.ctx()));
     f.end();
@@ -360,7 +360,7 @@ fun a_position_without_liquidity_is_rejected() {
 // Derived identity
 
 #[test]
-fun a_vault_id_derives_from_the_registry_the_sealing_issuer_and_the_sale() {
+fun a_vault_id_derives_from_the_registry_the_sealing_witness_and_the_sale() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let terms = f.terms_for(owner_split(), 1_500, 1_500, false, false);
@@ -393,7 +393,7 @@ fun the_fixture_vault_id_is_pinned() {
 
 #[test]
 #[expected_failure(abort_code = sui::derived_object::EObjectAlreadyExists, location = sui::derived_object)]
-fun a_second_vault_for_the_same_issuer_and_sale_is_rejected() {
+fun a_second_vault_for_the_same_sealing_witness_and_sale_is_rejected() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let first_terms = f.terms_for(owner_split(), 1_500, 1_500, false, false);
@@ -409,11 +409,11 @@ fun a_second_vault_for_the_same_issuer_and_sale_is_rejected() {
 }
 
 #[test]
-fun the_same_sale_under_another_issuer_gets_another_vault() {
+fun the_same_sale_under_another_sealing_witness_gets_another_vault() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
     let sale_terms = f.terms_for(owner_split(), 1_500, 1_500, false, false);
-    f.admit_issuer<TestVenue>();
+    f.admit_terms_witness<TestVenue>();
     let venue_terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     let sale_vault = f.new_vault(sale_terms, scenario.ctx());
 
@@ -1163,6 +1163,191 @@ fun a_buyback_below_its_minimum_is_rejected() {
 }
 
 #[test]
+fun auto_lp_caps_liquidity_and_spaces_only_positive_adds() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    let vault = f.new_vault(terms, scenario.ctx());
+    let venue = vault_fixture::venue();
+    vault.share_with_position(
+        &venue,
+        f.treasury(),
+        vault_fixture::new_position(scenario.ctx()),
+        1_000_333,
+        balance::zero(),
+        balance::zero(),
+        scenario.ctx(),
+    );
+    scenario.next_tx(@0xA);
+    let mut vault = vault_fixture::take_vault(&scenario);
+
+    // At 3,000 ppm the cap rounds down to 3,000. A zero add consumes no time.
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 0), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 0, 1), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 3_001), 3_000);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 1), 0);
+    f.clock_mut().increment_for_testing(3_599_999);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 1), 0);
+    f.clock_mut().increment_for_testing(1);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 2_999), 2_999);
+    f.clock_mut().increment_for_testing(3_600_000);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 10_000, 10_003), 10_003);
+
+    test_scenario::return_shared(vault);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+fun auto_lp_never_spends_without_a_positive_seed_based_limit() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let (mut vault, mut other) = share_two_vaults(&mut f, &mut scenario);
+    // Both vaults were seeded with a single liquidity unit.
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 10), 0);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 1_000_000, 10), 1);
+    assert_eq!(f.reserve_auto_lp(&mut other, 1_000_000, 10), 1);
+    vault.remove_auto_lp_limits_for_testing();
+    f.clock_mut().increment_for_testing(3_600_000);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 1_000_000, 10), 0);
+    test_scenario::return_shared(vault);
+    test_scenario::return_shared(other);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+fun a_first_release_vault_compounds_once_its_venue_records_the_seed() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    let venue = vault_fixture::venue();
+    assert!(vault.has_auto_lp_limits());
+    vault.remove_auto_lp_limits_for_testing();
+    assert!(!vault.has_auto_lp_limits());
+
+    vault.record_auto_lp_seed(&venue, f.version(), 1_000_333);
+    assert!(vault.has_auto_lp_limits());
+    assert_eq!(
+        event::events_by_type<AutoLpSeedRecorded<VAULT_FIXTURE, QUOTE>>(),
+        vector[blast_vault_events::auto_lp_seed_recorded_for_testing(object::id(&vault), 1_000_333)],
+    );
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 3_001), 3_000);
+    assert_eq!(f.reserve_auto_lp(&mut vault, 3_000, 1), 0);
+
+    test_scenario::return_shared(vault);
+    f.end();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(abort_code = sui::dynamic_field::EFieldAlreadyExists, location = sui::dynamic_field)]
+fun a_recorded_seed_cannot_be_replaced() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    vault.record_auto_lp_seed(&vault_fixture::venue(), f.version(), 2);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EZeroLiquidity, location = blast_vault::vault)]
+fun a_zero_seed_cannot_be_recorded() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    vault.remove_auto_lp_limits_for_testing();
+    vault.record_auto_lp_seed(&vault_fixture::venue(), f.version(), 0);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EWrongVenue, location = blast_vault::vault)]
+fun another_venue_cannot_record_the_seed() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    vault.remove_auto_lp_limits_for_testing();
+    vault.record_auto_lp_seed(&vault_fixture::other_venue(), f.version(), 1);
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EWrongVenue, location = blast_vault::vault)]
+fun another_venue_cannot_consume_the_auto_lp_cooldown() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    let (_meme, _quote, receipt) = vault.take_auto_lp(&vault_fixture::venue(), f.version());
+    vault.reserve_auto_lp_liquidity(
+        &vault_fixture::other_venue(),
+        f.version(),
+        &receipt,
+        3_000,
+        1,
+        f.clock(),
+    );
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EWrongVault, location = blast_vault::vault)]
+fun another_vaults_receipt_cannot_consume_the_auto_lp_cooldown() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let (mut vault, mut other_vault) = share_two_vaults(&mut f, &mut scenario);
+    let (_meme, _quote, receipt) = vault.take_auto_lp(&vault_fixture::venue(), f.version());
+    other_vault.reserve_auto_lp_liquidity(
+        &vault_fixture::venue(),
+        f.version(),
+        &receipt,
+        1_000_000,
+        1,
+        f.clock(),
+    );
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_vault::errors::EReservedNotAdded, location = blast_vault::vault)]
+fun a_reservation_that_adds_nothing_is_rejected() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let auto_lp_split = fee_split::new(vector[
+        fee_split::route(fee_split::auto_lp_destination(), bps::new(10_000)),
+    ]);
+    let terms = f.terms_for(auto_lp_split, 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    f.collect(&mut vault, 30, 40, scenario.ctx());
+    let venue = vault_fixture::venue();
+    let (meme, quote, receipt) = vault.take_auto_lp(&venue, f.version());
+    let liquidity = vault.reserve_auto_lp_liquidity(
+        &venue,
+        f.version(),
+        &receipt,
+        1_000_000,
+        1,
+        f.clock(),
+    );
+    assert_eq!(liquidity, 1);
+
+    vault.keep_auto_lp(&venue, f.version(), receipt, meme, quote);
+
+    abort
+}
+
+#[test]
 fun auto_lp_hands_over_its_balances_and_keeps_what_the_pool_did_not_take() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
@@ -1406,6 +1591,22 @@ fun another_venue_cannot_attach_an_auto_lp_position() {
 
 #[test]
 #[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
+fun the_admin_pause_stops_auto_lp_additions() {
+    let mut scenario = vault_fixture::begin();
+    let mut f = vault_fixture::start(&mut scenario);
+    let terms = f.terms_for(owner_split(), 0, 0, false, false);
+    f.share_vault(&mut scenario, terms, 0, 0);
+    let mut vault = vault_fixture::take_vault(&scenario);
+    package_admin::pause(f.version_mut(), &pause_admin(), constants::admin_pause_bit!());
+
+    let (meme, quote, receipt) = vault.take_auto_lp(&vault_fixture::venue(), f.version());
+    vault.keep_auto_lp(&vault_fixture::venue(), f.version(), receipt, meme, quote);
+
+    abort
+}
+
+#[test]
+#[expected_failure(abort_code = blast_admin::errors::EPaused, location = blast_admin::package_version)]
 fun the_admin_pause_stops_buybacks() {
     let mut scenario = vault_fixture::begin();
     let mut f = vault_fixture::start(&mut scenario);
@@ -1486,7 +1687,7 @@ fun share_two_vaults(
     let terms = f.terms_for(owner_split(), 0, 0, false, false);
     f.share_vault(scenario, terms, 0, 0);
     let first_id = test_scenario::most_recent_id_shared<Vault<VAULT_FIXTURE, QUOTE>>().destroy_some();
-    f.admit_issuer<TestVenue>();
+    f.admit_terms_witness<TestVenue>();
     let terms = f.terms_sealed_by(vault_fixture::venue(), owner_split());
     f.share_vault(scenario, terms, 0, 0);
     let second_id = test_scenario::most_recent_id_shared<Vault<VAULT_FIXTURE, QUOTE>>().destroy_some();
@@ -1536,6 +1737,7 @@ use blast_vault::{
     blast_vault_events::{
         Self,
         AutoLiquidityAdded,
+        AutoLpSeedRecorded,
         BuybackBurned,
         EmissionCollected,
         FeesCollected,

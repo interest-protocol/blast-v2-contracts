@@ -75,10 +75,9 @@ assert 'treasury' not in functions('launchpad', 'runtime_config') and 'schedule_
 for name in ('package_admin', 'blast_fun_domain', 'fees', 'blast_events'):
     assert not list((ROOT / 'sui/launch/launchpad/sources').rglob(f'{name}.move')), name
 otw_source = (ROOT / 'sui/launch/launchpad/sources/blast_fun.move').read_text()
-require(otw_source, 'public struct BLAST_FUN() has drop;', 'public struct PackageWitness() has drop;',
-        'package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)')
+require(otw_source, 'public struct BLAST_FUN() has drop;', 'public struct PackageWitness() has drop;')
 otw_fs = functions('launchpad', 'blast_fun')
-assert set(otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, otw_fs
+assert set(otw_fs) == {'init', 'activate_upgrade', 'package_witness'}, otw_fs
 assert otw_fs['package_witness'][1] == 'PackageWitness()', otw_fs['package_witness']
 # The package witness is constructed only by its module; no launchpad function stores it, takes it,
 # or returns it except the package-only constructor.
@@ -107,10 +106,9 @@ assert not any('destination' in name for name in functions('presale', 'fee_polic
 for name in ('package_admin', 'blast_presale_domain', 'cetus', 'bluefin', 'aftermath', 'venue_config', 'migration_math'):
     assert not list((ROOT / 'sui/launch/presale/sources').rglob(f'{name}.move')), name
 presale_otw_source = (ROOT / 'sui/launch/presale/sources/blast_presale_package.move').read_text()
-require(presale_otw_source, 'public struct BLAST_PRESALE_PACKAGE() has drop;', 'public struct PackageWitness() has drop;',
-        'package_version::new_publication_with_witness(otw, package_witness(), constants::valid_pause_bits!(), ctx)')
+require(presale_otw_source, 'public struct BLAST_PRESALE_PACKAGE() has drop;', 'public struct PackageWitness() has drop;')
 presale_otw_fs = functions('presale', 'blast_presale_package')
-assert set(presale_otw_fs) == {'init', 'activate_upgrade', 'make_immutable', 'package_witness'}, presale_otw_fs
+assert set(presale_otw_fs) == {'init', 'activate_upgrade', 'package_witness'}, presale_otw_fs
 assert presale_otw_fs['package_witness'][1] == 'PackageWitness()', presale_otw_fs['package_witness']
 for path in (ROOT / 'sui/launch/presale/sources').rglob('*.move'):
     for name, (signature, _) in functions('presale', path.stem).items():
@@ -160,6 +158,11 @@ for package, module in [('launchpad', 'launch_config'), ('presale', 'creation_po
     body = fs['schedule_venue'][1]
     require(body, 'venue.is_primitive()', 'origin != @0x1 && origin != @0x2', 'self.venues.schedule_add(venue, clock)')
     assert body.index('origin != @0x1') < body.index('schedule_add'), package
+    # One list bounds the venues it holds, admitted and pending together.
+    require(body, 'let is_listed = self.venues.contains(&venue) || self.venues.is_pending(&venue);',
+            'is_listed || self.venues.length() + self.venues.pending_count() < constants::max_listed_venues!()',
+            '::errors::too_many_venues!()')
+    assert body.index('max_listed_venues') < body.index('schedule_add'), package
     require(fs['apply_venue'][1], 'self.venues.apply_add(')
     assert 'AdminWitness' not in fs['apply_venue'][0]
     require(fs['cancel_venue'][0], '&AdminWitness<CancelAdmin>')
@@ -199,6 +202,7 @@ for package, module, current, actions in [
         'settle_opening_round': 'constants::trading_pause_bit!()',
         'sell': 'constants::trading_pause_bit!()',
         'migrate': 'constants::migration_pause_bit!()',
+        'migrate_to_replacement': 'constants::migration_pause_bit!()',
     }),
     ('presale', 'blast_presale', PRESALE_CURRENT, {
         'new': 'constants::create_pause_bit!()',
@@ -243,18 +247,13 @@ for name, action, effect in [('authorize_upgrade', 'Upgrade(digest)', 'upgrade_c
 # Only the package's own code, with its pinned package witness, ends its upgrades; checked first.
 require(generic['make_immutable'][0], '_: PackageWitness', 'package_version: &PackageVersion<OTW>')
 assert generic['make_immutable'][1].startswith('package_version.assert_package_witness<_, PackageWitness>();')
-# The vault (#195) and each product wrap it on their live version only.
-for package, module, otw, witness in (
-    ('vault', 'blast_vault_package', 'BLAST_VAULT_PACKAGE', 'PackageWitness()'),
-    ('presale', 'blast_presale_package', 'BLAST_PRESALE_PACKAGE', 'package_witness()'),
-    ('launchpad', 'blast_fun', 'BLAST_FUN', 'package_witness()'),
-):
-    signature, body = functions(package, module)['make_immutable']
-    require(signature, f'&AdminWitness<UpgradeAdmin<{otw}>>', f'package_version: &PackageVersion<{otw}>')
-    assert body.startswith('package_version.assert_current(constants::version!());'), body
-    require(body, f'package_admin.make_immutable(upgrade_admin, {witness}, package_version, clock)')
-# The vault's unpause runs on its live version only and, like the products', refuses while its
-# own admission delay or the core treasury's delay is unguarded.
+# The vault (#195) wraps it on its live version only; the upgradeable products have no wrapper.
+signature, body = functions('vault', 'blast_vault_package')['make_immutable']
+require(signature, '&AdminWitness<UpgradeAdmin<BLAST_VAULT_PACKAGE>>', 'package_version: &PackageVersion<BLAST_VAULT_PACKAGE>')
+assert body.startswith('package_version.assert_current(constants::version!());'), body
+require(body, 'package_admin.make_immutable(upgrade_admin, PackageWitness(), package_version, clock)')
+# The vault's unpause runs on its live version only and, like the products', refuses while
+# either admission list's delay or the core treasury's delay is unguarded.
 vault_callers = [(path.stem, name) for path in (ROOT / 'sui/launch/vault/sources').rglob('*.move')
                  for name, (_, body) in functions('vault', path.stem).items() if 'clear_pause_bits(' in body]
 assert vault_callers == [('blast_vault_package', 'unpause')], vault_callers
@@ -265,27 +264,44 @@ assert signature.split('(', 1)[1].replace(' ', '').replace('\n', '') == (
     'treasury:&Treasury,bits:u8,)'
 ), signature
 assert body.startswith('package_version.assert_current(constants::version!());'), body
-for guard in ('self.witnesses.is_guarded()', '(!self.has_issuers() || self.issuers().is_guarded())', 'treasury.is_guarded()'):
+for guard in ('self.witnesses.is_guarded()', 'self.has_terms_witnesses() && self.terms_witnesses().is_guarded()', 'treasury.is_guarded()'):
     assert body.index(guard) < body.index('clear_pause_bits('), body
-# Venues and issuers are separate delayed lists. The one call that moves the products off the first
-# release's single list needs VenueAdmin, runs once, and takes only witnesses already admitted.
+# Venues and terms witnesses are independent delayed lists with the same roles. No call moves a
+# witness between them, and only the terms-witness list's own accessor creates it, at zero delay.
 registry_fs = functions('vault', 'blast_vault_package')
-for name, role in (('schedule_issuer', 'VenueAdmin'), ('remove_issuer', 'VenueAdmin'), ('schedule_issuer_delay', 'VenueAdmin'),
-                   ('cancel_issuer', 'CancelAdmin'), ('cancel_issuer_delay', 'CancelAdmin'), ('separate_issuers', 'VenueAdmin'),
-                   ('apply_issuer', None), ('apply_issuer_delay', None)):
+for name, role in (('schedule_terms_witness', 'VenueAdmin'), ('remove_terms_witness', 'VenueAdmin'),
+                   ('schedule_terms_witness_delay', 'VenueAdmin'), ('cancel_terms_witness', 'CancelAdmin'),
+                   ('cancel_terms_witness_delay', 'CancelAdmin'), ('apply_terms_witness', None),
+                   ('apply_terms_witness_delay', None)):
     entry, effect = registry_fs[name]
     assert effect.startswith('package_version.assert_current(constants::version!());'), name
+    require(effect, 'self.terms_witnesses_mut()')
+    assert 'self.witnesses' not in effect, name
     if role:
         require(entry, f'&AdminWitness<{role}>')
     else:
         assert 'AdminWitness' not in entry, name
-separate = registry_fs['separate_issuers'][1]
-assert separate.index('!self.has_issuers()') < separate.index('self.witnesses.contains(&issuer)') < separate.index('self.witnesses.remove(issuer)'), separate
+# Both lists admit through one helper that bounds how many witnesses each holds.
+for name, witnesses in (('schedule_witness', '&mut self.witnesses'), ('schedule_terms_witness', 'self.terms_witnesses_mut()')):
+    require(registry_fs[name][1], f'schedule_admission({witnesses}, witness, clock)')
+bounded = registry_fs['schedule_admission'][1]
+require(bounded, 'let is_listed = witnesses.contains(&witness) || witnesses.is_pending(&witness);',
+        'is_listed || witnesses.length() + witnesses.pending_count() < constants::max_listed_witnesses!()',
+        'blast_vault::errors::too_many_witnesses!()', 'witnesses.schedule_add(witness, clock)')
+assert bounded.index('max_listed_witnesses') < bounded.index('schedule_add'), bounded
+creators = sorted(name for name, (_, effect) in registry_fs.items() if 'dynamic_field::add(' in effect)
+assert creators == ['terms_witnesses_mut'], creators
+require(registry_fs['terms_witnesses_mut'][1],
+        'delayed_set::new<_, TypeName>( TermsWitnessesKey(), &self.id, constants::witness_admission_delay_ms!(), )')
 require(registry_fs['assert_venue'][1], 'self.witnesses.contains(')
-require(registry_fs['assert_package_witness'][1], 'if (self.has_issuers()) self.issuers().contains(')
+# Only the terms-witness list answers the terms check, even while it is empty or not yet created.
+require(registry_fs['assert_terms_witness'][1],
+        'self.has_terms_witnesses() && self.terms_witnesses().contains(&package_witness)')
+assert 'self.witnesses' not in registry_fs['assert_terms_witness'][1], registry_fs['assert_terms_witness']
 require(body, 'package_admin.clear_pause_bits(unpause_admin, PackageWitness(), package_version, bits)')
-for path in (LAUNCH / 'migrators/sources').rglob('*.move'):
-    assert '.make_immutable(' not in path.read_text(), path
+for package in ('launchpad', 'presale', 'migrators'):
+    for path in (LAUNCH / package / 'sources').rglob('*.move'):
+        assert '.make_immutable(' not in path.read_text(), path
 require(generic['cancel_upgrade_action'][0], '&AdminWitness<CancelAdmin<OTW>>')
 require(generic['cancel_upgrade_action'][1], 'self.upgrade.cancel()')
 require(generic['schedule_upgrade_delay'][1], 'self.upgrade.schedule_delay(delay_ms, clock)')
@@ -495,7 +511,9 @@ if True:
         assert body.index(error('EWrongRoundProposal')) < body.index('self.round_publication.cancel()'), name
     require(slot['new_round_terms'][1], error('EInvalidCommitment'), error('EInvalidLeafCount'), error('EEmptyBudget'),
             'start_checkpoint < end_checkpoint', 'quote_amount.checked_add(gas_reserve_amount).is_some()',
-            'expected_treasury != @0x0', 'claim_window_duration_ms > 0')
+            'expected_treasury != @0x0',
+            'claim_window_duration_ms >= constants::min_claim_window_duration_ms!()',
+            'claim_window_duration_ms <= constants::max_claim_window_duration_ms!()')
     visibility = {row[1]: row[2] for row in facts(package, module) if row[0] == 'FN' and row[5] == '0'}
     for name in ('new_round_terms', 'schedule_round_publication', 'take_round_publication', 'cancel_round_publication',
                  'schedule_round_publication_delay', 'apply_round_publication_delay', 'cancel_round_publication_delay'):
@@ -515,9 +533,12 @@ if True:
         else:
             assert 'AdminWitness' not in signature, name
     signature, body = flows['schedule_proven_round']
-    require(signature, 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
+    require(signature, 'treasury: &Treasury', 'claim_window_duration_ms: u64', 'expected_treasury: address', 'clock: &Clock')
     assert 'delay_ms: u64,' not in signature.replace('claim_window_duration_ms: u64,', '')
-    steps = [f'{module}::new_round_terms(', 'assert_fundable(vault, &terms);', 'reward_tree::open(',
+    steps = [f'{module}::new_round_terms(',
+             'end_checkpoint <= clock.timestamp_ms() / constants::min_ms_per_checkpoint!()', error('EFutureCheckpoint'),
+             'expected_treasury == treasury.destination()', 'treasury.pending_destination()',
+             error('ETreasuryChanged'), 'assert_fundable(vault, &terms);', 'reward_tree::open(',
              'totals.meme_amount() == meme_amount && totals.quote_amount() == quote_amount', error('ERoundMismatch'),
              'vault.set_proven_root(root);', 'vault.schedule_round_publication(terms, clock);']
     require(body, *steps)
@@ -582,7 +603,7 @@ for path in migrators_sources.rglob('*.move'):
 for venue in ('bluefin', 'cetus'):
     routes = [row for row in facts('migrators', venue) if row[0] == 'FN' and (row[2] == 'public' or row[3] == '1') and row[5] == '0']
     assert sorted(row[1] for row in routes) == [
-        'buyback_and_burn', 'collect_fees', 'collect_reward', 'compound_auto_lp', 'migrate', 'prepare', 'readiness',
+        'buyback_and_burn', 'collect_fees', 'collect_reward', 'compound_auto_lp', 'compound_auto_lp_restricted', 'migrate', 'prepare', 'readiness',
         'settle_and_apply_fee_split',
     ], (venue, routes)
     for row in routes:

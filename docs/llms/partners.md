@@ -78,9 +78,11 @@ controls nothing until it is confirmed for a partner. It goes through these
 states, per partner:
 
 1. *Nominated.* Blast names the cap ID and the holder, at registration or later
-   with `blast_partners::blast_partners::nominate_cap`. Nothing changes yet: an
-   already applied cap keeps working. A new nomination replaces an open one, and
-   cancels a confirmed cap that still waits.
+   with `blast_partners::blast_partners::nominate_cap`. Both values must be nonzero.
+   A zero value aborts before registration or replacement, preserving any open
+   nomination or confirmed replacement and its deadline. A valid nomination
+   replaces an open one and cancels a confirmed replacement, even if it is ready.
+   The applied cap keeps working.
 2. *Confirmed.* The nominated holder signs
    `blast_partners::blast_partners::confirm_cap` and passes the cap. The first cap
    of a partner applies at once. A replacement becomes pending for seven days.
@@ -159,9 +161,11 @@ change it.
   time and aborts in `sui::dynamic_field` without one;
   `blast_partners::partner_list::length` counts entries, removed ones included;
   `blast_partners::partner_list::parent` returns the embedding object's ID.
-- `blast_partners::partner_list::destroy` deletes the list with every entry and
-  emits `PartnerListDestroyed`. It ends every acceptance at once, without the
-  notice, so a product destroys it only with the object that embeds it.
+- `blast_partners::partner_list::destroy` drops the table handle and emits
+  `PartnerListDestroyed`. All acceptances end immediately, so destroy the list
+  only with the object that embeds it. The entries remain on-chain and become
+  unreachable, forfeiting their storage rebates. This includes removed partners
+  because `blast_partners::partner_list::remove` only sets an expiry time.
 
 ### Flows
 
@@ -236,7 +240,9 @@ redeemed later.
    or `blast_partners::blast_partners::apply_cap` with the shared `Partner`
    (mutable) and `Clock` at `0x6`; each emits `delayed::DelayedApplied`. Until a
    cap change is applied, the old cap keeps working, including for a thief
-   holding it.
+   holding it. The new cap does not undo a redirect: its holder reads the
+   recipient and resets it with `blast_partners::blast_partners::set_recipient`
+   right after `apply_cap`.
 5. Instead, Blast may sign in and call `blast_partners::blast_partners::cancel_share`
    or `blast_partners::blast_partners::cancel_cap` (no `Clock`), even after
    readiness; each emits `delayed::DelayedCancelled`. `cancel_cap` also discards an
@@ -411,9 +417,11 @@ Every event is emitted directly (no envelope).
 | 7 | `ENotNominatedCap` | `confirm_cap` | pass the cap whose ID is nominated |
 | 8 | `ENotNominatedHolder` | `confirm_cap` | sign with the nominated holder's address |
 | 9 | `EDeprecatedFunction` | `register`, `schedule_cap` | call `register_with_holder` or `nominate_cap` and name the address that holds the cap |
+| 10 | `EInvalidCapId` | `register_with_holder`, `nominate_cap` | supply a nonzero cap ID |
+| 11 | `EInvalidHolder` | `register_with_holder`, `nominate_cap` | supply a nonzero holder address |
 
 The codes come from the package registry `blast_partners::errors`. Codes 0 to 3
-and 5 to 9 are raised in module `blast_partners`; `partner_list::add` and
+and 5 to 11 are raised in module `blast_partners`. `partner_list::add` and
 `partner_list::remove` also raise `EUnchanged` (adding an accepted partner, or
 removing one whose removal is pending), and code 4 is raised in module
 `partner_list`. The share and cap calls also
@@ -461,7 +469,10 @@ that product's module with that product's own error.
   keeps working until someone calls `apply_share` or `apply_cap`; a partner
   waiting on a raise can apply it itself.
 - Whoever holds the cap controls the recipient of every deal under it. A stolen
-  cap can redirect payments until a confirmed replacement is applied.
+  cap can redirect payments until a confirmed replacement is applied, including
+  fees that bound launches, presales and vaults hold unsettled: anyone may settle
+  them, so the thief can redirect and collect at once. Settle held fees often and
+  keep the cap in a multisig.
 
 ### Q&A
 
@@ -496,7 +507,8 @@ of a product can stop its payout call after that product's upgrade notice.
 `blast_partners::blast_partners::new_cap` and ask Blast to call
 `blast_partners::blast_partners::nominate_cap` for each of your partners. Confirm
 each with `blast_partners::blast_partners::confirm_cap`; seven days later anyone, you included, calls `blast_partners::blast_partners::apply_cap`;
-until then the old cap still works.
+until then the old cap still works. Then check the recipient and reset it with
+`blast_partners::blast_partners::set_recipient` if the old cap changed it.
 
 **Can one company have several deals?** Yes. Each deal is its own `Partner` with
 its own share and recipient; one `PartnerCap` can manage all of them.

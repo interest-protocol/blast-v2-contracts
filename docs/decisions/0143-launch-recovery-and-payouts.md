@@ -1,6 +1,6 @@
 # 0143 Launch recovery, recipient consent and Quote payouts
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context
@@ -18,10 +18,14 @@ mask without a history of pauses.
   Keep the original authenticated claim for an unissued sibling. A partial claim
   can never overwrite the new live ID.
 - Allow VenueAdmin to nominate a different admitted venue on a graduated launch.
-  A fixed 48-hour notice restarts on replacement. CancelAdmin can veto. Recheck
-  admission at execution and require redemption in the same transaction. The usual
-  route remains available. The notice and its application use the existing generic
-  delayed action events. An unprepared Bluefin recovery uses spacing 60 and rate
+  A fixed 48-hour notice restarts when another venue is nominated; nominating the pending one
+  again aborts. CancelAdmin can veto. Require the launch's live curve-fee cap at execution so a nomination alone cannot redirect
+  liquidity. This amends the `CurveFeeCap` row in [ADR 0088](0088-reusable-launch-accounting-and-atomic-migration.md)
+  only for a venue change. If the creator is absent, the accepted successor gets this authority
+  with the unclaimed fees. A pending reassignment leaves the current cap in force.
+  Recheck admission and require redemption by the nominated venue in the same
+  transaction. Anyone can still migrate through the original venue. The notice and its
+  application use the existing generic delayed action events. An unprepared Bluefin recovery uses spacing 60 and rate
   3,000. Cetus still needs a reservation, which only the creation transaction can make,
   so a nomination takes the venue's own statement that it is ready for the coin. A venue
   that can never take the launch is refused before the notice instead of after it.
@@ -48,7 +52,11 @@ mask without a history of pauses.
   and global pauses before returning a coin to the transaction. Include both
   current and next epoch restrictions and the legacy list. SUI in the Quote leg
   follows the same rule. Other coin legs and vesting keep their own settlement.
-  Claims and indexers must distinguish allocation from successful withdrawal.
+  Credit the Quote share of holder rewards and migrated presale refunds so a
+  Quote restriction cannot block token delivery or vesting. Credit gas reimbursements
+  so unused reserves return to the vault at settlement. Cancellation refunds pay
+  only Quote and stay direct. Claims and indexers must distinguish allocation
+  from successful withdrawal.
   Partner terms at payment apply to all accrued balances. Floor each payment
   separately and retain the remainder for Blast.
 - Require a permissionless notice at or after the original LP deadline while
@@ -57,7 +65,8 @@ mask without a history of pauses.
   hour of open migration counts: reopening migration records the time on the
   `CreationPolicy`, and a notice older than that no longer stands. The shared
   version keeps no history of pauses, so the presale's own reopening call is the
-  only one that clears the migration bit. `cancel_unlaunched` cannot read that
+  only one that clears the migration bit, and it runs only while that bit is
+  paused. `cancel_unlaunched` cannot read that
   record through its published signature, so it keeps only the unconditional exit.
 - Pause fee collection with the vault admin bit. Preserve one-shot gas settlement
   for already funded rounds.
@@ -101,17 +110,42 @@ mask without a history of pauses.
   leaf. A holder-reward round commits a Merkle-sum tree, so its last leaf also proves the Meme and
   Quote it allocates, which must equal the funded budget. Rounds the first release published keep
   their own proofs until they close. A round it left scheduled must be scheduled again.
-- Keep vault venues and issuers on separate lists. One VenueAdmin call moves the two products off the
-  first release's single list, without a new notice because both already waited one. Until that call
-  the single list answers both checks, so no migration waits for an operator.
-
-- Let anyone retire a cancelled presale's token supply: burned when burn-only, sent to `@0x0` when
-  fixed. Returning shares to their configured recipients would put tokens of a failed sale, which
-  has no pool, into circulation.
+- Check a holder-reward round's expected treasury and claim window when it is scheduled, so a mistake
+  does not surface only after its notice. The treasury must be the current or pending destination, and
+  the window between one day and 365 days: anyone may close a round at its deadline, so a shorter one
+  could end before holders claim. Publication keeps its own checks, because the treasury can change
+  during the notice.
+- Bound a round's end checkpoint at scheduling by the Clock, one checkpoint per 100 ms since the Unix
+  epoch. The end becomes the vault's cursor and nothing lowers it, so an end at the u64 limit would
+  stop every later round until an upgrade. Move cannot read the real checkpoint; a ceiling that rises
+  with time never becomes final, while a fixed one would.
+- Pay Quote of a round the first release published as a coin, to its beneficiaries and its treasury.
+  Its leaves were built when any address could receive the coin, and an object cannot redeem a credit.
+- Keep vault venues and terms witnesses (the products whose witness seals a vault's terms) on two
+  independent lists with independent checks. Terms witnesses are admitted as venues are: scheduled,
+  applied after the notice, cancelled or removed. No call moves a witness between the lists, and a
+  type may be on both. Each holds at most 32 admitted and pending witnesses, so neither grows without
+  bound; the launchpad's and the presale's venue lists share that limit. Only the
+  terms-witness list answers the terms check, even while it is empty, so no admission or removal
+  hands the check to the venue list. The first release kept one list for both roles. On its registry
+  the first terms-witness call creates the list at zero notice, as publication does, so the
+  transaction that activates the new version also admits the products, removes them from the venue
+  list, and raises the notice to 48 hours. A stored switch between the lists would let that wait
+  until after the activation, at the cost of two more calls and a way back to the shared list.
+- Keep a cancelled presale's token supply locked in the presale for good, where the coin's total
+  supply keeps counting it. Refunds are paid from the Quote balance, so the locked tokens harm
+  nobody, and a public call to burn them is not worth the added surface. Returning shares to their
+  configured recipients would put tokens of a failed sale, which has no pool, into circulation.
 - Hold a listed wallet to no minimum on its own route in every phase, as the raise check already
   assumes.
-- State no LP-fee terms on a sale whose venue creates no vault. `VenueAdmin` marks such a venue; its
-  sales take no fee split and no partner and no Blast LP-fee rate.
+- Leave the LP-fee terms of a sale whose venue creates no vault as its creator set them. Its fee
+  split and partner never earn LP fees. The only such venue, the Aftermath vendor, was a one-time
+  integration and is not used for new sales, so a setting that marks it is not worth the added
+  surface.
+- Give the launchpad and the presale no `make_immutable` wrapper. Blast does not promise an end to
+  their upgrades, so both stay upgradeable under the upgrade notice. Their package witness cannot
+  reach `package_admin::make_immutable`, so a scheduled immutability action for either can only be
+  cancelled or replaced.
 
 ## Alternatives considered
 

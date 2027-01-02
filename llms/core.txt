@@ -270,7 +270,8 @@ once its notice has passed (48 hours from publication); a Blast admin with
 `blast_domain::CancelAdmin` cancels it with `blast_treasury::cancel_destination`. Read the current
 address with `blast_treasury::destination`, the notice the next change waits with
 `blast_treasury::delay_ms`, and a scheduled change, as a `delayed::Proposal<address>`, with
-`blast_treasury::pending_destination`. `blast_treasury::is_destination_ready` takes the `Clock` and
+`blast_treasury::pending_destination`. The notice has no floor, so CancelAdmin should veto any
+unannounced proposal whose next notice is zero. `blast_treasury::is_destination_ready` takes the `Clock` and
 returns whether `blast_treasury::apply_destination` would succeed now: a change is scheduled, the
 clock reads its `ready_at_ms` or later, and the clock plus its next notice still fits in a `u64`;
 it returns false with nothing scheduled, before `ready_at_ms`, and after a cancel or an apply. The
@@ -356,9 +357,14 @@ refuse a sale that is outside this range in either coin order. Both are pure rea
 
 `blast_core::merkle::verify` checks a positional Blake2b-256 proof of a leaf digest at an index. Leaves hash
 as `blake2b256(0x00 || domain || payload)` with `blast_core::merkle::leaf`, where each tree's
-purpose names its own domain string; internal nodes hash as `blake2b256(0x01 || left || right)`;
-an odd node at any level is its own sibling. Malformed roots, digests, or siblings,
-an empty tree, an index outside it, or a proof of the wrong depth return false instead of aborting.
+purpose names its own domain string. An odd node at any level is its own sibling.
+Malformed roots, digests, or siblings, an empty tree, an index outside it, or a proof of
+the wrong depth make `verify` return false.
+
+Anyone can call `blast_core::merkle::node` to hash `blake2b256(0x01 || left || right)`.
+Both inputs must have the same byte length or the call aborts with
+`blast_core::errors::EMerkleNodeLengthMismatch` (code 17). Core pairs two 32-byte digests.
+Vault reward trees pair two 48-byte entries.
 
 `blast_core::merkle::commits_to_width` proves that a root has exactly a claimed number of leaves.
 It takes the last leaf's digest and proof, and returns true only when that leaf really is the last
@@ -405,6 +411,7 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 14 | `EVenueNotAdmitted` | A venue borrows a sealed treasury cap only with the sealing product's admission of that venue. |
 | 15 | `EDestinationNotAccepted` | A new treasury destination must first sign `accept_destination`. |
 | 16 | `EAlreadyAccepted` | The sender already holds an unused acceptance of the treasury role. |
+| 17 | `EMerkleNodeLengthMismatch` | The two inputs to a Merkle node must have the same byte length. |
 
 ### `blast_core::blast_core_events`
 
@@ -456,7 +463,7 @@ public struct FeeAdmin {}
 /// Admits or removes the Quotes and Meme decimals new sales may use.
 public struct ListingAdmin {}
 
-/// Admits or removes venues and vault issuers.
+/// Admits or removes venues and vault terms witnesses.
 public struct VenueAdmin {}
 
 /// Schedules holder-reward rounds and settles their gas reserves.
@@ -717,7 +724,8 @@ Source: https://github.com/interest-protocol/blast-v2-contracts/blob/main/sui/la
 /// such as `b"blast-holder-rewards-v1"`; `payload` is the leaf's BCS-encoded fields.
 public fun leaf(domain: vector<u8>, payload: vector<u8>): vector<u8>
 
-/// Hashes one ordered pair as an internal node: `blake2b256(0x01 || left || right)`.
+/// Hashes an ordered pair as `blake2b256(0x01 || left || right)`.
+/// Aborts if the inputs differ in byte length.
 public fun node(left: vector<u8>, right: vector<u8>): vector<u8>
 
 /// Verifies a positional proof of `digest` at `index` among `leaf_count` leaves under `root`.
@@ -1219,6 +1227,8 @@ Abort codes: this package aborts with the numeric codes below from whichever mod
 | 7 | `ENotNominatedCap` | Only the nominated cap confirms the nomination. |
 | 8 | `ENotNominatedHolder` | Only the address Blast named as the cap's holder may confirm it. |
 | 9 | `EDeprecatedFunction` | The function is deprecated and always aborts. Its documentation names the replacement. |
+| 10 | `EInvalidCapId` | A nominated PartnerCap must have a nonzero ID. |
+| 11 | `EInvalidHolder` | The nominated holder must have a nonzero address. |
 
 ### `blast_partners::blast_partners`
 
@@ -1326,6 +1336,7 @@ public fun register(
 /// Registers and shares a partner with its share and recipient in force immediately, so it
 /// earns at once, and nominates the cap `cap_id`. No cap manages the partner until `holder`
 /// confirms with `confirm_cap`; a wrong nomination is replaced with `nominate_cap`, without a delay.
+/// Both `cap_id` and `holder` must be nonzero.
 /// `recipient` must be an account that can sign, or an object whose own module calls
 /// `receive_credit` for Quote payouts and receives the other coins.
 public fun register_with_holder(
@@ -1367,7 +1378,7 @@ public fun schedule_cap(
 /// a first nomination or to replace a lost or stolen cap. The applied cap keeps working until the
 /// new one is confirmed and applied. It replaces an open nomination and cancels a confirmed cap
 /// that waits to be applied, even a ready one. Nominating the applied or the confirmed cap, or
-/// repeating the open nomination, aborts.
+/// repeating the open nomination, aborts. Both `cap_id` and `holder` must be nonzero.
 public fun nominate_cap(
     self: &mut Partner,
     _: &blast_admin::blast_acl::AdminWitness<PartnerAdmin>,
