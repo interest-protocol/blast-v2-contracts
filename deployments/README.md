@@ -328,6 +328,7 @@ counter from mainnet. It sends nothing. Use Python 3.11+ and the pinned Sui CLI.
   give the repair version 3 and activate it directly. The old version serves through the notice.
 - **Activate only the reviewed package ID.** Record every committed ID and compiled number. The script
   refuses a number that any committed build compiles, or one that skips past the next unused number.
+  It also refuses a number more than 100 above the live counter, which activation rejects with code 39.
   Reusing the live number makes a build callable immediately. Reusing a rejected number lets both builds
   serve at activation.
 - **Activate before ending upgrades.** `make_immutable` destroys the upgrade authority, and a committed
@@ -350,7 +351,10 @@ Three transfers take effect in one step, with no acceptance by the recipient:
 and with it every upgrade, cancellation and immutability request for admin, partners, core and the
 vendor. Root and `RestrictedAdminCap` need the recipient's own transaction. A nominated root confirms within seven
 days, which starts the wait, and accepts after it. Ordinary root transfer waits seven days. Optional recovery
-waits 30 days. Nominate root only through the latest Admin package: version 1 starts the wait without a confirmation. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
+waits 30 days. Nominate and cancel root only through the latest Admin package. Version 1 starts the wait
+without a confirmation, and its cancellation leaves an unconfirmed nominee free to confirm until its
+seven days end. If version 1 was used, cancel through the latest package
+as well, unless it aborts with code 14: then nothing was left open. For a restricted grant or transfer, verify the nominee before the ACL takes custody.
 Track the same cap ID through nomination, acceptance or cancellation. Neither wallet can use
 it while pending, and no role can be added to it. Cancelling an initial
 grant returns it to the root signer with no role. Grant its roles with `blast_acl::grant_restricted_role`
@@ -379,7 +383,7 @@ the receiving input.
    enrollment, verify independent signers, keys and custody at least as strong as root, and
    monitor the ACL's recovery events. The live root nominates with `set_recovery_authority`, and
    the signer enrolls with `accept_recovery_authority` within seven days. It cannot while the enrolled signer has a
-   recovery in progress; cancel that first. Acceptance proves the address can sign, not
+   recovery in progress; cancel that first. A successor that let its seven days lapse does not count. Acceptance proves the address can sign, not
    that its keys are independent. Confirm the signer on chain. Rehearse cancellation
    and acceptance on a disposable network before making Admin immutable. If left off, record
    the signing threshold, succession plan and risk of losing governance permanently.

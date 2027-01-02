@@ -251,6 +251,23 @@ fun a_stale_nominee_cannot_replace_a_transfer_scheduled_by_an_earlier_version() 
 }
 
 #[test]
+/// A cancellation through an earlier version leaves the nomination open; only the latest one ends it.
+fun a_nomination_survives_a_transfer_scheduled_and_cancelled_by_an_earlier_version() {
+    let mut fixture = start();
+    fixture.nominate(NEW_ROOT);
+    fixture.legacy_begin_transfer(OTHER);
+    fixture.acl.legacy_cancel_super_admin_transfer_for_testing();
+    assert_eq!(fixture.acl.nominee_for_testing<SuperAdminTransfer>(), option::some(NEW_ROOT));
+
+    fixture.scenario.next_tx(NEW_ROOT);
+    fixture.confirm_transfer();
+    let pending = fixture.acl.super_admin_transfer().pending().destroy_some();
+    assert_eq!(pending.value().action(), option::some(NEW_ROOT));
+
+    destroy(fixture);
+}
+
+#[test]
 fun cancellation_drops_both_a_nomination_and_a_transfer_scheduled_by_an_earlier_version() {
     let mut fixture = start();
     fixture.nominate(NEW_ROOT);
