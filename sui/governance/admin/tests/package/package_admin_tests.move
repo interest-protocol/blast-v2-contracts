@@ -20,6 +20,8 @@ const PACKAGE_ID: address = @0xa;
 /// Create 1, trade 2 and migrate 4, as both sale products define them.
 const VALID_PAUSE_BITS: u8 = 7;
 
+const NEW_PAUSE_BIT: u8 = 8;
+
 const DELAY_MS: u64 = 48 * 60 * 60 * 1_000;
 
 // === Test-Only Types ===
@@ -562,13 +564,96 @@ fun an_earlier_activation_does_not_cover_a_later_commit() {
 
 #[test]
 /// The version number may skip, so only the cap version at activation counts.
-fun immutability_follows_the_activation_of_a_repair_that_skips_a_version() {
+fun immutability_follows_each_activation_in_turn() {
     let mut owned = start();
     owned.commit();
+    owned.activate(2);
     owned.commit();
     owned.activate(9);
 
     owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+/// Two releases are committed and the older one activates. The newer one must not be lost.
+fun activating_an_older_release_does_not_cover_a_newer_one() {
+    let mut owned = start();
+    owned.commit();
+    owned.commit();
+    owned.activate(2);
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun activating_a_waived_release_does_not_cover_a_newer_one() {
+    let mut owned = start();
+    owned.commit();
+    owned.waive();
+    owned.commit();
+    owned.activate(2);
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+fun a_repair_that_skips_a_release_needs_a_waiver_before_immutability() {
+    let mut owned = start();
+    owned.commit();
+    owned.commit();
+    owned.activate(3);
+    owned.waive();
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUpgradeNotActivated, location = blast_admin::package_admin)]
+fun a_release_after_a_skipped_one_needs_its_own_waiver() {
+    let mut owned = start();
+    owned.commit();
+    owned.commit();
+    owned.activate(3);
+    owned.waive();
+    owned.commit();
+    owned.activate(4);
+
+    owned.make_immutable();
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EVersionMismatch, location = blast_admin::package_admin)]
+/// The waiver was signed for release 2, and its repair was committed before it ran.
+fun a_late_waiver_cannot_cover_a_newer_release() {
+    let mut owned = start();
+    owned.commit();
+    owned.commit();
+
+    owned.waive_expecting(2);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EUnchanged, location = blast_admin::package_admin)]
+fun a_release_cannot_be_waived_twice() {
+    let mut owned = start();
+    owned.commit();
+    owned.waive();
+
+    owned.waive();
 
     owned.end();
 }
@@ -650,6 +735,39 @@ fun the_deprecated_commit_always_aborts() {
     fixture
         .package_admin
         .commit_upgrade_and_advance(&upgrade_admin(), &mut fixture.package_version, ticket.test_upgrade());
+
+    owned.end();
+}
+
+#[test]
+fun activation_accepts_the_largest_version_step() {
+    let mut owned = start();
+    owned.commit();
+
+    owned.activate(101);
+
+    owned.package_version.assert_current(101);
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EVersionStepTooLarge, location = blast_admin::package_version)]
+fun activation_rejects_one_above_the_largest_version_step() {
+    let mut owned = start();
+    owned.commit();
+
+    owned.activate(102);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EVersionStepTooLarge, location = blast_admin::package_version)]
+fun activation_cannot_use_up_the_version_range() {
+    let mut owned = start();
+    owned.commit();
+
+    owned.activate(std::u64::max_value!());
 
     owned.end();
 }
@@ -966,6 +1084,60 @@ fun unpause_still_requires_the_package_witness_after_immutability() {
 
     fixture.clear(foreign_package_marker::witness(), 1);
 
+    owned.end();
+}
+
+#[test]
+fun a_declared_bit_starts_clear_and_can_be_paused_and_cleared() {
+    let mut owned = start();
+    let new_bit = NEW_PAUSE_BIT;
+    let previous_mask = owned.package_version.valid_pause_bits();
+    let previous_paused = owned.package_version.paused();
+
+    owned.declare(new_bit);
+
+    let declared = blast_admin_events::collect_one<PauseBitsDeclared<PACKAGE_MARKER>>(0);
+    let (package_version_id, bits, valid_pause_bits) = declared.pause_bits_declared_fields();
+    assert_eq!(package_version_id, object::id(&owned.package_version));
+    assert_eq!(bits, new_bit);
+    assert_eq!(valid_pause_bits, previous_mask | new_bit);
+    assert_eq!(owned.package_version.valid_pause_bits(), previous_mask | new_bit);
+    assert_eq!(owned.package_version.paused(), previous_paused);
+
+    package_admin::pause(&mut owned.package_version, &pause_admin(), new_bit);
+    assert!(owned.package_version.is_paused(new_bit));
+    owned.clear(package_marker::package_witness(), new_bit);
+    owned.package_version.assert_not_paused(new_bit);
+
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidPauseBits, location = blast_admin::package_version)]
+fun declaring_no_bits_is_rejected() {
+    let mut owned = start();
+    owned.declare(0);
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EInvalidPauseBits, location = blast_admin::package_version)]
+fun declaring_an_existing_bit_beside_a_new_one_is_rejected() {
+    let mut owned = start();
+    owned.declare(NEW_PAUSE_BIT | VALID_PAUSE_BITS);
+    owned.end();
+}
+
+#[test]
+#[expected_failure(abort_code = errors::EWrongPackageWitness, location = blast_admin::package_version)]
+fun declaring_bits_rejects_a_foreign_witness() {
+    let mut owned = start();
+    package_admin::declare_pause_bits(
+        &mut owned.package_version,
+        &upgrade_admin(),
+        foreign_package_marker::witness(),
+        NEW_PAUSE_BIT,
+    );
     owned.end();
 }
 
@@ -1636,8 +1808,25 @@ fun activate(self: &mut AdminFixture, compiled_version: u64) {
         );
 }
 
+/// Waives the release at the sealed cap's current version.
 fun waive(self: &mut AdminFixture) {
-    self.package_admin.waive_activation(&upgrade_admin(), &mut self.package_version);
+    let upgrade_cap_version = self.package_admin.upgrade_cap_version().destroy_or!(0);
+    self.waive_expecting(upgrade_cap_version);
+}
+
+fun waive_expecting(self: &mut AdminFixture, upgrade_cap_version: u64) {
+    self
+        .package_admin
+        .waive_activation(&upgrade_admin(), &mut self.package_version, upgrade_cap_version);
+}
+
+fun declare(self: &mut AdminFixture, bits: u8) {
+    package_admin::declare_pause_bits(
+        &mut self.package_version,
+        &upgrade_admin(),
+        package_marker::package_witness(),
+        bits,
+    );
 }
 
 fun clear<Witness: drop>(self: &mut AdminFixture, witness: Witness, bits: u8) {
@@ -1701,6 +1890,7 @@ use blast_admin::{
         ActivationWaived,
         VersionAdvanced,
         PackageVersionCreated,
+        PauseBitsDeclared,
         Paused,
         Unpaused,
         UpgradeAuthorized,

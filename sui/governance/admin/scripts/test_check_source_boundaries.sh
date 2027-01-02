@@ -337,13 +337,23 @@ mv "$case_dir/next.move" "$case_dir/sources/package/package_admin.move"
 expect_rejected "$case_dir"
 
 case_dir="$(new_case immutability_drops_a_pending_release)"
-edit '/upgrade_cap.version() == activated_cap_version(package_version),/d' \
+edit '/is_cap_version_settled(package_version, upgrade_cap.version()),/d' \
   "$case_dir/sources/package/package_admin.move"
 expect_rejected "$case_dir"
 
 case_dir="$(new_case unchecked_activation_version)"
 edit 's/compiled_version > previous_version,/compiled_version >= previous_version,/' \
   "$case_dir/sources/package/package_version.move"
+expect_rejected "$case_dir"
+
+case_dir="$(new_case unbounded_activation_step)"
+edit '/compiled_version - previous_version <= MAX_VERSION_STEP,/d' \
+  "$case_dir/sources/package/package_version.move"
+expect_rejected "$case_dir"
+
+case_dir="$(new_case restricted_cap_in_the_shared_table)"
+edit 's/^    blast_admin_events::admin_granted(admin_cap_id, self.id.to_address());$/    self.admins.add(admin_cap_id, vec_set::empty());/' \
+  "$case_dir/sources/blast_acl.move"
 expect_rejected "$case_dir"
 
 case_dir="$(new_case commit_that_advances)"

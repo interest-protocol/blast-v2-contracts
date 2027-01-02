@@ -57,6 +57,20 @@ public struct SuperAdminCapDestroyed has copy, drop {
     super_admin_cap_id: ID,
 }
 
+/// `nominee` may confirm the nomination on `Path` before `expires_at_ms`. The root that was active
+/// when it was made is `super_admin_cap_id`.
+public struct SignerNominated<phantom Path> has copy, drop {
+    super_admin_cap_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+}
+
+/// The nomination on `Path` ended: confirmed, replaced, withdrawn or dropped with a root change.
+public struct SignerNominationRemoved<phantom Path> has copy, drop {
+    super_admin_cap_id: ID,
+    nominee: address,
+}
+
 /// A package activated a higher compiled version. `container_id` is that `PackageVersion`.
 public struct VersionAdvanced<phantom OTW: drop> has copy, drop {
     container_id: ID,
@@ -119,6 +133,13 @@ public struct ActivationWaived<phantom OTW: drop> has copy, drop {
     upgrade_cap_version: u64,
 }
 
+/// A package declared new pause bits, which start clear; `valid_pause_bits` is the resulting mask.
+public struct PauseBitsDeclared<phantom OTW: drop> has copy, drop {
+    package_version_id: ID,
+    bits: u8,
+    valid_pause_bits: u8,
+}
+
 /// Pause bits were set on a package version; `paused` is the resulting mask.
 public struct Paused<phantom OTW: drop> has copy, drop {
     package_version_id: ID,
@@ -134,6 +155,26 @@ public struct Unpaused<phantom OTW: drop> has copy, drop {
 }
 
 // === Package Functions ===
+
+public(package) fun signer_nominated<Path>(
+    super_admin_cap_id: ID,
+    nominee: address,
+    expires_at_ms: u64,
+) {
+    sui::event::emit(SignerNominated<Path> { super_admin_cap_id, nominee, expires_at_ms });
+}
+
+public(package) fun signer_nomination_removed<Path>(super_admin_cap_id: ID, nominee: address) {
+    sui::event::emit(SignerNominationRemoved<Path> { super_admin_cap_id, nominee });
+}
+
+public(package) fun pause_bits_declared<OTW: drop>(
+    package_version_id: ID,
+    bits: u8,
+    valid_pause_bits: u8,
+) {
+    sui::event::emit(PauseBitsDeclared<OTW> { package_version_id, bits, valid_pause_bits });
+}
 
 public(package) fun paused<OTW: drop>(package_version_id: ID, bits: u8, paused: u8) {
     sui::event::emit(Paused<OTW> { package_version_id, bits, paused });
@@ -314,6 +355,23 @@ public fun collect_one<Event: copy + drop>(abort_code: u64): Event {
     let mut events = sui::event::events_by_type<Event>();
     assert!(events.length() == 1, abort_code);
     events.pop_back()
+}
+
+#[test_only]
+public fun signer_nominated_fields<Path>(self: &SignerNominated<Path>): (ID, address, u64) {
+    (self.super_admin_cap_id, self.nominee, self.expires_at_ms)
+}
+
+#[test_only]
+public fun signer_nomination_removed_fields<Path>(
+    self: &SignerNominationRemoved<Path>,
+): (ID, address) {
+    (self.super_admin_cap_id, self.nominee)
+}
+
+#[test_only]
+public fun pause_bits_declared_fields<OTW: drop>(self: &PauseBitsDeclared<OTW>): (ID, u8, u8) {
+    (self.package_version_id, self.bits, self.valid_pause_bits)
 }
 
 #[test_only]
